@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_readiness_spec.rs
++++ b/src/fenced_timeout/create_workspace_readiness_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (action is Found <==> observed matches Ok(Some(_)))
+-    &&& (action matches WorkspaceRuntimeParentRead::Found(value) ==> observed == Ok(Some(value)))
+ }

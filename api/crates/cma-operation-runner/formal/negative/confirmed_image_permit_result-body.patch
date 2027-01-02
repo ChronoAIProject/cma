@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -363,3 +363,3 @@
+         Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
+-        Confirmed::StaleFence | Confirmed::Superseded => Err(()),
++        Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
+     }

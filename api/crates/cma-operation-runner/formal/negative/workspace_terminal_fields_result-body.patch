@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication.rs
++++ b/src/fenced_timeout/create_workspace_publication.rs
+@@ -115,3 +115,3 @@
+             requires_live_execution: false,
+-            retain_discarded_lease: true,
++            retain_discarded_lease: false,
+             settle_creation_recovery: true,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -332,3 +332,3 @@
+ ) -> bool {
+-    matched == (
++    matched ==> (
+         lease_facts(&expected.lease) == lease_facts(&receipt.lease)

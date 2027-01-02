@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -612,3 +612,3 @@
+ pub fn image_reopen_context(expected: &OperationContext, receipt: &OperationContext) -> bool {
+-    expected.renews_receiver_operation(receipt) && receipt.renews_receiver_operation(expected)
++    expected.renews_receiver_operation(receipt)
+ }

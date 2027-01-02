@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -245,3 +245,3 @@
+ ) -> bool {
+-    allowed == (allocation && operation@ == final_operation@ && origin == final_origin
++    allowed ==> (allocation && operation@ == final_operation@ && origin == final_origin
+         && generation == final_generation)

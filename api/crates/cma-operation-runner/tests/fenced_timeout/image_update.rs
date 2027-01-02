@@ -4,7 +4,7 @@ use cma_operation_runner::fenced_timeout::{
     image_update_rules::{
         anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark,
     },
-    PhaseBError,
+    Confirmed, PhaseBError,
 };
 use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -751,11 +751,18 @@ fn only_target_suspension_reobserves_an_existing_pin() {
 }
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
+    confirmed_image_permit, original_suspend, prepared_image_permit, unpublished_suspend,
+    OriginalSuspend, PreparedImagePermit, UnpublishedSuspend,
+};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
     exact_permit, launch_source, permit_transition, LaunchSource, PermitPin, TransitionBinding,
     TransitionPin,
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     original_provider_generation, validate_image_permit, OriginalProvider, PermitAuthority,
+};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    prepared_predecessor, stopped_provider, unpublished_source, StoppedProvider, UnpublishedSource,
 };
 use cma_sandbox_contract::runtime::RuntimeTransitionAction::{Resume, Suspend};
 
@@ -779,6 +786,150 @@ fn predecessor() -> LaunchSource<'static> {
         image: "new",
         request: "request",
         journal_recovery: false,
+    }
+}
+
+#[test]
+fn confirmed_permit_keeps_absence_distinct_from_stale_custody() {
+    assert_eq!(
+        confirmed_image_permit(Confirmed::Applied(Some(17))),
+        Ok(Some(17))
+    );
+    assert_eq!(
+        confirmed_image_permit(Confirmed::Replayed(Some(19))),
+        Ok(Some(19))
+    );
+    assert_eq!(
+        confirmed_image_permit(Confirmed::Replayed(None::<u64>)),
+        Ok(None)
+    );
+    assert_eq!(
+        confirmed_image_permit::<u64>(Confirmed::StaleFence),
+        Err(())
+    );
+    assert_eq!(
+        confirmed_image_permit::<u64>(Confirmed::Superseded),
+        Err(())
+    );
+}
+
+#[test]
+fn only_provider_drift_can_reuse_the_prior_suspend() {
+    assert!(matches!(
+        prepared_image_permit(Some(17), Err::<u64, _>(41), true),
+        Ok(PreparedImagePermit::Retain(17))
+    ));
+    assert!(matches!(
+        prepared_image_permit(None::<u64>, Err::<u64, _>(41), true),
+        Err(41)
+    ));
+    assert!(matches!(
+        prepared_image_permit(Some(17), Err::<u64, _>(41), false),
+        Err(41)
+    ));
+    assert!(matches!(
+        prepared_image_permit(Some(17), Ok::<_, u64>(19), true),
+        Ok(PreparedImagePermit::Prepare {
+            transition: 19,
+            prior: Some(17)
+        })
+    ));
+}
+
+#[test]
+fn unpublished_sources_prove_stop_before_provider_mutation() {
+    assert!(matches!(
+        original_suspend(None::<(u64, bool)>, false),
+        OriginalSuspend::Ordinary
+    ));
+    assert!(matches!(
+        original_suspend(Some((17, true)), true),
+        OriginalSuspend::Ordinary
+    ));
+    assert!(matches!(
+        original_suspend(Some((17, true)), false),
+        OriginalSuspend::Retry
+    ));
+    assert!(matches!(
+        original_suspend(Some((17, false)), false),
+        OriginalSuspend::Retry
+    ));
+    assert!(matches!(
+        original_suspend(Some((17, false)), true),
+        OriginalSuspend::Inspect(17)
+    ));
+    assert!(matches!(
+        unpublished_suspend(Some(17), true),
+        UnpublishedSuspend::Stopped
+    ));
+    assert!(matches!(
+        unpublished_suspend(Some(17), false),
+        UnpublishedSuspend::Refresh(17)
+    ));
+    assert!(matches!(
+        unpublished_suspend(None::<u64>, true),
+        UnpublishedSuspend::Reserve
+    ));
+}
+
+#[test]
+fn scoped_predecessor_must_match_the_adopted_source() {
+    let provider = || StoppedProvider {
+        source: 17,
+        generation: 7,
+        image: "old",
+        home: "home",
+    };
+    assert_eq!(
+        stopped_provider(7, Some("old"), Some("home"), Some(provider())),
+        Some(17)
+    );
+    for (generation, image, home) in [
+        (8, Some("old"), Some("home")),
+        (7, None, Some("home")),
+        (7, Some("new"), Some("home")),
+        (7, Some("old"), None),
+        (7, Some("old"), Some("another-home")),
+    ] {
+        assert_eq!(
+            stopped_provider(generation, image, home, Some(provider())),
+            None
+        );
+    }
+    assert!(prepared_predecessor("uid", "1", "uid", "1"));
+    assert!(!prepared_predecessor("uid", "1", "other", "1"));
+    assert!(!prepared_predecessor("uid", "1", "uid", "2"));
+}
+
+#[test]
+fn unpublished_source_must_survive_the_second_read() {
+    let source = UnpublishedSource {
+        recovery: true,
+        home: true,
+        suspended: true,
+        running: false,
+    };
+    assert!(unpublished_source(Some(source)));
+    assert!(!unpublished_source(None));
+    for changed in [
+        UnpublishedSource {
+            recovery: false,
+            ..source
+        },
+        UnpublishedSource {
+            home: false,
+            ..source
+        },
+        UnpublishedSource {
+            suspended: false,
+            ..source
+        },
+        UnpublishedSource {
+            running: true,
+            ..source
+        },
+    ] {
+        assert!(!unpublished_source(Some(changed)));
     }
 }
 
@@ -1298,6 +1449,124 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     active_image_binding, image_publication, memory_image_binding, ImagePublication,
     MemoryImageEvidence, MemoryImageWrite, PublishedBinding, ReopenBinding,
 };
+
+#[test]
+fn terminal_publication_requires_the_exact_parent() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_terminal_parent, ImageTerminalParent,
+    };
+    let current = ImageTerminalParent {
+        sandbox: "sandbox",
+        owner: "owner",
+        revision: 7,
+    };
+    let next = ImageTerminalParent {
+        revision: 8,
+        ..current
+    };
+    assert!(image_terminal_parent(current, next, true, true));
+    assert!(!image_terminal_parent(current, next, false, true));
+    assert!(!image_terminal_parent(current, next, true, false));
+    for changed in [
+        ImageTerminalParent {
+            sandbox: "foreign",
+            ..next
+        },
+        ImageTerminalParent {
+            owner: "foreign",
+            ..next
+        },
+        ImageTerminalParent {
+            revision: 9,
+            ..next
+        },
+        current,
+    ] {
+        assert!(!image_terminal_parent(current, changed, true, true));
+    }
+    assert!(!image_terminal_parent(
+        ImageTerminalParent {
+            revision: u64::MAX,
+            ..current
+        },
+        next,
+        true,
+        true,
+    ));
+}
+
+#[test]
+fn only_restoration_uses_the_anchor_deadline_as_a_write_guard() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_terminal_write, ImageTerminalLeg,
+    };
+    let target = image_terminal_write(
+        ImageTerminalLeg::Target {
+            generation: 8,
+            image: "new",
+        },
+        None,
+        8,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            target.generation,
+            target.image,
+            target.rollback_deadline,
+            target.anchor_deadline
+        ),
+        (8, "new", None, None)
+    );
+    let remembered = PublishedBinding {
+        image: "old",
+        ..published()
+    };
+    let paused = |dispatch_present, running| ImageTerminalLeg::Paused {
+        generation: 9,
+        deadline: 5000,
+        original: "old",
+        runtime: remembered.runtime,
+        dispatch_present,
+        running,
+    };
+    let parked = image_terminal_write(paused(false, false), Some(remembered), 9, false).unwrap();
+    assert_eq!(
+        (
+            parked.generation,
+            parked.image,
+            parked.rollback_deadline,
+            parked.anchor_deadline
+        ),
+        (9, "old", Some(5000), None)
+    );
+    let restored = image_terminal_write(
+        ImageTerminalLeg::Restored {
+            generation: 9,
+            deadline: 5000,
+            original: "old",
+        },
+        None,
+        9,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            restored.generation,
+            restored.image,
+            restored.rollback_deadline,
+            restored.anchor_deadline
+        ),
+        (9, "old", Some(5000), Some(5000))
+    );
+    assert!(image_terminal_write(paused(false, false), None, 9, false).is_none());
+    assert!(image_terminal_write(paused(false, false), Some(remembered), 8, false).is_none());
+    assert!(image_terminal_write(paused(false, false), Some(remembered), 9, true).is_none());
+    assert!(image_terminal_write(paused(true, false), Some(remembered), 9, false).is_none());
+    assert!(image_terminal_write(paused(false, true), Some(remembered), 9, false).is_none());
+}
 
 #[test]
 fn only_rollback_can_publish_paused() {

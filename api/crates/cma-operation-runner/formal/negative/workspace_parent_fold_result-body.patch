@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_rules.rs
++++ b/src/fenced_timeout/create_workspace_rules.rs
+@@ -53,2 +53,4 @@
+             }
++        } else {
++            return false;
+         }

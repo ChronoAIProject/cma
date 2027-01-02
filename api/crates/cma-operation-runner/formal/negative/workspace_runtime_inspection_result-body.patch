@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_runtime.rs
++++ b/src/fenced_timeout/create_workspace_runtime.rs
+@@ -45,3 +45,2 @@
+         && !policy.capturing
+-        && !policy.archive_pending
+         && matches!(

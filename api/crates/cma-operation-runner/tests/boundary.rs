@@ -303,3 +303,11 @@ mod start_agent_rules;
 mod remove_workspace_boundary;
 
 mod startup_rollback_rules;
+
+mod create_workspace;
+mod create_workspace_prepared;
+mod create_workspace_runtime;
+mod create_workspace_publication;
+mod create_workspace_guarded_publication;
+mod create_workspace_setup;
+mod create_workspace_readiness;

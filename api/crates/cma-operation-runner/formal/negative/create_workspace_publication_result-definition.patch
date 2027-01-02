@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/create_workspace_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_publication_spec.rs
+@@ -17,5 +17,5 @@
+     let discarded = eligible && effect is Discard;
+-    &&& (plan is Ready <==> ready)
++    &&& (plan is Ready ==> ready)
+     &&& (plan is Discard <==> discarded)
+-    &&& (plan is Conflict <==> !ready && !discarded)
++    &&& (!ready && !discarded ==> plan is Conflict)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -57,3 +57,3 @@
+         (Ok(()), None) => PreparedCompletionOpening::MissingExecution,
+-        (Ok(()), Some(execution)) => PreparedCompletionOpening::Validate(execution),
++        (Ok(()), Some(_)) => PreparedCompletionOpening::MissingExecution,
+     }

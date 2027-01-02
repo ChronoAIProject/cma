@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_publication_spec.rs
+@@ -76,3 +76,3 @@
+     let agrees = observed matches Some(actual) && (exists|answer: bool| #[trigger] same.ensures((intended,actual),answer) && answer);
+-    (result == Ok(()) <==> agrees) && (result == Err(error) <==> !agrees)
++    (result == Ok(()) ==> agrees) && (result == Err(error) <==> !agrees)
+ }

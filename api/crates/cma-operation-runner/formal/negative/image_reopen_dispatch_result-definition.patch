@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -323,3 +323,3 @@
+ pub open spec fn image_reopen_dispatch_result(dispatch: Confirmed<()>, allowed: bool) -> bool {
+-    !allowed == (dispatch is StaleFence || dispatch is Superseded)
++    !allowed ==> (dispatch is StaleFence || dispatch is Superseded)
+ }

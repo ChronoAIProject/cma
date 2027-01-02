@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -596,3 +596,3 @@
+ ) -> bool {
+-    matches!(renewed, Some(lease) if lease.renews(participants) && now < lease.lease_until_ms)
++    matches!(renewed, Some(lease) if lease.renews(participants) && now <= lease.lease_until_ms)
+ }

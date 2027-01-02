@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -375,4 +375,4 @@
+             admission_matches: false,
+-            ..
+-        } => Step::Done(None),
++            observed,
++        } => Step::Done(Some(observed)),
+     }

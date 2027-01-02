@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -228,3 +228,3 @@
+ ) -> bool {
+-    qualified == (
++    qualified ==> (
+         (uid matches Some(uid) && uid@ == observed.uid@)
