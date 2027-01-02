@@ -1,0 +1,9 @@
+name: "Account diagnostic archive"
+on:
+  push:
+    branches: ["proof-diagnostic/account-archive-r018-cd365d0ee94c"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
