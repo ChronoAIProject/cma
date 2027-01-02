@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -874,4 +874,3 @@
+     (reply is Granted && step is Owned)
+-        || (reply is TimedOut && (step matches AcquisitionStep::Wait(reason)
+-            && reason@ == "ownership_timeout"@))
++        || (reply is TimedOut && step is Wait)
+         || (!(reply is Granted || reply is TimedOut)

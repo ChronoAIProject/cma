@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -833,3 +833,3 @@
+         && row.generation == Some(row.dispatched_generation) && row.active_turn == Some(row.dispatched_turn);
+-    (step is Current && current) || (step is Streaming && streaming)
++    (step is Current && current) || (step is Streaming && !current)
+         || (step is Read && !current && !streaming)

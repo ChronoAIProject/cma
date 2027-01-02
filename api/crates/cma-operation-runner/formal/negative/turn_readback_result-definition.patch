@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1060,3 +1060,3 @@
+             let same = key@ == actual_key@ && revision == actual_revision && target == actual_target;
+-            (same && equal.ensures((original, observed), matches)) || (!same && !matches)
++            (same && equal.ensures((original, observed), matches)) || !same
+         }

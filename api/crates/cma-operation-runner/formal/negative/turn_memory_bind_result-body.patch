@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2552,3 +2552,3 @@
+                 Bind
+-            } else if retained {
++            } else if !retained {
+                 ValidateParent

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2615,3 +2615,3 @@
+     }
+-    if row.cursor < row.head && row.ordinary_append && row.in_progress && !row.leased
++    if row.cursor > row.head && row.ordinary_append && row.in_progress && !row.leased
+         && matches!(row.delivery, LedgerDelivery::ExecutionObserved) && row.working && same_turn
