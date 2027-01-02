@@ -36,7 +36,7 @@ pub fn matches_prepared_agent(agent: &layer2_core::sandbox::Agent, lease: &Activ
 }
 
 impl CreateStartup {
-    // formal: blocked — Fail the first message, the open work and the Agent of the admitted child, in this order. | Layer 2 Agent aggregate without a verified export | Decided by create_rollback::rules::startup_child_admitted, create_rollback::rules::startup_failure_route, create_rollback::rules::startup_failure_class, cma_sandbox_domain::agent_transition::no_agent_runtime_effects, cma_sandbox_domain::first_message_shape::first_message_startup_step, cma_sandbox_domain::agent_transition::admit_agent_failure, cma_sandbox_domain::agent_transition::next_agent_revision and conversation_terminal_text::rules::next_sequence. | create_rollback::one_cleanup_debt_or_an_attempted_message_keeps_the_startup_child
+    // formal: blocked — Settle the exact admitted startup child in first-message, work, Agent failure and sequence order. | Layer 2 Agent and FirstMessageRecord aggregates | Decided by create_rollback::rules::startup_child_admitted, create_rollback::rules::startup_failure_route, create_rollback::rules::startup_failure_class, cma_sandbox_domain::agent_transition::no_agent_runtime_effects, cma_sandbox_domain::first_message_validation::first_message_validation, cma_sandbox_domain::first_message_failure::first_message_startup_publication, cma_sandbox_domain::agent_transition::agent_work_settlement, cma_sandbox_domain::agent_transition::agent_failure_write and conversation_terminal_text::rules::next_sequence. | create_rollback::failed_child_preserves_first_message_agent_failure_and_sequence_precedence
     pub fn failed_child(
         &self,
         parent: &Sandbox,

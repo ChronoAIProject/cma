@@ -551,6 +551,57 @@ fn one_cleanup_debt_or_an_attempted_message_keeps_the_startup_child() {
 }
 
 #[test]
+fn failed_child_preserves_first_message_agent_failure_and_sequence_precedence() {
+    use layer2_core::sandbox::{SandboxModelError, SandboxStoreError, TypedFailure};
+
+    let at = "2026-09-05T00:31:00Z";
+    let (parent, mut startup) = cold_startup();
+    let cause = TypedFailure {
+        class: "provider_failed".into(),
+        detail: "provider could not finish startup".into(),
+    };
+    startup.agent.conversation.last_seq = u64::MAX;
+    assert!(matches!(
+        startup.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+
+    startup.agent.revision = u64::MAX;
+    let mut failed = startup.agent.clone();
+    let revision_error = failed
+        .fail(
+            TypedFailure {
+                class: "agent_parent_failed".into(),
+                detail: cause.detail.clone(),
+            },
+            at.into(),
+        )
+        .unwrap_err();
+    assert_eq!(
+        revision_error,
+        SandboxModelError::invalid_value("agent.revision")
+    );
+    assert!(matches!(
+        startup.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == revision_error.to_string()
+    ));
+
+    let first = startup.agent.conversation.first_message.as_mut().unwrap();
+    first.payload_sha256 = "f".repeat(64);
+    let first_error = first.clone().fail_startup(at.into()).unwrap_err();
+    assert_eq!(
+        first_error,
+        SandboxModelError::invalid_value("agent.conversation.first_message")
+    );
+    let original = startup.agent.clone();
+    assert!(matches!(
+        startup.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == first_error.to_string()
+    ));
+    assert_eq!(startup.agent, original);
+}
+
+#[test]
 fn startup_write_keeps_original_operation_and_separate_revisions() {
     use cma_core_store::create_rollback::rules::startup_write_authority;
 
