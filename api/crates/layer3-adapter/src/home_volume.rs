@@ -104,6 +104,7 @@ pub struct HomeVolumeAttachment {
 }
 
 impl HomeVolumeAttachment {
+    // formal: no decision — Validate the original receipt and encode the original attachment with serde_json::to_vec before hashing and base64 encoding its bytes.
     pub fn identity(&self) -> Result<String> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         self.receipt.validate_for(&self.request)?;

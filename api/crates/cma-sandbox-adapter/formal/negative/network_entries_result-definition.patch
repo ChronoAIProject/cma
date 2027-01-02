@@ -1,0 +1,5 @@
+--- a/src/template_network_admission_spec.rs
++++ b/src/template_network_admission_spec.rs
+@@ -43,1 +43,1 @@
+-    result <==> (forall |i: int| 0 <= i < entries@.len() ==> #[trigger] network_entry_matches(entries, check, i))
++    result ==> (forall |i: int| 0 <= i < entries@.len() ==> #[trigger] network_entry_matches(entries, check, i))

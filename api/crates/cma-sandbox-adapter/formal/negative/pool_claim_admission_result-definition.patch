@@ -1,0 +1,5 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -89,1 +89,1 @@
+-        &&& fields.resource_labels@.len() == 4
++        &&& fields.resource_labels@.len() >= 4

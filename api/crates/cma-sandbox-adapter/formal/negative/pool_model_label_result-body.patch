@@ -1,0 +1,5 @@
+--- a/src/pool_model_admission.rs
++++ b/src/pool_model_admission.rs
+@@ -17,1 +17,1 @@
+-    matches!(observed, Some(label) if label == required)
++    observed.is_some()

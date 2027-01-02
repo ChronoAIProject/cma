@@ -1,0 +1,7 @@
+--- a/src/pool_model_admission.rs
++++ b/src/pool_model_admission.rs
+@@ -213,3 +213,3 @@
+     }
+-    fields.resource_labels.len() == 4 && dns_label_list(fields.resource_labels)
++    fields.resource_labels.len() == 4
+ }

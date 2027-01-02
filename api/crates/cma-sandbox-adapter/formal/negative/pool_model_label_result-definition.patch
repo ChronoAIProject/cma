@@ -1,0 +1,5 @@
+--- a/src/pool_model_admission_spec.rs
++++ b/src/pool_model_admission_spec.rs
+@@ -11,1 +11,1 @@
+-    result <==> (observed matches Some(label) && label@ == required@)
++    result <==> observed is Some

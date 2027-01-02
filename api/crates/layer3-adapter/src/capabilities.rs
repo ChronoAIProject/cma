@@ -17,9 +17,13 @@ pub enum RuntimeContract {
 
 impl RuntimeContract {
     /// Admit only the exact label supported by this control plane.
+    // formal: no decision — Pass the manifest's contract label to cma_sandbox_adapter::pool_model_admission::pool_model_label_matches and retain the original mismatch fields.
     pub fn admit(image: &str, labels: &BTreeMap<String, String>) -> Result<Self, AdapterError> {
         let found = labels.get(RUNTIME_CONTRACT_LABEL);
-        if found.map(String::as_str) == Some(RUNTIME_CONTRACT_VERSION) {
+        if cma_sandbox_adapter::pool_model_admission::pool_model_label_matches(
+            found.map(String::as_str),
+            RUNTIME_CONTRACT_VERSION,
+        ) {
             Ok(Self::V4)
         } else {
             Err(RuntimeContractMismatch {
