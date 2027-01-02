@@ -83,6 +83,7 @@ pub fn check_turn_bind(proposed: ProposedBind<'_>) {
         starts_turn: false,
     };
     let accepted = turn_bind(item);
+    let conflict = turn_bind(ProposedBind { starts_turn: true, ..item });
     let wrong = turn_bind(ProposedBind { current_turn: Some(2), ..item });
     let stale = turn_bind(ProposedBind { mutation_generation: 3, current_turn: Some(2), ..item });
     let overflow = turn_bind(ProposedBind { last_sequence: u64::MAX, mutation_generation: 3, ..item });
@@ -92,7 +93,8 @@ pub fn check_turn_bind(proposed: ProposedBind<'_>) {
         && proposed.operation.sequence as int == proposed.last_sequence as int + 1
         && proposed.appended_at@ == proposed.fenced_at@ && !proposed.starts_turn
         && proposed.operation.dispatch_fenced)
-        && accepted is Bind && wrong is WrongTurn && stale is WrongGeneration && overflow is Corrupt;
+        && accepted is Bind && conflict is Conflict && wrong is WrongTurn
+        && stale is WrongGeneration && overflow is Corrupt;
     assert(exact); // checks turn_bind_result with turn_client::check_turn_bind in fenced_timeout::turn::bind_checks_generation_before_the_turn_and_never_starts_one
 }
 
@@ -113,6 +115,18 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     let lost = turn_settlement(TurnReadback { dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
     let terminal = turn_settlement(TurnReadback { terminal: true, dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
     let mismatch = turn_settlement(TurnReadback { turn: Some(3), ..observed }, TurnAttempt::<u64>::Retry);
+    let held = TurnReadback { lease: Some((claim, Some(106))), ..observed };
+    let claimed_timeout = turn_settlement(held, TurnAttempt::<u64>::Retry);
+    let live = TurnReadback {
+        clock: Some(TurnClock { now: Some(105), deadline: Some(110) }), ..held
+    };
+    let release = turn_settlement(live, TurnAttempt::<u64>::Retry);
+    let attachment = turn_settlement(live, TurnAttempt::<u64>::RetryAttachment);
+    let rejected = turn_settlement(live, TurnAttempt::Reject(37u64));
+    let inline = TurnReadback { claim: None, lease: None, ..live };
+    let wait = turn_settlement(inline, TurnAttempt::<u64>::Retry);
+    let superseded = turn_settlement(TurnReadback { unchanged_record: false, ..inline }, TurnAttempt::<u64>::Retry);
+    let unclaimed = turn_settlement(inline, TurnAttempt::Reject(41u64));
     let ghost exact = (read.same_receipt && read.key@ == read.expected_key@ && read.turn == read.expected_turn
         && read.dispatch is Some ==> (selected is Terminal <==> read.terminal)
             && (selected is Reconcile <==> !read.terminal))
@@ -122,7 +136,11 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
             && claim.agent@ == held.agent@ && claim.command@ == held.command@
             && (read.clock matches Some(clock) && clock.now matches Some(now) && now < end)))
         && no_clock is ReadClock && corrupt is Corrupt && timeout is TimeoutUnclaimed && takeover is StaleClaim && lost is Reconcile
-        && terminal is Terminal && mismatch is Corrupt && ordinary is StaleClaim;
+        && terminal is Terminal && mismatch is Corrupt && ordinary is StaleClaim
+        && claimed_timeout is TimeoutClaimed && release is Release && attachment is ReleaseForAttachment
+        && wait is Wait && superseded is Superseded
+        && (rejected matches TurnSettlement::RejectClaimed(code) && code == 37)
+        && (unclaimed matches TurnSettlement::RejectUnclaimed(code) && code == 41);
     assert(exact); // checks turn_settlement_result with turn_client::check_turn_settlement in fenced_timeout::turn::lost_reply_and_takeover_preserve_dispatch_and_custody
 }
 
@@ -173,13 +191,16 @@ pub fn check_turn_claim_receipt(expected: ExpectedClaim<'_>, observed: ClaimedTu
 pub fn check_turn_inline(interrupt: bool, authority: bool, expiry: &str, deadline: &str, observed: InlineObservation) {
     let selected = turn_inline(interrupt, authority, expiry, deadline, observed);
     let first = turn_inline(true, true, deadline, deadline, InlineObservation::NoLaneRead);
+    let lane = turn_inline(true, true, deadline, deadline, InlineObservation::Lane);
+    let planned = turn_inline(true, true, deadline, deadline, InlineObservation::Planned);
     let claimed = turn_inline(true, true, deadline, deadline, InlineObservation::Claimed);
     let busy = turn_inline(true, true, deadline, deadline, InlineObservation::Busy);
     let absent = turn_inline(true, false, deadline, deadline, InlineObservation::Claimed);
     let ghost exact = (selected is Execute <==> observed is Claimed && interrupt && authority && expiry@ == deadline@)
         && (selected is Wait <==> observed is Busy && interrupt && authority && expiry@ == deadline@)
         && (selected is ReadLane ==> observed is NoLaneRead)
-        && first is ReadLane && claimed is Execute && busy is Wait && absent is ClaimStored;
+        && first is ReadLane && lane is Plan && planned is Predict
+        && claimed is Execute && busy is Wait && absent is ClaimStored;
     assert(exact); // checks turn_inline_result with turn_client::check_turn_inline in fenced_timeout::turn::inline_prediction_requires_authority_and_exact_deadline
 }
 
