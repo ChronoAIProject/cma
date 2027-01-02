@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/lost_create_rules_spec.rs
 +++ b/src/sandbox_transactions/lost_create_rules_spec.rs
-@@ -32,5 +32,5 @@
+@@ -33,5 +33,5 @@
  
  pub open spec fn lost_create_guard_rule(expected: &str, recorded: Option<&str>, named: bool) -> bool {
 -    named <==> (recorded matches Some(recorded) && recorded@ == expected@)

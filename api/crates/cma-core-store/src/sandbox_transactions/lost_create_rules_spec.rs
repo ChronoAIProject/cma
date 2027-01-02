@@ -26,6 +26,7 @@ pub open spec fn lost_create_guard_read_rule<T, E>(
     match read {
         Ok(row) => answer == GuardRead::<T, E>::Row(row),
         Err(GuardReadError::Driver(error)) => answer == GuardRead::<T, E>::Driver(error),
+        Err(GuardReadError::Invalid) => answer is Malformed,
         Err(_) => answer is Superseded,
     }
 }

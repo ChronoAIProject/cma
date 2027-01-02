@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/lost_create_rules.rs
 +++ b/src/sandbox_transactions/lost_create_rules.rs
-@@ -194,4 +194,4 @@
+@@ -196,4 +196,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(rolls_back => ensures lost_create_unissued_rule(stored, rolls_back)))]
  pub fn lost_create_unissued(stored: bool) -> bool {
 -    !stored

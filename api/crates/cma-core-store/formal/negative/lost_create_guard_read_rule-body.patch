@@ -1,8 +1,9 @@
 --- a/src/sandbox_transactions/lost_create_rules.rs
 +++ b/src/sandbox_transactions/lost_create_rules.rs
-@@ -134,5 +134,4 @@
-     match read {
+@@ -136,5 +136,5 @@
          Ok(row) => GuardRead::Row(row),
--        Err(GuardReadError::Driver(error)) => GuardRead::Driver(error),
+         Err(GuardReadError::Driver(error)) => GuardRead::Driver(error),
+-        Err(GuardReadError::Invalid) => GuardRead::Malformed,
++        Err(GuardReadError::Invalid) => GuardRead::Superseded,
          Err(_) => GuardRead::Superseded,
      }

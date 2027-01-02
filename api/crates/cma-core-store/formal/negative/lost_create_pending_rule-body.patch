@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/lost_create_rules.rs
 +++ b/src/sandbox_transactions/lost_create_rules.rs
-@@ -162,5 +162,4 @@
+@@ -164,5 +164,4 @@
          && !resolved
          && prepared.0 == request.provider
 -        && prepared.1 == request.digest

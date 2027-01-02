@@ -34,12 +34,13 @@ pub fn a_successor_ends_only_another_holders_dispatch(sandbox: &str, owner: &str
     assert(ended == Some(LostRequest { holder, provider, digest }) && missing is None && answered is None && unrecorded is None && own is None && settled is Some && same_fence is None && later is None); // checks lost_create_intent_rule with lost_create_rules_client::a_successor_ends_only_another_holders_dispatch in lost_create_rules::an_intent_must_be_the_unanswered_request_of_the_create
 }
 
-pub fn only_a_driver_error_is_reported() {
+pub fn a_driver_error_and_an_unreadable_guard_are_reported() {
     let row = guard_read::<u8, u8>(Ok(3));
     let driver = guard_read::<u8, u8>(Err(GuardReadError::Driver(4)));
     let missing = guard_read::<u8, u8>(Err(GuardReadError::Missing));
     let stale = guard_read::<u8, u8>(Err(GuardReadError::StaleFence));
-    assert(row == GuardRead::<u8, u8>::Row(3) && driver == GuardRead::<u8, u8>::Driver(4) && missing is Superseded && stale is Superseded); // checks lost_create_guard_read_rule with lost_create_rules_client::only_a_driver_error_is_reported in lost_create_rules::a_guard_read_reports_only_a_driver_error
+    let invalid = guard_read::<u8, u8>(Err(GuardReadError::Invalid));
+    assert(row == GuardRead::<u8, u8>::Row(3) && driver == GuardRead::<u8, u8>::Driver(4) && missing is Superseded && stale is Superseded && invalid is Malformed); // checks lost_create_guard_read_rule with lost_create_rules_client::a_driver_error_and_an_unreadable_guard_are_reported in lost_create_rules::a_guard_read_reports_only_a_driver_error
 }
 
 pub fn the_row_names_the_guard(expected: &str, other: &str)

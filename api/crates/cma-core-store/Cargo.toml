@@ -9199,6 +9199,7 @@ items = [
     "sandbox_transactions::lost_create_rules::GuardRead",
     "sandbox_transactions::lost_create_rules::GuardRead::Driver",
     "sandbox_transactions::lost_create_rules::GuardRead::Driver::0",
+    "sandbox_transactions::lost_create_rules::GuardRead::Malformed",
     "sandbox_transactions::lost_create_rules::GuardRead::Row",
     "sandbox_transactions::lost_create_rules::GuardRead::Row::0",
     "sandbox_transactions::lost_create_rules::GuardRead::Superseded",

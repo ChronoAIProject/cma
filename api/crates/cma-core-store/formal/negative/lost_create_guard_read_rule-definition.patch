@@ -3,7 +3,7 @@
 @@ -27,5 +27,5 @@
          Ok(row) => answer == GuardRead::<T, E>::Row(row),
          Err(GuardReadError::Driver(error)) => answer == GuardRead::<T, E>::Driver(error),
--        Err(_) => answer is Superseded,
-+        Err(_) => !(answer is Row),
+-        Err(GuardReadError::Invalid) => answer is Malformed,
++        Err(GuardReadError::Invalid) => !(answer is Row),
+         Err(_) => answer is Superseded,
      }
- }

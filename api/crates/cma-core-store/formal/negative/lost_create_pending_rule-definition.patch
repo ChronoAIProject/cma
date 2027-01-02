@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/lost_create_rules_spec.rs
 +++ b/src/sandbox_transactions/lost_create_rules_spec.rs
-@@ -38,5 +38,5 @@
+@@ -39,5 +39,5 @@
      status: Option<&str>, resolved: bool, prepared: Option<(&str, &str)>, request: LostRequest<'_>, pending: bool,
  ) -> bool {
 -    pending <==> !resolved && (status matches Some(status) && status@ == "guard_pending"@)

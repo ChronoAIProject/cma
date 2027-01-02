@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/lost_create_rules_spec.rs
 +++ b/src/sandbox_transactions/lost_create_rules_spec.rs
-@@ -47,5 +47,5 @@
+@@ -48,5 +48,5 @@
      proved <==> (issuer matches Some(issuer) && issuer@ == request.holder@ && issuer@.len() > 0
          && (create.lost is Predecessor ==> issuer@ != create.member@))
 -        && (fence matches Some(fence) && create.origin_fence <= fence <= create.fence && fence >= 0

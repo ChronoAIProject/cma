@@ -125,15 +125,17 @@ pub enum GuardReadError<E> {
 pub enum GuardRead<T, E> {
     Row(T),
     Driver(E),
+    Malformed,
     Superseded,
 }
 
-/// Rule — A driver error is reported. Every other refused read of the guard ends the rollback as superseded.
+/// Rule — A driver error and a guard that cannot be read are reported. Every other refused read of the guard ends the rollback as superseded.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures lost_create_guard_read_rule(read, answer)))]
 pub fn guard_read<T, E>(read: Result<T, GuardReadError<E>>) -> GuardRead<T, E> {
     match read {
         Ok(row) => GuardRead::Row(row),
         Err(GuardReadError::Driver(error)) => GuardRead::Driver(error),
+        Err(GuardReadError::Invalid) => GuardRead::Malformed,
         Err(_) => GuardRead::Superseded,
     }
 }

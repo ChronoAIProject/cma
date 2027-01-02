@@ -156,8 +156,11 @@ fn a_guard_read_reports_only_a_driver_error() {
         guard_read::<u8, _>(Err(GuardReadError::Driver(4))),
         GuardRead::Driver(4)
     );
+    assert_eq!(
+        guard_read::<u8, u8>(Err(GuardReadError::Invalid)),
+        GuardRead::Malformed
+    );
     for refused in [
-        GuardReadError::Invalid,
         GuardReadError::StaleFence,
         GuardReadError::Superseded,
         GuardReadError::Missing,
