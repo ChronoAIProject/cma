@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -169,1 +169,1 @@
+-        if compare(original[0], first) && compare(original[1], second))
++        if compare(original[0], second) && compare(original[1], first))
