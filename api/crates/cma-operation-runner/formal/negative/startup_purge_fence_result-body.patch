@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -224,3 +224,3 @@
+@@ -228,3 +228,3 @@
  pub fn startup_purge_fence_is_newer(pinned: u64, reserved: u64) -> bool {
 -    reserved > pinned
 +    reserved >= pinned

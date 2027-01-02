@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -470,8 +470,8 @@
+@@ -474,8 +474,8 @@
      Some(PreparedAgentResources {
          agent_id: options.slot,
 -        worktree_path: options.working_directory,

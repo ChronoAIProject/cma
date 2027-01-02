@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -705,1 +705,1 @@
+@@ -709,1 +709,1 @@
 -    if ready_at <= deadline {
 +    if ready_at < deadline {

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -14,3 +14,4 @@
+@@ -15,3 +15,4 @@
  pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStatus, result: bool) -> bool {
 -    result <==> admitted_worker_status(kind, status)
 +    (result <==> admitted_worker_status(kind, status))

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -210,4 +210,4 @@
+@@ -206,4 +206,4 @@
          &&& (ready.agent_id.0@, ready.authority_fence) == (received.agent_id.0@, reply.authority_fence)
 -        &&& (ready.effect_key@, ready.open_request_sha256@, ready.runtime_generation)
 -            == (reply.receipt.rt_op_id@, request_digest@, generation)

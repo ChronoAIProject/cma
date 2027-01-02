@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -258,3 +258,3 @@
+@@ -262,3 +262,3 @@
  pub fn startup_lease_is_successor(lease: &LeaseObservation<'_>) -> bool {
 -    lease.fence > lease.origin
 +    lease.fence >= lease.origin

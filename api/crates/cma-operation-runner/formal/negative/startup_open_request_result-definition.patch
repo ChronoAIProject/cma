@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -112,3 +112,3 @@
-     &&& (same_target && same_base ==> result)
--    &&& (result ==> same_target && same_base)
-+    &&& (result ==> same_target)
- }
+@@ -109,1 +109,1 @@
+-    &&& (result ==> same_target && same_worktree_operation && same_worktree_digest && same_base)
++    &&& (result ==> same_target && same_worktree_operation && same_base)

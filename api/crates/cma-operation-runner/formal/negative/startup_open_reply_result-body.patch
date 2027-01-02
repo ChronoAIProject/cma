@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -182,3 +182,2 @@
+@@ -186,3 +186,2 @@
          && expected.base_commit == observed.base_commit
 -        && expected.home == observed.home
          && valid_open_conversation_id(conversation_id)

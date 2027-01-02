@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -414,3 +414,3 @@
+@@ -418,3 +418,3 @@
          authority_fence: reply.authority_fence,
 -        runtime_generation: generation,
 +        runtime_generation: reply.authority_fence,
