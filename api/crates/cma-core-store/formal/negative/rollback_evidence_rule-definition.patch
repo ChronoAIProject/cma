@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -112,3 +112,4 @@
+         && (observed.conversation matches Some(id) && id@ == expected.conversation@);
+-    valid <==> coordinates && observed.authority > expected.writer
++    &&& (coordinates && observed.authority > expected.writer ==> valid)
++    &&& (valid ==> coordinates && observed.authority >= expected.writer)
+ }

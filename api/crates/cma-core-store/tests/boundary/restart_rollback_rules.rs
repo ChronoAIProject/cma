@@ -149,3 +149,69 @@ fn rollback_reservation_returns_the_stored_lease() {
         ReservationRead::Applied(&2)
     );
 }
+
+#[test]
+fn rollback_evidence_requires_higher_authority_and_no_processes() {
+    let runtime = RollbackRuntime {
+        sandbox: "sandbox",
+        generation: 3,
+        boot: "boot",
+        home: "home",
+    };
+    let expected = RollbackIdentity {
+        operation: "op",
+        effect: "stop",
+        agent: "agent",
+        workspace: "workspace",
+        original: 4,
+        writer: 7,
+        signed_writer: 7,
+        signed_authority: 8,
+        runtime,
+        worktree: 5,
+        conversation: "conversation",
+    };
+    let good = RollbackEvidence {
+        active_operation: "op",
+        reserved_operation: Some("op"),
+        reserved_effect: Some("stop"),
+        reserved_writer: Some(7),
+        reserved_authority: Some(8),
+        authority: 8,
+        live: 0,
+        slot: "agent",
+        effect: "stop",
+        original: 4,
+        workspace: Some("workspace"),
+        runtime,
+        retained_runtime: true,
+        worktree: 5,
+        conversation: Some("conversation"),
+    };
+    assert!(rollback_evidence(expected, good));
+    assert!(!rollback_evidence(
+        expected,
+        RollbackEvidence {
+            authority: 7,
+            ..good
+        }
+    ));
+    assert!(!rollback_evidence(
+        expected,
+        RollbackEvidence { live: 1, ..good }
+    ));
+    assert!(!rollback_evidence(
+        expected,
+        RollbackEvidence {
+            reserved_effect: None,
+            ..good
+        }
+    ));
+    assert!(!rollback_evidence(
+        expected,
+        RollbackEvidence {
+            retained_runtime: false,
+            ..good
+        }
+    ));
+}

@@ -235,3 +235,71 @@ pub fn reservation_read<'a, T, L>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackRuntime<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackIdentity<'a> {
+    pub operation: &'a str,
+    pub effect: &'a str,
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub original: u64,
+    pub writer: u64,
+    pub signed_writer: i64,
+    pub signed_authority: i64,
+    pub runtime: RollbackRuntime<'a>,
+    pub worktree: u64,
+    pub conversation: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackEvidence<'a> {
+    pub active_operation: &'a str,
+    pub reserved_operation: Option<&'a str>,
+    pub reserved_effect: Option<&'a str>,
+    pub reserved_writer: Option<i64>,
+    pub reserved_authority: Option<i64>,
+    pub authority: u64,
+    pub live: u32,
+    pub slot: &'a str,
+    pub effect: &'a str,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub runtime: RollbackRuntime<'a>,
+    pub retained_runtime: bool,
+    pub worktree: u64,
+    pub conversation: Option<&'a str>,
+}
+
+// Rule — A rollback Stop settles only the reserved operation and higher receiver, with no live processes and the original retained lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures rollback_evidence_rule(expected, observed, valid)))]
+pub fn rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) -> bool {
+    observed.active_operation == expected.operation
+        && matches!(observed.reserved_operation, Some(op) if op == expected.operation)
+        && matches!(observed.reserved_effect, Some(key) if key == expected.effect)
+        && observed.reserved_writer == Some(expected.signed_writer)
+        && observed.reserved_authority == Some(expected.signed_authority)
+        && observed.authority > expected.writer
+        && observed.live == 0
+        && observed.slot == expected.agent
+        && observed.effect == expected.effect
+        && observed.original == expected.original
+        && matches!(observed.workspace, Some(workspace) if workspace == expected.workspace)
+        && observed.runtime.sandbox == expected.runtime.sandbox
+        && observed.runtime.generation == expected.runtime.generation
+        && observed.runtime.boot == expected.runtime.boot
+        && observed.runtime.home == expected.runtime.home
+        && observed.retained_runtime
+        && observed.worktree == expected.worktree
+        && matches!(observed.conversation, Some(id) if id == expected.conversation)
+}

@@ -55,7 +55,7 @@ pub open spec fn rollback_check_rule(
     reserved: bool, acceptance: Option<Result<(), bool>>, source: Option<bool>,
     stopped: Option<bool>, step: RollbackCheck,
 ) -> bool {
-    let accepted = reserved && acceptance == Some(Ok(()));
+    let accepted = reserved && (acceptance matches Some(Ok(_)));
     let eligible = accepted && source == Some(true);
     &&& (step is ReadAcceptance <==> reserved && acceptance is None)
     &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
@@ -89,6 +89,28 @@ pub open spec fn rollback_reservation_read_rule<T, L>(
     &&& (step matches ReservationRead::Read { agent: id, fence: writer, operation: op, phase, reservation: value } ==>
         id@ == agent@ && writer == fence && op@ == operation@ && phase@ == "fencing_rollback"@
         && value == reservation)
+}
+
+pub open spec fn rollback_evidence_rule(
+    expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>, valid: bool,
+) -> bool {
+    let coordinates =
+        observed.active_operation@ == expected.operation@
+        && (observed.reserved_operation matches Some(op) && op@ == expected.operation@)
+        && (observed.reserved_effect matches Some(key) && key@ == expected.effect@)
+        && observed.reserved_writer == Some(expected.signed_writer)
+        && observed.reserved_authority == Some(expected.signed_authority)
+        && observed.live == 0
+        && observed.slot@ == expected.agent@ && observed.effect@ == expected.effect@
+        && observed.original == expected.original
+        && (observed.workspace matches Some(id) && id@ == expected.workspace@)
+        && observed.runtime.sandbox@ == expected.runtime.sandbox@
+        && observed.runtime.generation == expected.runtime.generation
+        && observed.runtime.boot@ == expected.runtime.boot@
+        && observed.runtime.home@ == expected.runtime.home@
+        && observed.retained_runtime && observed.worktree == expected.worktree
+        && (observed.conversation matches Some(id) && id@ == expected.conversation@);
+    valid <==> coordinates && observed.authority > expected.writer
 }
 
 }

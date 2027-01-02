@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_rollback_rules.rs
++++ b/src/operation_rules/restart_rollback_rules.rs
+@@ -291,3 +291,3 @@
+         && observed.reserved_authority == Some(expected.signed_authority)
+-        && observed.authority > expected.writer
++        && observed.authority >= expected.writer
+         && observed.live == 0
