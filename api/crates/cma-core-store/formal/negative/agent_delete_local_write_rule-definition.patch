@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules_spec.rs
 +++ b/src/operation_rules/delete_settlement_rules_spec.rs
-@@ -73,7 +73,5 @@
+@@ -75,7 +75,5 @@
      write: Result<(DeleteLocalWrite, Option<T>), E>, action: DeleteLocalPublication<T, E>,
  ) -> bool {
 -    let applied = write matches Ok((DeleteLocalWrite::Applied, Some(_)));

@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules_spec.rs
 +++ b/src/operation_rules/delete_settlement_rules_spec.rs
-@@ -155,5 +155,5 @@
+@@ -157,5 +157,5 @@
              };
              match source {
 -                Some(key) => action matches DeletePausedAction::UseKey(selected) && selected@ == key@,

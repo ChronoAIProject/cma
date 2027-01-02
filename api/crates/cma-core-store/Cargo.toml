@@ -7812,7 +7812,6 @@ items = [
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Fence",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Fence::0",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal",
-    "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::no_open",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::workspace_control",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::ManualException",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::ManualException::0",
@@ -7877,6 +7876,9 @@ items = [
     "operation_rules::delete_settlement_rules::DeleteUndispatched::workspace_slot",
     "operation_rules::delete_settlement_rules::DeleteUndispatched::worktree_status",
     "operation_rules::delete_settlement_rules::delete_undispatched",
+    "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::arrays",
+    "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::markers",
+    "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::no_runtime_effects",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules_spec.rs
 +++ b/src/operation_rules/delete_settlement_rules_spec.rs
-@@ -118,5 +118,5 @@
+@@ -120,5 +120,5 @@
                  action matches DeleteClaimCommitAction::Readback {
                      local: carried_history, time: carried_time, error: carried_error,
 -                } && (carried_history, carried_time, carried_error) == (history, at, error),
