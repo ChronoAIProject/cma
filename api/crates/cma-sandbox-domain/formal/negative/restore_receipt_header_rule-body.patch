@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -87,3 +87,3 @@
+         && restore_identifier(home)
+-        && generation != 0
++        && generation == 0
+         && restored_to.is_some()

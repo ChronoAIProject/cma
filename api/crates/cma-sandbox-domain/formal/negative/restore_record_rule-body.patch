@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -65,3 +65,3 @@
+         && match observed {
+-            Some(value) => restore_identifier(value),
++            Some(_) => true,
+             None => true,

@@ -54,6 +54,13 @@ fn pin_and_completed_receipt_round_trip_without_losing_evidence() {
 
 #[test]
 fn retained_present_or_unbound_pin_requires_the_exact_observed_generation() {
+    for kind in ["gone", "deleting", "unreadable"] {
+        let mut record = pin();
+        record["evidence"]["kind"] = json!(kind);
+        let restore = serde_json::from_value::<SandboxHomeRestore>(record.clone()).unwrap();
+        assert_eq!(restore.validate(), Ok(()), "{kind}");
+        assert_eq!(serde_json::to_value(restore).unwrap(), record);
+    }
     for kind in ["present", "unbound"] {
         for completed in [false, true] {
             let mut admitted = pin();

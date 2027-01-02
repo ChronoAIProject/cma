@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -59,3 +59,3 @@
+ pub fn background_capture_flags(published: bool, cancelled: bool) -> bool {
+-    !published || !cancelled
++    !published && !cancelled
+ }

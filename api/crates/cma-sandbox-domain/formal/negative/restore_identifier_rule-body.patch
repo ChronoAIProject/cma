@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -31,3 +31,3 @@
+     value.as_bytes().len() <= 512
+-        && !first.is_whitespace()
++        && first.is_whitespace()
+         && !characters.next_back().unwrap_or(first).is_whitespace()

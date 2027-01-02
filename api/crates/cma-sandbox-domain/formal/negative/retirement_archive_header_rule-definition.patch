@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    format == 1 && !nil && operation@ == canonical@
++    format == 1 && operation@ == canonical@
+ }

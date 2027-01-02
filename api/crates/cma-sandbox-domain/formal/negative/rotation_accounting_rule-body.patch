@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -35,3 +35,3 @@
+         None => rotations == 0,
+-        Some(parsed) => rotations != 0 && parsed.is_some(),
++        Some(parsed) => parsed.is_some(),
+     }

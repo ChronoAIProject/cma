@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -98,3 +98,3 @@
+         && digest_valid(archive)
+-        && !matches!(previous_order, Some(Ordering::Equal | Ordering::Greater))
++        && !matches!(previous_order, Some(Ordering::Greater))
+         && new_conversation

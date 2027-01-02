@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -52,3 +52,3 @@
+ pub fn retirement_archive_header(format: u32, nil: bool, operation: &str, canonical: &str) -> bool {
+-    format == 1 && !nil && operation == canonical
++    format == 1 && operation == canonical
+ }

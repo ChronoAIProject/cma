@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -76,3 +76,3 @@
+     recorded@ == observed@ && (current is Some ==> !same_restore_location(old, current->0))
+-        && outside_roster(recorded, previous)
++        && !outside_roster(recorded, previous)
+ }

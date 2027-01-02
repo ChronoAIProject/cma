@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    epoch != 0
++    epoch == 0
+         && cma_types::nonblank(object)

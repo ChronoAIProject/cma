@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn restore_disjoint_rule(covered: Seq<&str>, uncovered: Seq<&str>) -> bool {
+-    forall |i: int| 0 <= i < covered.len() ==> outside_roster(#[trigger] covered[i], uncovered)
++    forall |i: int| 0 <= i < covered.len() ==> !outside_roster(#[trigger] covered[i], uncovered)
+ }

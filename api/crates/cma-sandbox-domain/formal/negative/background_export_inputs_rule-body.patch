@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -104,3 +104,3 @@
+     match (snapshot, generation) {
+-        (Some(snapshot), Some(generation)) => Some((snapshot, generation)),
++        (Some(snapshot), Some(generation)) => Some((snapshot, 0)),
+         _ => None,

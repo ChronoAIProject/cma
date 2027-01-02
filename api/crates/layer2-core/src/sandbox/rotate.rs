@@ -147,13 +147,12 @@ pub enum SandboxRotationAccountingOutcome {
 }
 
 impl SandboxRotationAccounting {
+    // formal: blocked — Validate the retained rotation count and timestamp together. | clock parsing | cma_sandbox_domain::retained_checkpoint_validation::rotation_accounting_valid consumes the optional parsed timestamp. | sandbox::rotate_tests::rotation_accounting_rejects_corrupt_state_and_overflow
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if (self.rotations == 0) != self.rotated_at.is_none()
-            || self
-                .rotated_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-        {
+        if !cma_sandbox_domain::retained_checkpoint_validation::rotation_accounting_valid(
+            self.rotations,
+            self.rotated_at.as_deref().map(seconds_from_rfc3339),
+        ) {
             return Err(invalid_rotation_accounting());
         }
         Ok(())

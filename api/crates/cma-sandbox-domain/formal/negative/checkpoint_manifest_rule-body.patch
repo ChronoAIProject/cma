@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -107,3 +107,3 @@
+ pub fn checkpoint_manifest_matches(computed: &str, retained: &str) -> bool {
+-    computed == retained
++    computed != retained
+ }

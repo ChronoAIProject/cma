@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -37,3 +37,3 @@
+             Some((holder, fence, expires)) => {
+-                cma_types::nonblank(holder) && fence != 0 && fence < next_fence && expires.is_some()
++                cma_types::nonblank(holder) && fence != 0 && fence <= next_fence && expires.is_some()
+             }

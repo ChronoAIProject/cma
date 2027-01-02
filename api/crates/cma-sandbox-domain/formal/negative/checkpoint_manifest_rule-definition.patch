@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn checkpoint_manifest_rule(computed: &str, retained: &str) -> bool {
+-    computed@ == retained@
++    computed@ != retained@
+ }

@@ -2,6 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use cma_sandbox_domain::retained_checkpoint_validation::{
+    checkpoint_conversation_valid, checkpoint_framed_length, checkpoint_history_epoch,
+    checkpoint_history_presence, checkpoint_manifest_matches, checkpoint_record_valid,
+};
+use cma_types::resource_access::digest_valid as valid_sha256;
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -139,33 +144,33 @@ impl SandboxCheckpointRef {
     }
 
     /// Validate durable metadata without trusting the referenced object.
+    // formal: blocked — Check the record, each conversation in order and the canonical digest. | clock parsing, roster indexing and SHA-256 | cma_sandbox_domain::retained_checkpoint_validation checks the original fields, consecutive Agent IDs and computed digest. | sandbox::checkpoint_tests::every_piece_of_checkpoint_metadata_is_manifest_bound
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.epoch == 0
-            || self.object_reference.trim().is_empty()
-            || !valid_sha256(&self.sha256)
-            || !valid_sha256(&self.manifest_sha256)
-            || seconds_from_rfc3339(&self.sealed_at).is_none()
-        {
+        if !checkpoint_record_valid(
+            self.epoch,
+            &self.object_reference,
+            &self.sha256,
+            &self.manifest_sha256,
+            seconds_from_rfc3339(&self.sealed_at),
+        ) {
             return Err(invalid_checkpoint());
         }
 
-        let mut agent_ids = BTreeSet::new();
         let mut conversation_ids = BTreeSet::new();
         let mut previous_agent: Option<&AgentId> = None;
         for conversation in &self.conversations {
-            if conversation.agent_id.as_str().trim().is_empty()
-                || conversation.conversation_id.trim().is_empty()
-                || conversation.conversation_id.len() > 512
-                || !valid_sha256(&conversation.archive_sha256)
-                || previous_agent.is_some_and(|previous| previous >= &conversation.agent_id)
-                || !agent_ids.insert(&conversation.agent_id)
-                || !conversation_ids.insert(conversation.conversation_id.as_str())
-            {
+            if !checkpoint_conversation_valid(
+                conversation.agent_id.as_str(),
+                &conversation.conversation_id,
+                &conversation.archive_sha256,
+                previous_agent.map(|previous| previous.cmp(&conversation.agent_id)),
+                conversation_ids.insert(conversation.conversation_id.as_str()),
+            ) {
                 return Err(invalid_checkpoint());
             }
             previous_agent = Some(&conversation.agent_id);
         }
-        if self.canonical_digest()? != self.manifest_sha256 {
+        if !checkpoint_manifest_matches(&self.canonical_digest()?, &self.manifest_sha256) {
             return Err(invalid_checkpoint());
         }
         Ok(())
@@ -196,6 +201,7 @@ impl SandboxCheckpointRef {
         Ok(())
     }
 
+    // formal: blocked — Hash the original version, epoch, object fields, roster and timestamp in their recorded order. | SHA-256 and checked usize conversion | The canonical framing uses big-endian u64 lengths and the original UTF-8 bytes. | sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
     fn canonical_digest(&self) -> Result<String, SandboxModelError> {
         let mut digest = Sha256::new();
         digest.update(b"cma-sandbox-checkpoint-v1\0");
@@ -203,8 +209,8 @@ impl SandboxCheckpointRef {
         hash_text(&mut digest, &self.object_reference)?;
         hash_text(&mut digest, &self.sha256)?;
         digest.update(
-            u64::try_from(self.conversations.len())
-                .map_err(|_| invalid_checkpoint())?
+            checkpoint_framed_length(self.conversations.len() as u128)
+                .ok_or_else(invalid_checkpoint)?
                 .to_be_bytes(),
         );
         for conversation in &self.conversations {
@@ -232,8 +238,9 @@ pub enum SandboxCheckpointPublication {
 }
 
 impl SandboxCheckpointHistory {
+    // formal: blocked — Refuse a previous checkpoint without a latest one, validate both in order, then compare their epochs. | cross-crate rules | cma_sandbox_domain::retained_checkpoint_validation::checkpoint_history_presence and checkpoint_history_epoch. | sandbox::checkpoint_tests::checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.latest.is_none() && self.previous.is_some() {
+        if !checkpoint_history_presence(self.latest.is_some(), self.previous.is_some()) {
             return Err(invalid_checkpoint());
         }
         if let Some(latest) = self.latest.as_ref() {
@@ -241,11 +248,10 @@ impl SandboxCheckpointHistory {
         }
         if let Some(previous) = self.previous.as_ref() {
             previous.validate()?;
-            if self
-                .latest
-                .as_ref()
-                .is_none_or(|latest| previous.epoch >= latest.epoch)
-            {
+            if !checkpoint_history_epoch(
+                self.latest.as_ref().map(|latest| latest.epoch),
+                previous.epoch,
+            ) {
                 return Err(invalid_checkpoint());
             }
         }
@@ -322,17 +328,11 @@ pub fn sandbox_checkpoint_due_with_interval(
         .is_some_and(|due| now_seconds >= due)
 }
 
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
+// formal: blocked — Hash the checked u64 byte length and then the original UTF-8 bytes. | SHA-256 and checked usize conversion | The length is recorded in big-endian order. | sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
 fn hash_text(digest: &mut Sha256, value: &str) -> Result<(), SandboxModelError> {
     digest.update(
-        u64::try_from(value.len())
-            .map_err(|_| invalid_checkpoint())?
+        checkpoint_framed_length(value.len() as u128)
+            .ok_or_else(invalid_checkpoint)?
             .to_be_bytes(),
     );
     digest.update(value.as_bytes());

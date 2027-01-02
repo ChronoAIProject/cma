@@ -951,3 +951,10 @@ mod credential_reaches_cases;
 mod credential_endpoint_cases;
 
 mod bootstrap_inputs_cases;
+
+#[path = "boundary/background_checkpoint_validation.rs"]
+mod background_checkpoint_validation;
+#[path = "boundary/retained_checkpoint_validation.rs"]
+mod retained_checkpoint_validation;
+#[path = "boundary/retained_home_validation.rs"]
+mod retained_home_validation;

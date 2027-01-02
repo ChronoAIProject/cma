@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -83,3 +83,3 @@
+ pub fn background_capture_upload(job_ready: Option<bool>) -> bool {
+-    job_ready == Some(true)
++    job_ready.is_some()
+ }

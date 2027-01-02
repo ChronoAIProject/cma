@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -74,3 +74,3 @@
+         && observed.1 == expected.1
+-        && observed.2 == expected.2
++        && observed.2 != expected.2
+         && (!ready || volume.is_some())

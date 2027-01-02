@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn checkpoint_history_epoch_rule(latest: Option<u64>, previous: u64) -> bool {
+-    latest matches Some(epoch) && previous < epoch
++    latest matches Some(epoch) && previous <= epoch
+ }

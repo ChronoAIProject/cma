@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -44,3 +44,3 @@
+ pub fn retirement_archive_digests(first: &str, second: &str, third: &str) -> bool {
+-    digest_valid(first) && digest_valid(second) && digest_valid(third)
++    digest_valid(first) && digest_valid(second)
+ }

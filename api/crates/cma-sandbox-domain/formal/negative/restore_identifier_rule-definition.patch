@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -14,3 +14,3 @@
+     &&& value@.len() > 0
+-    &&& !value@[0].is_whitespace()
++    &&& value@[0].is_whitespace()
+     &&& !value@.last().is_whitespace()

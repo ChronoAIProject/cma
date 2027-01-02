@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -15,3 +15,3 @@
+     match observed {
+-        Ok(evidence) => Some(evidence),
++        Ok(_) => None,
+         Err(_) => None,

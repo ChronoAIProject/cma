@@ -438,3 +438,66 @@ fn background_checkpoint_epoch_overflow_fails_without_mutation() {
     assert!(value.next_checkpoint_epoch().is_err());
     assert_eq!(value, before);
 }
+
+#[test]
+fn retained_background_checkpoint_checks_each_original_progress_record() {
+    let sandbox = uploaded();
+    let original = capture(&sandbox);
+    let invalid = SandboxModelError::invalid_value("sandbox.background_checkpoint");
+    assert_eq!(original.validate(&sandbox), Ok(()));
+
+    let mut wrong_snapshot = original.clone();
+    wrong_snapshot
+        .progress
+        .snapshot
+        .as_mut()
+        .unwrap()
+        .receipt
+        .snapshot_generation
+        .clear();
+    assert_eq!(wrong_snapshot.validate(&sandbox), Err(invalid.clone()));
+
+    let mut wrong_view = original.clone();
+    wrong_view
+        .progress
+        .job
+        .as_mut()
+        .unwrap()
+        .view
+        .receipt
+        .volume_generation
+        .push_str("-other");
+    assert_eq!(wrong_view.validate(&sandbox), Err(invalid.clone()));
+
+    let mut missing_volume = original.clone();
+    missing_volume
+        .progress
+        .job
+        .as_mut()
+        .unwrap()
+        .view
+        .bound_volume = None;
+    assert_eq!(missing_volume.validate(&sandbox), Err(invalid.clone()));
+
+    let mut pending_job = original.clone();
+    pending_job.progress.job.as_mut().unwrap().phase = HomeSnapshotExportJobPhase::Pending;
+    assert_eq!(pending_job.validate(&sandbox), Err(invalid.clone()));
+
+    let mut wrong_upload = original.clone();
+    wrong_upload
+        .progress
+        .uploaded
+        .as_mut()
+        .unwrap()
+        .conversations[0]
+        .identity
+        .conversation_id
+        .push_str("-other");
+    assert_eq!(wrong_upload.validate(&sandbox), Err(invalid.clone()));
+
+    let mut missing_upload = original.clone();
+    missing_upload.progress.uploaded = None;
+    assert_eq!(missing_upload.validate(&sandbox), Ok(()));
+    missing_upload.progress.published = true;
+    assert_eq!(missing_upload.validate(&sandbox), Err(invalid));
+}

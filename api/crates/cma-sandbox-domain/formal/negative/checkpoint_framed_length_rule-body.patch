@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -115,3 +115,3 @@
+ pub fn checkpoint_framed_length(length: u128) -> Option<u64> {
+-    if length <= u64::MAX as u128 {
++    if length < u64::MAX as u128 {
+         Some(length as u64)

@@ -1,6 +1,7 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
 use cma_sandbox_domain::home_recovery::{home_recovery_valid, revive_holds_home};
+use cma_sandbox_domain::retained_home_validation::attachment_evidence;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::ActiveOpLease;
@@ -47,14 +48,14 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
-    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
+    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Use attachment_evidence to map identity decoding failure to absence, then pass the recorded identity, original optional observation, source generation and notice to home_recovery_valid. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let attached = sandbox
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
-            .and_then(|attachment| attachment.identity().ok());
+            .and_then(|attachment| attachment_evidence(attachment.identity()));
         let notice = self
             .resume_pause
             .as_ref()

@@ -308,3 +308,43 @@ fn sandbox_validation_rejects_a_tampered_checkpoint() {
         .manifest_sha256 = "0".repeat(64);
     assert!(sandbox.validate().is_err());
 }
+
+#[test]
+fn checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs() {
+    let latest = checkpoint(2, "2026-09-05T00:05:00Z");
+    let previous = checkpoint(1, "2026-09-05T00:10:00Z");
+    let error = SandboxModelError::invalid_value("sandbox.checkpoint");
+
+    assert_eq!(
+        SandboxCheckpointHistory {
+            latest: None,
+            previous: Some(previous.clone()),
+        }
+        .validate(),
+        Err(error.clone()),
+    );
+    assert_eq!(
+        SandboxCheckpointHistory {
+            latest: Some(latest.clone()),
+            previous: Some(latest.clone()),
+        }
+        .validate(),
+        Err(error.clone()),
+    );
+    assert_eq!(
+        SandboxCheckpointHistory {
+            latest: Some(previous.clone()),
+            previous: Some(latest.clone()),
+        }
+        .validate(),
+        Err(error),
+    );
+    assert_eq!(
+        SandboxCheckpointHistory {
+            latest: Some(latest),
+            previous: Some(previous),
+        }
+        .validate(),
+        Ok(()),
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    epoch > 0 && has_non_whitespace(object@)
++    epoch == 0 && has_non_whitespace(object@)
+         && digest_rule(archive.spec_bytes()) && digest_rule(manifest.spec_bytes())

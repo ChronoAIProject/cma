@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn checkpoint_framed_length_rule(length: u128, encoded: Option<u64>) -> bool {
+-    &&& (encoded is Some) == (length <= u64::MAX as u128)
++    &&& (encoded is Some) == (length < u64::MAX as u128)
+     &&& encoded is Some ==> encoded->0 as u128 == length

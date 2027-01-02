@@ -8,6 +8,8 @@ pub use equality::{prepared_home_equal, same_prepared_home_result};
 use cma_sandbox_domain::home_recovery::{
     claim_is_retained, native_claim_source, received_claim_named,
 };
+use cma_sandbox_domain::retained_home_validation::attachment_evidence;
+use layer3_adapter::agent_sandbox::retained_native_request_matches;
 use layer3_adapter::{
     agent_sandbox::{
         retained_native_claim_fields, retained_native_cleanup_observation, retained_native_request_fields,
@@ -160,7 +162,7 @@ impl SandboxHome {
         }
     }
 
-    // formal: blocked — Select the claim of the pool record, or the claim of a validated receipt. | cross-crate call | Sandbox Domain proves native_claim_source. This function compares the claim request and validates the receipt. | sandbox::custom_runtime::tests::custom_runtime_second_migration_uses_new_effective_source_and_original_lineage
+    // formal: blocked — Select the claim of the pool record, or the claim of a validated receipt. | typed cross-crate validation | Use native_claim_source, the exact original request comparison retained_native_request_matches, and attachment_evidence for each typed refusal. | sandbox::custom_runtime::tests::custom_runtime_second_migration_uses_new_effective_source_and_original_lineage
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
@@ -169,13 +171,15 @@ impl SandboxHome {
             .as_ref()
             .map(|pool| (pool.claim.as_ref(), &pool.request));
         let same_request = |claim: &&layer3_adapter::agent_sandbox::NativePoolClaim,
-                            request: &_| claim.request == *request;
+                            request: &_| {
+            retained_native_request_matches(&claim.request, request)
+        };
         native_claim_source(pool, same_request, || {
             let receipt = self.receipt.as_ref()?;
-            receipt.validate_for(&self.request).ok()?;
+            attachment_evidence(receipt.validate_for(&self.request))?;
             let origin = receipt.native_authority.as_deref()?;
             let claim = &origin.claim;
-            claim.request.validate().ok()?;
+            attachment_evidence(claim.request.validate())?;
             received_claim_named(
                 &claim.name,
                 &claim.uid,
@@ -209,6 +213,7 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(home.attachment(), None);
         let receipt = HomeVolumeReceipt {
             native_authority: None,
             volume_id: home.request.volume_id.clone(),
@@ -221,6 +226,9 @@ mod tests {
         let mut reopened: SandboxHome = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(reopened, home);
         reopened.bind(receipt.clone()).unwrap();
+        let attached = reopened.attachment().unwrap();
+        assert_eq!(attached.request, reopened.request);
+        assert_eq!(attached.receipt, receipt);
         let mut replacement = receipt.clone();
         replacement.storage_generation = "reused-name".into();
         assert!(reopened.bind(replacement).is_err());

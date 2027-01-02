@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    restore_identifier_rule(restore) && 0 < generation <= high_water && superseded_at is Some
++    restore_identifier_rule(restore) && 0 < generation < high_water && superseded_at is Some
+ }

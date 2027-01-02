@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn background_capture_generation_rule(generation: Option<u64>, selected: Option<u64>) -> bool {
+-    &&& (selected is Some) == (generation matches Some(value) && value > 0)
++    &&& (selected is Some) == (generation matches Some(value) && value > 1)
+     &&& selected is Some ==> selected == generation

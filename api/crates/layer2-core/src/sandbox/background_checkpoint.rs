@@ -1,5 +1,10 @@
 //! Restartable exports from an immutable disk without holding live writers.
 
+use cma_sandbox_domain::background_checkpoint_validation::{
+    background_capture_flags, background_capture_generation, background_capture_owner,
+    background_capture_publication, background_capture_upload, background_capture_view,
+    background_capture_work, background_export_inputs,
+};
 use layer3_adapter::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase,
     HomeSnapshotExportJobRequest, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
@@ -136,17 +141,24 @@ impl SandboxBackgroundCheckpoint {
             "capturing"
         }
     }
+    // formal: blocked — Read the snapshot and generation before validating the constructed export request. | adapter validation | Retain the original snapshot, observation, generation and roster. | sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
     pub fn export_request(&self) -> Result<HomeSnapshotExportRequest, SandboxModelError> {
+        let (observation, runtime_generation) = background_export_inputs(
+            self.progress.snapshot.as_ref(),
+            self.plan.runtime.provision_generation,
+        )
+        .ok_or_else(invalid)?;
         let request = HomeSnapshotExportRequest {
             snapshot: self.plan.snapshot.clone(),
-            observation: self.progress.snapshot.clone().ok_or_else(invalid)?,
-            runtime_generation: self.plan.runtime.provision_generation.ok_or_else(invalid)?,
+            observation: observation.clone(),
+            runtime_generation,
             conversations: self.plan.conversations.clone(),
         };
         request.validate().map_err(|_| invalid())?;
         Ok(request)
     }
 
+    // formal: blocked — Require the export and recorded view before validating the first Job attempt. | adapter validation | Pass the original view receipt and image. | sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
     pub fn job_request(&self) -> Result<HomeSnapshotExportJobRequest, SandboxModelError> {
         let request = HomeSnapshotExportJobRequest {
             export: self.export_request()?,
@@ -183,30 +195,29 @@ impl SandboxBackgroundCheckpoint {
                 .is_none_or(|latest| latest.epoch < self.plan.snapshot.epoch)
     }
 
+    // formal: blocked — Check the historical snapshot, custody, work and progress in their original order. | cross-crate validation | cma_sandbox_domain::background_checkpoint_validation owns the local decisions. Each original historical receipt is read by its typed adapter validator. | sandbox::background_checkpoint::tests::retained_background_checkpoint_checks_each_original_progress_record
     pub(super) fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.plan.snapshot.validate().map_err(|_| invalid())?;
-        if self.plan.snapshot.home.request.sandbox_id != sandbox.id.as_str()
-            || self.plan.snapshot.epoch > sandbox.lifecycle.checkpoint_epoch_high_water
-            || self.plan.snapshot.capture_id
-                != format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch)
-            || crate::seconds_from_rfc3339(&self.started_at).is_none()
-            || self.work.next_fence == 0
-            || crate::seconds_from_rfc3339(&self.work.ready_at).is_none()
-            || self.work.lease.as_ref().is_some_and(|lease| {
-                lease.holder.trim().is_empty()
-                    || lease.fence == 0
-                    || lease.fence >= self.work.next_fence
-                    || crate::seconds_from_rfc3339(&lease.expires_at).is_none()
-            })
-            || (self.progress.published && self.progress.cancelled)
-        {
-            return Err(invalid());
-        }
-        if self
-            .plan
-            .runtime
-            .provision_generation
-            .is_none_or(|generation| generation == 0)
+        if !background_capture_owner(
+            &self.plan.snapshot.home.request.sandbox_id,
+            sandbox.id.as_str(),
+            self.plan.snapshot.epoch,
+            sandbox.lifecycle.checkpoint_epoch_high_water,
+            &self.plan.snapshot.capture_id,
+            &format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch),
+        ) || !background_capture_work(
+            crate::seconds_from_rfc3339(&self.started_at),
+            crate::seconds_from_rfc3339(&self.work.ready_at),
+            self.work.next_fence,
+            self.work.lease.as_ref().map(|lease| {
+                (
+                    lease.holder.as_str(),
+                    lease.fence,
+                    crate::seconds_from_rfc3339(&lease.expires_at),
+                )
+            }),
+        ) || !background_capture_flags(self.progress.published, self.progress.cancelled)
+            || background_capture_generation(self.plan.runtime.provision_generation).is_none()
         {
             return Err(invalid());
         }
@@ -234,27 +245,40 @@ impl SandboxBackgroundCheckpoint {
                 .receipt
                 .validate_for(&request.export)
                 .map_err(|_| invalid())?;
-            if job.view.receipt != request.view
-                || (job.phase == HomeSnapshotExportJobPhase::Ready
-                    && job.view.bound_volume.is_none())
-            {
+            if !background_capture_view(
+                (
+                    &job.view.receipt.request_sha256,
+                    &job.view.receipt.volume_reference,
+                    &job.view.receipt.volume_generation,
+                ),
+                (
+                    &request.view.request_sha256,
+                    &request.view.volume_reference,
+                    &request.view.volume_generation,
+                ),
+                job.phase == HomeSnapshotExportJobPhase::Ready,
+                job.view.bound_volume.as_deref(),
+            ) {
                 return Err(invalid());
             }
         }
         if let Some(uploaded) = &self.progress.uploaded {
-            if self
-                .progress
-                .job
-                .as_ref()
-                .is_none_or(|job| job.phase != HomeSnapshotExportJobPhase::Ready)
-            {
+            if !background_capture_upload(
+                self.progress
+                    .job
+                    .as_ref()
+                    .map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
+            ) {
                 return Err(invalid());
             }
             uploaded
                 .validate_for(&self.export_request()?)
                 .map_err(|_| invalid())?;
         }
-        if self.progress.published && self.progress.uploaded.is_none() {
+        if !background_capture_publication(
+            self.progress.published,
+            self.progress.uploaded.is_some(),
+        ) {
             return Err(invalid());
         }
         Ok(())

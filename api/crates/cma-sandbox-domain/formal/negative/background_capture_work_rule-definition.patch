@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -18,3 +18,3 @@
+         let (holder, fence, expires) = lease->0;
+-        has_non_whitespace(holder@) && 0 < fence < next_fence && expires is Some
++        has_non_whitespace(holder@) && 0 < fence <= next_fence && expires is Some
+     }

@@ -258,3 +258,7 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod bootstrap_inputs_client;
+
+mod background_checkpoint_validation_client;
+mod retained_checkpoint_validation_client;
+mod retained_home_validation_client;
