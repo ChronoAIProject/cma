@@ -47,7 +47,7 @@ fn retained_material_replay_keeps_the_original_refusal_order() {
         },
     };
     let intent = CredentialIssuance {
-        operation_id: operation.lease.operation_id.clone(),
+        operation_id: operation.lease.op_id.clone(),
         sandbox_id: sandbox.id.clone(),
         owner: sandbox.owner.clone(),
         generation: 1,
@@ -62,9 +62,14 @@ fn retained_material_replay_keeps_the_original_refusal_order() {
         next_check_at: expires.into(),
         state: IssuanceState::Accepted,
     };
+    let mut provision_operation = operation.clone();
+    provision_operation.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    let mut revive_operation = operation.clone();
+    revive_operation.lease.op_kind = MajorOpKind::ReviveSandbox;
     let create = Some(CredentialIssuanceFence::Create(&operation));
-    let revive = Some(CredentialIssuanceFence::Revive(&operation));
-    for fence in [create, revive] {
+    let provision = Some(CredentialIssuanceFence::Create(&provision_operation));
+    let revive = Some(CredentialIssuanceFence::Revive(&revive_operation));
+    for fence in [create, provision, revive] {
         let accepted = replay_material(material.clone(), &sandbox, fence, &intent, now).unwrap();
         assert_eq!(accepted.authority, material.authority);
         assert_eq!(accepted.value.expose(), material.value.expose());
