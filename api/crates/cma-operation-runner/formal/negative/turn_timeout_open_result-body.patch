@@ -3,6 +3,5 @@
 @@ -3411,3 +3411,3 @@
  pub fn turn_timeout_open(disposition: ApprovalDisposition) -> bool {
 -    matches!(disposition, ApprovalDisposition::Dormant | ApprovalDisposition::Armed)
--}
 +    matches!(disposition, ApprovalDisposition::Armed)
-+}
+ }
