@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_records.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_records.rs
+@@ -110,2 +110,2 @@
+-    same_activation_fields(left.fields, right.fields) && same_open(left.open, right.open)
++    same_activation_fields(left.fields, right.fields)
+ }
