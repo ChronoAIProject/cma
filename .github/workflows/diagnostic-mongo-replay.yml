@@ -1,0 +1,299 @@
+name: "Replay MongoDB tests from a Rust archive"
+on:
+  push:
+    branches: ["proof-diagnostic/mongo-replay-r033-53271611885"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    name: "Replay pinned MongoDB cases"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      ARCHIVE_RUN: "53271611885"
+      ARCHIVE_ID: "18457308321"
+      ARCHIVE_DIGEST: "sha256:f55b1a9d78706c27afa871b37fd2d849ba372092235f5ac3aed361576e16b664"
+      ARCHIVE_CHECKOUT: "5f597b5f5932d4ca0654e4d4e0e311dad5bbaf90"
+      SOURCE: "d223e444d492d96b51b67c756b88b1e84abe252c"
+      SOURCE_TREE: "33adc9f55e1c97ce742e52f0b9846738c14bcb35"
+      RUST_TREE: "bacb65abb07b281221e9f030f9a0c83829e82aef"
+      TEST_MODES: "{\"ordinary\": {\"filter\": \"package(cma) & (test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_without_any_exact_stop_stays_preparing) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_owner_cannot_settle_the_workspace) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::freshly_observed_replacement_requires_a_different_pod) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::freshly_observed_replacement_settles_only_against_the_locked_parent) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::interruption_readback_requires_one_exact_document) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending) | test(=store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss) | test(/(^|::)workspace_stop_readback_requires_exact_values$/))\", \"cases\": [\"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_without_any_exact_stop_stays_preparing\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_owner_cannot_settle_the_workspace\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::freshly_observed_replacement_requires_a_different_pod\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::freshly_observed_replacement_settles_only_against_the_locked_parent\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::interruption_readback_requires_one_exact_document\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending\", \"store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss\", \"store::sandbox_controls::atomic_pause_revive::permits::tests::workspace_stop_readback_requires_exact_values\"]}}"
+      TEST_WATCHDOG_SECONDS: "0"
+      RUST_MIN_STACK: "33554432"
+      MONGO_IMAGE: "mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: "Check the product tree"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$SOURCE_TREE"
+          test "$(git rev-parse HEAD:api)" = "$RUST_TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/diagnostic-mongo-replay.yml"
+      - name: "Read pinned Rust toolchain"
+        id: toolchain
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open("api/rust-toolchain.toml", "rb") as source:
+              channel = tomllib.load(source)["toolchain"]["channel"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"channel={channel}", file=output)
+          PY
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+      - name: "Restore the exact archive by artifact digest"
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: "${{ github.token }}"
+        run: |
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import tempfile
+
+          sys.path.insert(0, ".github/scripts")
+          import ci_artifact_download as backend
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          archive_id = int(os.environ["ARCHIVE_ID"])
+          run_id = int(os.environ["ARCHIVE_RUN"])
+          checksum = os.environ["ARCHIVE_DIGEST"]
+          checkout = os.environ["ARCHIVE_CHECKOUT"]
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          evidence = runner_temp / "mongo-replay-evidence"
+          evidence.mkdir()
+          artifact = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repository}/actions/artifacts/{archive_id}"],
+              text=True, timeout=30,
+          ))
+          run = artifact["workflow_run"]
+          name = f"rust-tests-{checkout}"
+          if not (artifact["id"] == archive_id and run["id"] == run_id
+                  and run["head_sha"] == checkout and artifact["name"] == name
+                  and not artifact["expired"] and artifact["digest"] == checksum
+                  and 0 < artifact["size_in_bytes"] <= backend.MAX_ARTIFACT):
+              raise SystemExit("Archive metadata disagrees with the pinned run, checkout or digest")
+          download_environment = os.environ.copy()
+          with tempfile.TemporaryDirectory(dir=runner_temp) as work:
+              archive = Path(work) / "artifact.zip"
+              backend.download(
+                  artifact, archive, repository, download_environment, [],
+                  name=name, attempts=backend.ATTEMPTS, timeout=backend.ATTEMPT_SECONDS,
+                  policy={}, out=sys.stdout,
+              )
+              backend.verify(archive, artifact)
+              backend.extract(archive, runner_temp)
+          payload = runner_temp / "backend-tests.tar.zst"
+          with payload.open("rb") as source:
+              payload_digest = hashlib.file_digest(source, "sha256").hexdigest()
+          receipt = {
+              "source": os.environ["SOURCE"], "source_tree": os.environ["SOURCE_TREE"],
+              "api_tree": os.environ["RUST_TREE"], "archive_run": run_id,
+              "archive_checkout": checkout, "artifact_id": archive_id, "artifact": name,
+              "artifact_digest": checksum, "payload_digest": f"sha256:{payload_digest}",
+              "replay_run": int(os.environ["GITHUB_RUN_ID"]),
+              "filters": {mode: selection["filter"] for mode, selection in
+                          json.loads(os.environ["TEST_MODES"]).items()},
+          }
+          print(json.dumps(receipt, indent=2))
+          (evidence / "archive.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          PY
+      - name: "Extract the archived binaries"
+        working-directory: api
+        run: |
+          set -euo pipefail
+          cargo-nextest nextest list --archive-file "$RUNNER_TEMP/backend-tests.tar.zst" \
+            --extract-to "$PWD" --list-type binaries-only
+      - name: "Check the selected names in the archived binaries"
+        timeout-minutes: 5
+        working-directory: api
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "mongo-replay-evidence"
+          modes = json.loads(os.environ["TEST_MODES"])
+          selected = {}
+          owners = {}
+          errors = []
+          for mode, selection in modes.items():
+              listed = json.loads(subprocess.check_output([
+                  "cargo-nextest", "nextest", "list", "--binaries-metadata",
+                  "target/nextest/binaries-metadata.json", "--cargo-metadata",
+                  "target/nextest/cargo-metadata.json", "--workspace-remap", str(Path.cwd()),
+                  "--target-dir-remap", str(Path.cwd() / "target"), "--profile", "mongo-ordinary",
+                  "--run-ignored", "only", "--message-format", "json", "-E", selection["filter"],
+              ], text=True))
+              expected = set(selection["cases"])
+              matched = {}
+              names = []
+              for suite in listed["rust-suites"].values():
+                  for name, case in suite["testcases"].items():
+                      if case["filter-match"]["status"] != "matches":
+                          continue
+                      names.append(name)
+                      previous = owners.setdefault(name, mode)
+                      if previous != mode:
+                          errors.append(f"{name}: selected in both {previous} and {mode}")
+                      if not case["ignored"]:
+                          errors.append(f"{mode}: {name} is not an ignored replica test")
+                      target = selection.get("target")
+                      if target and any(suite[key] != value for key, value in target.items()):
+                          errors.append(f"{mode}: wrong test binary for {name}")
+                      selector = name if name in expected else name.rsplit("::", 1)[-1]
+                      if selector not in expected:
+                          errors.append(f"{mode}: unexpected {name}")
+                      matched.setdefault(selector, []).append(name)
+              for name in sorted(expected - matched.keys()):
+                  errors.append(f"{mode}: missing {name}")
+              for selector, matches in matched.items():
+                  if len(matches) != 1:
+                      errors.append(f"{mode}: ambiguous {selector}: {', '.join(matches)}")
+              selected[mode] = sorted(names)
+              print(f"{mode}: archived list {len(names)}, expected {len(expected)}")
+          (evidence / "selected.json").write_text(json.dumps(selected, indent=2) + "\n")
+          if errors:
+              raise SystemExit("\n".join(errors))
+          PY
+      - name: "Run against a disposable replica set"
+        timeout-minutes: 20
+        working-directory: api
+        run: |
+          set -euo pipefail
+          name="cma-mongo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              docker rm -fv "$name" >/dev/null || status=125
+            fi
+            if docker container inspect "$name" >/dev/null 2>&1; then
+              status=125
+            else
+              echo "Disposable replica removed"
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 143' TERM
+          bash ../.github/scripts/pull-pinned-image.sh "$MONGO_IMAGE"
+          docker run --detach --name "$name" --publish 127.0.0.1::27017 \
+            --memory 6g --memory-swap 6g --cpus 2 --pids-limit 256 \
+            --ulimit nofile=64000:64000 --tmpfs /data/configdb:rw,size=16777216 \
+            "$MONGO_IMAGE" --replSet cma_ci --bind_ip_all --wiredTigerCacheSizeGB 0.25 \
+            --oplogSize 64 --setParameter enableTestCommands=1 >/dev/null
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (db.adminCommand({ping:1}).ok !== 1) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          docker exec "$name" mongosh --quiet --eval \
+            'if (rs.initiate({_id:"cma_ci",members:[{_id:0,host:"localhost:27017"}]}).ok !== 1) quit(1)'
+          ready_by=$((SECONDS + 60))
+          until docker exec "$name" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready_by )) || exit 1
+            sleep 1
+          done
+          endpoint=$(docker port "$name" 27017/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          export CHRONO_TEST_MONGODB_URI="mongodb://${endpoint}/?directConnection=true&replicaSet=cma_ci"
+          evidence="$RUNNER_TEMP/mongo-replay-evidence"
+          split_modes=$(jq -r 'has("failpoint")' <<< "$TEST_MODES")
+          usage_mode=$(jq -r 'has("usage")' <<< "$TEST_MODES")
+          status=0
+          for mode in ordinary failpoint usage; do
+            filter=$(jq -r --arg mode "$mode" '.[$mode].filter // empty' <<< "$TEST_MODES")
+            [[ -n "$filter" ]] || continue
+            if [[ "$mode" == failpoint || "$split_modes" == false ]]; then
+              export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CHRONO_TEST_MONGODB_URI"
+            else
+              unset CHRONO_TEST_MONGODB_FAILPOINT_URI
+            fi
+            runner=(cargo-nextest nextest run)
+            if (( TEST_WATCHDOG_SECONDS > 0 )) && [[ "$mode" == usage || "$usage_mode" == false ]]; then
+              runner=(timeout --signal=TERM --kill-after=10s "$TEST_WATCHDOG_SECONDS"s "${runner[@]}")
+            fi
+            printf '[profile.mongo-ordinary.junit]\npath = "%s/%s.xml"\n' \
+              "$evidence" "$mode" > "$RUNNER_TEMP/replay.toml"
+            "${runner[@]}" --binaries-metadata target/nextest/binaries-metadata.json \
+              --cargo-metadata target/nextest/cargo-metadata.json --workspace-remap "$PWD" \
+              --target-dir-remap "$PWD/target" --profile mongo-ordinary \
+              --tool-config-file "cma-mongo-replay:$RUNNER_TEMP/replay.toml" \
+              --run-ignored only --no-tests fail --no-fail-fast --retries 0 --test-threads 1 \
+              --color never -E "$filter" 2>&1 | tee "$evidence/$mode.log" || status=$?
+          done
+          exit "$status"
+      - name: "Verify and record every named result"
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import csv
+          import json
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          evidence = Path(os.environ["RUNNER_TEMP"]) / "mongo-replay-evidence"
+          selected = evidence / "selected.json"
+          if not selected.exists():
+              raise SystemExit("The archive did not yield a checked roster")
+          rosters = json.loads(selected.read_text())
+          all_passed = True
+          with (evidence / "cases.tsv").open("w", newline="") as output:
+              table = csv.writer(output, delimiter="\t", lineterminator="\n")
+              table.writerow(("case", "result", "artifact_digest", "mode"))
+              for mode, roster in rosters.items():
+                  expected = set(roster)
+                  cases = {}
+                  junit = evidence / f"{mode}.xml"
+                  if junit.exists():
+                      for case in ET.parse(junit).iter("testcase"):
+                          name = case.attrib["name"]
+                          result = "PASS"
+                          if case.find("failure") is not None or case.find("error") is not None:
+                              result = "FAIL"
+                          elif case.find("skipped") is not None:
+                              result = "SKIP"
+                          if name in cases:
+                              result = "DUPLICATE"
+                          elif name not in expected:
+                              result = f"UNEXPECTED_{result}"
+                          cases[name] = result
+                  for name in expected - cases.keys():
+                      cases[name] = "MISSING"
+                  for name, result in sorted(cases.items()):
+                      table.writerow((name, result, os.environ["ARCHIVE_DIGEST"], mode))
+                      print(f"{mode} {result} {name}")
+                  passed = sum(result == "PASS" for result in cases.values())
+                  print(f"{mode}: {passed}/{len(expected)} named cases passed")
+                  all_passed &= bool(expected) and all(result == "PASS" for result in cases.values())
+          if not all_passed:
+              raise SystemExit("The pinned replica case roster did not pass")
+          PY
+      - name: "Upload replica evidence"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: "mongo-replay-evidence"
+          path: "${{ runner.temp }}/mongo-replay-evidence"
+          if-no-files-found: "ignore"
+          retention-days: 7
