@@ -35,6 +35,32 @@ pub fn revive_publication_keeps_the_original_image(image: &str) {
     assert(admitted == Some(image) && changed is None && pending is None && absent is None); // checks revive_active_source_rule with revive_client::revive_publication_keeps_the_original_image in fenced_timeout::retained_revive::revive_active_publication_refuses_every_changed_source
 }
 
+pub fn revive_start_prioritizes_custody_then_source_and_home(binding: u64, home: u64, lease: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_start_source, ReviveStartRefusal};
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    proof! { reveal_strlit("image"); reveal_strlit("other"); }
+    let original = Some(("image", binding));
+    let held = Some((MajorOpKind::ReviveSandbox, lease));
+    let accepted = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "image", original, Some(home), held);
+    let stale = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 9), false, "other", original, None::<u64>, held);
+    let wrong_image = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "other", original, None::<u64>, held);
+    let missing_home = revive_start_source(SandboxStatus::Reviving, ("a", "a"), (8, 8, 8), false, "image", original, None::<u64>, None::<(MajorOpKind, u64)>);
+    let ghost exact = accepted == Ok((binding, home, lease)) && stale == Err(ReviveStartRefusal::CustodyLost)
+        && wrong_image == Err(ReviveStartRefusal::ChangedImage) && missing_home == Err(ReviveStartRefusal::MissingHome);
+    assert(exact); // checks revive_start_source_rule with revive_client::revive_start_prioritizes_custody_then_source_and_home in fenced_timeout::retained_revive::revive_start_refuses_in_original_order
+}
+
+pub fn revive_start_preserves_home_error_before_generation(error: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{qualify_revive_start_admission, ReviveStartAdmissionError};
+
+    proof! { reveal_strlit("image"); }
+    let foreign_home = qualify_revive_start_admission(Err(error), "image", 8, 8);
+    let equal = qualify_revive_start_admission(Ok::<(), u64>(()), "image", 8, 8);
+    let newer = qualify_revive_start_admission(Ok::<(), u64>(()), "image", 9, 8);
+    assert(foreign_home == Err(ReviveStartAdmissionError::Home(error)) && equal == Err(ReviveStartAdmissionError::ChangedAdmission) && newer is Ok); // checks revive_start_admission_rule with revive_client::revive_start_preserves_home_error_before_generation in fenced_timeout::retained_revive::revive_start_refuses_in_original_order
+}
+
 pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_credential_publication, ReviveCredentialPublication,

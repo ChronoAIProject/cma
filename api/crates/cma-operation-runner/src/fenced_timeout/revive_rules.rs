@@ -872,6 +872,77 @@ pub fn revive_renewal_matches(stored: Option<u64>, dispatched: Option<u64>) -> b
     stored == dispatched
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveStartRefusal {
+    CustodyLost,
+    ChangedImage,
+    MissingHome,
+}
+
+/// Rule — Retain the exact source, Home and lease after custody, image and Home checks in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_start_source_rule(status, sandboxes, generations, runtime_bound, image, source, home, lease, result),
+))]
+pub fn revive_start_source<B, H, L>(
+    status: SandboxStatus,
+    sandboxes: (&str, &str),
+    generations: (u64, u64, u64),
+    runtime_bound: bool,
+    image: &str,
+    source: Option<(&str, B)>,
+    home: Option<H>,
+    lease: Option<(MajorOpKind, L)>,
+) -> Result<(B, H, L), ReviveStartRefusal> {
+    if !matches!(status, SandboxStatus::Reviving)
+        || sandboxes.0 != sandboxes.1
+        || generations.0 != generations.1
+        || generations.0 != generations.2
+        || runtime_bound
+    {
+        return Err(ReviveStartRefusal::CustodyLost);
+    }
+    let Some((stored_image, source)) = source else {
+        return Err(ReviveStartRefusal::ChangedImage);
+    };
+    if stored_image != image {
+        return Err(ReviveStartRefusal::ChangedImage);
+    }
+    let Some(home) = home else {
+        return Err(ReviveStartRefusal::MissingHome);
+    };
+    let Some((MajorOpKind::ReviveSandbox, lease)) = lease else {
+        return Err(ReviveStartRefusal::CustodyLost);
+    };
+    Ok((source, home, lease))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveStartAdmissionError<E> {
+    Home(E),
+    ChangedAdmission,
+}
+
+/// Rule — Preserve the Home verification error, then require a nonempty admitted image and advancing generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_start_admission_rule(verified_home, image, generation, source_generation, result),
+))]
+pub fn qualify_revive_start_admission<E>(
+    verified_home: Result<(), E>,
+    image: &str,
+    generation: u64,
+    source_generation: u64,
+) -> Result<(), ReviveStartAdmissionError<E>> {
+    if let Err(error) = verified_home {
+        return Err(ReviveStartAdmissionError::Home(error));
+    }
+    if image.is_empty() || generation <= source_generation {
+        return Err(ReviveStartAdmissionError::ChangedAdmission);
+    }
+    Ok(())
+}
+
 // Rule — Publish only the retained image at the admitted handle and generation on a valid Revive row.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures revive_active_source_rule(status, source, handle, generations, at, pending_credential, result),

@@ -180,6 +180,21 @@ async fn registered_revive_reconciles_resume_before_and_after_provider_applicati
             // The predecessor physically resumes under the durable permit, but
             // stops before it can record the replacement dispatch.
             let predecessor = retained_worker(store.clone(), adapter.clone()).await;
+            let mut missing_home = reviving.clone();
+            missing_home.lifecycle.home_recovery = None;
+            let refused = predecessor.resume_retained_sandbox(
+                &store, &previous, &missing_home, "foreign-image", previous.runtime_generation, None,
+            ).await;
+            assert!(matches!(refused, Err(crate::sandbox::worker::lifecycle::support::RetainedEffectError::Adapter(
+                AdapterError::Rejected(message)
+            )) if message == "Op 7 retained image changed"));
+            let refused = predecessor.resume_retained_sandbox(
+                &store, &previous, &missing_home, &source.runtime_version, previous.runtime_generation, None,
+            ).await;
+            assert!(matches!(refused, Err(crate::sandbox::worker::lifecycle::support::RetainedEffectError::Adapter(
+                AdapterError::Rejected(message)
+            )) if message == "Op 7 retained home is absent"));
+            assert_eq!(adapter.resume_calls.load(Ordering::SeqCst), 0);
             let (handle, observed) = retained_fixture_scope(
                 &store,
                 &previous,

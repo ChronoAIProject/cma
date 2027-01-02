@@ -469,6 +469,38 @@ pub open spec fn revive_participant_matches_rule(
     accepted <==> revive_participant_relation(sandbox, planned, current)
 }
 
+pub open spec fn revive_start_source_rule<B, H, L>(
+    status: SandboxStatus, sandboxes: (&str, &str), generations: (u64, u64, u64),
+    runtime_bound: bool, image: &str, source: Option<(&str, B)>, home: Option<H>, lease: Option<(MajorOpKind, L)>,
+    result: Result<(B, H, L), ReviveStartRefusal>,
+) -> bool {
+    let held = status is Reviving && sandboxes.0@ == sandboxes.1@
+        && generations.0 == generations.1 && generations.0 == generations.2 && !runtime_bound;
+    if !held {
+        result == Err(ReviveStartRefusal::CustodyLost)
+    } else if source matches Some((stored_image, binding)) && image@ == stored_image@ {
+        match (home, lease) {
+            (Some(home), Some((MajorOpKind::ReviveSandbox, lease))) => result == Ok((binding, home, lease)),
+            (None, _) => result == Err(ReviveStartRefusal::MissingHome),
+            _ => result == Err(ReviveStartRefusal::CustodyLost),
+        }
+    } else {
+        result == Err(ReviveStartRefusal::ChangedImage)
+    }
+}
+
+pub open spec fn revive_start_admission_rule<E>(
+    verified_home: Result<(), E>, image: &str, generation: u64, source_generation: u64,
+    result: Result<(), ReviveStartAdmissionError<E>>,
+) -> bool {
+    match verified_home {
+        Err(error) => result == Err(ReviveStartAdmissionError::Home(error)),
+        Ok(()) => if image@.len() > 0 && source_generation < generation {
+            result == Ok(())
+        } else { result == Err(ReviveStartAdmissionError::ChangedAdmission) },
+    }
+}
+
 pub open spec fn revive_active_source_rule(
     status: SandboxStatus, source: Option<(&str, &str)>, handle: &str, generations: (u64, u64),
     at: Option<u64>, pending_credential: bool, result: Option<&str>,

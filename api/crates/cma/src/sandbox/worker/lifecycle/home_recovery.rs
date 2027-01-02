@@ -348,6 +348,7 @@ impl SandboxWorker {
 
     /// The dispatcher supplies the image and generation from the fenced
     /// admission document. Return the observed boot for the reopen batch.
+    // formal: open — Source and inspection rules cover the recorded input; complete Home model and successor request qualification are still due.
     pub(crate) async fn resume_retained_sandbox(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -357,32 +358,44 @@ impl SandboxWorker {
         generation: u64,
         funded_until: Option<u64>,
     ) -> std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
-        if sandbox.status != SandboxStatus::Reviving
-            || ctx.sandbox_id != sandbox.id
-            || ctx.runtime_generation != generation
-            || sandbox.runtime.is_some()
-            || generation != sandbox.lifecycle.runtime_generation_high_water
-        {
-            return Err(RetainedEffectError::CustodyLost);
-        }
-        let binding = sandbox
-            .lifecycle
-            .suspended_runtime
-            .as_deref()
-            .filter(|binding| binding.runtime_version == admitted_image)
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained image changed".into()))?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(RetainedEffectError::CustodyLost)?;
-        sandbox
-            .verify_revive_home(home, lease)
-            .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if admitted_image.is_empty() || generation <= home.source_generation {
-            return Err(AdapterError::Rejected("Op 7 admission changed".into()).into());
-        }
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            qualify_revive_start_admission, revive_start_source, ReviveStartAdmissionError,
+            ReviveStartRefusal,
+        };
+
+        let (binding, home, lease) = revive_start_source(
+            sandbox.status,
+            (ctx.sandbox_id.as_str(), sandbox.id.as_str()),
+            (generation, ctx.runtime_generation, sandbox.lifecycle.runtime_generation_high_water),
+            sandbox.runtime.is_some(),
+            admitted_image,
+            sandbox.lifecycle.suspended_runtime.as_deref().map(|binding| {
+                (binding.runtime_version.as_str(), binding)
+            }),
+            sandbox.retained_home_recovery(),
+            sandbox.operation_lease().map(|lease| (lease.op_kind, lease)),
+        )
+        .map_err(|refusal| match refusal {
+            ReviveStartRefusal::CustodyLost => RetainedEffectError::CustodyLost,
+            ReviveStartRefusal::ChangedImage => {
+                AdapterError::Rejected("Op 7 retained image changed".into()).into()
+            }
+            ReviveStartRefusal::MissingHome => {
+                AdapterError::Rejected("Op 7 retained home is absent".into()).into()
+            }
+        })?;
+        qualify_revive_start_admission(
+            sandbox.verify_revive_home(home, lease),
+            admitted_image,
+            generation,
+            home.source_generation,
+        )
+        .map_err(|refusal| match refusal {
+            ReviveStartAdmissionError::Home(error) => AdapterError::Rejected(error.to_string()),
+            ReviveStartAdmissionError::ChangedAdmission => {
+                AdapterError::Rejected("Op 7 admission changed".into())
+            }
+        })?;
 
         let previous = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         let successor = retained_revive_successor(sandbox, &previous, generation);

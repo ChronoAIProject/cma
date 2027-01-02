@@ -1,6 +1,32 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn revive_start_refuses_in_original_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_start_admission, revive_start_source, ReviveStartAdmissionError,
+        ReviveStartRefusal,
+    };
+    use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus};
+
+    let original = Some(("image", "recorded source"));
+    let held = Some((MajorOpKind::ReviveSandbox, "stored lease"));
+    for (sandboxes, generations, image, home, lease, expected) in [
+        (("a", "b"), (8, 8, 8), "other", None, None, Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 9), "other", None, held, Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 8), "other", None, held, Err(ReviveStartRefusal::ChangedImage)),
+        (("a", "a"), (8, 8, 8), "image", None, None, Err(ReviveStartRefusal::MissingHome)),
+        (("a", "a"), (8, 8, 8), "image", Some("home"), Some((MajorOpKind::PauseSandbox, "stored lease")), Err(ReviveStartRefusal::CustodyLost)),
+        (("a", "a"), (8, 8, 8), "image", Some("home"), held, Ok(("recorded source", "home", "stored lease"))),
+    ] {
+        assert_eq!(revive_start_source(SandboxStatus::Reviving, sandboxes, generations, false, image, original, home, lease), expected);
+    }
+    assert_eq!(qualify_revive_start_admission(Err("original error"), "image", 8, 8), Err(ReviveStartAdmissionError::Home("original error")));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "", 9, 8), Err(ReviveStartAdmissionError::ChangedAdmission));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "image", 8, 8), Err(ReviveStartAdmissionError::ChangedAdmission));
+    assert_eq!(qualify_revive_start_admission(Ok::<(), ()>(()), "image", 9, 8), Ok(()));
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,
