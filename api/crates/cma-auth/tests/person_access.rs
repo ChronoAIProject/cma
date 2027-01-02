@@ -42,7 +42,7 @@ fn renewal_prefers_a_working_sign_in_then_a_handle() {
         ] {
             assert!(!diagnostic.contains(hidden));
         }
-        state.tokens = None;
+        let tokens = state.tokens.take();
         assert!(matches!(
             state.validate(),
             Err(layer2_core::StoreError::Malformed(_))
@@ -53,6 +53,7 @@ fn renewal_prefers_a_working_sign_in_then_a_handle() {
             Err(layer2_core::StoreError::Malformed(_))
         ));
         state.access_handle = None;
+        state.tokens = tokens;
         state.validate_replacement(1).unwrap();
         assert_eq!(state.renewal(), without_binding);
     }
