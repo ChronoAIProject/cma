@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -583,3 +583,2 @@
+     let home = apply(home)?;
+-    validate(&home)?;
+     Ok(home)

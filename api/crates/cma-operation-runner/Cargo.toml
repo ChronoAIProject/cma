@@ -4884,3 +4884,28 @@ items = [
     "receiver_custody_rules::same_receiver",
     "receiver_custody_rules::unclaimed_allocation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained retirement Home commitment and writes."
+items = [
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Attachment",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Attachment::0",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Keep",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Reservation",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Reservation::claim",
+    "fenced_timeout::retire_sandbox_rules::RetirementCleanupWrite::Reservation::request",
+    "fenced_timeout::retire_sandbox_rules::RetirementHomeWrite",
+    "fenced_timeout::retire_sandbox_rules::RetirementHomeWrite::native",
+    "fenced_timeout::retire_sandbox_rules::RetirementHomeWrite::released",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHome",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHome::claim",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHome::cleanup_present",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHome::request",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHomeWrite",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHomeWrite::cleaned",
+    "fenced_timeout::retire_sandbox_rules::RetirementNativeHomeWrite::cleanup",
+    "fenced_timeout::retire_sandbox_rules::retirement_home_commit",
+    "fenced_timeout::retire_sandbox_rules::retirement_home_write",
+]
