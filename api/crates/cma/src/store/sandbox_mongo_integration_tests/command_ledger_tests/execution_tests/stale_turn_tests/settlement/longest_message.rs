@@ -24,7 +24,7 @@ async fn stored_bytes(case: &Owned, id: &AgentCommandId) -> i64 {
 }
 
 /// A message with its edit, whose only write got lost.
-async fn lost(text: &str) -> (Owned, UnclearSendCheck, AgentCommandId) {
+pub(super) async fn lost(text: &str) -> (Owned, UnclearSendCheck, AgentCommandId) {
     let case = Owned::prepare_with("stale_turn_longest", History::Rows).await;
     let (input, _writes) = counted_writes(Some("synthetic lost write"));
     let check = case.check(input, false).await;
