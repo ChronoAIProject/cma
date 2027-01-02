@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/turn_claim_rules_spec.rs
++++ b/src/fenced_timeout/turn_claim_rules_spec.rs
+@@ -13,4 +13,3 @@
+     match row {
+-        Some(i) => i < queue@.len() && turn_row_eligible(queue, i as int)
+-            && forall|j: int| 0 <= j < i ==> !#[trigger] turn_row_eligible(queue, j),
++        Some(i) => i < queue@.len() && turn_row_eligible(queue, i as int),
+         None => forall|j: int| 0 <= j < queue@.len() ==> !#[trigger] turn_row_eligible(queue, j),

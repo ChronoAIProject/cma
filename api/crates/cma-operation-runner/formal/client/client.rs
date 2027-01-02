@@ -60,6 +60,9 @@ mod restart_custody_client;
 #[path = "image_update_client.rs"]
 mod image_update_client;
 
+#[path = "turn_claim_client.rs"]
+mod turn_claim_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

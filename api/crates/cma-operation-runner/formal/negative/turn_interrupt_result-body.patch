@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules.rs
++++ b/src/fenced_timeout/turn_claim_rules.rs
+@@ -119,3 +119,3 @@
+                 holder: facts.proposed.holder,
+-                fence: facts.proposed.fence,
++                fence: actual.fence,
+             };
