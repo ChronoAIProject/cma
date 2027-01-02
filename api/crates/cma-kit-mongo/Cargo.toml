@@ -116,6 +116,7 @@ text = "Outcomes of the session-bound writes for lifecycle documents."
 items = [
     "guarded",
     "guarded::read_after_unknown_commit",
+    "guarded::start_unknown_commit_causal_session",
     "guarded::start_unknown_commit_snapshot",
     "guarded::start_unknown_commit_transaction",
     "guarded::unknown_commit_rules",
