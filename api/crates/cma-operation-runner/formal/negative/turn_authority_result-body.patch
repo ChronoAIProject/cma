@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2131,3 +2131,3 @@
+         AuthorityCheck::Source { continuation, guard } => {
+-            if guard {
++            if !guard {
+                 return AuthorityStep::CheckSource;

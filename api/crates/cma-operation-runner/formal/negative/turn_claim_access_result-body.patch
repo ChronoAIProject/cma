@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2417,3 +2417,3 @@
+         ClaimAccess::Lease { present } => if present { CheckLease } else { Conflict },
+-        ClaimAccess::Held { valid, dispatched } => if valid && !dispatched { Fund } else { Conflict },
++        ClaimAccess::Held { valid, dispatched } => if valid { Fund } else { Conflict },
+         ClaimAccess::Effective { valid } => if valid { Execute } else { Conflict },

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -680,3 +680,3 @@
+             (step is Requested && requested < remaining)
+-                || (step is Control && requested >= remaining && interrupt && control < remaining)
++                || (step is Control && requested >= remaining && interrupt)
+                 || (step is Remaining && requested >= remaining && (!interrupt || control >= remaining)),

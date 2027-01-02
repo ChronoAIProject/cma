@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -210,3 +210,3 @@
+         ApprovalAnswer::KeepWaiting(i) => pending.len() > 1 && first_approval(pending@, requested, i as int),
+-        ApprovalAnswer::Resume(i) => pending.len() == 1 && first_approval(pending@, requested, i as int),
++        ApprovalAnswer::Resume(i) => first_approval(pending@, requested, i as int),
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1806,3 +1806,3 @@
+         LogObservation::Entry { sealed, agent, expected, cursor, sequence, valid_clock } => {
+-            if sealed || agent != expected || cursor.checked_add(1) != Some(sequence) || !valid_clock {
++            if sealed || agent != expected || cursor.checked_add(2) != Some(sequence) || !valid_clock {
+                 return LogStep::Corrupt;

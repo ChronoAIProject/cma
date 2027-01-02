@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -266,3 +266,3 @@
+     match step {
+-        BindRetry::ReturnError => !conflict || (admitted && expired),
++        BindRetry::ReturnError => !conflict || admitted,
+         BindRetry::ReadClock => conflict && admitted && clock is None,
