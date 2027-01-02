@@ -9,7 +9,7 @@ use layer3_adapter::hosted::{
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{v4::PurgeAgentSlotRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{AdapterError, RuntimeObservation};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicBool, OnceLock};
 
 #[derive(Default)]
@@ -282,6 +282,16 @@ struct PublicationFault {
     commits: AtomicUsize,
     transactions: Mutex<HashSet<(Document, i64)>>,
     sessions: Mutex<Vec<Document>>,
+    known_abort: Mutex<KnownAbortTransactions>,
+}
+
+#[derive(Default)]
+struct KnownAbortTransactions {
+    first_agent_reads: HashSet<(Document, i64)>,
+    fence_requests: HashMap<i32, (Document, i64)>,
+    write_conflicts: HashSet<(Document, i64)>,
+    aborted: HashSet<(Document, i64)>,
+    publication_commits: HashSet<(Document, i64)>,
 }
 
 impl PublicationFault {
@@ -412,6 +422,41 @@ impl PublicationFault {
                 };
                 let transaction = (session.clone(), number);
                 let mut transactions = self.transactions.lock().unwrap();
+                let mut known_abort = self.known_abort.lock().unwrap();
+                let same_database = event.db == self.database.get().unwrap().name();
+                if same_database
+                    && command.get_bool("startTransaction") == Ok(true)
+                    && command.get_str("find").ok() == Some("agents")
+                    && command.get_document("filter").is_ok_and(|filter| {
+                        filter.get("_id") == self.before.get().unwrap().get("_id")
+                    })
+                {
+                    known_abort.first_agent_reads.insert(transaction.clone());
+                }
+                if same_database
+                    && known_abort.first_agent_reads.contains(&transaction)
+                    && command.get_str("update").ok() == Some("cma_agent_manager_members")
+                    && command.get_array("updates").is_ok_and(|updates| {
+                        updates
+                            .iter()
+                            .filter_map(mongodb::bson::Bson::as_document)
+                            .any(|update| {
+                                update
+                                    .get_document("u")
+                                    .and_then(|u| u.get_document("$inc"))
+                                    .is_ok_and(|fields| fields.contains_key("effect_revision"))
+                            })
+                    })
+                {
+                    known_abort
+                        .fence_requests
+                        .insert(event.request_id, transaction.clone());
+                }
+                if event.command_name == "abortTransaction"
+                    && known_abort.write_conflicts.contains(&transaction)
+                {
+                    known_abort.aborted.insert(transaction.clone());
+                }
                 // The publication reads the exact stored cause before its first
                 // write. Purge reservation and its readback ask only for existence.
                 if event.db == self.database.get().unwrap().name()
@@ -427,6 +472,7 @@ impl PublicationFault {
                     && transactions.contains(&transaction)
                 {
                     self.commits.fetch_add(1, Ordering::SeqCst);
+                    known_abort.publication_commits.insert(transaction);
                 }
             }
             CommandEvent::Failed(event)
@@ -435,6 +481,13 @@ impl PublicationFault {
                         .failure
                         .contains_label(mongodb::error::TRANSIENT_TRANSACTION_ERROR) =>
             {
+                if cma_kit_mongo::transactions::driver_code(&event.failure) == Some(112) {
+                    let mut known_abort = self.known_abort.lock().unwrap();
+                    if let Some(transaction) = known_abort.fence_requests.remove(&event.request_id)
+                    {
+                        known_abort.write_conflicts.insert(transaction);
+                    }
+                }
                 let target = self.title_target.lock().unwrap().take();
                 if let Some(agent) = target {
                     tokio::task::block_in_place(|| {
@@ -477,6 +530,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
             commits: AtomicUsize::new(0),
             transactions: Mutex::new(HashSet::new()),
             sessions: Mutex::new(Vec::new()),
+            known_abort: Mutex::new(KnownAbortTransactions::default()),
         });
         let callback = publication.clone();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
@@ -576,7 +630,33 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                     before.get("startup_purge_reservation")
                 );
                 if matches!(fault, Fault::KnownAbort) {
-                    assert_eq!(bodies, 2, "KnownAbort failure publication bodies");
+                    let marked = publication.transactions.lock().unwrap();
+                    let observed = publication.known_abort.lock().unwrap();
+                    assert_eq!(
+                        observed.aborted.len(),
+                        1,
+                        "KnownAbort member-fence transaction"
+                    );
+                    assert!(
+                        observed.aborted.is_disjoint(&marked),
+                        "KnownAbort member-fence abort must occur before the publication marker"
+                    );
+                    assert_eq!(
+                        observed.publication_commits.len(),
+                        1,
+                        "KnownAbort committing failure-publication transaction"
+                    );
+                    assert_eq!(
+                        *marked, observed.publication_commits,
+                        "KnownAbort exact failure-publication marker must commit"
+                    );
+                    assert_eq!(
+                        observed
+                            .aborted
+                            .union(&observed.publication_commits)
+                            .count(),
+                        2
+                    );
                 } else {
                     assert!(commits >= 5);
                 }
