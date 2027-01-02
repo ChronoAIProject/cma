@@ -389,8 +389,8 @@ pub fn check_prepared_rollback_checkpoint(
         && proved.members@[i].uid@ == admitted.uid@;
     let ghost index = choose|i: int| cma_operation_runner::fenced_timeout::create_prepared_rules::
         prepared_admitted_checkpoint_member(proved.members@, admitted, i);
-    assert((accepted ==> stored is Some && member_present
-        && 0 <= index < proved.members@.len()) && !missing); // checks prepared_rollback_checkpoint_result with create_prepared_client::check_prepared_rollback_checkpoint in fenced_timeout::prepared_create::rollback_checkpoint_must_include_the_admitted_member
+    let ghost confirmed_member = (stored is Some) && member_present && 0 <= index < proved.members@.len();
+    assert((accepted ==> confirmed_member) && !missing); // checks prepared_rollback_checkpoint_result with create_prepared_client::check_prepared_rollback_checkpoint in fenced_timeout::prepared_create::rollback_checkpoint_must_include_the_admitted_member
 }
 
 pub fn check_prepared_inspection_status(status: Option<(bool, bool)>) {
