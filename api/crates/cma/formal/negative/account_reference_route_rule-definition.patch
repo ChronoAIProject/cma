@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -7,3 +7,3 @@
+         ContentRoute::Document => name == "cma_document_artifacts"@,
+-        ContentRoute::Share => name == "resource_shares"@,
++        ContentRoute::Share => name == "resource_shares"@ || name == "resource_share_commands"@,
+         ContentRoute::ShareReceipt => name == "resource_share_commands"@,

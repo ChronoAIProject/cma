@@ -261,3 +261,9 @@ store::account_erasure::residue_rules::record_preflight	deciding	statement	Wait 
 store::account_erasure::residue_rules::record_batch	deciding	statement	Honor a batch wait before a continuation and require no remaining page before completing.		verus	account_records_batch_rule
 store::account_erasure::reference_rules::share_policy_fence	deciding	statement	Require the exact current policy for a live Sandbox or allow an old standalone Share, with a representable policy increment.		verus	account_share_policy_fence_rule
 store::account_erasure::reference_rules::share_revocation_timestamp	deciding	statement	Revoke an emptied changed audience only once, never before creation.		verus	account_share_redaction_timestamp_rule
+store::account_erasure::reference_content_rules::content_route	deciding	statement	Choose the exact handler for each supported collection.		verus	account_reference_route_rule
+store::account_erasure::reference_content_rules::share_mentions_subject	deciding	statement	Count exact accepted subjects and explicit audience members independently.		verus	account_share_mentions_rule
+store::account_erasure::reference_content_rules::document_mentions_subject	deciding	statement	Count a recipient, share, comment or receipt comment as a document reference.		verus	account_document_mentions_rule
+store::account_erasure::reference_content_rules::keep_reference	deciding	statement	Preserve precisely the references outside the erased cohort.		verus	account_keep_reference_rule
+store::account_erasure::reference_content_rules::budget_enabled_after_redaction	deciding	statement	Disable a changed budget only when it retains no default or owner policy.		verus	account_budget_redaction_rule
+store::account_erasure::reference_content_rules::settings_entry_removed	deciding	statement	Remove cohort actor metadata and the exact settings entries whose effective fields changed.		verus	account_settings_attribution_rule

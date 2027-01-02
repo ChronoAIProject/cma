@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -28,3 +28,3 @@
+     } else if collection == "resource_share_commands" {
+-        ContentRoute::ShareReceipt
++        ContentRoute::Share
+     } else if collection == "trigger_definition_revisions" {

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn account_share_mentions_rule(accepted: bool, audience: bool, found: bool) -> bool {
+-    found <==> (accepted || audience)
++    found ==> (accepted || audience)
+ }

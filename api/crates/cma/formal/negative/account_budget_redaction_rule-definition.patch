@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    !enabled <==> (!was_enabled || (removed && !default_policy && remaining == 0))
++    ((!enabled) <==> (!was_enabled || (removed && !default_policy && remaining == 0))) || (removed && default_policy && remaining == 0)
+ }

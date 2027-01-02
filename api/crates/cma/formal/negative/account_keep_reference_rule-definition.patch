@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn account_keep_reference_rule(in_cohort: bool, keep: bool) -> bool {
+-    keep <==> !in_cohort
++    !in_cohort ==> keep
+ }
