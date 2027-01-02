@@ -286,6 +286,46 @@ fn terminal_projection_preserves_identity_and_history_and_fences_log_high_water(
 }
 
 #[test]
+fn claimed_owner_stop_orders_interruption_before_matching_first_message() {
+    let (mut agent, _) = claimed_operation(
+        MajorOpKind::StopAgent,
+        AgentStatus::Stopping,
+        WorktreeStatus::Ready,
+    );
+    agent.requested_stop_reason = Some(AgentStopReason::Owner);
+    agent.conversation.active_turn = Some(2);
+    let mut first = FirstMessageRecord::new("creation-key", "Start here", NOW).unwrap();
+    first
+        .fence_dispatch_for(2, 1, operation_fence(&agent), NOW.into())
+        .unwrap();
+    first.mark_write_confirmed(NOW.into()).unwrap();
+    agent.conversation.first_message = Some(first.clone());
+
+    let mut other_turn = agent.clone();
+    other_turn.conversation.active_turn = Some(3);
+    assert_eq!(
+        other_turn.settle_owner_stop(AT).unwrap(),
+        vec![AgentLogKind::TurnInterrupted { turn_sequence: 3 }],
+    );
+    assert_eq!(other_turn.conversation.first_message.as_ref(), Some(&first));
+
+    let logs = agent.settle_owner_stop(AT).unwrap();
+    let settled = agent.conversation.first_message.as_ref().unwrap();
+    assert_eq!(settled.failure.as_ref().unwrap().code, "owner_stopped");
+    assert_eq!(
+        logs,
+        vec![
+            AgentLogKind::TurnInterrupted { turn_sequence: 2 },
+            AgentLogKind::FirstMessageChanged {
+                state: settled.state,
+                recovery_generation: settled.recovery_generation,
+            },
+        ],
+    );
+    assert!(agent.settle_owner_stop(AT).unwrap().is_empty());
+}
+
+#[test]
 fn first_message_interruption_is_bound_to_the_dispatched_turn() {
     let (mut current, _) = claimed_operation(
         MajorOpKind::Turn,
