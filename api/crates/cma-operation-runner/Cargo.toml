@@ -1717,6 +1717,7 @@ items = [
     "fenced_timeout::image_update_rules::unpublished_source",
     "fenced_timeout::image_update_rules::unpublished_suspend",
     "fenced_timeout::image_update_rules::validate_image_permit",
+    "fenced_timeout::image_update_rules::image_quiescence_required",
     "fenced_timeout::image_update",
     "fenced_timeout::turn_claim_rules",
     "fenced_timeout::turn_claim_rules::InterruptLane",

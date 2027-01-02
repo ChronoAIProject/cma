@@ -238,6 +238,13 @@ pub fn image_recovery_claim<'a>(
     }
 }
 
+// Rule — An unpublished source must have a quiescence receipt before Phase B
+// can execute the target. An ordinary update has no such prerequisite.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures image_quiescence_required_result(quiescence, required)))]
+pub fn image_quiescence_required(quiescence: Option<bool>) -> bool {
+    matches!(quiescence, Some(false))
+}
+
 /// Claim coordinates shared by the retained Home and its native receipt.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

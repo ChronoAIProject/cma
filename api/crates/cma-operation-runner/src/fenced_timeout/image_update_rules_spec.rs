@@ -130,6 +130,10 @@ pub open spec fn image_recovery_outcome_result<T, Delay, Wake>(
     }
 }
 
+pub open spec fn image_quiescence_required_result(quiescence: Option<bool>, required: bool) -> bool {
+    required <==> (quiescence matches Some(present) && !present)
+}
+
 pub open spec fn image_recovery_claim_result<'a>(
     kind: MajorOpKind, sandbox: &str, target: ReceiverQuiescence<'a>,
     claim: Option<(&'a str, &'a str)>,

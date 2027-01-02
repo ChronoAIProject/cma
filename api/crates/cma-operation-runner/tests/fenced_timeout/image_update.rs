@@ -595,10 +595,14 @@ fn only_an_image_update_owns_the_two_legs() {
 #[test]
 fn unpublished_recovery_needs_the_exact_allocation_and_home() {
     use cma_operation_runner::fenced_timeout::image_update_rules::{
-        image_recovery_claim, image_recovery_fence, image_recovery_source, ImageRecoveryClaim,
-        ImageRecoveryRead, ImageRecoverySource, ImageRecoveryStep,
+        image_quiescence_required, image_recovery_claim, image_recovery_fence,
+        image_recovery_source, ImageRecoveryClaim, ImageRecoveryRead, ImageRecoverySource,
+        ImageRecoveryStep,
     };
     use cma_operation_runner::receiver::ReceiverQuiescence;
+    assert!(!image_quiescence_required(None));
+    assert!(image_quiescence_required(Some(false)));
+    assert!(!image_quiescence_required(Some(true)));
     let kind = MajorOpKind::UpdateSandboxImage;
     let allocation = ReceiverQuiescence::Allocation {
         id: "sandbox",

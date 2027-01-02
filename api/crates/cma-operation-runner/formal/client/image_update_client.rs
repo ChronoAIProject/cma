@@ -9,7 +9,7 @@ use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorktreeStatus};
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     anchor_deadline_ms, image_finality, image_leg, ImageIdentity, ImageLeg,
     image_reopen_receipt, image_recovery_outcome, ImageRecoveryError,
-    image_recovery_claim, image_recovery_source, image_recovery_fence,
+    image_quiescence_required, image_recovery_claim, image_recovery_source, image_recovery_fence,
     ImageRecoveryClaim, ImageRecoverySource, ImageRecoveryRead, ImageRecoveryStep,
     image_update_event, ImageUpdateEvent,
     permit_source, refresh_guard, reuse_permit, ImagePermitKind, LaterEffects, PermitSource, RefreshGuard,
@@ -217,6 +217,14 @@ pub fn check_image_recovery_outcome(observed: Result<Option<u64>, PhaseBError<u6
             && (result == Err(ImageRecoveryError::FinalityRequired) <==> error is Fatal || error is CreateCredentialExpiry),
     };
     assert(exact && receipt == Ok(Some(17)) && lost == Ok(None) && retry == Ok(None) && unverified == Err(ImageRecoveryError::Unverified) && refused == Err(ImageRecoveryError::FinalityRequired)); // checks image_recovery_outcome_result with image_update_client::check_image_recovery_outcome in fenced_timeout::image_update::rollback_preserves_receipt_and_distinguishes_unverified_runtime
+}
+
+pub fn check_image_quiescence_required(observed: Option<bool>) {
+    let required = image_quiescence_required(observed);
+    let ordinary = image_quiescence_required(None);
+    let missing = image_quiescence_required(Some(false));
+    let present = image_quiescence_required(Some(true));
+    assert((required <==> (observed matches Some(receipt) && !receipt)) && !ordinary && missing && !present); // checks image_quiescence_required_result with image_update_client::check_image_quiescence_required in fenced_timeout::image_update::unpublished_recovery_needs_the_exact_allocation_and_home
 }
 
 pub fn check_image_recovery_claim(kind: MajorOpKind, sandbox: &str, target: ReceiverQuiescence<'_>) {
