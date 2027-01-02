@@ -1,7 +1,7 @@
 //! Resolve the service IDs for a verified owner's selected creation or message.
 use super::{credentials::ManagedCredentialAuthority, profiles, AuthState, Config, MongoStores};
 use axum::{response::Response, Extension, Router};
-use cma_auth::{auth::keys::KeyIssuer, person_access::Operation};
+use cma_auth::auth::keys::KeyIssuer;
 use layer1_public::rest::{
     personal_services::{ServiceReview, Target},
     AgentLifecycleCreateRequest,
@@ -99,8 +99,8 @@ impl Reader {
         Some(row.content.credential_services(&self.baseline))
     }
 
-    // formal: no decision — Project only the target owner's managed Sandbox services and pinned connection.
-    async fn current(&self, owner: &SubjectId, id: SandboxId, pin: bool) -> Option<Vec<ServiceId>> {
+    // formal: no decision — Project only the target owner's managed Sandbox service names for initial consent.
+    async fn current(&self, owner: &SubjectId, id: SandboxId) -> Option<Vec<ServiceId>> {
         let sandbox = self.stores.sandbox_model.get_sandbox(&id).await.ok()??;
         if sandbox.id != id
             || sandbox.owner != *owner
@@ -109,80 +109,60 @@ impl Reader {
         {
             return None;
         }
-        if !pin {
-            return Some(sandbox.credential.effective_reaches());
-        }
-        Some(
-            crate::sandbox::effective_credential_services(&sandbox)
-                .into_iter()
-                .collect(),
-        )
+        Some(sandbox.credential.effective_reaches())
     }
-    // formal: no decision — Read the requested service names or their pinned connections from the same verified target.
-    async fn requirements(
-        &self,
-        owner: &SubjectId,
-        target: Target<'_>,
-        pin: bool,
-    ) -> Option<(Operation, Vec<ServiceId>)> {
+}
+
+#[async_trait::async_trait]
+impl ServiceReview for Reader {
+    // formal: no decision — Name the services on the selected resource when asking for initial consent.
+    async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
         let model = &self.stores.sandbox_model;
-        Some(match target {
+        let mut services = match target {
             Target::Create(request) => {
-                let services = match (&request.sandbox_id, &request.workspace_id) {
+                match (&request.sandbox_id, &request.workspace_id) {
                     (None, None) => inline(
                         request,
                         self.defaults.clone(),
                         &self.baseline,
                         self.public_choice,
-                        pin,
+                        false,
                     )?,
-                    (Some(id), None) => self.current(owner, SandboxId(id.clone()), pin).await?,
+                    (Some(id), None) => self.current(owner, SandboxId(id.clone())).await?,
                     (None, Some(id)) => {
                         let id = WorkspaceId(id.clone());
                         let row = model.get_workspace(&id).await.ok()??;
                         if row.owner != *owner || row.id != id {
                             return None;
                         }
-                        self.current(owner, row.sandbox_id, pin).await?
+                        self.current(owner, row.sandbox_id).await?
                     }
                     _ => return None,
-                };
-                (Operation::Create, services)
+                }
             }
-            Target::Sandbox(id, revision) => {
-                (Operation::Create, self.profile(owner, id, revision).await?)
-            }
+            Target::Sandbox(id, revision) => self.profile(owner, id, revision).await?,
             Target::Message(id) => {
                 let row = model.get_agent(id).await.ok()??;
                 if row.owner != *owner || row.id != *id {
                     return None;
                 }
-                (
-                    Operation::Message,
-                    self.current(owner, row.sandbox_id, pin).await?,
-                )
+                return self.current(owner, row.sandbox_id).await;
             }
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl ServiceReview for Reader {
-    // formal: no decision — Add default Agent requirements to the services of the selected creation.
-    async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
-        let (operation, mut services) = self.requirements(owner, target, false).await?;
-        if operation == Operation::Create {
-            services.extend(self.defaults.credential_services(&self.baseline));
-        }
+        };
+        services.extend(self.defaults.credential_services(&self.baseline));
         Some(services)
     }
 
-    // formal: core — Review the current handle against the selected target's exact connections. | person_access::service_answer
+    // formal: core — Only a new Sandbox needs a new key with the selected connections. | person_access::service_answer
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response> {
-        let (operation, services) = self.requirements(owner, target, true).await?;
-        self.auth
-            .review_handle_services(owner, &self.issuer, &services, operation)
-            .await
+        let services = match target {
+            Target::Create(request) => inline(
+                request, self.defaults.clone(), &self.baseline, self.public_choice, true,
+            )?,
+            Target::Sandbox(id, revision) => self.profile(owner, id, revision).await?,
+            _ => return None,
+        };
+        self.auth.review_handle_services(owner, &self.issuer, &services).await
     }
 }
 

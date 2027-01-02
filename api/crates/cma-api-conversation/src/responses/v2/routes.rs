@@ -46,13 +46,12 @@ pub(super) use contract::{__path_capabilities, capabilities, CreateV2ResponseReq
     )
 )]
 pub(super) async fn create(
-    personal: crate::rest::personal_services::Review,
     State(state): State<ResponsesV2State>,
     auth: Auth,
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    submit(personal, state, auth, headers, body, None).await
+    submit(state, auth, headers, body, None).await
 }
 #[utoipa::path(
     post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
@@ -69,18 +68,15 @@ pub(super) async fn create(
     )
 )]
 pub(super) async fn create_alias(
-    personal: crate::rest::personal_services::Review,
     State(state): State<ResponsesV2State>,
     auth: Auth,
     Path(agent_id): Path<String>,
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let alias = Some(AgentId(agent_id));
-    submit(personal, state, auth, headers, body, alias).await
+    submit(state, auth, headers, body, Some(AgentId(agent_id))).await
 }
 async fn submit(
-    personal: crate::rest::personal_services::Review,
     state: ResponsesV2State,
     auth: Auth,
     headers: HeaderMap,
@@ -226,14 +222,6 @@ async fn submit(
                 );
             }
         }
-    }
-    if let Some(response) = personal
-        .check(crate::rest::personal_services::Target::Message(
-            &submission.agent_id,
-        ))
-        .await
-    {
-        return response;
     }
     let policy_revision = binding_policy
         .as_ref()

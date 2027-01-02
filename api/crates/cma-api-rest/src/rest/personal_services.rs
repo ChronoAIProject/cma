@@ -36,9 +36,14 @@ impl<S: Send + Sync> FromRequestParts<S> for Review {
 }
 
 impl Review {
-    // formal: no decision — Forward a typed target and its request-scoped owner evidence.
+    // formal: no decision — Forward the profile or inline request for a new Sandbox key.
     pub async fn check(self, target: Target<'_>) -> Option<Response> {
         let (owner, service) = self.0?;
+        match &target {
+            Target::Message(_) => return None,
+            Target::Create(request) if request.workspace_id.is_some() || request.sandbox_id.is_some() => return None,
+            _ => {}
+        }
         service.refusal(&owner.0, target).await
     }
 }

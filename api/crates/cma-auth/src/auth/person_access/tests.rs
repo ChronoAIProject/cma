@@ -57,6 +57,7 @@ fn request() -> RequestAuth {
 
 #[derive(Default)]
 struct Calls {
+    service_reads: usize,
     end_handle: bool,
     renewed: Option<String>,
     posts: HashMap<String, (Value, Value, Value)>,
@@ -146,7 +147,10 @@ impl Fixture {
                     }
                 }),
             );
-        let app = app.route("/api/v1/user-services",axum::routing::get(|| async {
+        let service_calls = calls.clone();
+        let app = app.route("/api/v1/user-services",axum::routing::get(move || {
+            service_calls.lock().unwrap().service_reads += 1;
+            async {
             axum::Json(json!([
                 {"id":"first","slug":"model","credential_source":{"type":"personal"},"is_active":true},
                 {"id":"team","slug":"repo","credential_source":{"type":"org","allowed":true},"is_active":true},
@@ -155,7 +159,7 @@ impl Fixture {
                 {"id":"viewer","slug":"view","credential_source":{"type":"org","allowed":false},"is_active":true},
                 {"id":"paused","slug":"disabled","credential_source":{"type":"personal"},"is_active":false}
             ]))
-        }));
+        }}));
         let exchange = calls.clone();
         let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
             if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
@@ -1161,8 +1165,7 @@ async fn another_row_cannot_settle_an_unresolved_first_insert() {
 }
 
 #[tokio::test]
-async fn creation_and_message_name_only_missing_live_connections_then_accept_widened_consent() {
-    use crate::person_access::Operation;
+async fn new_sandboxes_name_only_missing_live_connections_then_accept_widened_consent() {
     use layer2_core::ServiceId;
     let token = |allowed: &[&str]| {
         format!(
@@ -1182,10 +1185,10 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
         .unwrap();
     f.calls.lock().unwrap().renewed = Some(token(&["first", "team", "other"]));
     let services = ["repo", "tools", "model", "mine"].map(ServiceId::new);
-    for operation in [Operation::Create, Operation::Create, Operation::Message] {
+    for _ in 0..2 {
         let response = f
             .auth
-            .review_handle_services(&owner, &f.issuer, &services, operation)
+            .review_handle_services(&owner, &f.issuer, &services)
             .await
             .unwrap();
         let (status, body) = read_response(response).await;
@@ -1208,8 +1211,7 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
             .review_handle_services(
                 &owner,
                 &f.issuer,
-                &[ServiceId::new(name)],
-                Operation::Create
+                &[ServiceId::new(name)]
             )
             .await
             .is_none());
@@ -1217,7 +1219,7 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
     f.calls.lock().unwrap().renewed = Some(token(&["mine", "other", "first"]));
     assert!(f
         .auth
-        .review_handle_services(&owner, &f.issuer, &services, Operation::Message)
+        .review_handle_services(&owner, &f.issuer, &services)
         .await
         .is_none());
     assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
@@ -1504,25 +1506,108 @@ async fn a_signed_job_without_a_session_reaches_creation_without_requesting_a_bi
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     assert!(f.store.subject(&request().subject).await.unwrap().is_none());
     assert!(f.calls.lock().unwrap().posts.is_empty());
-    let at = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let key = crate::auth::nyxid_proxy::jwt::Signer::primary().token(
-        &json!({
-            "sub":"owner", "iss":ISSUER,"aud":"https://client.example.test",
-            "iat":at,"exp":at+60,"jti":"agent","nyx_service_id":"service",
-            "principal_kind":"agent","owner_sub":"owner","api_key_id":"caller-key",
-            "permissions":["cma:sandbox:use","cma:agent:write"]
-        }),
-        "test-key",
-    );
-    let (status, answer) = signed_post(&app, path, &key, body).await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-    assert!(f.calls.lock().unwrap().posts.is_empty());
     let (status, answer) =
         signed_post(&app, path, &assertion("person", Some("session")), body).await;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert_eq!(answer["code"], "consent_required");
     assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+}
+
+fn agent_assertion(jti: &str) -> String {
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    crate::auth::nyxid_proxy::jwt::Signer::primary().token(
+        &json!({
+            "sub":"owner", "iss":ISSUER,"aud":"https://client.example.test",
+            "iat":at,"exp":at+60,"jti":jti,"nyx_service_id":"service",
+            "principal_kind":"agent","owner_sub":"owner","api_key_id":"caller-key",
+            "permissions":["cma:sandbox:use","cma:agent:write"]
+        }),
+        "test-key",
+    )
+}
+
+#[tokio::test]
+async fn a_signed_agent_without_a_turn_gets_the_person_step_unless_exchange_is_off() {
+    use std::sync::atomic::AtomicUsize;
+    for code in ["person_required", "exchange_not_allowed"] {
+        let f = Fixture::configured(
+            vec![(403, json!({"error":code,"consent_url":LINK}).to_string())],
+            true,
+        ).await;
+        let admissions = Arc::new(AtomicUsize::new(0));
+        let count = admissions.clone();
+        let path = "/api/v1/agents";
+        let app = Router::new()
+            .route(path, post(move || async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                StatusCode::ACCEPTED
+            }))
+            .layer(axum::middleware::from_fn_with_state(
+                f.auth.clone(),
+                crate::auth::attach_subject,
+            ))
+            .layer(Extension(review_reader()));
+        let body = r#"{"name":"Agent"}"#;
+        let (status, answer) = signed_post(&app, path, &agent_assertion("agent-one"), body).await;
+        if code == "person_required" {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+            assert_eq!(answer["code"], code);
+            assert_eq!(answer["consent_url"], CREATE_LINK);
+            assert_eq!(answer["next_steps"], json!(["agree_in_nyxid","person_makes_this_call"]));
+            assert_eq!(admissions.load(Ordering::SeqCst), 0);
+        } else {
+            assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+            let (status, answer) = signed_post(&app, path, &agent_assertion("agent-two"), body).await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+            assert_eq!(admissions.load(Ordering::SeqCst), 2);
+        }
+        assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+        assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn existing_keys_keep_their_services_after_consent_narrows() {
+    use layer1_public::rest::personal_services::{HandleOwner, Review};
+    use layer2_core::AgentId;
+    let f = Fixture::new(vec![]).await;
+    let mut access = f.fetch().await;
+    // The access grants no services. The running Sandbox key already has repo and tools.
+    access.tokens.access_token = SecretValue::new(personal_token());
+    f.auth.publish_access(&request(), None, access).await.unwrap();
+    for (template, body) in [
+        ("/api/v1/agents/{id}/input", r#"{"text":"hello"}"#),
+        ("/api/v1/responses", r#"{"conversation":"fixture","input":"hello"}"#),
+        ("/api/v2/responses", r#"{"conversation":"fixture","input":"hello"}"#),
+        ("/api/v2/agents/{agent_id}/responses", r#"{"input":"hello"}"#),
+        ("/api/v1/agents", r#"{"name":"Second","sandbox_id":"existing"}"#),
+        ("/api/v1/agents", r#"{"name":"Second","workspace_id":"existing"}"#),
+    ] {
+        let app = Router::new()
+            .route(template, post(move |review: Review, owner: Option<Extension<HandleOwner>>, body: String| async move {
+                if template == "/api/v1/agents" {
+                    assert!(owner.is_some());
+                    let request = serde_json::from_str(&body).unwrap();
+                    assert!(review.check(Target::Create(&request)).await.is_none());
+                } else {
+                    assert!(owner.is_none());
+                    assert!(review.check(Target::Message(&AgentId("fixture".into()))).await.is_none());
+                }
+                StatusCode::ACCEPTED
+            }))
+            .layer(axum::middleware::from_fn_with_state(
+                f.auth.clone(),
+                crate::auth::attach_subject,
+            ))
+            .layer(Extension(review_reader()));
+        let path = template.replace("{id}","fixture").replace("{agent_id}","fixture");
+        let (status, answer) = submit(&app, &path, &personal_token(), body).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{template} {answer}");
+    }
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(calls.service_reads, 0);
+    assert_eq!(calls.posts.len(), 1);
 }

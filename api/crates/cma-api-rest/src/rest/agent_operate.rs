@@ -45,7 +45,6 @@ pub(super) fn routes() -> Router<AgentRoutesState> {
     )
 )]
 pub(crate) async fn input(
-    personal: crate::rest::personal_services::Review,
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
@@ -54,16 +53,6 @@ pub(crate) async fn input(
     key: IdempotencyKey,
     body: Result<RequestBody<AgentTextRequest>, BodyProblem>,
 ) -> Response {
-    if body.as_ref().ok().and_then(RequestBody::value).is_some() {
-        if let Some(response) = personal
-            .check(crate::rest::personal_services::Target::Message(&AgentId(
-                id.clone(),
-            )))
-            .await
-        {
-            return response;
-        }
-    }
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,

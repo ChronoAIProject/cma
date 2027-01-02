@@ -63,9 +63,10 @@ impl AccessCall {
         Some(problem::consent(operation, action, link, &required))
     }
 
-    // formal: core — Only calls using a handle need a review of its service scope. | person_access::renewal
+    // formal: core — Only creations using a handle can need review before issuing a new key. | person_access::renewal
     fn observe(&mut self, row: Option<&SubjectAuthState>) {
         self.handle_owner = row
+            .filter(|_| self.route == Some(Operation::Create))
             .filter(|row| row.renewal() == crate::person_access::Renewal::Handle)
             .map(|row| row.subject.clone());
     }
@@ -197,7 +198,7 @@ impl AccessCall {
         if stored(current) == StoredAccess::Working {
             return Ok(None);
         }
-        let caller = if !identity.has_owner_session && !identity.has_owner_turn {
+        let caller = if identity.person && !identity.has_owner_session && !identity.has_owner_turn {
             Caller::Away
         } else if identity.person {
             Caller::Person

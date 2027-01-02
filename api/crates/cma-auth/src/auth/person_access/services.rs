@@ -10,7 +10,7 @@ use crate::{
         owner_renewal_rules::renewal_scope_covers,
         refresh, AuthMode, AuthState,
     },
-    person_access::{service_answer, Operation, Renewal, ServiceAnswer},
+    person_access::{service_answer, Renewal, ServiceAnswer},
     SubjectAuthState,
 };
 
@@ -90,7 +90,6 @@ impl AuthState {
         owner: &SubjectId,
         issuer: &KeyIssuer,
         required: &[ServiceId],
-        _operation: Operation,
     ) -> Option<Response> {
         use super::problem;
         let AuthMode::Provider { client_id, .. } = &self.mode else {

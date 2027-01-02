@@ -11,7 +11,7 @@ struct PersonAccessProblem {
     title: String,
     status: u16,
     detail: String,
-    /// consent_required, person_required or service_not_allowed
+    /// consent_required, person_required or, for a new Sandbox only, service_not_allowed
     code: String,
     retryable: bool,
     /// Sorted service slugs. A link is omitted above 40 distinct services.
@@ -50,13 +50,16 @@ pub(super) fn describe(document: &mut OpenApi) {
         };
         for (status, detail) in [
             ("403", "person_required. Follow agree_in_nyxid when consent_url is present, then person_makes_this_call. The person performs the requested work once. Do not repeat that work with the key."),
-            ("409", "consent_required. Follow agree_in_nyxid, then repeat_this_call. For service_not_allowed, allow_these_services lists the missing services to select before repeat_this_call."),
+            ("409", "consent_required. Follow agree_in_nyxid, then repeat_this_call."),
         ] {
             let response = operation.responses.responses.entry(status.into())
                 .or_insert_with(|| Response::new("Personal access required.").into());
             if let RefOr::T(response) = response {
                 response.description.push(' ');
                 response.description.push_str(detail);
+                if status == "409" && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes") {
+                    response.description.push_str(" Only when creating a new Sandbox, service_not_allowed names missing services. Follow allow_these_services before repeat_this_call.");
+                }
                 response.content.entry("application/problem+json".into()).or_insert_with(|| {
                     Content::new(Some(Ref::from_schema_name("PersonAccessProblem")))
                 });
@@ -86,10 +89,13 @@ mod tests {
                 assert!(path.ends_with("/responses"));
                 continue;
             }
+            let conflict = responses["409"]["description"].as_str().unwrap();
+            for term in ["service_not_allowed", "allow_these_services"] {
+                assert_eq!(conflict.contains(term),matches!(path,"/api/v1/agents" | "/api/v1/sandboxes"),"{path}");
+            }
             for (status, code, step) in [
                 ("403", "person_required", "person_makes_this_call"),
                 ("409", "consent_required", "repeat_this_call"),
-                ("409", "service_not_allowed", "allow_these_services"),
             ] {
                 let description = responses[status]["description"].as_str().unwrap();
                 assert!(
