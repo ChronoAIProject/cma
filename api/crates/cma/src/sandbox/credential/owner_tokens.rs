@@ -20,6 +20,13 @@ impl ServiceAccessOwnerTokens {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ServiceAccessOwnerTokens {
+    async fn retirement_access(
+        &self,
+        owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        self.auth.retirement_access(owner).await
+    }
+
     async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
         OwnerTokenSource::return_access_for_erasure(self.auth.as_ref(), owner).await
     }

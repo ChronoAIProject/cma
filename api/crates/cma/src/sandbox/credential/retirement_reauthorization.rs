@@ -168,39 +168,68 @@ impl ManagedSandboxCredentials {
             .map_err(CredentialError::Unavailable)
     }
 
-    // formal: core — Limit application retirement to the exact managed obligation after owner absence. | owner_renewal_rules::renewal_token_unavailable_requires_approval
-    pub(super) async fn end_retired_key(&self, sandbox: &Sandbox, id: &str) -> bool {
-        use cma_auth::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval;
-        if !self.issuer.has_retirement_client() || !sandbox.credential.source.is_managed() {
-            return false;
+    // formal: core — Only a managed key belonging to this owner and parent may use the configured issuer under a current claim. | person_access::app_may_end_key
+    pub(super) async fn end_retired_key(
+        &self,
+        sandbox: &Sandbox,
+        id: &str,
+        approval_needed: bool,
+        current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, CredentialError> {
+        use cma_auth::person_access::{app_may_end_key, StoredAccess};
+        if !self.issuer.has_retirement_client() || !approval_needed {
+            return Ok(false);
         }
-        if sandbox.allows_retirement_credential_recovery() {
-            if !matches!(self.proves_retirement_key(sandbox, id).await, Ok(true)) {
-                return false;
-            }
-        } else if sandbox
+        let retiring = sandbox.allows_retirement_credential_recovery();
+        let displaced = !sandbox
             .credential
             .current
             .iter()
             .chain(&sandbox.credential.pending)
             .any(|key| key.provider_key_id == id)
-            || !sandbox
+            && sandbox
                 .credential
                 .revoke_debt
                 .iter()
-                .any(|debt| debt.provider_key_id == id)
-        {
-            return false;
-        }
-        let presence = self
-            .tokens
-            .token_for(&sandbox.owner)
+                .any(|debt| debt.provider_key_id == id);
+        let key_named = cma_auth::auth::keys::valid_provider_key_id(id)
+            && (displaced || (retiring && self.proves_retirement_key(sandbox, id).await?));
+        let parent_covers = sandbox.credential.source.is_managed() && (retiring || displaced);
+        // Displaced debt has no issuer field of its own. Reject any contrary issuance record.
+        let same_issuer = match self
+            .custody
+            .issuance(sandbox)
             .await
-            .ok()
-            .map(|value| value.is_some());
-        renewal_token_unavailable_requires_approval(presence)
-            && WorkAuthority::current().is_ok()
-            && self.issuer.end_client_key(id).await
+            .map_err(custody_error)?
+        {
+            Some(intent) => {
+                intent.sandbox_id == sandbox.id
+                    && intent.owner == sandbox.owner
+                    && matches!(intent.identity, IssuanceIdentity::Prepared { provider_identity, .. }
+                    if provider_identity == self.issuer.provider_identity())
+            }
+            None => sandbox.credential.source.is_managed(),
+        };
+        let access = self.tokens.retirement_access(&sandbox.owner).await;
+        let claim_held = current();
+        if !app_may_end_key(
+            approval_needed,
+            key_named,
+            same_issuer,
+            parent_covers,
+            claim_held,
+            access,
+        ) {
+            if !claim_held || matches!(access, None | Some(StoredAccess::Working)) {
+                return Err(CredentialError::RenewalAuthorityUnavailable);
+            }
+            return Ok(false);
+        }
+        let ended = self.issuer.end_client_key(id).await;
+        if !current() {
+            return Err(CredentialError::RenewalAuthorityUnavailable);
+        }
+        Ok(ended)
     }
 
     pub(super) async fn revoke_managed_key(
@@ -208,6 +237,15 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         id: &str,
     ) -> Result<(), CredentialError> {
+        let current = || {
+            use layer2_core::sandbox::store::ClaimedWork;
+            WorkAuthority::current().is_ok_and(|claims| {
+                claims.iter().any(|claim| {
+                    matches!(claim.claimed(), ClaimedWork::Sandbox(row)
+                    if row.owner == sandbox.owner && row.id == sandbox.id)
+                })
+            })
+        };
         let recovery = sandbox.work.retirement_credential_recovery;
         if !self.uses_retirement_reauthorization(sandbox) {
             if recovery.is_some() {
@@ -215,12 +253,21 @@ impl ManagedSandboxCredentials {
                     "retirement credential scope changed".into(),
                 ));
             }
-            let token = match self.owner_token(sandbox).await {
-                Ok(token) => token,
-                Err(CredentialError::Security(_)) if self.end_retired_key(sandbox, id).await => {
-                    return Ok(())
+            let token = self
+                .tokens
+                .token_for_sandbox(sandbox)
+                .await
+                .map_err(CredentialError::Unavailable)?;
+            let Some(token) = token else {
+                if self
+                    .end_retired_key(sandbox, id, token.is_none(), &current)
+                    .await?
+                {
+                    return Ok(());
                 }
-                Err(error) => return Err(error),
+                return Err(CredentialError::Security(
+                    "the owner has no renewable NyxID authority".into(),
+                ));
             };
             return self
                 .issuer
@@ -244,7 +291,10 @@ impl ManagedSandboxCredentials {
             None
         };
         let Some(token) = token else {
-            if self.end_retired_key(sandbox, id).await {
+            if self
+                .end_retired_key(sandbox, id, token.is_none(), &current)
+                .await?
+            {
                 return Ok(());
             }
             return Err(issued_under.map_or_else(

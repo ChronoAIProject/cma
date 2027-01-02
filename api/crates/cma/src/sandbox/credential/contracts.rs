@@ -218,6 +218,13 @@ pub(crate) struct MaintenanceOwnerToken {
 
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
+    async fn retirement_access(
+        &self,
+        _owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        None
+    }
+
     async fn return_access_for_erasure(&self, _owner: &SubjectId) -> Result<(), String> {
         Err("access return unavailable".into())
     }
@@ -270,6 +277,13 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for AuthState {
+    async fn retirement_access(
+        &self,
+        owner: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        AuthState::retirement_access(self, owner).await
+    }
+
     async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
         AuthState::return_access_for_erasure(self, owner)
             .await

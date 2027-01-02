@@ -29,6 +29,18 @@ fn begin_retirement(sandbox: &mut Sandbox) {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ScopedTokens {
+    async fn retirement_access(
+        &self,
+        _: &SubjectId,
+    ) -> Option<cma_auth::person_access::StoredAccess> {
+        use cma_auth::person_access::StoredAccess;
+        Some(if self.0.lock().unwrap().is_some() {
+            StoredAccess::Working
+        } else {
+            StoredAccess::Absent
+        })
+    }
+
     async fn retirement_baseline(
         &self,
         _: &Sandbox,
@@ -344,14 +356,36 @@ async fn the_application_only_ends_displaced_managed_keys_after_owner_absence() 
             live.credential.current = key;
         }
         assert!(controller
-            .revoke_for_maintenance(&live, debt, deadline)
+            .revoke_for_maintenance(&live, debt, deadline, &|| true)
             .await
             .is_err());
     }
     assert!(controller.revoke(&row, "unrelated").await.is_err());
+    let between = crate::sandbox::credential::BetweenRenewals::new(&row.owner).await;
+    let stopped = ManagedSandboxCredentials::new(
+        controller.issuer.clone(),
+        between.clone(),
+        Arc::new(MemoryCustody::default()),
+    );
+    for unreadable in [false, true] {
+        between.store.set_unavailable(unreadable);
+        assert_eq!(
+            stopped
+                .revoke_for_maintenance(&row, debt, deadline, &|| true)
+                .await,
+            Err(CredentialError::RenewalAuthorityUnavailable)
+        );
+    }
+    assert_eq!(between.observed.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        controller
+            .revoke_for_maintenance(&row, debt, deadline, &|| false)
+            .await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    );
     assert!(requests.lock().unwrap().is_empty());
     controller
-        .revoke_for_maintenance(&row, debt, deadline)
+        .revoke_for_maintenance(&row, debt, deadline, &|| true)
         .await
         .unwrap();
     *tokens.0.lock().unwrap() = Some(observe(RetirementAuthorityVersion {
@@ -361,7 +395,7 @@ async fn the_application_only_ends_displaced_managed_keys_after_owner_absence() 
         token_generation: None,
     }));
     assert!(controller
-        .revoke_for_maintenance(&row, debt, deadline)
+        .revoke_for_maintenance(&row, debt, deadline, &|| true)
         .await
         .is_err());
     assert_eq!(
