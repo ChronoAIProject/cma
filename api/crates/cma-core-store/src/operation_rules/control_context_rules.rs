@@ -185,7 +185,18 @@ pub fn worker_checkout(checkout: ControlCheckout<'_>) -> bool {
         ))]
         while index < branch.len() {
             let byte = branch[index];
-            if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
+            if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    let bad = index as int;
+                    assert(prefix@.len() < bad < branch@.len());
+                    assert(!control_branch_hex(branch@[bad]));
+                    assert(!control_worker_checkout_result(checkout, true)) by {
+                        if control_worker_checkout_result(checkout, true) {
+                            assert(control_branch_hex(branch@[bad]));
+                        }
+                    }
+                }
                 return false;
             }
             index += 1;
