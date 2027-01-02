@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -139,3 +139,3 @@
+                 }
+-                return Err((index, error));
++                return Err((0, error));
+             }

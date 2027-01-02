@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -41,3 +41,3 @@
+     match observed {
+-        Ok(guard) => Ok(guard),
++        Ok(_) => Err(conflict),
+         Err(_) => Err(conflict),

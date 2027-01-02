@@ -30,6 +30,20 @@ pub fn resolve_work_lease_read<T, E>(
     }
 }
 
+/// Keep an acquired guard and use the caller's authority refusal for a poisoned lock.
+#[cfg_attr(verus_keep_ghost, verus_spec(resolved =>
+    ensures work_lease_lock_rule(observed, conflict, resolved),
+))]
+pub fn resolve_work_lease_lock<T, Poison, E>(
+    observed: Result<T, Poison>,
+    conflict: E,
+) -> Result<T, E> {
+    match observed {
+        Ok(guard) => Ok(guard),
+        Err(_) => Err(conflict),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct WorkParentIdentity<'a> {
@@ -73,4 +87,66 @@ pub fn work_lease_grant_accepted(granted_ns: u128, remaining_ns: u128) -> bool {
 ))]
 pub fn work_renewal_uses_request_window(current_remaining_ns: u128) -> bool {
     current_remaining_ns > WORK_RENEW_SECONDS as u128 * NANOS_PER_SECOND
+}
+
+/// Return the original chain after checking each authority exactly in order.
+/// An absent scope is empty, and a refusal stops at the first checked entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires work_chain_checks_available(&input, check),
+    ensures work_chain_result_rule(&input, check, result),
+))]
+pub fn validate_work_chain<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    input: Option<Vec<T>>,
+    check: Check,
+) -> Result<Vec<T>, (usize, E)> {
+    let Some(chain) = &input else {
+        return Ok(Vec::new());
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= chain.len(),
+            input is Some,
+            (&input matches Some(stored) && chain == stored),
+            work_chain_checks_available(&input, check),
+            work_chain_live_prefix(chain, check, index),
+        decreases chain.len() - index,
+    ))]
+    while index < chain.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |i: usize| i < chain@.len() implies #[trigger] check.requires((chain, i)) by {
+                reveal(work_chain_checks_available);
+            }
+            assert(check.requires((chain, index)));
+        }
+        let observed = check(chain, index);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { assert(check.ensures((chain, index), observed)); }
+        match observed {
+            Ok(_unit) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(observed == Ok(_unit));
+                    assert(_unit == ());
+                    assert(check.ensures((chain, index), Ok(())));
+                }
+            }
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(observed == Err(error));
+                    assert(check.ensures((chain, index), Err(error)));
+                }
+                return Err((index, error));
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(check.ensures((chain, index), Ok(())));
+            assert forall |i: usize| i <= index implies #[trigger] check.ensures((chain, i), Ok(()))
+                by { if i < index { reveal(work_chain_live_prefix); } }
+        }
+        index += 1;
+    }
+    Ok(input.unwrap())
 }

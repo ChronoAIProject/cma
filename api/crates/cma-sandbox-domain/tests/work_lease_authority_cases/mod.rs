@@ -1,6 +1,7 @@
 use cma_sandbox_domain::work_lease_authority::{
-    resolve_work_lease_read, work_deadline_is_live, work_lease_grant_accepted, work_parent_matches,
-    work_renewal_uses_request_window, WorkParentIdentity,
+    resolve_work_lease_lock, resolve_work_lease_read, validate_work_chain, work_deadline_is_live,
+    work_lease_grant_accepted, work_parent_matches, work_renewal_uses_request_window,
+    WorkParentIdentity,
 };
 
 #[test]
@@ -63,4 +64,35 @@ fn renewal_cutoff_keeps_the_earlier_deadline_at_the_nanosecond() {
     assert!(!work_renewal_uses_request_window(2_999_999_999));
     assert!(!work_renewal_uses_request_window(3_000_000_000));
     assert!(work_renewal_uses_request_window(3_000_000_001));
+}
+
+#[test]
+fn work_chain_defaults_to_empty_and_stops_on_the_first_failed_entry() {
+    let observed = std::cell::RefCell::new(Vec::new());
+    let check = |entries: &Vec<u8>, index: usize| {
+        let entry = entries[index];
+        observed.borrow_mut().push(entry);
+        if entry == 0 {
+            Ok(())
+        } else {
+            Err(entry)
+        }
+    };
+
+    assert_eq!(validate_work_chain(None, check), Ok(Vec::new()));
+    assert!(observed.borrow().is_empty());
+    assert_eq!(
+        validate_work_chain(Some(vec![0, 17, 23]), check),
+        Err((1, 17))
+    );
+    assert_eq!(&*observed.borrow(), &[0, 17]);
+    assert_eq!(validate_work_chain(Some(vec![0, 0]), check), Ok(vec![0, 0]));
+    assert_eq!(&*observed.borrow(), &[0, 17, 0, 0]);
+}
+
+#[test]
+fn poisoned_work_lease_lock_returns_only_the_authority_refusal() {
+    assert_eq!(resolve_work_lease_lock(Ok::<_, u8>(37), 19), Ok(37));
+    assert_eq!(resolve_work_lease_lock(Err::<u64, _>(11), 19), Err(19));
+    assert_eq!(resolve_work_lease_lock(Err::<u64, _>(13), 19), Err(19));
 }

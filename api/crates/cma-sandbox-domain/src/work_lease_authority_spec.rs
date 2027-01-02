@@ -16,6 +16,15 @@ pub open spec fn work_lease_read_rule<T, E>(
     }
 }
 
+pub open spec fn work_lease_lock_rule<T, Poison, E>(
+    observed: Result<T, Poison>, conflict: E, resolved: Result<T, E>,
+) -> bool {
+    match observed {
+        Ok(guard) => resolved == Ok(guard),
+        Err(_) => resolved == Err(conflict),
+    }
+}
+
 pub open spec fn work_parent_binding_rule(
     workspace_parent: Option<WorkParentIdentity<'_>>,
     observed: WorkParentIdentity<'_>,
@@ -41,6 +50,41 @@ pub open spec fn work_lease_grant_rule(
 pub open spec fn work_renewal_cutoff_rule(current_remaining_ns: u128, request_window: bool) -> bool {
     !request_window <==> current_remaining_ns as int
         <= WORK_RENEW_SECONDS as int * 1_000_000_000
+}
+
+#[verifier::prophetic]
+pub open spec fn work_chain_live_prefix<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    entries: &Vec<T>, check: Check, end: usize,
+) -> bool {
+    forall |i: usize| i < end ==> #[trigger] check.ensures((entries, i), Ok(()))
+}
+
+#[verifier::prophetic]
+pub open spec fn work_chain_checks_available<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    chain: &Option<Vec<T>>, check: Check,
+) -> bool {
+    match chain {
+        None => chain is None,
+        Some(entries) => forall |i: usize| i < entries@.len() ==> #[trigger] check.requires((entries, i)),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn work_chain_result_rule<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    chain: &Option<Vec<T>>, check: Check, result: Result<Vec<T>, (usize, E)>,
+) -> bool {
+    match chain {
+        None => result matches Ok(checked) && checked@.len() == 0,
+        Some(entries) => match result {
+            Ok(checked) => checked@ == entries@
+                && work_chain_live_prefix(entries, check, entries@.len() as usize),
+            Err((index, error)) => {
+                &&& index < entries@.len()
+                &&& work_chain_live_prefix(entries, check, index)
+                &&& check.ensures((entries, index), Err(error))
+            },
+        },
+    }
 }
 
 }

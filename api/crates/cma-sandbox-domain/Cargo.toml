@@ -1390,6 +1390,8 @@ items = [
     "work_lease_authority::WorkParentIdentity::sandbox_id",
     "work_lease_authority::WorkParentIdentity::owner",
     "work_lease_authority::resolve_work_lease_read",
+    "work_lease_authority::resolve_work_lease_lock",
+    "work_lease_authority::validate_work_chain",
     "work_lease_authority::work_parent_matches",
     "work_lease_authority::work_deadline_is_live",
     "work_lease_authority::work_lease_grant_accepted",
