@@ -2,7 +2,15 @@ use cma_core_store::delete_publication::terminal::{
     delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
     DeleteTerminalWrite,
 };
+use cma_core_store::delete_publication::terminal_receipt::{
+    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
+    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+};
 use cma_core_store::delete_publication::*;
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    status::AgentStatus,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -67,5 +75,44 @@ verus! {
         let undispatched = delete_terminal_guard(DeleteFinalitySource::Undispatched, target, lease, fence);
         let offline = delete_terminal_guard(DeleteFinalitySource::Offline, target, lease, fence);
         assert(purged.status is Deleting && purged.target == target && purged.lease == lease && purged.write_fence == fence && purged.require_live_custody && undispatched.require_live_custody && !offline.require_live_custody); // checks delete_terminal_guard_result with delete_publication_client::terminal_guard in delete_publication::terminal_guard_binds_the_row_and_requires_live_custody_only_for_numbered_delete
+    }
+
+    fn terminal_subject() {
+        proof { reveal_strlit("workspace"); reveal_strlit("moved"); }
+        let subject = DeleteReceiptIdentity {
+            agent: "agent", owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "worktree",
+        };
+        let row = DeleteReceiptIdentity {
+            agent: Some("agent"), owner: Some("owner"), sandbox: Some("sandbox"),
+            workspace: Some("workspace"), worktree: Some("worktree"),
+        };
+        let accepted = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject, row);
+        let moved = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { workspace: Some("moved"), ..row });
+        let undated = delete_receipt_subject(AgentStatus::Deleted, None, subject, row);
+        assert(accepted && !moved && !undated); // checks delete_receipt_subject_result with delete_publication_client::terminal_subject in delete_publication::delete_receipt_requires_exact_subject_and_valid_time
+    }
+
+    fn terminal_marker() {
+        proof { reveal_strlit("delete"); }
+        let lease = LeaseObservation {
+            id: "delete", kind: MajorOpKind::DeleteAgent, fence: 12, origin: 10,
+            owner: "member", until_ms: 46000, deadline_ms: 45000, phase: OpExecPhase::Executing,
+        };
+        let marker = DeleteReceiptMarker {
+            row_revision: Some(8), operation: Some("delete"), write_fence: Some(12), settled_revision: Some(8),
+        };
+        let current = delete_receipt_marker(&lease, 8, marker);
+        let older = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { write_fence: Some(10), ..marker });
+        let stale_revision = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { settled_revision: Some(7), ..marker });
+        assert(current && !older && !stale_revision); // checks delete_receipt_marker_result with delete_publication_client::terminal_marker in delete_publication::delete_receipt_marker_rejects_the_origin_fence_and_stale_revision
+    }
+
+    fn terminal_finality(agent: &str, operation: &str) {
+        let current = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 5, slot: agent, operation }, agent, 5);
+        let stale = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 4, slot: agent, operation }, agent, 5);
+        let local = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(2) }, agent, 5);
+        let empty = delete_receipt_next(DeleteReceiptEvidence::Undispatched { fields: 1 }, agent, 5);
+        assert((current matches DeleteReceiptNext::VerifyPurgeKey(key) && key@ == operation@) && stale is Refuse && local is Accept && empty is VerifyEmptyJournal); // checks delete_receipt_next_result with delete_publication_client::terminal_finality in delete_publication::delete_receipt_finality_preserves_the_key_and_refuses_stale_or_extra_fields
     }
 }
