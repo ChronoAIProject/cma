@@ -24,10 +24,10 @@ struct PinFixture {
     lease: ActiveOpLease,
     request: RestartAgentRequest,
     open: AgentOpenRequest,
-    authority: Authority,
+    authority: Arc<Authority>,
 }
 
-fn pin_authority(agent: &Agent, member: &str, epoch: u64) -> Authority {
+fn pin_authority(agent: &Agent, member: &str, epoch: u64) -> Arc<Authority> {
     Authority::new(
         OwnershipToken {
             agent_id: agent.id.clone(),

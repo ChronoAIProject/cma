@@ -426,10 +426,11 @@ async fn publish_startup_receipt(
                 publication = Some((written, publishing));
             }
             StartupReadyEffect::Commit(receiver, started) => {
+                let started = *started;
                 if receiver.is_some() {
                     let _ = staged.take().flatten().map(StagedReceiver::activate);
                 }
-                worker.startup_ready_committed(startup, *started);
+                worker.startup_ready_committed(startup, started);
                 return Ok(Confirmed::Applied(()));
             }
             StartupReadyEffect::Finish(action, receiver) => {

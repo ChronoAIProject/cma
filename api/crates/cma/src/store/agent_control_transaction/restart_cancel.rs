@@ -370,7 +370,7 @@ impl crate::store::MongoSandboxStore {
                 );
                 match (plan, stored.as_ref()) {
                     (ReservationRead::DecodeLease, Some(row)) => {
-                        let stored_lease = mongodb::bson::deserialize_from_bson(
+                        let stored_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
                             row.get("op_lease")
                                 .cloned()
                                 .ok_or(SandboxStoreError::Conflict)?,
