@@ -372,9 +372,9 @@ pub open spec fn provision_bootstrap_request_action_result<Target, Error>(
             observed matches ProvisionBootstrapRequestObservation::Home(original, Ok(expected))
                 && (target, boot@) == (expected, original@),
         ProvisionBootstrapRequestAction::Build(target, boot, command, total) =>
-            observed matches ProvisionBootstrapRequestObservation::Execution { target: expected, boot: original, admitted, planned_depth }
-                && provision_execution_matches(admitted, planned_depth)
-                && admitted matches Some((cmd, max, _))
+            observed matches ProvisionBootstrapRequestObservation::Execution {
+                target: expected, boot: original, admitted: Some((cmd, max, depth)), planned_depth,
+            } && depth == planned_depth
                 && (target, boot@, command, total) == (expected, original@, cmd, max),
         ProvisionBootstrapRequestAction::InvalidAuthority => match observed {
             ProvisionBootstrapRequestObservation::Entry(entry) =>
