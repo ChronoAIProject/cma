@@ -1,465 +1,267 @@
 use cma_core_store::operation_rules::{
-    control_context_rules::ControlIdentity, restart_pin_rules::PredecessorStanding,
-    restart_predecessor_rules::*,
+    control_context_rules::ControlSubject, restart_predecessor_rules::*,
 };
-use cma_operation_runner::fenced_timeout::restart_custody_rules::{
-    RestartAcceptance, RestartRuntime, RestartSource,
-};
-use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
+use cma_sandbox_domain::status::AgentStatus;
 
-const AGENT: ControlIdentity<'static> = ControlIdentity {
+const SUBJECT: ControlSubject<'static> = ControlSubject {
     agent: "agent",
     owner: "owner",
     worktree: "worktree",
     workspace: "workspace",
     sandbox: "sandbox",
 };
-const RUNTIME: RestartRuntime<'static> = RestartRuntime {
+const AGENT: RestartAgent<'static> = RestartAgent {
+    subject: SUBJECT,
+    status: AgentStatus::Restarting,
+    conversation: Some("conversation"),
+    revision: 21,
+};
+const STOP: StopEvidence<'static> = StopEvidence {
+    agent: "agent",
+    workspace: "workspace",
     sandbox: "sandbox",
     generation: 11,
     home: "home",
     boot: "original",
-};
-const STOP: RetainedStop<'static> = RetainedStop {
-    agent: "agent",
-    workspace: "workspace",
-    runtime: RUNTIME,
     operation: "stop",
     fence: 17,
-    completed_at: "completed",
+    completed_at: Some(100),
 };
-const ROW: PredecessorRow<'static> = PredecessorRow {
+const RECEIPT: ConsumedStop<'static> = ConsumedStop {
+    operation: "stop",
+    reason: Some("owner"),
+    subject: SUBJECT,
+    revision: 20,
+};
+const ROW: RestartRecord<'static> = RestartRecord {
     revision: 21,
     conversation: "conversation",
-    trimmed_conversation: "conversation",
+    trimmed: "conversation",
     generation: 11,
-    closed_incarnation: 4,
-    restart_incarnation: 5,
-    numbered: true,
-};
-const NO_CLOSE: PredecessorClose<'static> = PredecessorClose {
-    operation: None,
-    digest: None,
-};
-const RETAINED: ActivePredecessor<'static> = ActivePredecessor {
-    row: ROW,
-    close: NO_CLOSE,
+    closed: 4,
+    restarted: 5,
+    close: (None, None),
     evidence: Some(STOP),
-    receipt_operation: Some("stop"),
-    stopped_seconds: Some(100),
-};
-const ACCEPTED: AcceptedPredecessor<'static> = AcceptedPredecessor {
-    source: RestartAcceptance {
-        agent: "agent",
-        worktree: "worktree",
-        operation: "restart",
-        revision: 21,
-        next_incarnation: 5,
-        conversation: "conversation",
-        predecessor: "stop",
-        stop_agent: "agent",
-        stop_workspace: "workspace",
-        stop_operation: "stop",
-        stop_fence: 17,
-        stopped_runtime: RUNTIME,
-        qualified_runtime: None,
-    },
-    trimmed_conversation: "conversation",
-    completed_at: "completed",
-    completed_seconds: Some(100),
-    accepted_seconds: Some(100),
-};
-const CURRENT: RestartSource<'static> = RestartSource {
-    agent: "agent",
-    workspace: "workspace",
-    worktree: "worktree",
-    sandbox: "sandbox",
-    conversation: Some("conversation"),
-    revision: 21,
-    generation: Some(4),
-    operation: "restart",
-    original_fence: 18,
-    write_fence: 19,
+    stopped_at: Some(100),
+    stop: Some(RECEIPT),
 };
 
 #[test]
 fn retained_owner_stop_must_precede_the_restart() {
-    let valid = PredecessorReceipt {
-        target: AGENT,
-        revision: 20,
-        owner_stop: true,
-    };
-    assert!(predecessor_stop(AGENT, 21, 21, None));
-    assert!(predecessor_stop(AGENT, 21, 21, Some(valid)));
-    for receipt in [
-        PredecessorReceipt {
-            owner_stop: false,
-            ..valid
+    assert!(times_ordered(Some(7), Some(7)));
+    assert!(times_ordered(Some(7), Some(8)));
+    assert!(!times_ordered(Some(8), Some(7)));
+    assert!(!times_ordered(Some(7), None));
+    assert!(!times_ordered(None, Some(7)));
+    assert!(stop_consumed(&RECEIPT, &AGENT, 21));
+    assert!(!stop_consumed(&RECEIPT, &AGENT, 20));
+    for stop in [
+        ConsumedStop {
+            reason: None,
+            ..RECEIPT
         },
-        PredecessorReceipt {
+        ConsumedStop {
+            reason: Some("operator"),
+            ..RECEIPT
+        },
+        ConsumedStop {
+            subject: ControlSubject {
+                owner: "foreign",
+                ..SUBJECT
+            },
+            ..RECEIPT
+        },
+        ConsumedStop {
             revision: -1,
-            ..valid
+            ..RECEIPT
         },
-        PredecessorReceipt {
-            revision: 21,
-            ..valid
-        },
-        PredecessorReceipt {
-            target: ControlIdentity {
-                agent: "other",
-                ..AGENT
-            },
-            ..valid
-        },
-        PredecessorReceipt {
-            target: ControlIdentity {
-                owner: "other",
-                ..AGENT
-            },
-            ..valid
-        },
-        PredecessorReceipt {
-            target: ControlIdentity {
-                worktree: "other",
-                ..AGENT
-            },
-            ..valid
-        },
-        PredecessorReceipt {
-            target: ControlIdentity {
-                workspace: "other",
-                ..AGENT
-            },
-            ..valid
-        },
-        PredecessorReceipt {
-            target: ControlIdentity {
-                sandbox: "other",
-                ..AGENT
-            },
-            ..valid
+        ConsumedStop {
+            revision: 22,
+            ..RECEIPT
         },
     ] {
-        assert!(!predecessor_stop(AGENT, 21, 21, Some(receipt)));
+        assert!(!stop_consumed(&stop, &AGENT, 23));
     }
-    assert!(!predecessor_stop(AGENT, 19, 21, Some(valid)));
 }
 
 #[test]
 fn numbered_and_historical_predecessors_use_their_own_witnesses() {
-    let numbered = |stop, stopped_seconds, completed_seconds| ConsumedStop::Numbered {
-        stop,
-        stopped_seconds,
-        completed_seconds,
-    };
-    let exact = numbered(STOP, Some(100), Some(100));
+    assert_eq!(consumed_operation(&ROW, &SUBJECT, None), Some("stop"));
     assert_eq!(
-        consumed_stop(AGENT, 11, None, NO_CLOSE, exact),
+        consumed_operation(&RestartRecord { stop: None, ..ROW }, &SUBJECT, None),
         Some("stop")
     );
-    assert_eq!(
-        consumed_stop(AGENT, 11, Some("stop"), NO_CLOSE, exact),
-        Some("stop")
-    );
-    for source in [
-        numbered(STOP, None, Some(100)),
-        numbered(STOP, Some(100), None),
-        numbered(STOP, Some(100), Some(101)),
-        numbered(
-            RetainedStop {
-                agent: "foreign",
-                ..STOP
-            },
-            Some(100),
-            Some(100),
-        ),
-        numbered(
-            RetainedStop {
-                workspace: "foreign",
-                ..STOP
-            },
-            Some(100),
-            Some(100),
-        ),
-        numbered(
-            RetainedStop {
-                operation: "",
-                ..STOP
-            },
-            Some(100),
-            Some(100),
-        ),
-        numbered(RetainedStop { fence: 0, ..STOP }, Some(100), Some(100)),
-    ] {
-        assert_eq!(
-            consumed_stop(AGENT, 11, Some("stop"), NO_CLOSE, source),
-            None
-        );
-    }
-    for runtime in [
-        RestartRuntime {
+    for evidence in [
+        StopEvidence {
+            agent: "foreign",
+            ..STOP
+        },
+        StopEvidence {
+            workspace: "foreign",
+            ..STOP
+        },
+        StopEvidence {
             sandbox: "foreign",
-            ..RUNTIME
+            ..STOP
         },
-        RestartRuntime {
+        StopEvidence {
             generation: 12,
-            ..RUNTIME
+            ..STOP
         },
-        RestartRuntime {
-            home: "",
-            ..RUNTIME
+        StopEvidence { home: "", ..STOP },
+        StopEvidence { boot: "", ..STOP },
+        StopEvidence {
+            operation: "",
+            ..STOP
         },
-        RestartRuntime {
-            boot: "",
-            ..RUNTIME
+        StopEvidence {
+            operation: "foreign",
+            ..STOP
+        },
+        StopEvidence { fence: 0, ..STOP },
+        StopEvidence {
+            completed_at: None,
+            ..STOP
+        },
+        StopEvidence {
+            completed_at: Some(101),
+            ..STOP
         },
     ] {
-        let wrong = numbered(RetainedStop { runtime, ..STOP }, Some(100), Some(100));
-        assert_eq!(consumed_stop(AGENT, 11, None, NO_CLOSE, wrong), None);
+        let wrong = RestartRecord {
+            evidence: Some(evidence),
+            ..ROW
+        };
+        assert_eq!(consumed_operation(&wrong, &SUBJECT, None), None);
     }
-    let close = PredecessorClose {
-        operation: Some("close"),
-        digest: Some("digest"),
+    for wrong in [
+        RestartRecord {
+            stopped_at: None,
+            ..ROW
+        },
+        RestartRecord {
+            close: (Some("close"), None),
+            ..ROW
+        },
+        RestartRecord {
+            close: (None, Some("digest")),
+            ..ROW
+        },
+    ] {
+        assert_eq!(consumed_operation(&wrong, &SUBJECT, None), None);
+    }
+    let historical = RestartRecord {
+        evidence: None,
+        close: (Some("close"), Some("digest")),
+        ..ROW
+    };
+    let no_stop = RestartRecord {
+        stop: None,
+        ..historical
     };
     assert_eq!(
-        consumed_stop(AGENT, 11, Some("other"), NO_CLOSE, exact),
+        consumed_operation(&historical, &SUBJECT, Some(("close", "digest"))),
+        Some("stop")
+    );
+    assert_eq!(
+        consumed_operation(&no_stop, &SUBJECT, Some(("close", "digest"))),
         None
     );
-    assert_eq!(consumed_stop(AGENT, 11, Some("stop"), close, exact), None);
-    let historical = ConsumedStop::Historical {
-        operation: "close",
-        digest: "digest",
-    };
     assert_eq!(
-        consumed_stop(AGENT, 11, Some("stop"), close, historical),
-        Some("stop")
+        consumed_operation(&historical, &SUBJECT, Some(("other", "digest"))),
+        None
     );
-    assert_eq!(consumed_stop(AGENT, 11, None, close, historical), None);
-    for wrong in [
-        PredecessorClose {
-            operation: Some("other"),
-            ..close
-        },
-        PredecessorClose {
-            digest: Some("other"),
-            ..close
-        },
-        PredecessorClose {
-            operation: None,
-            ..close
-        },
-        PredecessorClose {
-            digest: None,
-            ..close
-        },
-    ] {
-        assert_eq!(
-            consumed_stop(AGENT, 11, Some("stop"), wrong, historical),
-            None
-        );
-    }
+    assert_eq!(
+        consumed_operation(&historical, &SUBJECT, Some(("close", "other"))),
+        None
+    );
+    assert_eq!(consumed_operation(&historical, &SUBJECT, None), None);
 }
 
 #[test]
 fn present_restart_checks_revision_order_and_standing() {
-    use AgentStatus::{Restarting, Starting};
-    use PredecessorStanding::*;
-    let position = |row, revision, status, stop, delete| {
-        predecessor_position(
-            row,
-            revision,
-            Some("conversation"),
-            status,
-            "stop",
-            stop,
-            delete,
-        )
+    use AgentStatus::Starting;
+    use RecordStanding::*;
+    let higher = RestartAgent {
+        revision: 22,
+        ..AGENT
     };
-    assert_eq!(position(ROW, 20, Restarting, None, None), Refused);
-    assert_eq!(position(ROW, 21, Restarting, None, None), Present);
-    assert_eq!(position(ROW, 22, Restarting, None, None), Consistent);
-    let historical = PredecessorRow {
-        numbered: false,
+    let lower = RestartAgent {
+        revision: 20,
+        ..AGENT
+    };
+    let historical = RestartRecord {
+        evidence: None,
         ..ROW
     };
-    assert_eq!(position(historical, 21, Starting, None, None), Consistent);
-    assert_eq!(position(historical, 21, Restarting, None, None), Refused);
-    for wrong in [
-        PredecessorRow {
-            conversation: "other",
+    assert_eq!(record_standing(&ROW, &AGENT, "stop", None, None), Present);
+    assert_eq!(
+        record_standing(&ROW, &higher, "stop", None, None),
+        Consistent
+    );
+    assert_eq!(record_standing(&ROW, &lower, "stop", None, None), Refused);
+    assert_eq!(
+        record_standing(&historical, &AGENT, "stop", None, None),
+        Refused
+    );
+    assert_eq!(
+        record_standing(
+            &historical,
+            &RestartAgent {
+                status: Starting,
+                ..AGENT
+            },
+            "stop",
+            None,
+            None
+        ),
+        Consistent
+    );
+    assert!(later_control(None, 21, "stop"));
+    assert!(later_control(Some((22, "new")), 21, "stop"));
+    for receipt in [(21, "new"), (-1, "new"), (22, "stop")] {
+        assert!(!later_control(Some(receipt), 21, "stop"));
+        assert_eq!(
+            record_standing(&ROW, &higher, "stop", Some(receipt), None),
+            Refused
+        );
+        assert_eq!(
+            record_standing(&ROW, &higher, "stop", None, Some(receipt)),
+            Refused
+        );
+    }
+    for record in [
+        RestartRecord {
+            revision: -1,
             ..ROW
         },
-        PredecessorRow {
-            trimmed_conversation: "",
+        RestartRecord {
+            conversation: "wrong",
             ..ROW
         },
-        PredecessorRow {
+        RestartRecord { trimmed: "", ..ROW },
+        RestartRecord {
             generation: 0,
             ..ROW
         },
-        PredecessorRow {
-            closed_incarnation: 0,
+        RestartRecord {
+            closed: 0,
+            restarted: 1,
             ..ROW
         },
-        PredecessorRow {
-            closed_incarnation: u64::MAX,
+        RestartRecord {
+            closed: u64::MAX,
+            restarted: 0,
             ..ROW
         },
-        PredecessorRow {
-            restart_incarnation: 6,
+        RestartRecord {
+            restarted: 6,
             ..ROW
         },
     ] {
-        assert_eq!(position(wrong, 21, Restarting, None, None), Refused);
-    }
-    for receipt in [
-        LaterReceipt {
-            operation: "later",
-            revision: 21,
-        },
-        LaterReceipt {
-            operation: "later",
-            revision: -1,
-        },
-        LaterReceipt {
-            operation: "stop",
-            revision: 22,
-        },
-    ] {
-        assert_eq!(position(ROW, 22, Restarting, Some(receipt), None), Refused);
-        assert_eq!(position(ROW, 22, Restarting, None, Some(receipt)), Refused);
-    }
-    let later = LaterReceipt {
-        operation: "later",
-        revision: 22,
-    };
-    assert_eq!(position(ROW, 22, Restarting, None, Some(later)), Consistent);
-}
-
-#[test]
-fn acceptance_binds_the_original_numbered_stop() {
-    assert!(accepted_predecessor_matches(RETAINED, ACCEPTED));
-    for stop in [
-        RetainedStop {
-            agent: "other",
-            ..STOP
-        },
-        RetainedStop {
-            workspace: "other",
-            ..STOP
-        },
-        RetainedStop {
-            operation: "other",
-            ..STOP
-        },
-        RetainedStop { fence: 18, ..STOP },
-        RetainedStop {
-            completed_at: "other",
-            ..STOP
-        },
-        RetainedStop {
-            runtime: RestartRuntime {
-                sandbox: "other",
-                ..RUNTIME
-            },
-            ..STOP
-        },
-        RetainedStop {
-            runtime: RestartRuntime {
-                generation: 12,
-                ..RUNTIME
-            },
-            ..STOP
-        },
-        RetainedStop {
-            runtime: RestartRuntime {
-                home: "other",
-                ..RUNTIME
-            },
-            ..STOP
-        },
-        RetainedStop {
-            runtime: RestartRuntime {
-                boot: "other",
-                ..RUNTIME
-            },
-            ..STOP
-        },
-    ] {
-        assert!(!accepted_predecessor_matches(
-            ActivePredecessor {
-                evidence: Some(stop),
-                ..RETAINED
-            },
-            ACCEPTED,
-        ));
-    }
-    for stopped_seconds in [None, Some(99), Some(101)] {
-        assert!(!accepted_predecessor_matches(
-            ActivePredecessor {
-                stopped_seconds,
-                ..RETAINED
-            },
-            ACCEPTED,
-        ));
-    }
-    assert!(!accepted_predecessor_matches(
-        ActivePredecessor {
-            receipt_operation: Some("other"),
-            ..RETAINED
-        },
-        ACCEPTED,
-    ));
-    assert!(!accepted_predecessor_matches(
-        ActivePredecessor {
-            evidence: None,
-            ..RETAINED
-        },
-        ACCEPTED,
-    ));
-}
-
-#[test]
-fn current_predecessor_requires_a_current_restart_lease() {
-    let valid =
-        |status, kind, current| active_predecessor(RETAINED, status, kind, current, ACCEPTED);
-    assert!(valid(
-        AgentStatus::Restarting,
-        MajorOpKind::RestartAgent,
-        CURRENT
-    ));
-    assert!(!valid(
-        AgentStatus::Starting,
-        MajorOpKind::RestartAgent,
-        CURRENT
-    ));
-    assert!(!valid(
-        AgentStatus::Restarting,
-        MajorOpKind::DeleteAgent,
-        CURRENT
-    ));
-    for wrong in [
-        RestartSource {
-            operation: "other",
-            ..CURRENT
-        },
-        RestartSource {
-            write_fence: 17,
-            ..CURRENT
-        },
-        RestartSource {
-            generation: Some(u64::MAX),
-            ..CURRENT
-        },
-        RestartSource {
-            conversation: None,
-            ..CURRENT
-        },
-    ] {
-        assert!(!valid(
-            AgentStatus::Restarting,
-            MajorOpKind::RestartAgent,
-            wrong
-        ));
+        assert_eq!(
+            record_standing(&record, &AGENT, "stop", None, None),
+            Refused
+        );
     }
 }

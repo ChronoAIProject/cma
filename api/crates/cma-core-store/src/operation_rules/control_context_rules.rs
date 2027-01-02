@@ -7,79 +7,109 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("control_context_rules_spec.rs");
 
+/// The stored row and lineage that one receipt or Agent names.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct ControlIdentity<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct ControlSubject<'a> {
     pub agent: &'a str,
-    pub owner: &'a str,
     pub worktree: &'a str,
     pub workspace: &'a str,
     pub sandbox: &'a str,
+    pub owner: &'a str,
 }
 
+/// Why a control does not reach its Agent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ControlTargetCheck {
-    WrongKey,
-    NotFound,
-    InvalidCounter,
-    Conflict,
-    Exact,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetRefusal {
+    Identity,
+    Owner,
+    Counters,
+    Lineage,
 }
 
-// Rule — Refuse the wrong key before checking owner. Conceal foreign owners before checking counters and parent IDs.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_target_result(stored, requested, revision, next_fence, result)))]
-pub fn control_target(
-    stored: ControlIdentity<'_>,
-    requested: ControlIdentity<'_>,
-    revision: u64,
-    next_fence: u64,
-) -> ControlTargetCheck {
-    use ControlTargetCheck::*;
-    if stored.agent != requested.agent {
-        WrongKey
-    } else if stored.owner != requested.owner {
-        NotFound
-    } else if revision == 0 || next_fence == 0 {
-        InvalidCounter
-    } else if stored.worktree != requested.worktree
-        || stored.workspace != requested.workspace
-        || stored.sandbox != requested.sandbox
-    {
-        Conflict
-    } else {
-        Exact
+/// The identity of the Worktree that was read for one Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct WorktreeRow<'a> {
+    pub id: &'a str,
+    pub agent: Option<&'a str>,
+    pub workspace: &'a str,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+}
+
+/// The parents that were read for one Agent: a Workspace with its Sandbox and owner, and a Sandbox with its owner.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ParentRows<'a> {
+    pub worktree: WorktreeRow<'a>,
+    pub workspace: (&'a str, &'a str, &'a str),
+    pub sandbox: (&'a str, &'a str),
+}
+
+// Rule — A stored text is this one only when it is present and equal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lineage_text_rule(stored, text, result)))]
+pub fn stored_text(stored: Option<&str>, text: &str) -> bool {
+    match stored {
+        Some(stored) => stored == text,
+        None => false,
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct ControlParents<'a> {
-    pub worktree: &'a str,
-    pub worktree_agent: Option<&'a str>,
-    pub worktree_owner: &'a str,
-    pub worktree_workspace: &'a str,
-    pub worktree_sandbox: &'a str,
-    pub workspace: &'a str,
-    pub workspace_owner: &'a str,
-    pub workspace_sandbox: &'a str,
-    pub sandbox: &'a str,
-    pub sandbox_owner: &'a str,
+// Rule — A control is refused for another identity first, then for another owner, an unset revision or work fence, and another lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures target_refusal_rule(agent, counters, target, result)))]
+pub fn target_refusal(
+    agent: &ControlSubject<'_>,
+    counters: (u64, u64),
+    target: &ControlSubject<'_>,
+) -> Option<TargetRefusal> {
+    if agent.agent != target.agent {
+        Some(TargetRefusal::Identity)
+    } else if agent.owner != target.owner {
+        Some(TargetRefusal::Owner)
+    } else if counters.0 == 0 || counters.1 == 0 {
+        Some(TargetRefusal::Counters)
+    } else if agent.worktree != target.worktree
+        || agent.workspace != target.workspace
+        || agent.sandbox != target.sandbox
+    {
+        Some(TargetRefusal::Lineage)
+    } else {
+        None
+    }
 }
 
-// Rule — The Worktree, Workspace and Sandbox name the same Agent, owner and parent graph as the Agent row.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_parent_links_result(agent, parents, result)))]
-pub fn control_parent_links(agent: ControlIdentity<'_>, parents: ControlParents<'_>) -> bool {
-    parents.worktree == agent.worktree
-        && matches!(parents.worktree_agent, Some(id) if id == agent.agent)
-        && parents.worktree_owner == agent.owner
-        && parents.worktree_workspace == agent.workspace
-        && parents.worktree_sandbox == agent.sandbox
-        && parents.workspace == agent.workspace
-        && parents.workspace_owner == agent.owner
-        && parents.workspace_sandbox == agent.sandbox
-        && parents.sandbox == agent.sandbox
-        && parents.sandbox_owner == agent.owner
+// Rule — Every parent has the identity that the Agent names, the same owner and the same parents above it, and the Worktree names the Agent back.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_lineage_rule(agent, parents, result)))]
+pub fn parents_match(agent: &ControlSubject<'_>, parents: &ParentRows<'_>) -> bool {
+    parents.worktree.id == agent.worktree
+        && stored_text(parents.worktree.agent, agent.agent)
+        && parents.worktree.workspace == agent.workspace
+        && parents.worktree.sandbox == agent.sandbox
+        && parents.worktree.owner == agent.owner
+        && parents.workspace.0 == agent.workspace
+        && parents.workspace.1 == agent.sandbox
+        && parents.workspace.2 == agent.owner
+        && parents.sandbox.0 == agent.sandbox
+        && parents.sandbox.1 == agent.owner
+}
+
+// Rule — A receipt belongs to the Agent of the same lineage and owner, at its revision or an earlier one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_subject_rule(target, agent, scheduled, revision, result)))]
+pub fn receipt_subject_matches(
+    target: &ControlSubject<'_>,
+    agent: &ControlSubject<'_>,
+    scheduled: i64,
+    revision: u64,
+) -> bool {
+    target.agent == agent.agent
+        && target.worktree == agent.worktree
+        && target.workspace == agent.workspace
+        && target.sandbox == agent.sandbox
+        && target.owner == agent.owner
+        && scheduled >= 0
+        && scheduled as u64 <= revision
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

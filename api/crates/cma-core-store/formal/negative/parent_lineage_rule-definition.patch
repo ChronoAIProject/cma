@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -29,3 +29,3 @@
+         &&& (parents.workspace.0@, parents.workspace.1@, parents.workspace.2@) == (agent.workspace@, agent.sandbox@, agent.owner@)
+-        &&& (parents.sandbox.0@, parents.sandbox.1@) == (agent.sandbox@, agent.owner@)
++        &&& parents.sandbox.0@ == agent.sandbox@
+     }

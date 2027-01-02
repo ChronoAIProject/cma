@@ -1,110 +1,70 @@
-use cma_operation_runner::fenced_timeout::restart_custody_rules::restart_source_result;
-
 verus! {
 
-pub open spec fn predecessor_stop_result(
-    agent: ControlIdentity<'_>, agent_revision: u64, restart_revision: i64,
-    receipt: Option<PredecessorReceipt<'_>>, result: bool,
-) -> bool {
-    result <==> (receipt matches Some(stop) ==> {
-        &&& stop.owner_stop
-        &&& (stop.target.agent@, stop.target.owner@, stop.target.worktree@,
-            stop.target.workspace@, stop.target.sandbox@)
-            == (agent.agent@, agent.owner@, agent.worktree@, agent.workspace@, agent.sandbox@)
-        &&& 0 <= stop.revision as int <= agent_revision as int
-        &&& stop.revision < restart_revision
-    })
+pub open spec fn times_rule(earlier: Option<u64>, later: Option<u64>, result: bool) -> bool {
+    result <==> earlier is Some && later is Some && earlier->0 <= later->0
 }
 
-pub open spec fn consumed_stop_result(
-    agent: ControlIdentity<'_>, generation: u64, receipt_operation: Option<&str>,
-    close: PredecessorClose<'_>, source: ConsumedStop<'_>, result: Option<&str>,
-) -> bool {
-    match source {
-        ConsumedStop::Numbered { stop, stopped_seconds, completed_seconds } => {
-            let valid = {
-                &&& close.operation is None && close.digest is None
-                &&& (stop.agent@, stop.workspace@, stop.runtime.sandbox@) == (agent.agent@, agent.workspace@, agent.sandbox@)
-                &&& stop.runtime.generation == generation
-                &&& stop.runtime.home@.len() > 0 && stop.runtime.boot@.len() > 0
-                &&& stop.fence > 0 && stop.operation@.len() > 0
-                &&& (receipt_operation matches Some(operation) ==> operation@ == stop.operation@)
-                &&& ((stopped_seconds, completed_seconds) matches (Some(stopped), Some(completed)) && completed <= stopped)
-            };
-            &&& (result is Some <==> valid)
-            &&& (result matches Some(operation) ==> operation@ == stop.operation@)
-        }
-        ConsumedStop::Historical { operation, digest } => {
-            let exact = (close.operation matches Some(stored) && stored@ == operation@)
-                && (close.digest matches Some(stored) && stored@ == digest@);
-            &&& (result is Some <==> exact && receipt_operation is Some)
-            &&& (result is Some ==> result == receipt_operation)
-        }
-    }
-}
-
-pub open spec fn follows_predecessor(
-    row: PredecessorRow<'_>, consumed: &str, receipt: Option<LaterReceipt<'_>>,
-) -> bool {
-    receipt matches Some(receipt) ==> receipt.revision as int > row.revision as int
-        && receipt.operation@ != consumed@
-}
-
-pub open spec fn predecessor_position_result(
-    row: PredecessorRow<'_>, agent_revision: u64, agent_conversation: Option<&str>,
-    status: AgentStatus, consumed: &str, stop: Option<LaterReceipt<'_>>,
-    delete: Option<LaterReceipt<'_>>, result: PredecessorStanding,
-) -> bool {
-    let fits = {
-        &&& row.revision <= agent_revision
-        &&& agent_conversation matches Some(id) && id@ == row.conversation@
-        &&& row.trimmed_conversation@.len() > 0
-        &&& row.generation > 0
-        &&& row.closed_incarnation > 0
-        &&& row.restart_incarnation as int == row.closed_incarnation as int + 1
-        &&& follows_predecessor(row, consumed, stop)
-        &&& follows_predecessor(row, consumed, delete)
-    };
-    let current = row.revision == agent_revision;
-    &&& (result is Present <==> fits && current && row.numbered)
-    &&& (result is Consistent <==> fits && (!current || !row.numbered && status is Starting))
-    &&& (result is Refused <==> !fits || current && !row.numbered && !(status is Starting))
-}
-
-pub open spec fn accepted_predecessor_result(
-    row: ActivePredecessor<'_>, accepted: AcceptedPredecessor<'_>, result: bool,
-) -> bool {
-    let source = accepted.source;
-    let runtime = source.stopped_runtime;
+pub open spec fn stop_consumed_rule(stop: &ConsumedStop<'_>, agent: &RestartAgent<'_>, revision: i64, result: bool) -> bool {
     result <==> {
-        &&& row.row.revision == source.revision
-        &&& row.row.conversation@ == source.conversation@
-        &&& row.row.generation == runtime.generation
-        &&& (row.row.closed_incarnation as int + 1 == source.next_incarnation as int)
-        &&& row.row.restart_incarnation == source.next_incarnation
-        &&& row.close.operation is None && row.close.digest is None
-        &&& row.evidence matches Some(stop) && {
-            &&& (stop.agent@, stop.workspace@, stop.operation@, stop.fence, stop.completed_at@)
-                == (source.stop_agent@, source.stop_workspace@, source.stop_operation@, source.stop_fence, accepted.completed_at@)
-            &&& (stop.runtime.sandbox@, stop.runtime.generation, stop.runtime.home@, stop.runtime.boot@)
-                == (runtime.sandbox@, runtime.generation, runtime.home@, runtime.boot@)
-        }
-        &&& source.stop_agent@ == source.agent@
-        &&& source.stop_operation@ == source.predecessor@
-        &&& (row.receipt_operation matches Some(operation) ==> operation@ == source.predecessor@)
-        &&& (row.stopped_seconds, accepted.completed_seconds, accepted.accepted_seconds)
-            matches (Some(stopped), Some(completed), Some(admitted)) && completed <= stopped <= admitted
+        &&& super::control_context_rules::lineage_text_rule(stop.reason, "owner", true)
+        &&& super::control_context_rules::receipt_names(&stop.subject, &agent.subject, stop.revision, agent.revision)
+        &&& stop.revision < revision
     }
 }
 
-pub open spec fn active_predecessor_result(
-    row: ActivePredecessor<'_>, status: AgentStatus, kind: MajorOpKind,
-    current: RestartSource<'_>, accepted: AcceptedPredecessor<'_>, result: bool,
+pub open spec fn consumed_operation_rule(
+    record: &RestartRecord<'_>, agent: &ControlSubject<'_>, close: Option<(&str, &str)>, result: Option<&str>,
 ) -> bool {
-    result <==> status is Restarting && kind is RestartAgent
-        && restart_source_result(current, accepted.source, true)
-        && accepted.trimmed_conversation@.len() > 0
-        && accepted_predecessor_result(row, accepted, true)
+    let evidence = record.evidence->0;
+    let complete = {
+        &&& record.close.0 is None && record.close.1 is None
+        &&& evidence.agent@ == agent.agent@ && evidence.workspace@ == agent.workspace@ && evidence.sandbox@ == agent.sandbox@
+        &&& evidence.generation == record.generation
+        &&& evidence.home@.len() > 0 && evidence.boot@.len() > 0 && evidence.operation@.len() > 0
+        &&& evidence.fence > 0
+        &&& record.stop is Some ==> record.stop->0.operation@ == evidence.operation@
+        &&& times_rule(evidence.completed_at, record.stopped_at, true)
+    };
+    let numbered = {
+        &&& record.stop is Some
+        &&& close matches Some(close) && {
+            &&& super::control_context_rules::lineage_text_rule(record.close.0, close.0, true)
+            &&& super::control_context_rules::lineage_text_rule(record.close.1, close.1, true)
+        }
+    };
+    match result {
+        Some(operation) => if record.evidence is Some {
+            complete && operation@ == evidence.operation@
+        } else {
+            numbered && operation@ == record.stop->0.operation@
+        },
+        None => if record.evidence is Some { !complete } else { !numbered },
+    }
+}
+
+pub open spec fn later_control_rule(control: Option<(i64, &str)>, revision: i64, operation: &str, result: bool) -> bool {
+    result <==> (control is Some ==> revision < (control->0).0 && (control->0).1@ != operation@)
+}
+
+pub open spec fn record_standing_rule(
+    record: &RestartRecord<'_>, agent: &RestartAgent<'_>, operation: &str, stop: Option<(i64, &str)>, delete: Option<(i64, &str)>,
+    result: RecordStanding,
+) -> bool {
+    let consistent = {
+        &&& 0 <= record.revision <= agent.revision
+        &&& super::control_context_rules::lineage_text_rule(agent.conversation, record.conversation, true)
+        &&& record.trimmed@.len() > 0
+        &&& record.generation > 0
+        &&& 0 < record.closed && record.closed + 1 == record.restarted
+        &&& later_control_rule(stop, record.revision, operation, true)
+        &&& later_control_rule(delete, record.revision, operation, true)
+    };
+    let present = record.revision == agent.revision;
+    match result {
+        RecordStanding::Present => consistent && present && record.evidence is Some,
+        RecordStanding::Consistent => consistent && (!present || record.evidence is None && agent.status is Starting),
+        RecordStanding::Refused => !consistent || present && record.evidence is None && !(agent.status is Starting),
+    }
 }
 
 }

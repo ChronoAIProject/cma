@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -74,3 +74,3 @@
+     match (earlier, later) {
+-        (Some(earlier), Some(later)) => earlier <= later,
++        (Some(earlier), Some(later)) => earlier < later,
+         _ => false,

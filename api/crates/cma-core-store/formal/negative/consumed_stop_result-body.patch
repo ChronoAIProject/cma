@@ -1,9 +1,0 @@
---- a/src/operation_rules/restart_predecessor_rules.rs
-+++ b/src/operation_rules/restart_predecessor_rules.rs
-@@ -99,5 +99,5 @@
-                 && !stop.operation.is_empty()
-                 && !matches!(receipt_operation, Some(operation) if operation != stop.operation)
--                && matches!((stopped_seconds, completed_seconds), (Some(stopped), Some(completed)) if completed <= stopped)
-+                && matches!((stopped_seconds, completed_seconds), (Some(stopped), Some(completed)) if completed >= stopped)
-             {
-                 Some(stop.operation)

@@ -1,9 +1,0 @@
---- a/src/operation_rules/restart_predecessor_rules_spec.rs
-+++ b/src/operation_rules/restart_predecessor_rules_spec.rs
-@@ -87,5 +87,5 @@
-             &&& (stop.agent@, stop.workspace@, stop.operation@, stop.fence, stop.completed_at@)
-                 == (source.stop_agent@, source.stop_workspace@, source.stop_operation@, source.stop_fence, accepted.completed_at@)
--            &&& (stop.runtime.sandbox@, stop.runtime.generation, stop.runtime.home@, stop.runtime.boot@)
-+            &&& (stop.runtime.sandbox@, stop.runtime.generation, stop.runtime.home@, runtime.boot@)
-                 == (runtime.sandbox@, runtime.generation, runtime.home@, runtime.boot@)
-         }

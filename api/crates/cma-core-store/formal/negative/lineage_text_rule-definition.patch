@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn lineage_text_rule(stored: Option<&str>, text: &str, result: bool) -> bool {
+-    result <==> stored is Some && stored->0@ == text@
++    result <==> stored is Some
+ }

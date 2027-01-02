@@ -1,8 +1,0 @@
---- a/src/operation_rules/restart_predecessor_rules_spec.rs
-+++ b/src/operation_rules/restart_predecessor_rules_spec.rs
-@@ -64,5 +64,4 @@
-         &&& row.restart_incarnation as int == row.closed_incarnation as int + 1
-         &&& follows_predecessor(row, consumed, stop)
--        &&& follows_predecessor(row, consumed, delete)
-     };
-     let current = row.revision == agent_revision;

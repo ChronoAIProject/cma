@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_predecessor_rules_spec.rs
++++ b/src/operation_rules/restart_predecessor_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn times_rule(earlier: Option<u64>, later: Option<u64>, result: bool) -> bool {
+-    result <==> earlier is Some && later is Some && earlier->0 <= later->0
++    result <==> earlier is Some && later is Some && earlier->0 <= later->0 + 1
+ }

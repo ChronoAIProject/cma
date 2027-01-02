@@ -1,0 +1,6 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -108,3 +108,2 @@
+             && !evidence.boot.is_empty()
+-            && evidence.fence != 0
+             && !evidence.operation.is_empty()

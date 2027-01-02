@@ -1,9 +1,0 @@
---- a/src/operation_rules/control_context_rules.rs
-+++ b/src/operation_rules/control_context_rules.rs
-@@ -37,5 +37,5 @@
- ) -> ControlTargetCheck {
-     use ControlTargetCheck::*;
--    if stored.agent != requested.agent {
-+    if stored.agent == requested.agent {
-         WrongKey
-     } else if stored.owner != requested.owner {

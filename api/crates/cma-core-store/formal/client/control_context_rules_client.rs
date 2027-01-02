@@ -4,51 +4,57 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn check_control_target() {
-    proof { reveal_strlit("a"); reveal_strlit("b"); }
-    let a = ControlIdentity { agent: "a", owner: "a", worktree: "a", workspace: "a", sandbox: "a" };
-    let result = control_target(a, ControlIdentity { agent: "b", owner: "b", ..a }, 0, 0);
-    assert(result is WrongKey); // checks control_target_result with control_context_rules_client::check_control_target in control_context_rules::target_checks_precede_parent_reads
-    let result = control_target(a, ControlIdentity { owner: "b", sandbox: "b", ..a }, 0, 0);
-    assert(result is NotFound);
-    let result = control_target(a, ControlIdentity { sandbox: "b", ..a }, 0, 7);
-    assert(result is InvalidCounter);
-    let result = control_target(a, a, 7, 0);
-    assert(result is InvalidCounter);
-    let result = control_target(a, ControlIdentity { worktree: "b", ..a }, 7, 7);
-    assert(result is Conflict);
-    let result = control_target(a, ControlIdentity { workspace: "b", ..a }, 7, 7);
-    assert(result is Conflict);
-    let result = control_target(a, ControlIdentity { sandbox: "b", ..a }, 7, 7);
-    assert(result is Conflict);
-    let result = control_target(a, a, 7, 7);
-    assert(result is Exact);
+fn a_stored_text_is_present_and_equal(text: &str, other: &str)
+    requires text@ != other@,
+{
+    let same = stored_text(Some(text), text);
+    let foreign = stored_text(Some(other), text);
+    let missing = stored_text(None, text);
+    assert(same && !foreign && !missing); // checks lineage_text_rule with control_context_rules_client::a_stored_text_is_present_and_equal in control_context_rules::stored_text_requires_presence_and_equality
 }
 
-pub fn check_control_parent_links() {
+fn parents_name_their_agent(id: &str, other: &str)
+    requires id@ != other@,
+{
+    let agent = ControlSubject { agent: id, worktree: id, workspace: id, sandbox: id, owner: id };
+    let tree = WorktreeRow { id, agent: Some(id), workspace: id, sandbox: id, owner: id };
+    let parents = ParentRows { worktree: tree, workspace: (id, id, id), sandbox: (id, id) };
+    let exact = parents_match(&agent, &parents);
+    let free = parents_match(&agent, &ParentRows { worktree: WorktreeRow { agent: None, ..tree }, ..parents });
+    let moved = parents_match(&agent, &ParentRows { workspace: (id, other, id), ..parents });
+    let foreign = parents_match(&agent, &ParentRows { sandbox: (id, other), ..parents });
+    assert(exact && !free && !moved && !foreign); // checks parent_lineage_rule with control_context_rules_client::parents_name_their_agent in control_context_rules::each_link_and_owner_must_match_the_agent_row
+}
+
+fn a_receipt_names_one_agent(agent: &str, other: &str)
+    requires agent@ != other@,
+{
+    let own = ControlSubject { agent, worktree: agent, workspace: agent, sandbox: agent, owner: agent };
+    let same = receipt_subject_matches(&own, &own, 7, 7);
+    let earlier = receipt_subject_matches(&own, &own, 0, 7);
+    let later = receipt_subject_matches(&own, &own, 8, 7);
+    let negative = receipt_subject_matches(&own, &own, -1, 7);
+    let owner = receipt_subject_matches(&ControlSubject { owner: other, ..own }, &own, 7, 7);
+    let sandbox = receipt_subject_matches(&ControlSubject { sandbox: other, ..own }, &own, 7, 7);
+    assert(same && earlier && !later && !negative && !owner && !sandbox); // checks receipt_subject_rule with control_context_rules_client::a_receipt_names_one_agent in control_context_rules::receipt_subject_requires_exact_links_and_revision
+}
+
+fn check_target_refusal() {
     proof { reveal_strlit("a"); reveal_strlit("b"); }
-    let a = ControlIdentity { agent: "a", owner: "a", worktree: "a", workspace: "a", sandbox: "a" };
-    let p = ControlParents {
-        worktree: "a", worktree_agent: Some("a"), worktree_owner: "a", worktree_workspace: "a",
-        worktree_sandbox: "a", workspace: "a", workspace_owner: "a", workspace_sandbox: "a",
-        sandbox: "a", sandbox_owner: "a",
-    };
-    let wrong_sandbox_owner = control_parent_links(a, ControlParents { sandbox_owner: "b", ..p });
-    assert(!wrong_sandbox_owner); // checks control_parent_links_result with control_context_rules_client::check_control_parent_links in control_context_rules::each_link_and_owner_must_match_the_agent_row
-    let valid = control_parent_links(a, p);
-    let wrong_worktree = control_parent_links(a, ControlParents { worktree: "b", ..p });
-    let no_agent = control_parent_links(a, ControlParents { worktree_agent: None, ..p });
-    let wrong_agent = control_parent_links(a, ControlParents { worktree_agent: Some("b"), ..p });
-    let wrong_worktree_owner = control_parent_links(a, ControlParents { worktree_owner: "b", ..p });
-    let wrong_worktree_workspace = control_parent_links(a, ControlParents { worktree_workspace: "b", ..p });
-    let wrong_worktree_sandbox = control_parent_links(a, ControlParents { worktree_sandbox: "b", ..p });
-    let wrong_workspace = control_parent_links(a, ControlParents { workspace: "b", ..p });
-    let wrong_workspace_owner = control_parent_links(a, ControlParents { workspace_owner: "b", ..p });
-    let wrong_workspace_sandbox = control_parent_links(a, ControlParents { workspace_sandbox: "b", ..p });
-    let wrong_sandbox = control_parent_links(a, ControlParents { sandbox: "b", ..p });
-    assert(valid && !wrong_worktree && !no_agent && !wrong_agent && !wrong_worktree_owner
-        && !wrong_worktree_workspace && !wrong_worktree_sandbox && !wrong_workspace
-        && !wrong_workspace_owner && !wrong_workspace_sandbox && !wrong_sandbox);
+    let a = ControlSubject { agent: "a", owner: "a", worktree: "a", workspace: "a", sandbox: "a" };
+    let wrong_key = target_refusal(&a, (0, 0), &ControlSubject { agent: "b", owner: "b", ..a });
+    assert(wrong_key == Some(TargetRefusal::Identity)); // checks target_refusal_rule with control_context_rules_client::check_target_refusal in control_context_rules::target_checks_precede_parent_reads
+    let wrong_owner = target_refusal(&a, (0, 0), &ControlSubject { owner: "b", sandbox: "b", ..a });
+    let wrong_revision = target_refusal(&a, (0, 7), &ControlSubject { sandbox: "b", ..a });
+    let wrong_fence = target_refusal(&a, (7, 0), &a);
+    let wrong_worktree = target_refusal(&a, (7, 7), &ControlSubject { worktree: "b", ..a });
+    let wrong_workspace = target_refusal(&a, (7, 7), &ControlSubject { workspace: "b", ..a });
+    let wrong_sandbox = target_refusal(&a, (7, 7), &ControlSubject { sandbox: "b", ..a });
+    let exact = target_refusal(&a, (7, 7), &a);
+    assert(wrong_owner == Some(TargetRefusal::Owner));
+    assert(wrong_revision == Some(TargetRefusal::Counters) && wrong_fence == Some(TargetRefusal::Counters));
+    assert(wrong_worktree == Some(TargetRefusal::Lineage) && wrong_workspace == Some(TargetRefusal::Lineage)
+        && wrong_sandbox == Some(TargetRefusal::Lineage) && exact is None);
 }
 
 pub fn check_control_worker_parent_reads() {

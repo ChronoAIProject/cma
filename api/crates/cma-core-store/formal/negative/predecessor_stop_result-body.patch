@@ -1,8 +1,0 @@
---- a/src/operation_rules/restart_predecessor_rules.rs
-+++ b/src/operation_rules/restart_predecessor_rules.rs
-@@ -43,5 +43,4 @@
-     receipt.owner_stop
-         && receipt.target.agent == agent.agent
--        && receipt.target.owner == agent.owner
-         && receipt.target.worktree == agent.worktree
-         && receipt.target.workspace == agent.workspace

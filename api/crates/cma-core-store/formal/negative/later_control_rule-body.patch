@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -135,3 +135,3 @@
+             let same = control.1 == operation;
+-            control.0 > revision && !same
++            control.0 >= revision && !same
+         }

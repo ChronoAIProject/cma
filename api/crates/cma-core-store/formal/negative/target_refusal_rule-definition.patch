@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -14,3 +14,3 @@
+         Some(TargetRefusal::Identity) => agent.agent@ != target.agent@,
+-        Some(TargetRefusal::Owner) => agent.agent@ == target.agent@ && agent.owner@ != target.owner@,
++        Some(TargetRefusal::Owner) => agent.owner@ != target.owner@,
+         Some(TargetRefusal::Counters) => agent.agent@ == target.agent@ && agent.owner@ == target.owner@

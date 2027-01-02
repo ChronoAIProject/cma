@@ -2,39 +2,48 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub open spec fn control_target_result(
-    stored: ControlIdentity<'_>, requested: ControlIdentity<'_>, revision: u64,
-    next_fence: u64, result: ControlTargetCheck,
+pub open spec fn lineage_text_rule(stored: Option<&str>, text: &str, result: bool) -> bool {
+    result <==> stored is Some && stored->0@ == text@
+}
+
+pub open spec fn target_refusal_rule(
+    agent: &ControlSubject<'_>, counters: (u64, u64), target: &ControlSubject<'_>, result: Option<TargetRefusal>,
 ) -> bool {
-    let key = stored.agent@ == requested.agent@;
-    let owner = stored.owner@ == requested.owner@;
-    let counters = revision > 0 && next_fence > 0;
-    let parents = stored.worktree@ == requested.worktree@
-        && stored.workspace@ == requested.workspace@ && stored.sandbox@ == requested.sandbox@;
+    let lineage = agent.worktree@ == target.worktree@ && agent.workspace@ == target.workspace@ && agent.sandbox@ == target.sandbox@;
     match result {
-        ControlTargetCheck::WrongKey => !key,
-        ControlTargetCheck::NotFound => key && !owner,
-        ControlTargetCheck::InvalidCounter => key && owner && !counters,
-        ControlTargetCheck::Conflict => key && owner && counters && !parents,
-        ControlTargetCheck::Exact => key && owner && counters && parents,
+        Some(TargetRefusal::Identity) => agent.agent@ != target.agent@,
+        Some(TargetRefusal::Owner) => agent.agent@ == target.agent@ && agent.owner@ != target.owner@,
+        Some(TargetRefusal::Counters) => agent.agent@ == target.agent@ && agent.owner@ == target.owner@
+            && (counters.0 == 0 || counters.1 == 0),
+        Some(TargetRefusal::Lineage) => agent.agent@ == target.agent@ && agent.owner@ == target.owner@
+            && counters.0 > 0 && counters.1 > 0 && !lineage,
+        None => agent.agent@ == target.agent@ && agent.owner@ == target.owner@ && counters.0 > 0 && counters.1 > 0 && lineage,
     }
 }
 
-pub open spec fn control_parent_links_result(
-    agent: ControlIdentity<'_>, parents: ControlParents<'_>, result: bool,
-) -> bool {
+pub open spec fn parent_lineage_rule(agent: &ControlSubject<'_>, parents: &ParentRows<'_>, result: bool) -> bool {
+    let tree = parents.worktree;
     result <==> {
-        &&& parents.worktree@ == agent.worktree@
-        &&& parents.worktree_agent matches Some(id) && id@ == agent.agent@
-        &&& parents.worktree_owner@ == agent.owner@
-        &&& parents.worktree_workspace@ == agent.workspace@
-        &&& parents.worktree_sandbox@ == agent.sandbox@
-        &&& parents.workspace@ == agent.workspace@
-        &&& parents.workspace_owner@ == agent.owner@
-        &&& parents.workspace_sandbox@ == agent.sandbox@
-        &&& parents.sandbox@ == agent.sandbox@
-        &&& parents.sandbox_owner@ == agent.owner@
+        &&& (tree.id@, tree.workspace@, tree.sandbox@, tree.owner@) == (agent.worktree@, agent.workspace@, agent.sandbox@, agent.owner@)
+        &&& lineage_text_rule(tree.agent, agent.agent, true)
+        &&& (parents.workspace.0@, parents.workspace.1@, parents.workspace.2@) == (agent.workspace@, agent.sandbox@, agent.owner@)
+        &&& (parents.sandbox.0@, parents.sandbox.1@) == (agent.sandbox@, agent.owner@)
     }
+}
+
+pub open spec fn receipt_names(target: &ControlSubject, agent: &ControlSubject, scheduled: i64, revision: u64) -> bool {
+    &&& target.agent@ == agent.agent@
+    &&& target.worktree@ == agent.worktree@
+    &&& target.workspace@ == agent.workspace@
+    &&& target.sandbox@ == agent.sandbox@
+    &&& target.owner@ == agent.owner@
+    &&& 0 <= scheduled <= revision
+}
+
+pub open spec fn receipt_subject_rule(
+    target: &ControlSubject, agent: &ControlSubject, scheduled: i64, revision: u64, result: bool,
+) -> bool {
+    result <==> receipt_names(target, agent, scheduled, revision)
 }
 
 pub open spec fn control_worker_parent_reads_result<S, W, T, E>(

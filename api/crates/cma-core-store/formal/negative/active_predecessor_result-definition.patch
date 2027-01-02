@@ -1,9 +1,0 @@
---- a/src/operation_rules/restart_predecessor_rules_spec.rs
-+++ b/src/operation_rules/restart_predecessor_rules_spec.rs
-@@ -102,5 +102,5 @@
-     current: RestartSource<'_>, accepted: AcceptedPredecessor<'_>, result: bool,
- ) -> bool {
--    result <==> status is Restarting && kind is RestartAgent
-+    result <==> status is Restarting
-         && restart_source_result(current, accepted.source, true)
-         && accepted.trimmed_conversation@.len() > 0

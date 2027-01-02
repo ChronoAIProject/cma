@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_predecessor_rules.rs
++++ b/src/operation_rules/restart_predecessor_rules.rs
+@@ -162,3 +162,3 @@
+         RecordStanding::Refused
+-    } else if (record.revision as u64) < agent.revision {
++    } else if (record.revision as u64) <= agent.revision {
+         RecordStanding::Consistent

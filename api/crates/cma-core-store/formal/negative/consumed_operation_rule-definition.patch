@@ -1,0 +1,6 @@
+--- a/src/operation_rules/restart_predecessor_rules_spec.rs
++++ b/src/operation_rules/restart_predecessor_rules_spec.rs
+@@ -23,3 +23,2 @@
+         &&& evidence.home@.len() > 0 && evidence.boot@.len() > 0 && evidence.operation@.len() > 0
+-        &&& evidence.fence > 0
+         &&& record.stop is Some ==> record.stop->0.operation@ == evidence.operation@

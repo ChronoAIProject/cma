@@ -1,7 +1,7 @@
 use cma_core_store::operation_rules::control_context_rules::*;
 use cma_sandbox_domain::status::SandboxStatus;
 
-const IDENTITY: ControlIdentity<'static> = ControlIdentity {
+const IDENTITY: ControlSubject<'static> = ControlSubject {
     agent: "agent",
     owner: "owner",
     worktree: "worktree",
@@ -10,43 +10,83 @@ const IDENTITY: ControlIdentity<'static> = ControlIdentity {
 };
 
 #[test]
+fn stored_text_requires_presence_and_equality() {
+    assert!(stored_text(Some("text"), "text"));
+    assert!(!stored_text(Some("other"), "text"));
+    assert!(!stored_text(None, "text"));
+}
+
+#[test]
+fn receipt_subject_requires_exact_links_and_revision() {
+    let own = IDENTITY;
+    assert!(receipt_subject_matches(&own, &own, 7, 7));
+    assert!(receipt_subject_matches(&own, &own, 6, 7));
+    assert!(!receipt_subject_matches(&own, &own, 8, 7));
+    assert!(!receipt_subject_matches(&own, &own, -1, 7));
+    for foreign in [
+        ControlSubject {
+            agent: "other",
+            ..own
+        },
+        ControlSubject {
+            owner: "other",
+            ..own
+        },
+        ControlSubject {
+            sandbox: "other",
+            ..own
+        },
+        ControlSubject {
+            workspace: "other",
+            ..own
+        },
+        ControlSubject {
+            worktree: "other",
+            ..own
+        },
+    ] {
+        assert!(!receipt_subject_matches(&foreign, &own, 7, 7));
+    }
+}
+
+#[test]
 fn target_checks_precede_parent_reads() {
-    use ControlTargetCheck::*;
+    use TargetRefusal::*;
     let id = IDENTITY;
-    let wrong_key = ControlIdentity {
+    let wrong_key = ControlSubject {
         agent: "other",
         owner: "other",
         ..id
     };
-    let wrong_owner = ControlIdentity {
+    let wrong_owner = ControlSubject {
         owner: "other",
         workspace: "other",
         ..id
     };
-    let wrong_tree = ControlIdentity {
+    let wrong_tree = ControlSubject {
         worktree: "other",
         ..id
     };
-    let wrong_workspace = ControlIdentity {
+    let wrong_workspace = ControlSubject {
         workspace: "other",
         ..id
     };
-    let wrong_sandbox = ControlIdentity {
+    let wrong_sandbox = ControlSubject {
         sandbox: "other",
         ..id
     };
     for (requested, revision, next_fence, expected) in [
-        (wrong_key, 0, 0, WrongKey),
-        (wrong_owner, 0, 0, NotFound),
-        (wrong_tree, 0, 1, InvalidCounter),
-        (wrong_sandbox, 1, 0, InvalidCounter),
-        (wrong_tree, 1, 1, Conflict),
-        (wrong_workspace, 1, 1, Conflict),
-        (wrong_sandbox, 1, 1, Conflict),
-        (id, 1, 1, Exact),
+        (wrong_key, 0, 0, Some(Identity)),
+        (wrong_owner, 0, 0, Some(Owner)),
+        (wrong_tree, 0, 1, Some(Counters)),
+        (wrong_sandbox, 1, 0, Some(Counters)),
+        (wrong_tree, 1, 1, Some(Lineage)),
+        (wrong_workspace, 1, 1, Some(Lineage)),
+        (wrong_sandbox, 1, 1, Some(Lineage)),
+        (id, 1, 1, None),
     ] {
         assert_eq!(
-            control_target(id, requested, revision, next_fence),
+            target_refusal(&id, (revision, next_fence), &requested),
             expected
         );
     }
@@ -54,66 +94,71 @@ fn target_checks_precede_parent_reads() {
 
 #[test]
 fn each_link_and_owner_must_match_the_agent_row() {
-    let valid = ControlParents {
-        worktree: "worktree",
-        worktree_agent: Some("agent"),
-        worktree_owner: "owner",
-        worktree_workspace: "workspace",
-        worktree_sandbox: "sandbox",
+    let tree = WorktreeRow {
+        id: "worktree",
+        agent: Some("agent"),
+        owner: "owner",
         workspace: "workspace",
-        workspace_owner: "owner",
-        workspace_sandbox: "sandbox",
         sandbox: "sandbox",
-        sandbox_owner: "owner",
     };
-    assert!(control_parent_links(IDENTITY, valid));
-    for wrong in [
-        ControlParents {
-            worktree: "other",
-            ..valid
+    let parents = ParentRows {
+        worktree: tree,
+        workspace: ("workspace", "sandbox", "owner"),
+        sandbox: ("sandbox", "owner"),
+    };
+    assert!(parents_match(&IDENTITY, &parents));
+    for worktree in [
+        WorktreeRow {
+            id: "other",
+            ..tree
         },
-        ControlParents {
-            worktree_agent: None,
-            ..valid
+        WorktreeRow {
+            agent: None,
+            ..tree
         },
-        ControlParents {
-            worktree_agent: Some("other"),
-            ..valid
+        WorktreeRow {
+            agent: Some("other"),
+            ..tree
         },
-        ControlParents {
-            worktree_owner: "other",
-            ..valid
+        WorktreeRow {
+            owner: "other",
+            ..tree
         },
-        ControlParents {
-            worktree_workspace: "other",
-            ..valid
-        },
-        ControlParents {
-            worktree_sandbox: "other",
-            ..valid
-        },
-        ControlParents {
+        WorktreeRow {
             workspace: "other",
-            ..valid
+            ..tree
         },
-        ControlParents {
-            workspace_owner: "other",
-            ..valid
-        },
-        ControlParents {
-            workspace_sandbox: "other",
-            ..valid
-        },
-        ControlParents {
+        WorktreeRow {
             sandbox: "other",
-            ..valid
-        },
-        ControlParents {
-            sandbox_owner: "other",
-            ..valid
+            ..tree
         },
     ] {
-        assert!(!control_parent_links(IDENTITY, wrong));
+        assert!(!parents_match(
+            &IDENTITY,
+            &ParentRows {
+                worktree,
+                ..parents
+            }
+        ));
+    }
+    for workspace in [
+        ("other", "sandbox", "owner"),
+        ("workspace", "other", "owner"),
+        ("workspace", "sandbox", "other"),
+    ] {
+        assert!(!parents_match(
+            &IDENTITY,
+            &ParentRows {
+                workspace,
+                ..parents
+            }
+        ));
+    }
+    for sandbox in [("other", "owner"), ("sandbox", "other")] {
+        assert!(!parents_match(
+            &IDENTITY,
+            &ParentRows { sandbox, ..parents }
+        ));
     }
 }
 
