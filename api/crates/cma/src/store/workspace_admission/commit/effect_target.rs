@@ -4,7 +4,10 @@ use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
 use cma_core_store::workspace_effect_target::prepare_workspace_effect;
-use cma_operation_runner::workspace::displacement::{native_workspace_pin, NativeWorkspacePin};
+use cma_operation_runner::workspace::displacement::NativeWorkspacePin;
+use cma_operation_runner::workspace::native_pin::{
+    native_capture_required, select_native_workspace_pin, NativePinObservation,
+};
 use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};
 use mongodb::bson;
 
@@ -99,14 +102,14 @@ async fn pin_target(
     }
     let mut filters = effect.filters;
     let mut fields = doc! {"workspace_effect_target": effect.target};
-    if sends_initialization
-        && current
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.receipt.as_ref())
-            .is_some_and(|receipt| receipt.native_authority.is_some())
-    {
+    let native_member = current
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .map(|native| native.sandbox_uid.as_str());
+    if native_capture_required(sends_initialization, native_member) {
         if let Err(error) = pin_native_initialization(
             store,
             &mut tx,
@@ -180,7 +183,7 @@ async fn pin_target(
     }
 }
 
-// formal: blocked — Observe the stored target and qualified capture under the same claim as the pin write. | MongoDB transaction and BSON | Apply native_workspace_pin to the exact target, stored capture and fresh provider facts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
+// formal: blocked — Observe the stored target and qualified capture under the same claim as the pin write. | MongoDB transaction and BSON | Apply select_native_workspace_pin to the exact target and complete captured Pod fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
 async fn pin_native_initialization(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -192,7 +195,7 @@ async fn pin_native_initialization(
     fields: &mut Document,
 ) -> Result<(), SandboxStoreError> {
     use crate::store::work_publication::workspace::displacement::{
-        read_capture_for_effect, workspace_pod_for_effect,
+        project_captured_pod, read_capture_for_effect, workspace_pod_for_effect,
     };
 
     let corrupted = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
@@ -210,14 +213,18 @@ async fn pin_native_initialization(
     let old_target = prior.get("workspace_effect_target");
     let old_capture = prior.get(WORKSPACE_PREDECESSOR_POD);
     let stored = read_capture_for_effect(&prior, parent, target, &lease.op_id)?;
-    let fresh = pod
-        .map(|pod| workspace_pod_for_effect(parent, target, &lease.op_id, pod))
-        .transpose()?;
-    let plan = native_workspace_pin(
+    let fresh = match pod {
+        Some(pod) => Some(NativePinObservation {
+            pod: project_captured_pod(&lease.op_id, pod),
+            matches_target: workspace_pod_for_effect(parent, target, &lease.op_id, pod)?,
+        }),
+        None => None,
+    };
+    let plan = select_native_workspace_pin(
         old_target.map(|old| old.as_document() == Some(target)),
         stored
             .as_ref()
-            .map(|stored| pod.is_none_or(|fresh| fresh == stored)),
+            .map(|stored| project_captured_pod(&lease.op_id, stored)),
         fresh,
     );
     match plan {

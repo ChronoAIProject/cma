@@ -183,9 +183,43 @@ async fn native_initialization_pins_the_pod_before_sending() {
         store.workspaces.update_one(filter.clone(), update).await.unwrap();
         assert!(worker.run_one(&candidate.id, SystemTime::now()).await.unwrap());
         assert_eq!(calls.lock().unwrap().len(), 1);
-        let row = store.workspaces.find_one(filter).await.unwrap().unwrap();
-        assert!(row.get_document("workspace_effect_target").is_ok());
-        assert!(row.get_document("workspace_effect_predecessor_pod_v1").is_ok());
+        let row = store.workspaces.find_one(filter.clone()).await.unwrap().unwrap();
+        let target = row.get_document("workspace_effect_target").unwrap().clone();
+        let capture = row.get_document("workspace_effect_predecessor_pod_v1").unwrap().clone();
+        let changed_uid = "fixture-other-pod";
+        // Keep the exact target, member, boot, Home and operation and change only the Pod UID.
+        let update = store.workspaces.update_one(filter.clone(), doc! {
+            "$set": {
+                "workspace_effect_predecessor_pod_v1.pod.pod_uid": changed_uid,
+                "op_lease.lease_until_ms": 0_i64,
+                "work_lease_expires_at": Bson::Null,
+            },
+            "$unset": {"record.work.lease": ""},
+        }).await.unwrap();
+        assert_eq!(update.modified_count, 1);
+        assert_eq!(
+            worker.run_one(&candidate.id, SystemTime::now()).await,
+            Err(SandboxStoreError::Conflict),
+        );
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        let row = store.workspaces.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(row.get_document("workspace_effect_target").unwrap(), &target);
+        assert_eq!(
+            row.get_document("workspace_effect_predecessor_pod_v1").unwrap()
+                .get_document("pod").unwrap().get_str("pod_uid").unwrap(),
+            changed_uid,
+        );
+
+        store.workspaces.update_one(filter, doc! {
+            "$set": {
+                "workspace_effect_predecessor_pod_v1": capture,
+                "op_lease.lease_until_ms": 0_i64,
+                "work_lease_expires_at": Bson::Null,
+            },
+            "$unset": {"record.work.lease": ""},
+        }).await.unwrap();
+        assert!(worker.run_one(&candidate.id, SystemTime::now()).await.unwrap());
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
     client.database(&name).drop().await.unwrap();
 }
