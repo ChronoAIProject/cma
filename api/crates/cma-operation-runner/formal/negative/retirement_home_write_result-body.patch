@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -556,3 +556,3 @@
+                     request: original.request,
+-                    claim: original.claim,
++                    claim: None,
+                 },

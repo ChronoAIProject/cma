@@ -496,3 +496,91 @@ pub fn retirement_home_plan<Attachment>(
         home_released: true,
     }
 }
+
+/// Original native reservation and whether it already retains a cleanup.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementNativeHome<'a, Request, Claim> {
+    pub request: &'a Request,
+    pub claim: Option<&'a Claim>,
+    pub cleanup_present: bool,
+}
+
+/// Exact cleanup disposition for a retained native reservation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetirementCleanupWrite<'a, Request, Claim, Cleanup> {
+    Keep,
+    Attachment(Cleanup),
+    Reservation {
+        request: &'a Request,
+        claim: Option<&'a Claim>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementNativeHomeWrite<'a, Request, Claim, Cleanup> {
+    pub cleanup: RetirementCleanupWrite<'a, Request, Claim, Cleanup>,
+    pub cleaned: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementHomeWrite<'a, Request, Claim, Cleanup> {
+    pub native: Option<RetirementNativeHomeWrite<'a, Request, Claim, Cleanup>>,
+    pub released: bool,
+}
+
+/// Materialize the missing cleanup of exactly the original reservation or attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(output =>
+    requires retirement_home_cleanup_answers(&native, released, &receipt, build_attachment),
+    ensures retirement_home_write_result(&native, released, &receipt, build_attachment, &output),
+))]
+pub fn retirement_home_write<'a, Request, Claim, Attachment, Cleanup, E>(
+    native: Option<RetirementNativeHome<'a, Request, Claim>>,
+    released: bool,
+    receipt: Option<(Attachment, bool)>,
+    build_attachment: impl FnOnce(Attachment) -> Result<Cleanup, E>,
+) -> Result<RetirementHomeWrite<'a, Request, Claim, Cleanup>, E> {
+    let presence = match &native {
+        Some(original) => Some(original.cleanup_present),
+        None => None,
+    };
+    let plan = retirement_home_plan(presence, if released { None } else { receipt });
+    let native = match native {
+        None => None,
+        Some(original) => {
+            let cleanup = match plan.cleanup {
+                RetirementHomeCleanup::Keep => RetirementCleanupWrite::Keep,
+                RetirementHomeCleanup::RecordAttachment(attachment) => {
+                    RetirementCleanupWrite::Attachment(build_attachment(attachment)?)
+                }
+                RetirementHomeCleanup::RecordReservation => RetirementCleanupWrite::Reservation {
+                    request: original.request,
+                    claim: original.claim,
+                },
+            };
+            Some(RetirementNativeHomeWrite {
+                cleanup,
+                cleaned: plan.native_cleaned,
+            })
+        }
+    };
+    Ok(RetirementHomeWrite {
+        native,
+        released: plan.home_released,
+    })
+}
+
+/// Validate the unmodified Home, apply its write, and validate the actual postimage.
+#[cfg_attr(verus_keep_ghost, verus_spec(output =>
+    requires retirement_home_commit_answers(&home, validate, apply),
+    ensures retirement_home_commit_result(&home, validate, apply, &output),
+))]
+pub fn retirement_home_commit<H, E>(
+    home: H,
+    validate: impl Fn(&H) -> Result<(), E>,
+    apply: impl FnOnce(H) -> Result<H, E>,
+) -> Result<H, E> {
+    validate(&home)?;
+    let home = apply(home)?;
+    validate(&home)?;
+    Ok(home)
+}
