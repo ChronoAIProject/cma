@@ -72,7 +72,7 @@ pub open spec fn native_claim_authority_result(authority: NativeClaimAuthority<'
 
 
 pub open spec fn native_pool_shape_result(
-    shape: NativePoolShape<'_>, encoded: Option<Option<usize>>, pin: Option<Option<(&str, &str)>>,
+    shape: NativePoolShape<'_>, encoded: Option<Result<usize, ()>>, pin: Option<Option<(&str, &str)>>,
     result: NativePoolShapeStep,
 ) -> bool {
     let full = shape.home.mode is NativeVctFullHomeV2;
@@ -84,9 +84,9 @@ pub open spec fn native_pool_shape_result(
     } else {
         match encoded {
             None => result is ReadEncoding,
-            Some(None) => result matches NativePoolShapeStep::Refused(detail) && detail@ == "invalid native pool configuration"@,
-            Some(Some(length)) if length > 65_536 => result matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@,
-            Some(Some(_)) => match pin {
+            Some(Err(())) => result matches NativePoolShapeStep::Refused(detail) && detail@ == "invalid native pool configuration"@,
+            Some(Ok(length)) if length > 65_536 => result matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@,
+            Some(Ok(_)) => match pin {
                 None => result is ReadImagePin,
                 Some(None) => result matches NativePoolShapeStep::Refused(detail) && detail@ == "pool image must be pinned by digest"@,
                 Some(Some((name, digest))) => {

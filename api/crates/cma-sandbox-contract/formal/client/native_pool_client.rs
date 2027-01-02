@@ -85,10 +85,10 @@ pub fn check_native_pool_shape(shape: NativePoolShape<'_>)
     requires !shape.cold_canary, !(shape.home.mode is NativeVctFullHomeV2),
 {
     let encoding = native_pool_shape(shape, None, Some(None));
-    let broken = native_pool_shape(shape, Some(None), Some(None));
-    let limit = native_pool_shape(shape, Some(Some(65_536)), None);
-    let overflow = native_pool_shape(shape, Some(Some(65_537)), None);
-    let absent_pin = native_pool_shape(shape, Some(Some(65_536)), Some(None));
+    let broken = native_pool_shape(shape, Some(Err(())), Some(None));
+    let limit = native_pool_shape(shape, Some(Ok(65_536)), None);
+    let overflow = native_pool_shape(shape, Some(Ok(65_537)), None);
+    let absent_pin = native_pool_shape(shape, Some(Ok(65_536)), Some(None));
     assert(encoding is ReadEncoding && (broken matches NativePoolShapeStep::Refused(detail) && detail@ == "invalid native pool configuration"@) && limit is ReadImagePin && (overflow matches NativePoolShapeStep::Refused(detail) && detail@ == "native pool configuration exceeds its bound"@) && (absent_pin matches NativePoolShapeStep::Refused(detail) && detail@ == "pool image must be pinned by digest"@)); // checks native_pool_shape_result with native_pool_client::check_native_pool_shape in boundary::native_pool::native_pool_shape_qualifies_before_encoding_and_pin
 }
 

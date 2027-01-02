@@ -56,7 +56,7 @@ impl NativePoolSpec {
         self.validate_with(crate::runtime_bootstrap::admit_pool_image)
     }
 
-    // formal: no decision — Preserve the original image and policy refusals, and provide installed layout, encoded length and split image to cma_sandbox_contract::native_pool::native_pool_shape.
+    // formal: no decision — Preserve the original image and policy refusals, and provide installed layout, the encoding result and split image to cma_sandbox_contract::native_pool::native_pool_shape.
     pub(super) fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()> {
         use cma_sandbox_contract::native_pool::{
             native_pool_shape, NativePoolShape, NativePoolShapeStep,
@@ -84,7 +84,7 @@ impl NativePoolSpec {
                 NativePoolShapeStep::Refused(detail) => return Err(rejected(detail)),
                 NativePoolShapeStep::Accepted => return Ok(()),
                 NativePoolShapeStep::ReadEncoding => {
-                    encoded = Some(serde_json::to_vec(self).map(|bytes| bytes.len()).ok());
+                    encoded = Some(serde_json::to_vec(self).map(|bytes| bytes.len()).map_err(|_| ()));
                 }
                 NativePoolShapeStep::ReadImagePin => {
                     pin = Some(self.image.uri.rsplit_once("@sha256:"));

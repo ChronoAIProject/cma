@@ -196,30 +196,30 @@ fn native_pool_shape_qualifies_before_encoding_and_pin() {
     );
     assert_eq!(native_pool_shape(exact, None, Some(None)), ReadEncoding);
     assert_eq!(
-        native_pool_shape(exact, Some(None), Some(None)),
+        native_pool_shape(exact, Some(Err(())), Some(None)),
         Refused("invalid native pool configuration")
     );
     assert_eq!(
-        native_pool_shape(exact, Some(Some(65_536)), None),
+        native_pool_shape(exact, Some(Ok(65_536)), None),
         ReadImagePin
     );
     assert_eq!(
-        native_pool_shape(exact, Some(Some(65_537)), None),
+        native_pool_shape(exact, Some(Ok(65_537)), None),
         Refused("native pool configuration exceeds its bound")
     );
     assert_eq!(
-        native_pool_shape(exact, Some(Some(65_536)), Some(None)),
+        native_pool_shape(exact, Some(Ok(65_536)), Some(None)),
         Refused("pool image must be pinned by digest")
     );
     let pin = Some(Some(("image", digest.as_str())));
-    assert_eq!(native_pool_shape(exact, Some(Some(1)), pin), Accepted);
+    assert_eq!(native_pool_shape(exact, Some(Ok(1)), pin), Accepted);
     assert_eq!(
         native_pool_shape(
             NativePoolShape {
                 cpu_millis: 0,
                 ..exact
             },
-            Some(Some(1)),
+            Some(Ok(1)),
             pin
         ),
         Refused("invalid native warm pool configuration")

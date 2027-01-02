@@ -1,5 +1,5 @@
 --- a/src/native_pool.rs
 +++ b/src/native_pool.rs
 @@ -168,1 +168,1 @@
--        Some(Some(length)) if length > 64 * 1024 => {
-+        Some(Some(length)) if length >= 64 * 1024 => {
+-        Some(Ok(length)) if length > 64 * 1024 => {
++        Some(Ok(length)) if length >= 64 * 1024 => {

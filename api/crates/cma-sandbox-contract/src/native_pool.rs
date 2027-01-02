@@ -144,7 +144,7 @@ pub enum NativePoolShapeStep {
 ))]
 pub fn native_pool_shape(
     shape: NativePoolShape<'_>,
-    encoded: Option<Option<usize>>,
+    encoded: Option<Result<usize, ()>>,
     pin: Option<Option<(&str, &str)>>,
 ) -> NativePoolShapeStep {
     use cma_runtime_wire::home_volume::HomeVolumeMode;
@@ -164,11 +164,11 @@ pub fn native_pool_shape(
     }
     match encoded {
         None => return ReadEncoding,
-        Some(None) => return Refused("invalid native pool configuration"),
-        Some(Some(length)) if length > 64 * 1024 => {
+        Some(Err(())) => return Refused("invalid native pool configuration"),
+        Some(Ok(length)) if length > 64 * 1024 => {
             return Refused("native pool configuration exceeds its bound")
         }
-        Some(Some(_)) => (),
+        Some(Ok(_)) => (),
     }
     let Some(pin) = pin else {
         return ReadImagePin;
