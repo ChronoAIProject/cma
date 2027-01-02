@@ -64,6 +64,16 @@ pub fn check_recovery_workspace(path: &[u8], no_workspace: &[u8], wrong: &[u8])
     let found = recovery_workspace(path, b"/home/cma/", b"wt-1");
     let empty = recovery_workspace(no_workspace, b"/home/cma/", b"wt-1");
     let wrong_name = recovery_workspace(wrong, b"/home/cma/", b"wt-1");
+    proof {
+        let name = b"wt-1"@;
+        assert(wrong@[wrong@.len() - 1] == b'2');
+        assert(name[name.len() - 1] == b'1');
+        assert(!name.is_suffix_of(wrong@)) by {
+            if name.is_suffix_of(wrong@) {
+                assert(wrong@[wrong@.len() - 1] == name[name.len() - 1]);
+            }
+        }
+    }
     let wrong_home = recovery_workspace(path, b"/home/other/", b"wt-1");
     assert(found == Some((10usize, 11usize)) && empty is None && wrong_name is None && wrong_home is None); // checks recovery_workspace_result with agent_worktree_recovery_client::check_recovery_workspace in agent_worktree_recovery::recovery_spelling_binds_the_original_receipt
 }
