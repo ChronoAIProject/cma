@@ -6,8 +6,8 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_window, turn_settlement, ClaimWindow, TurnAttempt, TurnClaim, TurnReadback,
-    TurnSettlement,
+    turn_claim_receipt, turn_claim_window, turn_settlement, ClaimReceipt, ClaimWindow, ClaimedTurn,
+    ExpectedClaim, TurnAttempt, TurnClaim, TurnReadback, TurnSettlement,
 };
 use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
@@ -544,45 +544,56 @@ impl AgentCommandWorker {
             return self.prepare_unclaimed(id, current, None).await;
         };
         command.validate()?;
-        let claim = command
+        let lease = command
             .work
             .lease
             .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?
-            .claim
-            .clone();
-        if claim.holder != self.holder
-            || claim.agent_id != candidate.receipt.envelope.agent_id
-            || command.receipt != candidate.receipt
-            || command.key_sha256 != candidate.key_sha256
-            || command.target_turn != candidate.target_turn
-            || command.revision
-                != candidate
-                    .revision
-                    .checked_add(1)
-                    .ok_or(CommandLedgerError::Corrupt)?
-            || command.work.dispatch.is_some()
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let claim = &lease.claim;
+        let expected = ExpectedClaim {
+            agent: candidate.receipt.envelope.agent_id.as_str(),
+            holder: &self.holder,
+            key: &candidate.key_sha256,
+            turn: candidate.target_turn,
+            revision: candidate.revision,
+        };
+        let observed = ClaimedTurn {
+            agent: claim.agent_id.as_str(),
+            holder: &claim.holder,
+            key: &command.key_sha256,
+            turn: command.target_turn,
+            revision: command.revision,
+            dispatched: command.work.dispatch.is_some(),
+            lease_until: crate::seconds_from_rfc3339(&lease.expires_at),
+        };
         let now = now_rfc3339();
-        if command.queue_expired(&now) {
-            return self
-                .settle(
-                    &command,
-                    Some(&claim),
-                    CommandAttempt::Reject(CommandFailureCode::QueueTimeout),
-                )
-                .await;
+        match turn_claim_receipt(
+            expected,
+            observed,
+            command.receipt == candidate.receipt,
+            crate::seconds_from_rfc3339(&now),
+            crate::seconds_from_rfc3339(&command.queue_deadline),
+        ) {
+            ClaimReceipt::Corrupt => return Err(CommandLedgerError::Corrupt),
+            ClaimReceipt::Stale => return Err(CommandLedgerError::StaleClaim),
+            ClaimReceipt::SettleTimeout => {
+                return self
+                    .settle(
+                        &command,
+                        Some(claim),
+                        CommandAttempt::Reject(CommandFailureCode::QueueTimeout),
+                    )
+                    .await;
+            }
+            ClaimReceipt::Drive => {}
         }
-        command.require_claim(&claim, &now)?;
         let attempt = self
-            .drive(&command, &claim, claim_started_at, authority)
+            .drive(&command, claim, claim_started_at, authority)
             .await;
         if matches!(attempt, CommandAttempt::Retry) {
             self.record_wait(&command, "execution_retry");
         }
-        self.settle(&command, Some(&claim), attempt).await
+        self.settle(&command, Some(claim), attempt).await
     }
 
     async fn prepare_unclaimed(
