@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_retry_rules.rs
++++ b/src/operation_rules/control_retry_rules.rs
+@@ -52,3 +52,3 @@
+     {
+-        return RetryLogPlan::KeepHistory;
++        return RetryLogPlan::SequenceExhausted;
+     }

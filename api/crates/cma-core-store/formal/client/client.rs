@@ -852,6 +852,7 @@ mod agent_snapshot_client;
 mod control_lineage_rules_client;
 mod control_publication_rules_client;
 mod control_receipts_rules_client;
+mod control_retry_rules_client;
 mod displaced_lease_rules_client;
 mod restart_pin_rules_client;
 mod restart_ready_rules_client;

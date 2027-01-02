@@ -1,0 +1,6 @@
+--- a/src/operation_rules/control_retry_rules.rs
++++ b/src/operation_rules/control_retry_rules.rs
+@@ -173,3 +173,2 @@
+     certificate_digest_matches(same_subtype, digest, expected_digest)
+-        && certificate_digest_matches(true, hash, expected_hash)
+         && head_sequence == sequence
