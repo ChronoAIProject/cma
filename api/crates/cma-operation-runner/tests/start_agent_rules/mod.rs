@@ -1,5 +1,5 @@
 use cma_operation_runner::{
-    fenced_timeout::{start_agent_rules::*, Outcome, PhaseBError, QuiescenceTarget},
+    fenced_timeout::{start_agent_rules::*, Outcome, PhaseBError as TimedError, QuiescenceTarget},
     ownership::OwnerIdentity,
     receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource},
 };
@@ -8,12 +8,12 @@ use cma_runtime_wire::{
     AgentSlot, ConversationId,
 };
 use cma_sandbox_domain::{
+    agent_startup_ready::AgentStartupReady,
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    ownership::PROTOCOL_VERSION,
     placement::WorkScope,
     status::{AgentStatus, WorkspaceStatus},
 };
-use cma_types::{AgentId, SandboxId};
+use cma_types::AgentId;
 
 #[test]
 fn startup_generation_advances_or_refuses_overflow() {
@@ -916,6 +916,7 @@ fn startup_notice_read_selects_only_the_exact_notice() {
 #[test]
 fn open_route_preserves_direct_and_sign_in_eligibility() {
     use cma_sandbox_domain::{profiles::sandbox::ModelAccess::*, OpExecPhase::*};
+    use StartupOpenRoute::*;
 
     for (access, phase, route) in [
         (ChronoaiManaged, Executing, TryDirect),
@@ -1180,7 +1181,7 @@ fn worktree_refusal_precedes_skill_on_startup_rollback() {
         Evidence::Worktree("retained tree")
     );
     assert_eq!(
-        startup_rollback_evidence(EffectRefused, None, Some("skill")),
+        startup_rollback_evidence(EffectRefused, None::<&str>, Some("skill")),
         Evidence::Skill("skill")
     );
     assert_eq!(
