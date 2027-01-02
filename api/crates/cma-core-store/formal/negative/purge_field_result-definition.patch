@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn purge_field_result(field: PurgeField<'_>, valid: bool) -> bool {
+-    valid <==> match field {
++    valid ==> match field {
+         PurgeField::OwnerEpoch { observed, expected } => observed == expected,

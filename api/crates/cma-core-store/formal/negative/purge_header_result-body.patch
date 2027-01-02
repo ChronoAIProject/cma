@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -36,3 +36,3 @@
+         && Some(header.authority) == header.agent_fence.checked_add(1)
+-        && header.originating_fence > 0
++        && header.originating_fence == 0
+         && header.originating_fence <= header.agent_fence

@@ -131,8 +131,27 @@ fn a_stored_shard_equals_the_bucket_in_either_width() {
 
 const NO_REPAIRS: AgentRowRepairs = AgentRowRepairs {
     bind_first_message: |_, _| Ok(()),
-    settle_purged_first_message: |_, _| {},
+    settle_purged_first_message: |_, _| Ok(()),
 };
+
+#[test]
+fn a_purge_read_error_refuses_the_agent_after_identity_checks() {
+    let agent = super::retained_decisions::agent();
+    let mut row = agent_document(&agent).unwrap();
+    let repairs = AgentRowRepairs {
+        settle_purged_first_message: |_, _| Err(SandboxStoreError::Corrupt("purge receipt".into())),
+        ..NO_REPAIRS
+    };
+    assert!(matches!(
+        read_agent(&row, repairs),
+        Err(SandboxStoreError::Corrupt(message)) if message == "purge receipt"
+    ));
+    row.insert("last_seq", -1_i64);
+    assert!(matches!(
+        read_agent(&row, repairs),
+        Err(SandboxStoreError::Corrupt(message)) if message == "agent query fields disagree with its aggregate"
+    ));
+}
 
 #[test]
 fn every_query_column_group_must_match_the_decoded_agent() {

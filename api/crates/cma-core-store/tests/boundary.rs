@@ -1628,6 +1628,8 @@ mod startup_claim_rules;
 mod startup_custody_rules;
 #[path = "boundary/startup_failure_rules.rs"]
 mod startup_failure_rules;
+#[path = "boundary/startup_purge.rs"]
+mod startup_purge;
 #[path = "boundary/startup_notice_rules.rs"]
 mod startup_notice_rules;
 #[path = "boundary/startup_readback_rules.rs"]
@@ -1661,3 +1663,5 @@ mod workspace_repository_failure_rules;
 
 #[path = "boundary/tool_open_helpers.rs"]
 mod tool_open_helpers;
+#[path = "boundary/purge_confirmation.rs"]
+mod purge_confirmation;

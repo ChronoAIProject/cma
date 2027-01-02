@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_purge_spec.rs
++++ b/src/operation_rules/startup_purge_spec.rs
+@@ -7,1 +7,1 @@
+-            let equal = stored is Some && stored.unwrap() as int == observed as int;
++            let equal = stored is None || stored.unwrap() as int == observed as int;

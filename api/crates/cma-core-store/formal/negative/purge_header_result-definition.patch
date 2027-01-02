@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    valid <==> same.ensures((observed, settled), true) && purge_header_bounds(header)
++    valid ==> same.ensures((observed, settled), true) && purge_header_bounds(header)
+ }

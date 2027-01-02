@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -79,3 +79,3 @@
+ pub fn purge_runtime_matches(observed: &str, expected: &str, generation: u64) -> bool {
+-    observed == expected && generation > 0
++    observed == expected && generation == 0
+ }

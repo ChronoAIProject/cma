@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -72,3 +72,3 @@
+ ) -> bool {
+-    valid <==> purge_log_position(log) && same.ensures((log.kind, log.expected_kind), true)
++    valid ==> purge_log_position(log) && same.ensures((log.kind, log.expected_kind), true)
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -123,3 +123,3 @@
+         PurgeField::AuthorityFence { observed, expected } => observed == expected,
+-        PurgeField::Kind(kind) => kind == "agent_slot",
++        PurgeField::Kind(kind) => kind != "agent_slot",
+         PurgeField::Slot { observed, expected } => observed == expected,

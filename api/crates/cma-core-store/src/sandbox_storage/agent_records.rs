@@ -33,7 +33,7 @@ pub struct AgentRowRepairs {
     /// Attach the permanent Trigger binding to the first message.
     pub bind_first_message: fn(&Document, &mut Agent) -> Result<(), SandboxStoreError>,
     /// Fail a queued first message that a completed purge has already failed.
-    pub settle_purged_first_message: fn(&Document, &mut Agent),
+    pub settle_purged_first_message: fn(&Document, &mut Agent) -> Result<(), SandboxStoreError>,
 }
 
 pub const LIVE_STATUSES: &[&str] = &["starting", "ready", "working", "waiting_approval", "paused"];
@@ -350,7 +350,7 @@ pub fn validate_agent_record(
             "agent query fields disagree with its aggregate".into(),
         ));
     }
-    (repairs.settle_purged_first_message)(document, &mut agent);
+    (repairs.settle_purged_first_message)(document, &mut agent)?;
     Ok(agent)
 }
 

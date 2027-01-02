@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation.rs
++++ b/src/operation_rules/purge_confirmation.rs
+@@ -86,3 +86,3 @@
+ pub fn purge_generation_matches(observed: i64, expected: i64, epoch: i64) -> bool {
+-    observed == expected && epoch > 0
++    observed == expected && epoch <= 0
+ }

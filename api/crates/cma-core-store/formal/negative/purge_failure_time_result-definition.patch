@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -100,3 +100,3 @@
+     &&& (result is Some <==> valid)
+-    &&& (valid ==> result == Some(*failure_at))
++    &&& (valid ==> result is Some)
+ }

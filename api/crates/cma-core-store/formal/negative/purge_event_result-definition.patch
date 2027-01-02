@@ -1,0 +1,7 @@
+--- a/src/operation_rules/purge_confirmation_spec.rs
++++ b/src/operation_rules/purge_confirmation_spec.rs
+@@ -90,3 +90,3 @@
+ ) -> bool {
+-    valid <==> purge_event_position(event) && matches_kind.ensures((event.kind, event.agent), true)
++    valid ==> purge_event_position(event) && matches_kind.ensures((event.kind, event.agent), true)
+ }

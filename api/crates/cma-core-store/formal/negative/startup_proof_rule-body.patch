@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_purge.rs
++++ b/src/operation_rules/startup_purge.rs
+@@ -29,1 +29,1 @@
+-            if observed <= i64::MAX as u64 && stored == Some(observed as i64) {
++            if observed > i64::MAX as u64 || stored == Some(observed as i64) {
