@@ -766,3 +766,46 @@ pub fn turn_renew_retry(remaining: u128, interval: u128, failures: u32) -> Renew
     };
     RenewRetry::Wait { failures, nanos }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindRetry {
+    ReturnError,
+    ReadClock,
+    Refresh,
+}
+
+// Rule — Use the issuing snapshot only for the requested Agent and its still active turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(use_issued =>
+    ensures turn_issued_result(requested, observed, stopping, target, active, use_issued),
+))]
+pub fn turn_issued_target(
+    requested: &str,
+    observed: &str,
+    stopping: bool,
+    target: Option<u64>,
+    active: Option<u64>,
+) -> bool {
+    requested == observed && !stopping && target.is_some() && target == active
+}
+
+// Rule — Refresh only after a bind conflict. An admitted command spends its original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_retry_result(conflict, admitted, clock, step),
+))]
+pub fn turn_bind_retry(conflict: bool, admitted: bool, clock: Option<TurnClock>) -> BindRetry {
+    if !conflict {
+        return BindRetry::ReturnError;
+    }
+    if admitted {
+        let Some(sample) = clock else {
+            return BindRetry::ReadClock;
+        };
+        if let (Some(now), Some(deadline)) = (sample.now, sample.deadline) {
+            if now >= deadline {
+                return BindRetry::ReturnError;
+            }
+        }
+    }
+    BindRetry::Refresh
+}

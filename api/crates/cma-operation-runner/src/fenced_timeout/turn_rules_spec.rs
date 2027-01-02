@@ -250,4 +250,23 @@ pub open spec fn turn_renew_retry_result(
     }
 }
 
+
+pub open spec fn turn_issued_result(
+    requested: &str, observed: &str, stopping: bool, target: Option<u64>, active: Option<u64>,
+    use_issued: bool,
+) -> bool {
+    use_issued <==> !stopping && requested@ == observed@ && active is Some && active == target
+}
+
+pub open spec fn turn_bind_retry_result(
+    conflict: bool, admitted: bool, clock: Option<TurnClock>, step: BindRetry,
+) -> bool {
+    let expired = clock matches Some(sample) && sample.now matches Some(now)
+        && sample.deadline matches Some(limit) && limit <= now;
+    match step {
+        BindRetry::ReturnError => !conflict || (admitted && expired),
+        BindRetry::ReadClock => conflict && admitted && clock is None,
+        BindRetry::Refresh => conflict && (!admitted || (clock is Some && !expired)),
+    }
+}
 }

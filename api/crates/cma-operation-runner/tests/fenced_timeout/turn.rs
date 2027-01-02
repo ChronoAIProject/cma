@@ -896,3 +896,30 @@ fn renewal_retry_cannot_extend_old_custody() {
         }
     );
 }
+
+#[test]
+fn issued_interrupt_requires_the_original_active_turn() {
+    assert!(turn_issued_target("a", "a", false, Some(9), Some(9)));
+    assert!(!turn_issued_target("a", "b", false, Some(9), Some(9)));
+    assert!(!turn_issued_target("a", "a", true, Some(9), Some(9)));
+    assert!(!turn_issued_target("a", "a", false, Some(9), Some(10)));
+    assert!(!turn_issued_target("a", "a", false, None, None));
+}
+
+#[test]
+fn only_admitted_bind_conflicts_sample_the_original_deadline() {
+    use BindRetry::*;
+    assert_eq!(turn_bind_retry(false, true, None), ReturnError);
+    assert_eq!(turn_bind_retry(true, false, None), Refresh);
+    assert_eq!(turn_bind_retry(true, true, None), ReadClock);
+    for (now, deadline, expected) in [
+        (Some(4), Some(5), Refresh),
+        (Some(5), Some(5), ReturnError),
+        (Some(6), Some(5), ReturnError),
+        (None, Some(5), Refresh),
+        (Some(6), None, Refresh),
+    ] {
+        let clock = TurnClock { now, deadline };
+        assert_eq!(turn_bind_retry(true, true, Some(clock)), expected);
+    }
+}

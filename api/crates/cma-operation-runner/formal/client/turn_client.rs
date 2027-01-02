@@ -281,4 +281,30 @@ pub fn check_turn_renew_retry(remaining: u128, interval: u128, failures: u32) {
     assert(exact); // checks turn_renew_retry_result with turn_client::check_turn_renew_retry in fenced_timeout::turn::renewal_retry_cannot_extend_old_custody
 }
 
+
+pub fn check_turn_issued(
+    requested: &str, observed: &str, stopping: bool, target: Option<u64>, active: Option<u64>,
+) {
+    let issued = turn_issued_target(requested, observed, stopping, target, active);
+    let absent = turn_issued_target(requested, requested, false, None, None);
+    let stopped = turn_issued_target(requested, requested, true, Some(9), Some(9));
+    let live = turn_issued_target(requested, requested, false, Some(9), Some(9));
+    let ghost exact = (issued ==> observed@ == requested@ && target is Some
+        && target == active && !stopping) && !absent && !stopped && live;
+    assert(exact); // checks turn_issued_result with turn_client::check_turn_issued in fenced_timeout::turn::issued_interrupt_requires_the_original_active_turn
+}
+
+pub fn check_turn_bind_retry(conflict: bool, admitted: bool, clock: Option<TurnClock>) {
+    let step = turn_bind_retry(conflict, admitted, clock);
+    let on_time = turn_bind_retry(true, true, Some(TurnClock { now: Some(4), deadline: Some(5) }));
+    let equal = turn_bind_retry(true, true, Some(TurnClock { now: Some(5), deadline: Some(5) }));
+    let other = turn_bind_retry(false, true, None);
+    let pending = turn_bind_retry(true, true, None);
+    let direct = turn_bind_retry(true, false, None);
+    let ghost exact = (step is ReadClock <==> conflict && admitted && clock is None)
+        && (step is Refresh ==> conflict && (!admitted || clock is Some))
+        && on_time is Refresh && equal is ReturnError && other is ReturnError
+        && pending is ReadClock && direct is Refresh;
+    assert(exact); // checks turn_bind_retry_result with turn_client::check_turn_bind_retry in fenced_timeout::turn::only_admitted_bind_conflicts_sample_the_original_deadline
+}
 }
