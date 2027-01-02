@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -65,3 +65,3 @@
+     match hold {
+-        Some(reason) => (None, Some(reason)),
++        Some(reason) => (Some(check), Some(reason)),
+         None => (Some(check), None),

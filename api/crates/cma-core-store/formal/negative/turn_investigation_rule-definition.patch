@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -18,3 +18,3 @@
+     &&& plan.for_terminal == (mode == CheckMode::Ask || mode == CheckMode::Stop)
+-    &&& plan.prewrite_only == (mode == CheckMode::Ask || observed_prewrite)
++    &&& plan.prewrite_only == observed_prewrite
+ }

@@ -12,16 +12,7 @@ use super::{
     rules::{left_behind, Visit},
 };
 
-/// How one check has ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CheckEnd {
-    /// The turn has ended.
-    Settled,
-    /// The turn stays open.
-    Open,
-    /// The time of the sweep was over before the check was.
-    OutOfTime,
-}
+pub use super::rules::CheckEnd;
 
 /// What a sweep may spend.
 #[derive(Clone, Copy, Debug)]

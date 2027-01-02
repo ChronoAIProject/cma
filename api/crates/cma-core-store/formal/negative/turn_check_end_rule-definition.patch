@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -7,3 +7,3 @@
+             reported@ == reason@
+-                && if reason@ == "observation_timeout"@ || reason@ == "terminal_investigation_timeout"@ {
++                && if reason@ == "observation_timeout"@ {
+                     end == CheckEnd::OutOfTime

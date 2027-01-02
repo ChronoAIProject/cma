@@ -171,6 +171,18 @@ pub enum Visit {
     CutShort,
 }
 
+/// How one check has ended.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CheckEnd {
+    /// The turn has ended.
+    Settled,
+    /// The turn stays open.
+    Open,
+    /// The time of the sweep was over before the check was.
+    OutOfTime,
+}
+
 /// Which owned lanes have reached their end since the last full traversal.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

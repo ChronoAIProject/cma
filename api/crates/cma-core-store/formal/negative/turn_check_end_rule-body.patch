@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules.rs
++++ b/src/stale_turns/terminal_rules.rs
+@@ -28,3 +28,3 @@
+             reason,
+-            end: if reason == OBSERVATION_TIMEOUT || reason == TERMINAL_TIMEOUT {
++            end: if reason == OBSERVATION_TIMEOUT {
+                 CheckEnd::OutOfTime

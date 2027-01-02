@@ -9,6 +9,8 @@ pub mod progress;
 pub mod rules;
 pub mod scan;
 pub mod settlement;
+#[doc(hidden)]
+pub mod terminal_rules;
 pub mod visits;
 
 use rules::{positive_number, scan_failure_name, ScanFailure};
