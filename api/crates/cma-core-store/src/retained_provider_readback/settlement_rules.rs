@@ -84,10 +84,9 @@ pub fn retained_readback_replay<T, E>(
     value: T,
     original_error: E,
 ) -> Result<Confirmed<T>, E> {
-    if retained_permit_commit_matches(compared) {
-        Ok(Confirmed::Replayed(value))
-    } else {
-        Err(original_error)
+    match compared {
+        None | Some((true, None | Some(true))) => Ok(Confirmed::Replayed(value)),
+        _ => Err(original_error),
     }
 }
 
