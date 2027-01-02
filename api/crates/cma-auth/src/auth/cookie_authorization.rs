@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
 use super::bearer_authorization::{BearerUse, VerificationBudget};
+use crate::access_renewal::{verification_step, VerificationPoint, VerificationStep};
 use layer2_core::{Authorization, StoreError, SubjectId};
 use tokio::sync::Mutex;
 
@@ -142,7 +143,7 @@ pub async fn verify_with_timeout(
         .map_err(CustodyError::into_store)
 }
 
-// formal: core — Verify the successor once if the first exchange finished during a signed submission. | access_gap::recheck_handle
+// formal: core — Follow one usable successor under the original deadline and recheck assertion expiry after verification. | access_renewal::verification_step
 pub(super) async fn verify_submission(
     auth: &AuthState,
     owner: &SubjectId,
@@ -151,40 +152,50 @@ pub(super) async fn verify_submission(
 ) -> Result<(Option<RequestAuth>, Option<u16>), StoreError> {
     use crate::person_access::Renewal;
     let started = tokio::time::Instant::now();
-    match verify_status(auth, owner, state, PROVIDER_VERIFICATION_TIMEOUT).await {
-        Err(CustodyError::Changed) if state.renewal() == Renewal::Handle => {}
-        result => return result.map_err(CustodyError::into_store),
+    let result = verify_status(auth, owner, state, PROVIDER_VERIFICATION_TIMEOUT).await;
+    let step = verification_step(VerificationPoint::Submission {
+        changed: matches!(result, Err(CustodyError::Changed)),
+        handle: state.renewal() == Renewal::Handle,
+    });
+    if step == VerificationStep::Return {
+        return result.map_err(CustodyError::into_store);
     }
-    // Discard the earlier verification entirely. No second exchange or request dispatch.
     let next = auth.store.subject(owner).await?.ok_or_else(unavailable)?;
     next.validate()?;
     let now = SystemTime::now();
-    if expires_at <= now
-        || next.usable_tokens(now).is_none()
-        || !crate::access_gap::recheck_handle(
-            next.subject == *owner && state.subject == *owner,
-            next.incarnation == state.incarnation,
-            next.renewal() == Renewal::Handle && next.access_handle == state.access_handle,
-            state.token_generation,
-            next.token_generation,
-        )
-    {
+    let successor = crate::access_gap::recheck_handle(
+        next.subject == *owner,
+        next.incarnation == state.incarnation,
+        next.access_handle == state.access_handle,
+        state.token_generation,
+        next.token_generation,
+    );
+    let left = PROVIDER_VERIFICATION_TIMEOUT.checked_sub(started.elapsed());
+    let step = verification_step(VerificationPoint::Successor {
+        owner: state.subject == *owner,
+        handle: next.renewal() == Renewal::Handle,
+        successor,
+        live: expires_at > now,
+        usable: next.usable_tokens(now).is_some(),
+        budget: left.is_some(),
+    });
+    if step != VerificationStep::Verify {
         return Err(unavailable());
     }
-    let left = PROVIDER_VERIFICATION_TIMEOUT
-        .checked_sub(started.elapsed())
-        .ok_or_else(unavailable)?;
-    let result = verify_status(auth, owner, &next, left)
+    let result = verify_status(auth, owner, &next, left.ok_or_else(unavailable)?)
         .await
         .map_err(CustodyError::into_store)?;
-    if expires_at <= SystemTime::now() {
+    let step = verification_step(VerificationPoint::Verified {
+        live: expires_at > SystemTime::now(),
+    });
+    if step != VerificationStep::Return {
         return Err(unavailable());
     }
     *state = next;
     Ok(result)
 }
 
-// formal: no decision — Preserve the provider refusal beside the ordinary custody and lifetime checks.
+// formal: core — Only delegated success may surface a changed credential for one recheck. | access_renewal::verification_step
 pub(super) async fn verify_status(
     auth: &AuthState,
     owner: &SubjectId,
@@ -203,14 +214,16 @@ pub(super) async fn verify_status(
         &mut status,
     )
     .await?;
-    if request
-        .as_ref()
-        .is_some_and(|request| request.delegated_credential.is_some())
-    {
-        current_custody(auth, state).await?;
-    } else if request.is_none() || receipt.is_some() {
-        // A refusal or inactive result cannot trigger another provider read.
-        require_current_custody(auth, state).await?;
+    match verification_step(VerificationPoint::Custody {
+        delegated: request
+            .as_ref()
+            .is_some_and(|request| request.delegated_credential.is_some()),
+        request: request.is_some(),
+        receipt: receipt.is_some(),
+    }) {
+        VerificationStep::Check => current_custody(auth, state).await?,
+        VerificationStep::Require => require_current_custody(auth, state).await?,
+        _ => {}
     }
     if let Some(receipt) = receipt {
         check_evidence_lifetime(auth, &receipt.evidence)?;
@@ -230,7 +243,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     verify_cookie(auth, owner, state, budget, usage, receipt, &mut None).await
 }
 
-// formal: no decision — Return the HTTP status only for a definite credential refusal.
+// formal: core — Select cookie verification, polling, refusal and delegation from owner and provider evidence. | access_renewal::verification_step
 async fn verify_cookie(
     auth: &AuthState,
     owner: &SubjectId,
@@ -240,10 +253,15 @@ async fn verify_cookie(
     receipt: &mut Option<BrowserVerification>,
     status: &mut Option<u16>,
 ) -> Result<Option<RequestAuth>, CustodyError> {
-    if &state.subject != owner {
+    let tokens = state.usable_tokens(SystemTime::now());
+    let step = verification_step(VerificationPoint::Open {
+        owner: &state.subject == owner,
+        usable: tokens.is_some(),
+    });
+    if step == VerificationStep::Refuse {
         return Err(unavailable().into());
     }
-    let Some(tokens) = state.usable_tokens(SystemTime::now()) else {
+    let Some(tokens) = tokens.filter(|_| step == VerificationStep::Verify) else {
         return Ok(Some(RequestAuth {
             binding: None,
             credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -257,11 +275,16 @@ async fn verify_cookie(
     };
     let ordinary =
         super::oauth_commands::ordinary_browser_token(auth, tokens.access_token.expose());
-    let need_profile = !matches!(usage, BearerUse::Read | BearerUse::Poll) || !ordinary;
+    let lookup = verification_step(VerificationPoint::Lookup {
+        read: usage == BearerUse::Read,
+        poll: usage == BearerUse::Poll,
+        ordinary,
+    });
+    let need_profile = lookup == VerificationStep::Profile;
     let key = VerificationKey::for_request(state, tokens, need_profile);
     let polling = &auth.cookie_verifications.polling;
     let read_key = VerificationKey::for_request(state, tokens, false);
-    let cached = if usage == BearerUse::Poll && ordinary {
+    let cached = if lookup == VerificationStep::Poll {
         polling.get(auth, &read_key)
     } else {
         None
@@ -297,42 +320,63 @@ async fn verify_cookie(
         failure.record_local_cause();
         identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
     }) {
-        Err(failure) if failure.cause == VerificationCause::PublicationEpochChanged => {
-            return Err(CustodyError::PublicationChanged);
-        }
         Ok(verified) => verified,
-        Err(failure) => match failure.error {
-            ProviderVerificationError::Rejected(refusal) => {
-                *status = refusal.status;
-                return Ok(None);
+        Err(failure) => {
+            let refusal = match &failure.error {
+                ProviderVerificationError::Rejected(refusal) => Some(refusal),
+                _ => None,
+            };
+            match verification_step(VerificationPoint::Failure {
+                publication: failure.cause == VerificationCause::PublicationEpochChanged,
+                rejected: refusal.is_some(),
+                retryable: failure.error.http_retryable(),
+            }) {
+                VerificationStep::PublicationChanged => {
+                    return Err(CustodyError::PublicationChanged)
+                }
+                VerificationStep::Rejected => {
+                    *status = refusal.and_then(|value| value.status);
+                    return Ok(None);
+                }
+                VerificationStep::Retry => {
+                    failure.error.record_unavailable();
+                    return Err(super::identity_retry::unavailable().into());
+                }
+                _ => {
+                    failure.error.record_unavailable();
+                    return Err(unavailable().into());
+                }
             }
-            error @ (ProviderVerificationError::RateLimited(_)
-            | ProviderVerificationError::Transient(_)
-            | ProviderVerificationError::Incomplete { .. }) => {
-                error.record_unavailable();
-                return Err(super::identity_retry::unavailable().into());
-            }
-            error @ ProviderVerificationError::Unavailable(_) => {
-                error.record_unavailable();
-                return Err(unavailable().into());
-            }
-        },
+        }
     };
-    if &verified.subject != owner {
-        auth.identity_store
-            .invalidate_token(tokens.access_token.expose());
-        return Err(unavailable().into());
-    }
-
-    if ordinary && source == "led" {
+    let permissions = match &verified.permissions {
+        PermissionEvidence::Active(permissions) => Some(permissions),
+        PermissionEvidence::Inactive => None,
+    };
+    let step = verification_step(VerificationPoint::Evidence {
+        owner: &verified.subject == owner,
+        active: permissions.is_some(),
+        ordinary,
+        led: source == "led",
+    });
+    if let VerificationStep::Delegate { remember: true }
+    | VerificationStep::Inactive { remember: true } = step
+    {
         polling.remember(auth, read_key, started, &verified);
     }
-    let (authorization, delegated_credential) = match &verified.permissions {
-        PermissionEvidence::Active(permissions) => (
-            crate::permissions::capabilities_from_permissions(permissions.iter().cloned()),
+    let (authorization, delegated_credential) = match step {
+        VerificationStep::Delegate { .. } => (
+            crate::permissions::capabilities_from_permissions(
+                permissions.ok_or_else(unavailable)?.iter().cloned(),
+            ),
             Some(tokens.access_token.expose().to_owned()),
         ),
-        PermissionEvidence::Inactive => (Authorization::none(), None),
+        VerificationStep::Inactive { .. } => (Authorization::none(), None),
+        _ => {
+            auth.identity_store
+                .invalidate_token(tokens.access_token.expose());
+            return Err(unavailable().into());
+        }
     };
     *receipt = Some(BrowserVerification {
         key,

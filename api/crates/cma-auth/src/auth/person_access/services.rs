@@ -83,30 +83,33 @@ fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String>
 }
 
 impl AuthState {
-    // formal: core — Only force the rejected generation. A concurrent winner supplies its own token. | person_access::ended_source
+    // formal: core — Force only the same refused credential, even if a later generation retained its bytes. | access_renewal::renewal_step
     pub async fn renew_refused_credential(
         &self,
         owner: &SubjectId,
         refused: &crate::SecretValue,
     ) -> Result<Option<crate::SecretValue>, layer2_core::StoreError> {
+        use crate::access_renewal::{renewal_step, RenewalPoint, RenewalStep};
         let Some(mut row) = self.store.subject(owner).await? else {
             return Ok(None);
         };
         row.validate()?;
-        if row.subject != *owner {
-            return Err(layer2_core::StoreError::Malformed(
-                "credential owner mismatch".into(),
-            ));
-        }
-        if row
-            .tokens
-            .as_ref()
-            .is_some_and(|tokens| tokens.access_token == *refused)
-        {
-            if row.renewal() == Renewal::Absent {
-                return Ok(None);
+        match renewal_step(RenewalPoint::Refused {
+            owner: row.subject == *owner,
+            same: row
+                .tokens
+                .as_ref()
+                .is_some_and(|tokens| tokens.access_token == *refused),
+            renewable: row.renewal() != Renewal::Absent,
+        }) {
+            RenewalStep::WrongOwner => {
+                return Err(layer2_core::StoreError::Malformed(
+                    "credential owner mismatch".into(),
+                ))
             }
-            refresh::renew_current(self, &mut row, true).await?;
+            RenewalStep::Force => refresh::renew_current(self, &mut row, true).await?,
+            RenewalStep::Adopt => {}
+            _ => return Ok(None),
         }
         Ok(row
             .usable_tokens(SystemTime::now())

@@ -1,3 +1,6 @@
+use crate::access_renewal::{
+    exchange_step, renewal_step, ExchangePoint, ExchangeStep, RenewalPoint, RenewalStep,
+};
 use crate::auth::{
     persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState},
     AuthMode, AuthState,
@@ -57,7 +60,7 @@ enum Grant<'a> {
     Handle(&'a AccessHandle),
 }
 
-// formal: core — Select the credential from the generation held by the refresh lease. | person_access::renewal
+// formal: core — Invalidate the held credential after a terminal answer from the selected grant. | access_renewal::renewal_step
 pub(super) async fn run(
     auth: &AuthState,
     state: &SubjectAuthState,
@@ -74,16 +77,22 @@ pub(super) async fn run(
         Renewal::Handle => Grant::Handle(state.access_handle.as_ref().ok_or_else(invalid)?),
     };
     let result = exchange(auth, grant).await?;
-    if result.is_none() {
-        if let Some(tokens) = &state.tokens {
-            auth.identity_store
-                .invalidate_token(tokens.access_token.expose());
-        }
+    let step = renewal_step(RenewalPoint::Resolve {
+        ended: result.is_none(),
+        token: state.tokens.is_some(),
+    });
+    if let Some(tokens) = state
+        .tokens
+        .as_ref()
+        .filter(|_| step == RenewalStep::Invalidate)
+    {
+        auth.identity_store
+            .invalidate_token(tokens.access_token.expose());
     }
     Ok(result)
 }
 
-// formal: core — Send the selected grant under the provider deadline and route binding replies to the handle rule. | person_access::handle_answer
+// formal: core — Classify the HTTP reply before reading grant-specific evidence under the shared deadline. | access_renewal::exchange_step
 async fn exchange(
     auth: &AuthState,
     grant: Grant<'_>,
@@ -137,68 +146,74 @@ async fn exchange(
         .map_err(|_| ExchangeError::Provider(ProviderError::Transient("timeout")))?
         .map_err(|error| ExchangeError::Provider(ProviderError::transport(error)))?;
     let status = response.status();
-    match status.as_u16() {
-        429 => {
+    let declined = || {
+        ExchangeError::Invalid(StoreError::Unavailable(
+            "provider token refresh was not accepted".into(),
+        ))
+    };
+    match exchange_step(ExchangePoint::Response {
+        status: status.as_u16(),
+        handle: matches!(grant, Grant::Handle(_)),
+        multipart: multipart(response.headers()),
+    }) {
+        ExchangeStep::Limited => {
             return Err(ExchangeError::Provider(ProviderError::RateLimited(
                 RetryAfter::from_headers(response.headers()),
             )))
         }
-        502 | 503 => return Err(ExchangeError::Provider(ProviderError::status(status))),
-        _ => {}
-    }
-    let refresh_token = match grant {
-        Grant::Handle(_) => return binding_response(auth, response, deadline).await,
-        Grant::SignIn(token) => token,
-    };
-    match status.as_u16() {
-        400 => {
+        ExchangeStep::Transient => {
+            return Err(ExchangeError::Provider(ProviderError::status(status)))
+        }
+        ExchangeStep::Handle => return binding_response(auth, response, deadline).await,
+        ExchangeStep::ReadError => {
             let bytes = timeout_at(deadline, bounded_body(response))
                 .await
                 .map_err(|_| incomplete(IncompleteReason::BodyTimeout))??;
             let body: TokenError = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-            if body.error == "invalid_grant" {
-                return Ok(None);
-            }
-            return Err(
-                StoreError::Unavailable("provider token refresh was not accepted".into()).into(),
-            );
+            return match exchange_step(ExchangePoint::Refusal {
+                invalid_grant: body.error == "invalid_grant",
+            }) {
+                ExchangeStep::End => Ok(None),
+                _ => Err(declined()),
+            };
         }
-        _ if !status.is_success() => {
-            return Err(
-                StoreError::Unavailable("provider token refresh was not accepted".into()).into(),
-            )
-        }
-        _ => {}
-    }
-    if multipart(response.headers()) {
-        return Err(invalid());
+        ExchangeStep::Invalid => return Err(invalid()),
+        ExchangeStep::ReadToken => {}
+        _ => return Err(declined()),
     }
     let body: TokenResponse =
         timeout_at(deadline, provider_http::read_evidence(response, MAX_BYTES))
             .await
             .map_err(|_| incomplete(IncompleteReason::BodyTimeout))?
             .map_err(body_error)?;
-    if body.access_token.trim().is_empty() {
-        return Err(StoreError::Malformed(
-            "provider refresh response contains an empty access token".into(),
-        )
-        .into());
-    }
-    if body
-        .refresh_token
-        .as_ref()
-        .is_some_and(|value| value.trim().is_empty())
-        || body.expires_in == Some(0)
-    {
-        return Err(StoreError::Malformed(
-            "provider refresh response contains unusable token metadata".into(),
-        )
-        .into());
-    }
-    let retained_refresh = body
-        .refresh_token
-        .map(SecretValue::new)
-        .unwrap_or_else(|| refresh_token.clone());
+    let retained_refresh = match exchange_step(ExchangePoint::Token {
+        access_blank: body.access_token.trim().is_empty(),
+        refresh_blank: body
+            .refresh_token
+            .as_ref()
+            .is_some_and(|value| value.trim().is_empty()),
+        zero_lifetime: body.expires_in == Some(0),
+        refresh: body.refresh_token.is_some(),
+    }) {
+        ExchangeStep::EmptyAccess => {
+            return Err(StoreError::Malformed(
+                "provider refresh response contains an empty access token".into(),
+            )
+            .into())
+        }
+        ExchangeStep::Unusable => {
+            return Err(StoreError::Malformed(
+                "provider refresh response contains unusable token metadata".into(),
+            )
+            .into())
+        }
+        ExchangeStep::Replace => SecretValue::new(body.refresh_token.ok_or_else(invalid)?),
+        ExchangeStep::Retain => match grant {
+            Grant::SignIn(token) => token.clone(),
+            Grant::Handle(_) => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
     let expires_at = super::refreshed_expiry(SystemTime::now(), body.expires_in)?;
     Ok(Some(DurableSubjectTokens {
         access_token: SecretValue::new(body.access_token),

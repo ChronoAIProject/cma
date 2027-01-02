@@ -120,24 +120,30 @@ impl StartupSource {
         )
     }
 
-    // formal: core — Follow the same binding across ordinary renewals and pin all other credentials to their exact token. | person_access::renewal
+    // formal: core — Follow a retained handle across expiry and pin any other live credential to its generation. | access_renewal::verification_step
     fn capture(row: &SubjectAuthState, now: SystemTime) -> Option<Self> {
-        row.validate().ok()?;
-        let credential = match row.renewal() {
-            crate::person_access::Renewal::Handle => {
+        use crate::access_renewal::{verification_step, VerificationPoint, VerificationStep};
+        let tokens = row.usable_tokens(now);
+        let credential = match verification_step(VerificationPoint::Capture {
+            valid: row.validate().is_ok(),
+            handle: row.renewal() == crate::person_access::Renewal::Handle,
+            usable: tokens.is_some(),
+        }) {
+            VerificationStep::Binding => {
                 let handle = row.access_handle.as_ref()?;
                 StartupCredential::Binding {
                     id: SecretDigest::identify("startup-binding", handle.binding_id.expose()),
                     key: SecretDigest::identify("startup-proof", handle.signing_key.expose()),
                 }
             }
-            _ => StartupCredential::Token {
+            VerificationStep::Token => StartupCredential::Token {
                 generation: row.token_generation,
                 access: SecretDigest::identify(
                     "startup-command-custody",
-                    row.usable_tokens(now)?.access_token.expose(),
+                    tokens?.access_token.expose(),
                 ),
             },
+            _ => return None,
         };
         Some(Self {
             incarnation: row.incarnation.clone(),

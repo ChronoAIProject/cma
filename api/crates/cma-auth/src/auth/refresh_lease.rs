@@ -109,46 +109,52 @@ impl Claim {
                 .is_some_and(|lease| lease.holder == self.holder)
     }
 
-    // formal: core — Apply the provider's terminal answer to the source held by this lease. | person_access::ended_source
+    // formal: core — Preserve the current revision's grants and apply a reply only under the same live claim. | access_renewal::lease_update
     pub(super) async fn finish(
         &self,
         auth: &AuthState,
         tokens: Option<DurableSubjectTokens>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
+        use crate::access_renewal::{lease_update, LeaseUpdate};
+        use crate::person_access::{ended_source, EndedSource};
         for _ in 0..32 {
             let current = read(auth, &self.subject).await?;
-            if !self.owns(&current)
-                || current
-                    .refresh_lease
-                    .as_ref()
-                    .is_none_or(|lease| lease.expires_at <= SystemTime::now())
-            {
+            let lease = current.refresh_lease.as_ref();
+            let update = lease_update(
+                current.incarnation == self.incarnation,
+                current.token_generation == self.generation,
+                lease.is_some_and(|lease| lease.holder == self.holder),
+                lease.is_some_and(|lease| lease.expires_at > SystemTime::now()),
+                tokens.is_some(),
+                ended_source(current.renewal(), current.access_handle.is_some())
+                    == EndedSource::UseHandle,
+                current.tokens.is_some(),
+            );
+            if update == LeaseUpdate::Lost {
                 return Ok(None);
             }
-            // Preserve grants and display state from the latest revision, never
-            // the snapshot that was sent to the provider.
+            // Preserve the latest grants and display state across a renewal.
             let mut next = current.clone();
             next.revision = next_auth_counter(current.revision)?;
             next.token_generation = next_auth_counter(current.token_generation)?;
             next.refresh_lease = None;
-            if let Some(tokens) = &tokens {
-                next.tokens = Some(tokens.clone());
-            } else {
-                use crate::person_access::{ended_source, EndedSource};
-                match ended_source(current.renewal(), current.access_handle.is_some()) {
-                    EndedSource::UseHandle => {
-                        let expired = next
-                            .tokens
-                            .as_mut()
-                            .ok_or_else(|| StoreError::Malformed("missing subject token".into()))?;
-                        expired.refresh_token = None;
-                        expired.expires_at = SystemTime::UNIX_EPOCH;
-                    }
-                    EndedSource::Clear => {
-                        next.tokens = None;
-                        next.access_handle = None;
-                        next.authorization = Authorization::none();
-                    }
+            match update {
+                LeaseUpdate::Install => next.tokens = tokens.clone(),
+                LeaseUpdate::Handover => {
+                    let expired = next
+                        .tokens
+                        .as_mut()
+                        .ok_or_else(|| StoreError::Malformed("missing subject token".into()))?;
+                    expired.refresh_token = None;
+                    expired.expires_at = SystemTime::UNIX_EPOCH;
+                }
+                LeaseUpdate::MissingToken | LeaseUpdate::Lost => {
+                    return Err(StoreError::Malformed("missing subject token".into()))
+                }
+                LeaseUpdate::Clear => {
+                    next.tokens = None;
+                    next.access_handle = None;
+                    next.authorization = Authorization::none();
                 }
             }
             if auth
