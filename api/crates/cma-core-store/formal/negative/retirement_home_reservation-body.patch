@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -53,3 +53,3 @@
+         Some(cleanup) => RetirementHomeReservation::Retained(cleanup),
+-        None if !receipt_present => RetirementHomeReservation::Unconfirmed(reservation),
++        None if receipt_present => RetirementHomeReservation::Unconfirmed(reservation),
+         None => RetirementHomeReservation::Absent,

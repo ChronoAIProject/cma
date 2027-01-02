@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -144,3 +144,3 @@
+         (None, _) => true,
+-        (Some(stored), Some(expected)) => stored == expected,
++        (Some(stored), Some(expected)) => stored != expected,
+         (Some(_), None) => false,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -219,3 +219,3 @@
+ ) -> bool {
+-    !released && (receipt_present || pool_present || !same_detached_request)
++    !released && (receipt_present && pool_present || !same_detached_request)
+ }

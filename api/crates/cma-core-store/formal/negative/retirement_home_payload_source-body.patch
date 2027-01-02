@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -81,3 +81,3 @@
+     if let Some(grouped) = grouped {
+-        return RetirementHomePayload::Grouped(grouped);
++        return RetirementHomePayload::NoLegacyForm;
+     }

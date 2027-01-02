@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -217,3 +217,3 @@
+             && stored.pvc_uid@ == original.pvc_uid@ && stored.pool_id@ == original.pool_id@
+-            && stored.image@ == original.image@)
++            && stored.image@ == original.image@) || (matches && stored.pvc_uid@ != original.pvc_uid@)
+     }

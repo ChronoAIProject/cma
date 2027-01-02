@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -103,3 +103,3 @@
+         covered == (reservation matches Some((generation, original_op))
+-            && (operation matches Some(op) && generation == cleanup_generation && op@ == original_op@))
++            && (operation matches Some(op) && generation == cleanup_generation && op@ == original_op@)) || (covered && operation is None)
+     }

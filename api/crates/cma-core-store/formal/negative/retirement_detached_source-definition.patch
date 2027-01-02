@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -192,3 +192,3 @@
+             RetirementDetachedSource::AlreadyPublished => stored is None && published,
+-            RetirementDetachedSource::Missing => stored is None && !published,
++            RetirementDetachedSource::Missing => stored is None,
+         }

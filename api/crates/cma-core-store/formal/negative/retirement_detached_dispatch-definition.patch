@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -182,3 +182,3 @@
+             RetirementDetachedDispatch::ReadFence => admitted && fence is None,
+-            RetirementDetachedDispatch::ReadAllocation => admitted && fence == Some(origin),
++            RetirementDetachedDispatch::ReadAllocation => admitted && fence is Some,
+         }

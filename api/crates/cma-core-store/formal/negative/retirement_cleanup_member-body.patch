@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -116,3 +116,3 @@
+ ) -> bool {
+-    uid == expected_uid && retirement_optional_home_identity(pvc, expected_pvc)
++    uid == expected_uid || retirement_optional_home_identity(pvc, expected_pvc)
+ }

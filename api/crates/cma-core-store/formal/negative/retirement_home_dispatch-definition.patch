@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -140,3 +140,3 @@
+             RetirementHomeDispatch::ReadCurrentDispatch => !prior_home && target_count == 0 && current_home,
+-            RetirementHomeDispatch::UncoveredHome => !prior_home && target_count == 0 && !current_home,
++            RetirementHomeDispatch::UncoveredHome => !prior_home && target_count == 0,
+         }

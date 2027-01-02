@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -200,3 +200,3 @@
+     if position < superseded.len() {
+-        return Some(RetirementHomeSource::Superseded(&superseded[position]));
++        return Some(RetirementHomeSource::Superseded(&superseded[0]));
+     }

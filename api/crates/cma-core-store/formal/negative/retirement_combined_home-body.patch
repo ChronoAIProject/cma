@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -18,3 +18,3 @@
+     match (attachment, cleanup) {
+-        (Some((attachment, true)), Some(cleanup)) => Some((attachment, cleanup)),
++        (Some((attachment, false)), Some(cleanup)) => Some((attachment, cleanup)),
+         _ => None,

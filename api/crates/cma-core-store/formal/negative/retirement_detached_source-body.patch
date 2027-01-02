@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -342,3 +342,3 @@
+         Some(stored) => RetirementDetachedSource::Stored(stored),
+-        None if published => RetirementDetachedSource::AlreadyPublished,
++        None if !published => RetirementDetachedSource::AlreadyPublished,
+         None => RetirementDetachedSource::Missing,

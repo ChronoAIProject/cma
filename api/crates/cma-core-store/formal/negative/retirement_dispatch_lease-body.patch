@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -255,3 +255,3 @@
+     };
+-    allowed_status && matches!(kind, MajorOpKind::ProvisionSandbox)
++    allowed_status || matches!(kind, MajorOpKind::ProvisionSandbox)
+ }

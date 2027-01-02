@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -131,3 +131,3 @@
+     ) -> bool {
+-        inspect == (!released && !(same_detached_request && !receipt_present && !pool_present))
++        (inspect == (!released && !(same_detached_request && !receipt_present && !pool_present))) || (released && inspect)
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -157,3 +157,3 @@
+             RetirementHistoryRecord::CredentialTargets => kind is CredentialRevoke && owner_tag_present,
+-            RetirementHistoryRecord::MigratedCredential => kind is CredentialRevoke && !owner_tag_present,
++            RetirementHistoryRecord::MigratedCredential => kind is CredentialRevoke,
+             RetirementHistoryRecord::Ignore => kind is ChannelUnbind || kind is PoolClaimCleanup,
