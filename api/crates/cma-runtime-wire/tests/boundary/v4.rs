@@ -463,7 +463,8 @@ fn fenced_requests_keep_transport_fields_and_startup_tool_shape() {
 
 #[test]
 fn reopen_receipt_binds_every_ordered_slot_and_conversation() {
-    use cma_runtime_wire::{runtime_bootstrap::validate_reopen_batch_receipt, AdapterError};
+    use cma_runtime_wire::runtime_bootstrap::validate_reopen_batch_receipt;
+    use cma_runtime_wire::runtime_failure::WireValueError as AdapterError;
 
     let payload = canonical::<RestoreAndReopenBatchPayload>(
         r#"{"rt_op_id":"op","credential":{"value":"synthetic"},"pending_dir_tombstones":[],"agents":[{"agent_id":"a","conversation_id":"first","cwd":"/a","home":"/a","launch":{"program":"agent","args":[],"env":{}}},{"agent_id":"b","conversation_id":"second","cwd":"/b","home":"/b","launch":{"program":"agent","args":[],"env":{}}}]}"#,
