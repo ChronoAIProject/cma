@@ -1,0 +1,7 @@
+--- a/src/agent_title.rs
++++ b/src/agent_title.rs
+@@ -259,3 +259,3 @@
+     if validate_agent_title(&cleaned).is_ok() {
+-        Some(cleaned)
++        None
+     } else {

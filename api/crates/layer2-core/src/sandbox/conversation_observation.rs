@@ -73,9 +73,87 @@ pub struct AgentObservations {
 }
 
 impl AgentObservations {
+    // formal: no decision — Pass the original observation slots to cma_sandbox_domain::agent_observations::agent_observations_empty.
     pub fn is_empty(&self) -> bool {
-        self.metadata == AgentRuntimeMetadata::default()
-            && self.usage.is_none()
-            && self.task_acceptance.is_none()
+        let Self {
+            metadata,
+            usage,
+            task_acceptance,
+        } = self;
+        let AgentRuntimeMetadata {
+            working_directory,
+            description,
+            description_source,
+            description_is_setup_preview,
+        } = metadata;
+        cma_sandbox_domain::agent_observations::agent_observations_empty(
+            working_directory.as_ref(),
+            description.as_ref(),
+            description_source.as_ref(),
+            *description_is_setup_preview,
+            usage.as_ref(),
+            task_acceptance.as_ref(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observations_require_exactly_default_metadata_and_no_records() {
+        let empty = AgentObservations::default();
+        assert!(empty.is_empty());
+
+        let metadata_changes = [
+            AgentRuntimeMetadata {
+                working_directory: Some(String::new()),
+                ..Default::default()
+            },
+            AgentRuntimeMetadata {
+                description: Some(String::new()),
+                ..Default::default()
+            },
+            AgentRuntimeMetadata {
+                description_source: Some(AgentDescriptionSource::PromptPreview),
+                ..Default::default()
+            },
+            AgentRuntimeMetadata {
+                description_is_setup_preview: true,
+                ..Default::default()
+            },
+        ];
+        for metadata in metadata_changes {
+            let observed = AgentObservations {
+                metadata,
+                ..empty.clone()
+            };
+            assert!(!observed.is_empty());
+        }
+
+        let usage = AgentObservations {
+            usage: Some(AgentUsageCheckpoint::default()),
+            ..empty.clone()
+        };
+        assert!(!usage.is_empty());
+
+        let task: super::super::task_acceptance::TaskAcceptance =
+            serde_json::from_value(serde_json::json!({
+                "version": 1,
+                "task_id": "test-task",
+                "turn_sequence": 3,
+                "verdict": {"status": "in_progress"},
+                "requirements": [],
+                "completed_steps": [],
+                "deliveries": {},
+                "history_incomplete": false,
+            }))
+            .unwrap();
+        assert!(!AgentObservations {
+            task_acceptance: Some(task),
+            ..empty
+        }
+        .is_empty());
     }
 }

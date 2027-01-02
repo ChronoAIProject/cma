@@ -1,0 +1,7 @@
+--- a/src/agent_title_spec.rs
++++ b/src/agent_title_spec.rs
+@@ -93,3 +93,3 @@
+         Ok(()) => agent_title_rejection(value) is None,
+-        Err(reason) => agent_title_rejection(value) == Some(reason),
++        Err(reason) => agent_title_rejection(value) is Some,
+     }
