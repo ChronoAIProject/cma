@@ -1,4 +1,5 @@
 use crate::measured_record_rules::measured_id_rule;
+pub use crate::measured_record_rules::measured_id_byte;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {

@@ -1,4 +1,4 @@
-use billing_payload::billing_day_rules::billing_day_slice;
+use cma_usage::billing_day_rules::billing_day_slice;
 use vstd::prelude::*;
 
 verus! {

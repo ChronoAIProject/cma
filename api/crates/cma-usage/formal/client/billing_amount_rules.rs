@@ -1,6 +1,6 @@
-use billing_payload::{
+use cma_usage::{
     billing_amount_rules::*,
-    usage_amount::{Allocation, UsageTotals},
+    sandbox_usage::{Allocation, UsageTotals},
 };
 use vstd::prelude::*;
 

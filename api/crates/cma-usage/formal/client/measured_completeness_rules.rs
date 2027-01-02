@@ -390,7 +390,7 @@ pub fn rebuild_coordinates_distinguish_bad_storage_from_bad_scope(
     malformed.spec_bytes().len() != 36,
 {
     proof {
-        use cma_usage::measured_record_rules::measured_id_byte;
+        use cma_usage::measured_completeness_rules::measured_id_byte;
         assert(source.spec_bytes().len() == 36);
         assert forall |i: int| 0 <= i < 36 implies measured_id_byte(i, #[trigger] source.spec_bytes()[i]) by {
             if i == 8 || i == 13 || i == 18 || i == 23 {
