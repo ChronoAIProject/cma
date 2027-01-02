@@ -60,12 +60,13 @@ pub struct NonexecutingRecoveryVerification<Adoption> {
     pub provider_plan_sha256: String,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum RuntimeRecoveryInspectionError {
-    #[error("{}", INCOMPLETE_RECOVERY_EVIDENCE)]
+    #[cfg_attr(not(verus_keep_ghost), error("{}", INCOMPLETE_RECOVERY_EVIDENCE))]
     Refused,
-    #[error(transparent)]
-    Adapter(#[from] AdapterError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Adapter(#[cfg_attr(not(verus_keep_ghost), from)] AdapterError),
 }
 
 impl From<RuntimeRecoveryInspectionError> for AdapterError {
