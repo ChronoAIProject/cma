@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules.rs
+@@ -240,1 +240,1 @@
+-        Some(marker)
++        None

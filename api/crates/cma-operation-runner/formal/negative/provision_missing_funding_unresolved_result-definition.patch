@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules_spec.rs
+@@ -102,1 +102,1 @@
+-    (retained != 0 || pending) && result == Some(marker)
++    (retained != 0 || pending) && (result == Some(marker) || result is None)

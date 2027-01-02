@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_live_funding_rules.rs
++++ b/src/fenced_timeout/provision_live_funding_rules.rs
+@@ -359,1 +359,1 @@
+-    offset
++    offset + 1

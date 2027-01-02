@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_missing_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_missing_funding_rules_spec.rs
+@@ -17,1 +17,1 @@
+-        Observation::Lookup { reply: Ok(None), not_found, .. } => action == Action::RecordFailure(not_found),
++        Observation::Lookup { reply: Ok(None), .. } => action is RecordFailure,

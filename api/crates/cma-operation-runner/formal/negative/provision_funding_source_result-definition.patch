@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_funding_identity_rules_spec.rs
++++ b/src/fenced_timeout/provision_funding_identity_rules_spec.rs
+@@ -58,1 +58,1 @@
+-            lease is None && original@ == sandbox@ && fence == 1,
++            lease is None && original@ == sandbox@ && (fence == 1 || fence == 2),

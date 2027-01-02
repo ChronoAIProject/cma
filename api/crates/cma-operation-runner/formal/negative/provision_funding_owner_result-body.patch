@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_funding_identity_rules.rs
++++ b/src/fenced_timeout/provision_funding_identity_rules.rs
+@@ -90,1 +90,1 @@
+-    owner.0 == owner.1 && sandbox.0 == sandbox.1
++    owner.0 == owner.1 || sandbox.0 == sandbox.1

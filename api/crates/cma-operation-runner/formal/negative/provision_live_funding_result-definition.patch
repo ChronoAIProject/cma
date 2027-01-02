@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_live_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_live_funding_rules_spec.rs
+@@ -112,1 +112,1 @@
+-            (excluded && action is SaveExclusion) || (!excluded && action == Action::Refuse(error))
++            (excluded && (action is SaveExclusion || action == Action::Refuse(error))) || (!excluded && action == Action::Refuse(error))

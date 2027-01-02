@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_live_funding_rules_spec.rs
++++ b/src/fenced_timeout/provision_live_funding_rules_spec.rs
+@@ -136,1 +136,1 @@
+-        Observation::Funded(Err(error)) => action == Action::RecordFailure(error),
++        Observation::Funded(Err(_)) => action is RecordFailure,
