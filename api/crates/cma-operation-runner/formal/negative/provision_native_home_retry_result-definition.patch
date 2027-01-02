@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -758,1 +758,1 @@
+-                    || (!configured_below_cap && delay == one_second)),
++                    || (!configured_below_cap && (delay == one_second || delay == configured))),

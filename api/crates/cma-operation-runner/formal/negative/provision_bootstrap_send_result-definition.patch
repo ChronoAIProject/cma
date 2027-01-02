@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -586,1 +586,1 @@
+-        ProvisionBootstrapSendAction::Complete(response) => observed == Observation::Receipt(response, Ok(())),
++        ProvisionBootstrapSendAction::Complete(response) => observed == Observation::Receipt(response, Ok(())) || observed == Observation::Reply(Ok(Some(Ok(response)))),

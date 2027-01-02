@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -962,3 +962,3 @@
+         Some(pool) if !entry.canary => {
+-            if entry.attempt > 1 || entry.write_fence > entry.origin_fence {
++            if entry.attempt > 1 && entry.write_fence > entry.origin_fence {
+                 ProvisionWarmPoolAction::ReadOriginal(pool)

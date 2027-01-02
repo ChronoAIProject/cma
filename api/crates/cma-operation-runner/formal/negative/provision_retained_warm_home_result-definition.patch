@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -643,1 +643,1 @@
+-        Ok(Action::SelectFresh) => observed == Ok(None),
++        Ok(Action::SelectFresh) => observed == Ok(None) || observed matches Ok(Some(Retained::Guarded(_))),

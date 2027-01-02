@@ -99,6 +99,7 @@ pub fn classify_initialization(expected: Initialization<'_>, reply: Reply<'_>) -
 }
 
 mod rules;
-use rules::{matches_source, same_attempt, valid_commands, valid_hex};
+use rules::{matches_source, same_attempt, valid_commands};
+pub(crate) use rules::{same_ascii_case, valid_hex};
 
 pub mod runtime;
