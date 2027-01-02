@@ -879,7 +879,7 @@ pub fn check_pool_claim_detach_write() {
         assert(forall |i: int| 0 <= i < "w"@.len()
             ==> 32 <= (#[trigger] "w"@[i]) as int <= 126);
     }
-    assert(adoption matches Some(write) && write.updated_at_ms == Some(-1)); // checks pool_claim_detach_write_rule as pool-claim-detach-write with check_pool_claim_detach_write in pool_claim_detach_write_preserves_adoption_and_cleanup_frames
+    assert(adoption matches Some(write) && write.updated_at_ms == Some(-1i64)); // checks pool_claim_detach_write_rule as pool-claim-detach-write with check_pool_claim_detach_write in pool_claim_detach_write_preserves_adoption_and_cleanup_frames
     assert(adoption matches Some(write) && write.pool_id@ == ""@ && write.detached_at_ms == -1
         && write.min_active_claims == 1 && write.active_claims_delta == -1);
     assert(refused is None);
