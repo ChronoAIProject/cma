@@ -390,7 +390,7 @@ impl SandboxWorker {
 
     /// Batch effects begin only after the exact boot and payload are durable.
     /// Drop the Mongo session before making the receiver call.
-    // formal: core — Apply revive_payload_receiver_matches to the batch and observation, then confirm the exact boot and payload before sending. | fenced_timeout::revive::dispatch_revive_reopen
+    // formal: blocked — Confirm this batch's exact receiver and payload before sending the original batch. | MongoDB and receiver awaits | revive_payload_receiver_matches qualifies the receiver, serialization computes the original digest, and dispatch_revive_reopen sends only on confirmed custody. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contract_tests::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
     async fn dispatch_admitted_reopen(
         &self,
         store: &MongoSandboxStore,

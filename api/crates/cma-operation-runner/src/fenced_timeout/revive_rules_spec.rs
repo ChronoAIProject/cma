@@ -56,10 +56,8 @@ pub open spec fn revive_successor_result<E>(
 ) -> bool {
     match status {
         Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
-        Ok(()) => {
-            let boot = revive_boot_result(predecessor, dispatched, observed, true);
-            (boot && result == Ok(())) || (!boot && result == Err(ReviveSuccessorRefusal::Boot))
-        },
+        Ok(()) => revive_boot_result(predecessor, dispatched, observed, result is Ok)
+            && (result is Ok || result == Err(ReviveSuccessorRefusal::Boot)),
     }
 }
 
@@ -120,17 +118,18 @@ pub open spec fn revive_inspection_route_result<S>(
     match inspected {
         None => result is Unobserved,
         Some((inspection, status)) => {
-            let qualified = revive_inspection_matches_result(
-                retained, dispatched, sandbox, generation, inspection, true,
-            );
-            match result {
-                ReviveInspectionRoute::Unobserved => false,
-                ReviveInspectionRoute::Refuse => !qualified,
+            let accepted = result is UseObserved || result is ReadStatus;
+            &&& !(result is Unobserved)
+            &&& revive_inspection_matches_result(
+                retained, dispatched, sandbox, generation, inspection, accepted,
+            )
+            &&& (match result {
                 ReviveInspectionRoute::UseObserved(handle, observed) =>
-                    qualified && handle == inspection.handle && status == Some(observed),
+                    handle == inspection.handle && status == Some(observed),
                 ReviveInspectionRoute::ReadStatus(handle) =>
-                    qualified && handle == inspection.handle && status is None,
-            }
+                    handle == inspection.handle && status is None,
+                _ => result is Refuse,
+            })
         },
     }
 }
@@ -191,16 +190,13 @@ pub open spec fn revive_rollback_source_result<B, H>(
     claim: ReviveRollbackClaim, binding: Option<B>, home: Option<H>,
     result: ReviveRollbackSourceDecision<B, H>,
 ) -> bool {
-    if revive_rollback_claim_result(claim, true) {
-        match (binding, home) {
+    &&& revive_rollback_claim_result(claim, !(result is Yield))
+    &&& (result is Yield || match (binding, home) {
             (None, _) => result is MissingRuntime,
             (Some(_), None) => result is MissingHome,
             (Some(binding), Some(home)) =>
                 result == ReviveRollbackSourceDecision::Stop { binding, home },
-        }
-    } else {
-        result is Yield
-    }
+        })
 }
 
 pub open spec fn forward_publication_result(
