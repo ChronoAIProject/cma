@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -180,1 +180,1 @@
+-    result <==> matching_removed_worktree && matching_terminal_log && witness_agrees
++    result ==> matching_removed_worktree && matching_terminal_log && witness_agrees

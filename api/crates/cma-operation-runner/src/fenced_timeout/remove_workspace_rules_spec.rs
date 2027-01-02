@@ -121,4 +121,65 @@ pub open spec fn removal_fence_result(phase: OpExecPhase, now_ms: i64, deadline_
     result <==> phase is Executing && deadline_ms <= now_ms
 }
 
+pub open spec fn removal_sample_result(phase: OpExecPhase, result: bool) -> bool {
+    result <==> phase is Executing
+}
+
+pub open spec fn removal_pre_pin_result<T>(observed: RemovalPrePin<T>, result: RemovalPrePinAction<T>) -> bool {
+    &&& (result is RescheduleChildren <==> observed == RemovalPrePin::Children(None))
+    &&& (result is RetryOwner <==> observed == RemovalPrePin::Owner(None))
+    &&& (result matches RemovalPrePinAction::Proceed(value)
+        ==> observed == RemovalPrePin::Children(Some(value)) || observed == RemovalPrePin::Owner(Some(value)))
+}
+
+pub open spec fn removal_offline_offer_result(
+    parent: Option<RemovalParent<'_>>, workspace_owner: &str, result: bool,
+) -> bool {
+    result <==> (parent matches Some(parent)
+        && parent.owner@ == workspace_owner@
+        && (parent.status is Paused || parent.status is Retired))
+}
+
+pub open spec fn removal_offline_completion_result(answer: Option<bool>, result: bool) -> bool {
+    result <==> (answer matches Some(settled) && settled)
+}
+
+pub open spec fn removal_unavailable_result<E>(offline_answer: Option<bool>, error: E, result: RemovalUnavailability<E>) -> bool {
+    let settled = offline_answer matches Some(confirmed) && confirmed;
+    &&& (result is Settled <==> settled)
+    &&& (result matches RemovalUnavailability::Retry(original) ==> original == error)
+}
+
+pub open spec fn memory_removal_child_result(
+    agent: &MemoryRemovalAgent<'_>,
+    tree: &Option<MemoryRemovalWorktree<'_>>,
+    log: &Option<MemoryRemovalLog<'_>>,
+    witness: &MemoryRemovalWitness<'_>,
+    result: bool,
+) -> bool {
+    let settled = agent.settled;
+    let matching_terminal_log = log matches Some(entry)
+        && entry.deleted && entry.agent@ == agent.id@ && entry.seq == agent.terminal_seq
+        && (agent.deleted_at matches Some(at) && at@ == entry.appended_at@);
+    let matching_removed_worktree = tree matches Some(row) && row.removed
+        && (row.agent matches Some(id) && id@ == agent.id@)
+        && (row.scope.workspace_id@, row.scope.sandbox_id@, row.scope.owner@)
+            == (agent.scope.workspace_id@, agent.scope.sandbox_id@, agent.scope.owner@);
+    let witness_agrees = match witness {
+        MemoryRemovalWitness::Historical { parsed_deleted_at } => agent.fence == 0 && parsed_deleted_at is Some,
+        MemoryRemovalWitness::Numbered { lease, agent_revision, worktree, worktree_revision, terminal_seq } => {
+            let facts = cma_sandbox_domain::lease::lease_facts(lease);
+            let write_fence = facts.2;
+            let origin = match facts.3 { Some(fence) => fence, None => write_fence };
+            &&& facts.0.len() != 0 && facts.1 is DeleteAgent && facts.7 is Executing
+            &&& 0 < origin <= write_fence && write_fence == agent.fence
+            &&& *agent_revision == agent.revision && *terminal_seq == agent.terminal_seq
+            &&& (tree matches Some(row) && worktree@ == row.id@ && *worktree_revision == row.revision)
+        },
+    };
+    result <==> matching_removed_worktree && matching_terminal_log && witness_agrees
+        && settled.deleted && settled.work_settled
+        && !settled.has_operation && !settled.has_requested_stop && !settled.has_active_turn
+}
+
 }

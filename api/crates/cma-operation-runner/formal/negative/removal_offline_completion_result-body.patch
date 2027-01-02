@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -320,1 +320,1 @@
+-    matches!(answer, Some(true))
++    answer.is_some()

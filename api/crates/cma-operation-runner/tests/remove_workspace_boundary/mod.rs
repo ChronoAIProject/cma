@@ -445,3 +445,182 @@ fn pinned_takeover_retains_the_legacy_key_in_both_directions_and_phases() {
         }
     }
 }
+
+#[test]
+fn samples_are_only_for_executing() {
+    assert!(removal_samples_forward_budget(OpExecPhase::Executing));
+    assert!(!removal_samples_forward_budget(
+        OpExecPhase::FencingRollback
+    ));
+}
+
+#[test]
+fn missing_children_and_owner_have_distinct_waits() {
+    assert_eq!(
+        removal_pre_pin(RemovalPrePin::Children(Some("victims"))),
+        RemovalPrePinAction::Proceed("victims")
+    );
+    assert_eq!(
+        removal_pre_pin(RemovalPrePin::Owner(Some("receiver"))),
+        RemovalPrePinAction::Proceed("receiver")
+    );
+    assert_eq!(
+        removal_pre_pin(RemovalPrePin::<&str>::Children(None)),
+        RemovalPrePinAction::RescheduleChildren
+    );
+    assert_eq!(
+        removal_pre_pin(RemovalPrePin::<&str>::Owner(None)),
+        RemovalPrePinAction::RetryOwner
+    );
+}
+
+#[test]
+fn offline_offer_requires_a_present_eligible_parent() {
+    let parent = RemovalParent {
+        status: SandboxStatus::Retired,
+        owner: "owner",
+        capturing: false,
+        archive_pending: false,
+    };
+    assert!(removal_offline_offer(Some(parent), "owner"));
+    assert!(!removal_offline_offer(Some(parent), "different"));
+    assert!(!removal_offline_offer(
+        Some(RemovalParent {
+            status: SandboxStatus::Active,
+            ..parent
+        }),
+        "owner"
+    ));
+    assert!(!removal_offline_offer(None, "owner"));
+}
+
+#[test]
+fn offline_completion_requires_terminal_store_answer() {
+    assert!(removal_offline_completion(Some(true)));
+    assert!(!removal_offline_completion(Some(false)));
+    assert!(!removal_offline_completion(None));
+}
+
+#[test]
+fn unavailable_preserves_the_original_error_until_offline_completion() {
+    assert_eq!(
+        removal_after_unavailable(Some(true), "lost reply"),
+        RemovalUnavailability::Settled
+    );
+    assert_eq!(
+        removal_after_unavailable(Some(false), "lost reply"),
+        RemovalUnavailability::Retry("lost reply")
+    );
+    assert_eq!(
+        removal_after_unavailable(None, "lost reply"),
+        RemovalUnavailability::Retry("lost reply")
+    );
+}
+
+#[test]
+fn memory_terminal_child_keeps_the_worktree_log_and_numbered_witness_bound() {
+    use cma_operation_runner::removal::ChildDeleteState;
+    use cma_sandbox_domain::lease::ActiveOpLease;
+
+    let scope = RemovalChildScope {
+        workspace_id: "workspace",
+        sandbox_id: "sandbox",
+        owner: "owner",
+    };
+    let agent = MemoryRemovalAgent {
+        id: "agent",
+        scope,
+        revision: 9,
+        fence: 1,
+        terminal_seq: 11,
+        deleted_at: Some("time"),
+        settled: ChildDeleteState {
+            deleted: true,
+            has_operation: false,
+            has_requested_stop: false,
+            has_active_turn: false,
+            work_settled: true,
+        },
+    };
+    let tree = MemoryRemovalWorktree {
+        id: "tree",
+        scope,
+        agent: Some("agent"),
+        revision: 8,
+        removed: true,
+    };
+    let log = MemoryRemovalLog {
+        agent: "agent",
+        seq: 11,
+        appended_at: "time",
+        deleted: true,
+    };
+    let lease = ActiveOpLease::successor(
+        None,
+        "delete".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    let numbered = |agent_revision, worktree, worktree_revision, terminal_seq| {
+        MemoryRemovalWitness::Numbered {
+            lease: &lease,
+            agent_revision,
+            worktree,
+            worktree_revision,
+            terminal_seq,
+        }
+    };
+    let check_numbered = |tree, log, witness| {
+        memory_removal_child_terminal(MemoryRemovalAgent { ..agent }, tree, log, witness)
+    };
+    assert!(check_numbered(
+        Some(MemoryRemovalWorktree { ..tree }),
+        Some(MemoryRemovalLog { ..log }),
+        numbered(9, "tree", 8, 11)
+    ));
+    assert!(!check_numbered(
+        None,
+        Some(MemoryRemovalLog { ..log }),
+        numbered(9, "tree", 8, 11)
+    ));
+    assert!(!check_numbered(
+        Some(MemoryRemovalWorktree { ..tree }),
+        None,
+        numbered(9, "tree", 8, 11)
+    ));
+    assert!(!check_numbered(
+        Some(MemoryRemovalWorktree { ..tree }),
+        Some(MemoryRemovalLog { seq: 12, ..log }),
+        numbered(9, "tree", 8, 11)
+    ));
+    for witness in [
+        numbered(7, "tree", 8, 11),
+        numbered(9, "other", 8, 11),
+        numbered(9, "tree", 7, 11),
+        numbered(9, "tree", 8, 12),
+    ] {
+        assert!(!check_numbered(
+            Some(MemoryRemovalWorktree { ..tree }),
+            Some(MemoryRemovalLog { ..log }),
+            witness
+        ));
+    }
+    assert!(memory_removal_child_terminal(
+        MemoryRemovalAgent { fence: 0, ..agent },
+        Some(MemoryRemovalWorktree { ..tree }),
+        Some(MemoryRemovalLog { ..log }),
+        MemoryRemovalWitness::Historical {
+            parsed_deleted_at: Some(1)
+        }
+    ));
+    assert!(!memory_removal_child_terminal(
+        agent,
+        Some(tree),
+        Some(log),
+        MemoryRemovalWitness::Historical {
+            parsed_deleted_at: Some(1)
+        }
+    ));
+}

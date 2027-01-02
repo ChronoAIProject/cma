@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::remove_workspace_rules::*;
-use cma_operation_runner::removal::RemovalChildScope;
+use cma_operation_runner::removal::{ChildDeleteState, RemovalChildScope};
 use cma_operation_runner::writer::PublicationTarget;
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
@@ -174,6 +174,70 @@ pub fn check_removal_fence_expired() {
     let equal = removal_fence_expired(OpExecPhase::Executing, 100, 100);
     let fenced = removal_fence_expired(OpExecPhase::FencingRollback, 101, 100);
     assert(!before && equal && !fenced); // checks removal_fence_result with remove_workspace_client::check_removal_fence_expired in remove_workspace_boundary::fence_is_due_at_equality_only_for_executing
+}
+
+pub fn check_removal_samples_forward_budget(phase: OpExecPhase) {
+    let result = removal_samples_forward_budget(phase);
+    let forward = removal_samples_forward_budget(OpExecPhase::Executing);
+    let rollback = removal_samples_forward_budget(OpExecPhase::FencingRollback);
+    assert(forward && !rollback && (result <==> phase is Executing)); // checks removal_sample_result with remove_workspace_client::check_removal_samples_forward_budget in remove_workspace_boundary::samples_are_only_for_executing
+}
+
+pub fn check_removal_pre_pin(value: u64) {
+    let children = removal_pre_pin(RemovalPrePin::Children(Some(value)));
+    let owner = removal_pre_pin(RemovalPrePin::Owner(Some(value)));
+    let missing_children = removal_pre_pin(RemovalPrePin::<u64>::Children(None));
+    let missing_owner = removal_pre_pin(RemovalPrePin::<u64>::Owner(None));
+    let ghost exact = children == RemovalPrePinAction::Proceed(value)
+        && owner == RemovalPrePinAction::Proceed(value) && missing_children is RescheduleChildren
+        && missing_owner is RetryOwner;
+    assert(exact); // checks removal_pre_pin_result with remove_workspace_client::check_removal_pre_pin in remove_workspace_boundary::missing_children_and_owner_have_distinct_waits
+}
+
+pub fn check_removal_offline_offer() {
+    let owned = RemovalParent {
+        status: SandboxStatus::Paused, owner: "owner", capturing: false, archive_pending: false,
+    };
+    let paused = removal_offline_offer(Some(owned), "owner");
+    let retiring = removal_offline_offer(Some(RemovalParent {
+        status: SandboxStatus::Retiring, ..owned
+    }), "owner");
+    let absent = removal_offline_offer(None, "owner");
+    assert(paused && !retiring && !absent); // checks removal_offline_offer_result with remove_workspace_client::check_removal_offline_offer in remove_workspace_boundary::offline_offer_requires_a_present_eligible_parent
+}
+
+pub fn check_removal_offline_completion() {
+    let removed = removal_offline_completion(Some(true));
+    let pending = removal_offline_completion(Some(false));
+    let skipped = removal_offline_completion(None);
+    assert(removed && !pending && !skipped); // checks removal_offline_completion_result with remove_workspace_client::check_removal_offline_completion in remove_workspace_boundary::offline_completion_requires_terminal_store_answer
+}
+
+pub fn check_removal_after_unavailable(error: u64) {
+    let removed = removal_after_unavailable(Some(true), error);
+    let pending = removal_after_unavailable(Some(false), error);
+    let skipped = removal_after_unavailable(None, error);
+    assert(removed is Settled && pending == RemovalUnavailability::Retry(error) && skipped == RemovalUnavailability::Retry(error)); // checks removal_unavailable_result with remove_workspace_client::check_removal_after_unavailable in remove_workspace_boundary::unavailable_preserves_the_original_error_until_offline_completion
+}
+
+pub fn check_memory_removal_child_terminal() {
+    let scope = RemovalChildScope { workspace_id: "workspace", sandbox_id: "sandbox", owner: "owner" };
+    let agent = MemoryRemovalAgent {
+        id: "agent", scope, revision: 9, fence: 0, terminal_seq: 11, deleted_at: Some("now"),
+        settled: ChildDeleteState {
+            deleted: true, has_operation: false, has_requested_stop: false,
+            has_active_turn: false, work_settled: true,
+        },
+    };
+    let tree = MemoryRemovalWorktree { id: "tree", scope, agent: Some("agent"), revision: 8, removed: true };
+    let log = MemoryRemovalLog { agent: "agent", seq: 11, appended_at: "now", deleted: true };
+    let parsed = memory_removal_child_terminal(MemoryRemovalAgent { ..agent }, Some(MemoryRemovalWorktree { ..tree }),
+        Some(MemoryRemovalLog { ..log }), MemoryRemovalWitness::Historical { parsed_deleted_at: Some(7) });
+    let missing = memory_removal_child_terminal(MemoryRemovalAgent { ..agent }, Some(MemoryRemovalWorktree { ..tree }),
+        Some(MemoryRemovalLog { ..log }), MemoryRemovalWitness::Historical { parsed_deleted_at: None });
+    let changed = memory_removal_child_terminal(MemoryRemovalAgent { ..agent }, Some(tree),
+        Some(MemoryRemovalLog { seq: 17, ..log }), MemoryRemovalWitness::Historical { parsed_deleted_at: Some(7) });
+    assert(parsed && !missing && !changed); // checks memory_removal_child_result with remove_workspace_client::check_memory_removal_child_terminal in remove_workspace_boundary::memory_terminal_child_keeps_the_worktree_log_and_numbered_witness_bound
 }
 
 }

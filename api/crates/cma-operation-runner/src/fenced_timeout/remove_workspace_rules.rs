@@ -267,3 +267,175 @@ pub fn removal_publication_allowed(
 pub fn removal_fence_expired(phase: OpExecPhase, now_ms: i64, deadline_ms: i64) -> bool {
     matches!(phase, OpExecPhase::Executing) && now_ms >= deadline_ms
 }
+
+/// Rule — A rollback probes its pinned effect without sampling a forward budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_sample_result(phase, result)))]
+pub fn removal_samples_forward_budget(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::Executing)
+}
+
+/// Which observation the worker still needs before it can pin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RemovalPrePin<T> {
+    Children(Option<T>),
+    Owner(Option<T>),
+}
+
+/// The exact observed value to use, or the existing wait for its stage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RemovalPrePinAction<T> {
+    Proceed(T),
+    RescheduleChildren,
+    RetryOwner,
+}
+
+/// Rule — A present child set or owner advances unchanged. A missing child
+/// set schedules another child pass, and a missing owner defers custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_pre_pin_result(observed, result)))]
+pub fn removal_pre_pin<T>(observed: RemovalPrePin<T>) -> RemovalPrePinAction<T> {
+    match observed {
+        RemovalPrePin::Children(Some(value)) | RemovalPrePin::Owner(Some(value)) => {
+            RemovalPrePinAction::Proceed(value)
+        }
+        RemovalPrePin::Children(None) => RemovalPrePinAction::RescheduleChildren,
+        RemovalPrePin::Owner(None) => RemovalPrePinAction::RetryOwner,
+    }
+}
+
+/// Rule — A fresh absent parent cannot offer offline settlement. A present
+/// parent can offer it only under the same owner while Paused or Retired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_offline_offer_result(parent, workspace_owner, result)))]
+pub fn removal_offline_offer(parent: Option<RemovalParent<'_>>, workspace_owner: &str) -> bool {
+    match parent {
+        Some(parent) => removal_offline_eligible(parent.status, parent.owner, workspace_owner),
+        None => false,
+    }
+}
+
+/// Rule — Only a store answer confirming that this Workspace was removed
+/// completes the attempt. A skipped or pending write does not finish it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_offline_completion_result(answer, result)))]
+pub fn removal_offline_completion(answer: Option<bool>) -> bool {
+    matches!(answer, Some(true))
+}
+
+/// Whether a failed receive settled offline or still needs its error retried.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum RemovalUnavailability<E> {
+    Settled,
+    Retry(E),
+}
+
+/// Rule — A successful offline write settles an unavailable runtime attempt.
+/// Otherwise retry with the original unavailable result unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_unavailable_result(offline_answer, error, result)))]
+pub fn removal_after_unavailable<E>(
+    offline_answer: Option<bool>,
+    error: E,
+) -> RemovalUnavailability<E> {
+    match offline_answer {
+        Some(true) => RemovalUnavailability::Settled,
+        Some(false) | None => RemovalUnavailability::Retry(error),
+    }
+}
+
+/// The removal subject and its terminal Agent facts, read from the same row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryRemovalAgent<'a> {
+    pub id: &'a str,
+    pub scope: RemovalChildScope<'a>,
+    pub revision: u64,
+    pub fence: u64,
+    pub terminal_seq: u64,
+    pub deleted_at: Option<&'a str>,
+    pub settled: crate::removal::ChildDeleteState,
+}
+
+/// The linked Worktree row found under the Agent's Worktree ID.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryRemovalWorktree<'a> {
+    pub id: &'a str,
+    pub scope: RemovalChildScope<'a>,
+    pub agent: Option<&'a str>,
+    pub revision: u64,
+    pub removed: bool,
+}
+
+/// The last log entry observed for the Agent in the same locked state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryRemovalLog<'a> {
+    pub agent: &'a str,
+    pub seq: u64,
+    pub appended_at: &'a str,
+    pub deleted: bool,
+}
+
+/// The exact persisted witness, or the timestamp parser's observation for a
+/// legacy Agent with no numbered Delete witness.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MemoryRemovalWitness<'a> {
+    Historical {
+        parsed_deleted_at: Option<u64>,
+    },
+    Numbered {
+        lease: &'a cma_sandbox_domain::lease::ActiveOpLease,
+        agent_revision: u64,
+        worktree: &'a str,
+        worktree_revision: u64,
+        terminal_seq: u64,
+    },
+}
+
+/// Rule — Memory deletion finality joins the linked removed Worktree, settled
+/// Agent, exact terminal log and its original historical or numbered witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_removal_child_result(&agent, &tree, &log, &witness, result)))]
+pub fn memory_removal_child_terminal(
+    agent: MemoryRemovalAgent<'_>,
+    tree: Option<MemoryRemovalWorktree<'_>>,
+    log: Option<MemoryRemovalLog<'_>>,
+    witness: MemoryRemovalWitness<'_>,
+) -> bool {
+    let Some(tree) = tree else { return false };
+    if !tree.removed
+        || !matches!(tree.agent, Some(id) if id == agent.id)
+        || !removal_child_belongs(agent.scope, tree.scope)
+        || !crate::removal::removal_child_is_settled(agent.settled)
+    {
+        return false;
+    }
+    let Some(log) = log else { return false };
+    if !log.deleted
+        || log.agent != agent.id
+        || log.seq != agent.terminal_seq
+        || !matches!(agent.deleted_at, Some(deleted_at) if deleted_at == log.appended_at)
+    {
+        return false;
+    }
+    match witness {
+        MemoryRemovalWitness::Historical { parsed_deleted_at } => {
+            agent.fence == 0 && parsed_deleted_at.is_some()
+        }
+        MemoryRemovalWitness::Numbered {
+            lease,
+            agent_revision,
+            worktree,
+            worktree_revision,
+            terminal_seq,
+        } => {
+            let lease = lease.observe();
+            lease.fence > 0
+                && agent.fence == lease.fence
+                && matches!(lease.kind, MajorOpKind::DeleteAgent)
+                && matches!(lease.phase, OpExecPhase::Executing)
+                && !lease.id.is_empty()
+                && lease.origin > 0
+                && lease.origin <= lease.fence
+                && agent_revision == agent.revision
+                && worktree == tree.id
+                && worktree_revision == tree.revision
+                && terminal_seq == agent.terminal_seq
+        }
+    }
+}

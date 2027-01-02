@@ -15,7 +15,7 @@ use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     status::SandboxStatus,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Call {
@@ -43,6 +43,10 @@ struct RecordingPort {
     parents: Mutex<Vec<Option<SandboxStatus>>>,
     budgets: Mutex<Vec<Option<Duration>>>,
     offline_result: bool,
+    children_ready: bool,
+    owner_available: bool,
+    sending: Arc<Notify>,
+    publishing: Arc<Notify>,
     receive: Mutex<Option<oneshot::Receiver<RemovalResponse<&'static str>>>>,
     publication: Mutex<Option<oneshot::Receiver<Result<(), &'static str>>>>,
 }
@@ -123,7 +127,7 @@ impl RemoveWorkspacePort for RecordingPort {
         self.record(Call::Advance);
         assert_eq!(*parent, SandboxStatus::Active);
         assert_eq!(claim.lease.op_id, "numbered-operation");
-        Ok(Some(["agent-a", "agent-b"]))
+        Ok(self.children_ready.then_some(["agent-a", "agent-b"]))
     }
 
     async fn inspect(&self) -> Result<Self::Runtime, Self::InspectionError> {
@@ -157,7 +161,7 @@ impl RemoveWorkspacePort for RecordingPort {
     async fn confirm_owner(&self, runtime: &Self::Runtime) -> Option<Self::Owner> {
         self.record(Call::Owner);
         assert_eq!(*runtime, "pinned-runtime");
-        Some(17)
+        self.owner_available.then_some(17)
     }
 
     async fn pin_target(
@@ -193,6 +197,7 @@ impl RemoveWorkspacePort for RecordingPort {
         assert_eq!(request.request.rt_op_id, "original-removal-key");
         assert_eq!(request.request.workspace_id, "fixture-workspace");
         let receive = self.receive.lock().unwrap().take().unwrap();
+        self.sending.notify_one();
         receive.await.unwrap()
     }
 
@@ -213,6 +218,7 @@ impl RemoveWorkspacePort for RecordingPort {
     ) -> Result<(), Self::Error> {
         self.record(Call::Retry(match reason {
             RemovalRetry::FinalityPending => "finality",
+            RemovalRetry::OwnerUnconfirmed => "owner",
             RemovalRetry::Unavailable(error) => error,
             _ => "unexpected retry",
         }));
@@ -229,6 +235,7 @@ impl RemoveWorkspacePort for RecordingPort {
         assert_eq!(claim.lease.op_fence, 11);
         assert_eq!(claim.originating_fence, 7);
         let publication = self.publication.lock().unwrap().take().unwrap();
+        self.publishing.notify_one();
         publication.await.unwrap()
     }
 
@@ -252,6 +259,10 @@ fn port(phase: OpExecPhase, budgets: Vec<Option<Duration>>) -> RecordingPort {
         parents: Mutex::new(vec![Some(SandboxStatus::Active)]),
         budgets: Mutex::new(budgets),
         offline_result: false,
+        children_ready: true,
+        owner_available: true,
+        sending: Arc::new(Notify::new()),
+        publishing: Arc::new(Notify::new()),
         receive: Mutex::new(None),
         publication: Mutex::new(None),
     }
@@ -279,8 +290,12 @@ async fn dispatch_waits_for_pin_and_publishes_only_the_exact_reply() {
     *port.receive.lock().unwrap() = Some(reply_rx);
     *port.publication.lock().unwrap() = Some(publish_rx);
 
+    let sending = port.sending.clone();
+    let publishing = port.publishing.clone();
     let worker = tokio::spawn(async move { run_remove_workspace(&port).await });
-    tokio::task::yield_now().await;
+    tokio::time::timeout(Duration::from_secs(3), sending.notified())
+        .await
+        .unwrap();
     assert_eq!(
         *calls.lock().unwrap(),
         [
@@ -300,7 +315,9 @@ async fn dispatch_waits_for_pin_and_publishes_only_the_exact_reply() {
     );
     assert!(!worker.is_finished());
     assert!(reply_tx.send(reply(11)).is_ok());
-    tokio::task::yield_now().await;
+    tokio::time::timeout(Duration::from_secs(3), publishing.notified())
+        .await
+        .unwrap();
     assert_eq!(calls.lock().unwrap().last(), Some(&Call::Publish));
     assert!(!worker.is_finished());
     assert!(publish_tx.send(Ok(())).is_ok());
@@ -402,4 +419,60 @@ async fn settled_offline_parent_finishes_before_any_authority_read() {
         *calls.lock().unwrap(),
         [Call::ReadParent, Call::Offline, Call::Finish]
     );
+}
+
+#[tokio::test]
+async fn missing_children_waits_before_inspection_and_missing_owner_waits_before_pin() {
+    for (children_ready, expected_tail) in [
+        (false, vec![Call::Retry("pending")]),
+        (
+            true,
+            vec![
+                Call::Inspect,
+                Call::Request,
+                Call::Owner,
+                Call::Retry("owner"),
+            ],
+        ),
+    ] {
+        let mut port = port(OpExecPhase::Executing, vec![Some(Duration::from_secs(11))]);
+        port.children_ready = children_ready;
+        port.owner_available = false;
+        let calls = port.calls.clone();
+        assert_eq!(run_remove_workspace(&port).await, Ok(()));
+        let calls = calls.lock().unwrap();
+        assert_eq!(
+            calls[..5],
+            [
+                Call::ReadParent,
+                Call::ParentAuthority,
+                Call::Claim,
+                Call::Sample,
+                Call::Advance
+            ]
+        );
+        assert_eq!(calls[5..], expected_tail);
+    }
+}
+
+#[tokio::test]
+async fn lost_reply_preserves_the_retry_after_missing_or_unsettled_offline_parent() {
+    for (parent, tail) in [
+        (None, vec![Call::ReadParent, Call::Retry("lost reply")]),
+        (
+            Some(SandboxStatus::Paused),
+            vec![Call::ReadParent, Call::Offline, Call::Retry("lost reply")],
+        ),
+    ] {
+        let port = port(OpExecPhase::FencingRollback, vec![]);
+        port.parents.lock().unwrap().push(parent);
+        let calls = port.calls.clone();
+        let (tx, rx) = oneshot::channel();
+        *port.receive.lock().unwrap() = Some(rx);
+        assert!(tx.send(RemovalResponse::Unavailable("lost reply")).is_ok());
+        assert_eq!(run_remove_workspace(&port).await, Ok(()));
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[9], Call::Send(Duration::from_secs(5)));
+        assert_eq!(calls[10..], tail);
+    }
 }

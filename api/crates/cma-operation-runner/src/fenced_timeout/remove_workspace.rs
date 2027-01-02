@@ -6,11 +6,12 @@ use cma_runtime_wire::wire::v4::{RemoveWorkspaceRequest, RemoveWorkspaceResponse
 use cma_sandbox_domain::lease::ActiveOpLease;
 
 use super::remove_workspace_rules::{
-    removal_children_action, removal_offline_eligible, removal_parent_action, removal_reply,
-    removal_send_action, RemovalAuthority, RemovalChildrenAction, RemovalParent,
-    RemovalParentAction, RemovalReply, RemovalReplyAction, RemovalSend,
+    removal_after_unavailable, removal_children_action, removal_offline_completion,
+    removal_offline_offer, removal_parent_action, removal_pre_pin, removal_reply,
+    removal_samples_forward_budget, removal_send_action, RemovalAuthority, RemovalChildrenAction,
+    RemovalParent, RemovalParentAction, RemovalPrePin, RemovalPrePinAction, RemovalReply,
+    RemovalReplyAction, RemovalSend, RemovalUnavailability,
 };
-use super::rollback_phase;
 
 /// A removal lease and its separately read original effect fence.
 pub struct RemovalClaim {
@@ -112,7 +113,7 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
         .read_parent()
         .await?
         .ok_or_else(|| port.missing_parent())?;
-    if settle_offline(port, &parent).await? {
+    if removal_offline_completion(settle_offline(port, Some(&parent)).await?) {
         return Ok(());
     }
     let parent_fields = port.parent_fields(&parent);
@@ -134,15 +135,20 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
 
     let claim = port.read_claim().await?;
     let phase = claim.lease.phase;
-    let sample_forward_budget = !rollback_phase(phase);
+    let sample_forward_budget = removal_samples_forward_budget(phase);
     let budget = sample_forward_budget
         .then(|| port.sample_budget(&claim))
         .flatten();
     let children = match removal_children_action(phase, budget, parent_fields.status) {
         RemovalChildrenAction::Fence => return fence_expired(port, &claim).await,
-        RemovalChildrenAction::Advance => match port.advance_children(&parent, &claim).await? {
-            Some(children) => children,
-            None => return port.reschedule_pending().await,
+        RemovalChildrenAction::Advance => match removal_pre_pin(RemovalPrePin::Children(
+            port.advance_children(&parent, &claim).await?,
+        )) {
+            RemovalPrePinAction::Proceed(children) => children,
+            RemovalPrePinAction::RescheduleChildren => return port.reschedule_pending().await,
+            RemovalPrePinAction::RetryOwner => {
+                return port.retry(RemovalRetry::OwnerUnconfirmed).await
+            }
         },
         RemovalChildrenAction::Wait => return port.retry(RemovalRetry::WaitingForChildren).await,
     };
@@ -151,8 +157,10 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
         Err(error) => return port.retry(RemovalRetry::Inspection(error)).await,
     };
     let request = port.request(&runtime, &claim, &children)?;
-    let Some(owner) = port.confirm_owner(&runtime).await else {
-        return port.retry(RemovalRetry::OwnerUnconfirmed).await;
+    let owner = match removal_pre_pin(RemovalPrePin::Owner(port.confirm_owner(&runtime).await)) {
+        RemovalPrePinAction::Proceed(owner) => owner,
+        RemovalPrePinAction::RescheduleChildren => return port.reschedule_pending().await,
+        RemovalPrePinAction::RetryOwner => return port.retry(RemovalRetry::OwnerUnconfirmed).await,
     };
     port.pin_target(&runtime, &claim, &children).await?;
     port.check_work_authority()?;
@@ -179,12 +187,13 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
     match action {
         RemovalReplyAction::Conflict => Err(port.conflict()),
         RemovalReplyAction::TryOffline(error) => {
-            if let Some(parent) = port.read_parent().await? {
-                if settle_offline(port, &parent).await? {
-                    return Ok(());
+            let parent = port.read_parent().await?;
+            match removal_after_unavailable(settle_offline(port, parent.as_ref()).await?, error) {
+                RemovalUnavailability::Settled => Ok(()),
+                RemovalUnavailability::Retry(error) => {
+                    port.retry(RemovalRetry::Unavailable(error)).await
                 }
             }
-            port.retry(RemovalRetry::Unavailable(error)).await
         }
         RemovalReplyAction::Publish => {
             port.publish(&runtime, &claim).await?;
@@ -197,14 +206,14 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
 // formal: blocked — The async port tries offline settlement only for the eligible parent and emits success only after a terminal store answer. | remove_workspace_boundary::recording::unavailable_reply_rechecks_offline_and_stale_reply_does_not
 async fn settle_offline<P: RemoveWorkspacePort>(
     port: &P,
-    parent: &P::Parent,
-) -> Result<bool, P::Error> {
-    let fields = port.parent_fields(parent);
-    if !removal_offline_eligible(fields.status, fields.owner, port.workspace_owner()) {
-        return Ok(false);
+    parent: Option<&P::Parent>,
+) -> Result<Option<bool>, P::Error> {
+    let observed = parent.map(|parent| port.parent_fields(parent));
+    if !removal_offline_offer(observed, port.workspace_owner()) {
+        return Ok(None);
     }
-    let settled = port.settle_offline().await?;
-    if settled {
+    let settled = Some(port.settle_offline().await?);
+    if removal_offline_completion(settled) {
         port.finished();
     }
     Ok(settled)
