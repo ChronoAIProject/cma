@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -35,2 +34,0 @@
+-    &&& (result is AuthorityExpired <==> authority is Expired)
+-    &&& (result is ParentChanged <==> authority is ParentChanged)

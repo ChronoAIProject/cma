@@ -299,3 +299,5 @@ mod receiver_renewal;
 mod delete_agent;
 
 mod start_agent_rules;
+
+mod remove_workspace_boundary;

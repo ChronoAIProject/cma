@@ -15,6 +15,8 @@ pub mod delete_agent_rules;
 pub mod turn_rules;
 pub mod create_terminal_store_rules;
 pub mod start_agent_rules;
+pub mod remove_workspace;
+pub mod remove_workspace_rules;
 pub mod revive;
 pub mod revive_rules;
 
@@ -30,6 +32,8 @@ pub use driver::{
     RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
+
+pub use remove_workspace::run_remove_workspace;
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
