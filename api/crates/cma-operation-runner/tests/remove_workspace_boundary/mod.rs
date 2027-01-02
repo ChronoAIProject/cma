@@ -74,9 +74,21 @@ fn reply_rejects_stale_and_changed_evidence() {
 
 #[test]
 fn offline_is_only_for_the_owner_of_a_paused_or_retired_parent() {
+    let parent = |status, owner| {
+        Some(RemovalParent {
+            status,
+            owner,
+            capturing: false,
+            archive_pending: false,
+        })
+    };
+    assert!(!removal_offline_eligible(None, "owner"));
     for status in [SandboxStatus::Paused, SandboxStatus::Retired] {
-        assert!(removal_offline_eligible(status, "owner", "owner"));
-        assert!(!removal_offline_eligible(status, "foreign", "owner"));
+        assert!(removal_offline_eligible(parent(status, "owner"), "owner"));
+        assert!(!removal_offline_eligible(
+            parent(status, "foreign"),
+            "owner"
+        ));
     }
     for status in [
         SandboxStatus::Active,
@@ -87,7 +99,7 @@ fn offline_is_only_for_the_owner_of_a_paused_or_retired_parent() {
         SandboxStatus::Retiring,
         SandboxStatus::Failed,
     ] {
-        assert!(!removal_offline_eligible(status, "owner", "owner"));
+        assert!(!removal_offline_eligible(parent(status, "owner"), "owner"));
     }
 }
 
@@ -220,6 +232,82 @@ fn request_requires_the_exact_status_and_kind() {
         WorkspaceStatus::Ready,
         MajorOpKind::RemoveWorkspace
     ));
+}
+
+#[test]
+fn request_checks_provenance_before_collecting_children() {
+    use std::cell::RefCell;
+
+    let scope = RemovalChildScope {
+        workspace_id: "workspace",
+        sandbox_id: "sandbox",
+        owner: "owner",
+    };
+    let calls = RefCell::new(Vec::new());
+    let plan = |status, kind, provenance, children| {
+        calls.borrow_mut().clear();
+        plan_removal_request(
+            status,
+            kind,
+            scope,
+            || {
+                calls.borrow_mut().push("provenance");
+                provenance
+            },
+            || {
+                calls.borrow_mut().push("children");
+                children
+            },
+        )
+    };
+    let ineligible = plan(
+        WorkspaceStatus::Ready,
+        MajorOpKind::RemoveWorkspace,
+        Err(67),
+        vec![],
+    );
+    assert!(matches!(ineligible, Err(RemovalRequestError::Ineligible)));
+    assert!(calls.borrow().is_empty());
+    let wrong_kind = plan(
+        WorkspaceStatus::Removing,
+        MajorOpKind::CreateWorkspace,
+        Ok(9),
+        vec![],
+    );
+    assert!(matches!(wrong_kind, Err(RemovalRequestError::Ineligible)));
+    assert!(calls.borrow().is_empty());
+    let refused = plan(
+        WorkspaceStatus::Removing,
+        MajorOpKind::RemoveWorkspace,
+        Err(67),
+        vec![("bad", scope), ("bad", scope)],
+    );
+    assert!(matches!(refused, Err(RemovalRequestError::Provenance(67))));
+    assert_eq!(*calls.borrow(), ["provenance"]);
+    let refused_children = plan(
+        WorkspaceStatus::Removing,
+        MajorOpKind::RemoveWorkspace,
+        Ok(9),
+        vec![("bad", scope), ("bad", scope)],
+    );
+    assert!(matches!(
+        refused_children,
+        Err(RemovalRequestError::ChildInventory)
+    ));
+    assert_eq!(*calls.borrow(), ["provenance", "children"]);
+    let (provenance, ordered) = plan(
+        WorkspaceStatus::Removing,
+        MajorOpKind::RemoveWorkspace,
+        Ok(9),
+        vec![("z", scope), ("a", scope)],
+    )
+    .unwrap();
+    assert_eq!(provenance, 9);
+    assert_eq!(
+        ordered.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        ["a", "z"]
+    );
+    assert_eq!(*calls.borrow(), ["provenance", "children"]);
 }
 
 #[test]
@@ -475,26 +563,6 @@ fn missing_children_and_owner_have_distinct_waits() {
 }
 
 #[test]
-fn offline_offer_requires_a_present_eligible_parent() {
-    let parent = RemovalParent {
-        status: SandboxStatus::Retired,
-        owner: "owner",
-        capturing: false,
-        archive_pending: false,
-    };
-    assert!(removal_offline_offer(Some(parent), "owner"));
-    assert!(!removal_offline_offer(Some(parent), "different"));
-    assert!(!removal_offline_offer(
-        Some(RemovalParent {
-            status: SandboxStatus::Active,
-            ..parent
-        }),
-        "owner"
-    ));
-    assert!(!removal_offline_offer(None, "owner"));
-}
-
-#[test]
 fn offline_completion_requires_terminal_store_answer() {
     assert!(removal_offline_completion(Some(true)));
     assert!(!removal_offline_completion(Some(false)));
@@ -623,4 +691,141 @@ fn memory_terminal_child_keeps_the_worktree_log_and_numbered_witness_bound() {
             parsed_deleted_at: Some(1)
         }
     ));
+}
+
+#[test]
+fn failed_authority_read_is_distinct_from_changed_and_current_parent() {
+    assert_eq!(
+        removal_authority_observation(Err("expired")),
+        RemovalAuthority::Expired
+    );
+    assert_eq!(
+        removal_authority_observation::<&str>(Ok(true)),
+        RemovalAuthority::ParentChanged
+    );
+    assert_eq!(
+        removal_authority_observation::<&str>(Ok(false)),
+        RemovalAuthority::Current
+    );
+}
+
+#[test]
+fn memory_cascade_requires_current_parent_and_applicable_phase() {
+    let observed = MemoryRemovalCascade {
+        status: SandboxStatus::Active,
+        sandbox: "sandbox",
+        owner: "owner",
+        workspace_sandbox: "sandbox",
+        workspace_owner: "owner",
+        capturing: false,
+        parent_unchanged: true,
+        phase: OpExecPhase::Executing,
+        kind: MajorOpKind::RemoveWorkspace,
+        now_ms: 99,
+        deadline_ms: 100,
+        target_present: false,
+    };
+    assert!(memory_removal_may_advance(MemoryRemovalCascade {
+        ..observed
+    }));
+    assert!(!memory_removal_may_advance(MemoryRemovalCascade {
+        now_ms: 100,
+        ..observed
+    }));
+    assert!(!memory_removal_may_advance(MemoryRemovalCascade {
+        phase: OpExecPhase::FencingRollback,
+        ..observed
+    }));
+    assert!(memory_removal_may_advance(MemoryRemovalCascade {
+        phase: OpExecPhase::FencingRollback,
+        target_present: true,
+        now_ms: 100,
+        ..observed
+    }));
+    assert!(!memory_removal_may_advance(MemoryRemovalCascade {
+        capturing: true,
+        ..observed
+    }));
+    assert!(!memory_removal_may_advance(MemoryRemovalCascade {
+        parent_unchanged: false,
+        ..observed
+    }));
+    assert!(!memory_removal_may_advance(MemoryRemovalCascade {
+        workspace_owner: "foreign",
+        ..observed
+    }));
+}
+
+#[test]
+fn memory_offline_retirement_and_pause_keep_distinct_finality() {
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Retired,
+            OpExecPhase::FencingRollback,
+            true,
+            true,
+            false
+        ),
+        MemoryRemovalOffline::FinishRetired
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Retired,
+            OpExecPhase::Executing,
+            true,
+            false,
+            true
+        ),
+        MemoryRemovalOffline::Refuse
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Retired,
+            OpExecPhase::Executing,
+            false,
+            true,
+            true
+        ),
+        MemoryRemovalOffline::Refuse
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Paused,
+            OpExecPhase::Executing,
+            true,
+            false,
+            true
+        ),
+        MemoryRemovalOffline::SettleRetained
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Paused,
+            OpExecPhase::FencingRollback,
+            true,
+            false,
+            true
+        ),
+        MemoryRemovalOffline::Wait
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Paused,
+            OpExecPhase::FencingRollback,
+            true,
+            true,
+            true
+        ),
+        MemoryRemovalOffline::SettleRetained
+    );
+    assert_eq!(
+        memory_removal_offline(
+            SandboxStatus::Paused,
+            OpExecPhase::Executing,
+            true,
+            true,
+            false
+        ),
+        MemoryRemovalOffline::Wait
+    );
 }
