@@ -97,7 +97,7 @@ fn checked<T, E>(auth: &AuthState, answer: Result<Option<T>, E>) -> Result<T, Re
     }
 }
 
-// formal: blocked — Check the session and account before renewal and confirm standing again after the mark before a binding request. | async, HTTP and MongoDB | Decided by access_request::press_action. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+// formal: blocked — Check the session and standing, forward the same validated row to renewal, then recheck standing after the mark before requesting a binding. | async, HTTP and MongoDB | Decided by access_request::press_action. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
 async fn reconcile(
     auth: &Arc<AuthState>,
     headers: &axum::http::HeaderMap,

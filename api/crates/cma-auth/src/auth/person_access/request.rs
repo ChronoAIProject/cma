@@ -130,7 +130,7 @@ impl AccessCall {
         request_step(Event::Submission(self.route)) == Step::Proceed
     }
 
-    // formal: blocked — Check the offer before reading the owner and recheck it after renewal before acquisition. | async, MongoDB and HTTP | Decided by access_request::request_step. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
+    // formal: blocked — Check the offer, forward the observed owner row to renewal only on Refresh, then recheck the offer before acquisition. | async, MongoDB and HTTP | Decided by access_request::request_step. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
     pub(in crate::auth) async fn bearer(
         &mut self,
         auth: &AuthState,
