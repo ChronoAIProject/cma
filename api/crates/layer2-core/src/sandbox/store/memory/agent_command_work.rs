@@ -1,5 +1,8 @@
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use async_trait::async_trait;
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_renewal, turn_selection, Renewal, SelectedCommand,
+};
 
 use crate::sandbox::agent_io::{
     command_ready_for_claim, AdmittedAgentCommand, AgentCommand, AgentCommandWorkerStore,
@@ -271,17 +274,18 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 .lease
                 .as_ref()
                 .ok_or(CommandLedgerError::StaleClaim)?;
-            if crate::seconds_from_rfc3339(&expires_at)
-                < crate::seconds_from_rfc3339(&previous.expires_at)
-            {
-                return Err(CommandLedgerError::Invalid);
-            }
+            let next = match turn_renewal(
+                crate::seconds_from_rfc3339(&previous.expires_at),
+                crate::seconds_from_rfc3339(&expires_at),
+                command.revision,
+            ) {
+                Renewal::Invalid => return Err(CommandLedgerError::Invalid),
+                Renewal::Corrupt => return Err(CommandLedgerError::Corrupt),
+                Renewal::Extend(next) => next,
+            };
             command.work.lease.as_mut().unwrap().expires_at = expires_at.clone();
             lane.lease.as_mut().unwrap().expires_at = expires_at;
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?;
+            command.revision = next;
             Ok(())
         })
         .map(|_| ())
@@ -403,9 +407,15 @@ fn claim_next(
     let Some(mut command) = selected else {
         return Ok(None);
     };
-    if observed.is_some_and(|(id, revision)| {
-        id != &command.receipt.envelope.command_id || revision != command.revision
-    }) {
+    let selected = SelectedCommand {
+        id: command.receipt.envelope.command_id.as_str(),
+        revision: command.revision,
+    };
+    let observed = observed.map(|(id, revision)| SelectedCommand {
+        id: id.as_str(),
+        revision,
+    });
+    if !turn_selection(observed, selected) {
         return Ok(None);
     }
     if !lane.claim(&mut command, &request)? {

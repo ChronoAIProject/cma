@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_send_allowed, ObservedOperation, TurnDispatch, TurnSnapshot,
+};
 use layer3_adapter::{AdapterError, ConversationInputGuard};
 
 use crate::sandbox::{AgentOperationDelivery, AgentRuntimeTarget, SandboxStatus};
@@ -37,25 +40,33 @@ impl ConversationInputGuard for CommandDispatchGuard {
         })?;
         let agent = snapshot.lineage.agent.as_ref().ok_or_else(refused)?;
         let parent = &snapshot.lineage.sandbox;
-        if agent.id != self.target.agent_id
-            || agent.conversation.conversation_id.as_ref() != Some(&self.target.conversation_id)
-            || agent.conversation.runtime_generation != Some(self.target.runtime_generation)
-            || agent.conversation.active_turn != Some(self.turn_sequence)
-            || agent.requested_stop_reason.is_some()
-            || !agent.status.is_live()
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.status != SandboxStatus::Active
-            || !agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.sequence == self.operation_sequence
-                        && operation.turn_sequence == self.turn_sequence
-                        && operation.runtime_generation == self.target.runtime_generation
-                        && operation.state == AgentOperationDelivery::DispatchFenced
-                })
-        {
+        let dispatch = TurnDispatch {
+            agent: self.target.agent_id.as_str(),
+            conversation: &self.target.conversation_id,
+            generation: self.target.runtime_generation,
+            turn: self.turn_sequence,
+            operation: self.operation_sequence,
+        };
+        let current =
+            TurnSnapshot {
+                agent: agent.id.as_str(),
+                conversation: agent.conversation.conversation_id.as_deref(),
+                generation: agent.conversation.runtime_generation,
+                turn: agent.conversation.active_turn,
+                stop_requested: agent.requested_stop_reason.is_some(),
+                agent_live: agent.status.is_live(),
+                capturing: parent.lifecycle.checkpoint_capture.is_some(),
+                parent_active: parent.status == SandboxStatus::Active,
+                operation: agent.conversation.operation.as_ref().map(|operation| {
+                    ObservedOperation {
+                        sequence: operation.sequence,
+                        turn: operation.turn_sequence,
+                        generation: operation.runtime_generation,
+                        dispatch_fenced: operation.state == AgentOperationDelivery::DispatchFenced,
+                    }
+                }),
+            };
+        if !turn_send_allowed(dispatch, current) {
             return Err(refused());
         }
         self.authority

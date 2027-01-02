@@ -69,6 +69,56 @@ async fn explicit_replay_survives_completion_new_turn_and_full_queue() {
 }
 
 #[tokio::test]
+async fn interrupt_claim_keeps_the_supplied_deadline_across_takeover() {
+    let (store, agent, request, _) = fixture().await;
+    let admitted = store.reserve_targeted_control(request).await.unwrap();
+    let deadline = "2026-09-05T00:05:00Z";
+    assert_eq!(admitted.record.queue_deadline, deadline);
+    let id = &admitted.record.receipt.envelope.command_id;
+    let first = store
+        .claim_observed_command(
+            CommandClaimRequest {
+                agent_id: agent.id.clone(),
+                holder: "first".into(),
+                now: NOW.into(),
+                expires_at: "2026-09-05T00:00:30Z".into(),
+            },
+            id,
+            admitted.record.revision,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = &first.work.lease.as_ref().unwrap().claim;
+    let successor = CommandClaimRequest {
+        agent_id: agent.id,
+        holder: "successor".into(),
+        now: "2026-09-05T00:00:30Z".into(),
+        expires_at: "2026-09-05T00:01:00Z".into(),
+    };
+    assert!(store
+        .claim_observed_command(successor.clone(), id, admitted.record.revision)
+        .await
+        .unwrap()
+        .is_none());
+    let taken = store
+        .claim_observed_command(successor.clone(), id, first.revision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(taken.queue_deadline, deadline);
+    assert_eq!(
+        taken.work.lease.as_ref().unwrap().claim.fence,
+        claim.fence + 1
+    );
+    assert_eq!(
+        store.release_command_claim(claim, successor.now).await,
+        Err(CommandLedgerError::StaleClaim)
+    );
+    assert_eq!(store.get_command(id).await.unwrap(), Some(taken));
+}
+
+#[tokio::test]
 async fn concurrent_identical_controls_keep_one_receipt_and_sidecar() {
     let (store, _, request, _) = fixture().await;
     let mut retry = request.clone();

@@ -5,6 +5,10 @@ use super::*;
 use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_claim_window, turn_settlement, ClaimWindow, TurnAttempt, TurnClaim, TurnReadback,
+    TurnSettlement,
+};
 use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
     sync::Arc,
@@ -403,11 +407,14 @@ impl AgentCommandWorker {
         if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt) {
             // A lost worker cannot dispatch an unbound Stop after its queue
             // deadline. Do not hold the next message for a full prompt lease.
-            if candidate.queue_expired(&requested_at) {
-                return Ok(Duration::ZERO);
-            }
-            if candidate.queue_expired(&expires_at) {
-                expires_at.clone_from(&candidate.queue_deadline);
+            match turn_claim_window(
+                crate::seconds_from_rfc3339(&requested_at),
+                crate::seconds_from_rfc3339(&expires_at),
+                crate::seconds_from_rfc3339(&candidate.queue_deadline),
+            ) {
+                ClaimWindow::Expired => return Ok(Duration::ZERO),
+                ClaimWindow::QueueDeadline => expires_at.clone_from(&candidate.queue_deadline),
+                ClaimWindow::LeaseDeadline => {}
             }
         }
         let request = CommandClaimRequest {
@@ -661,6 +668,11 @@ impl AgentCommandWorker {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
+        if matches!(original.receipt.envelope.command, AgentCommand::Interrupt) {
+            return self
+                .settle_interrupt(original, &current, claim, attempt)
+                .await;
+        }
         let expected = ReadbackIdentity {
             key: &original.key_sha256,
             target_turn: original.target_turn,
@@ -698,25 +710,6 @@ impl AgentCommandWorker {
             };
             return self.reject_without_dispatch(id, &current, code).await;
         };
-        // A Stop lease may end at the queue deadline. Settle the exact
-        // expired claim by revision, never by extending its authority.
-        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-            && current.awaiting_claim(&now)
-            && current.queue_expired(&now)
-            && current
-                .work
-                .lease
-                .as_ref()
-                .is_some_and(|lease| &lease.claim == claim)
-        {
-            return self
-                .reject_without_dispatch(
-                    &claim.command_id,
-                    &current,
-                    CommandFailureCode::QueueTimeout,
-                )
-                .await;
-        }
         current.require_claim(claim, &now)?;
         match attempt {
             CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
@@ -755,6 +748,100 @@ impl AgentCommandWorker {
                 .await
                 .map(|_| Duration::ZERO),
         }
+    }
+
+    // formal: blocked — Execute the retained Interrupt settlement plan. | Async command ledger | turn_settlement chooses the action from the readback and current claim. The guarded store applies it. | sandbox::agent_io::worker::renew::renew_tests::settlement::expired_retries_reconcile_a_dispatch_recovered_after_an_unknown_commit
+    async fn settle_interrupt(
+        &self,
+        original: &AdmittedAgentCommand,
+        current: &AdmittedAgentCommand,
+        claim: Option<&CommandClaim>,
+        attempt: CommandAttempt,
+    ) -> Result<Duration, CommandLedgerError> {
+        let id = &original.receipt.envelope.command_id;
+        let now = now_rfc3339();
+        let read = TurnReadback {
+            same_receipt: current.receipt == original.receipt,
+            expected_key: &original.key_sha256,
+            key: &current.key_sha256,
+            expected_turn: original.target_turn,
+            turn: current.target_turn,
+            terminal: current.status.is_terminal(),
+            dispatch: current
+                .work
+                .dispatch
+                .as_ref()
+                .map(|sent| sent.operation_sequence),
+            claim: claim.map(turn_claim),
+            lease: current.work.lease.as_ref().map(|lease| {
+                (
+                    turn_claim(&lease.claim),
+                    crate::seconds_from_rfc3339(&lease.expires_at),
+                )
+            }),
+            now: crate::seconds_from_rfc3339(&now),
+            deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+            unchanged_record: current == original,
+            queued: current.status == AgentResponseStatus::Queued,
+        };
+        let outcome = match attempt {
+            CommandAttempt::Finished => TurnAttempt::Finished,
+            CommandAttempt::Retry => TurnAttempt::Retry,
+            CommandAttempt::RetryAttachment => TurnAttempt::RetryAttachment,
+            CommandAttempt::Reject(code) => TurnAttempt::Reject(code),
+        };
+        match turn_settlement(read, outcome) {
+            TurnSettlement::Corrupt => Err(CommandLedgerError::Corrupt),
+            TurnSettlement::Terminal | TurnSettlement::Superseded => Ok(Duration::ZERO),
+            TurnSettlement::Reconcile => {
+                let copied = bounded(self.store.reconcile_command(id)).await?;
+                self.execution.result_copied(&copied);
+                Ok(Duration::ZERO)
+            }
+            TurnSettlement::StaleClaim => Err(CommandLedgerError::StaleClaim),
+            TurnSettlement::Wait => Ok(unclaimed_cooldown(current, CONTROL_RETRY_DELAY)),
+            TurnSettlement::RejectUnclaimed(code) => {
+                self.reject_without_dispatch(id, current, code).await
+            }
+            TurnSettlement::TimeoutUnclaimed => {
+                self.reject_without_dispatch(id, current, CommandFailureCode::QueueTimeout)
+                    .await
+            }
+            TurnSettlement::RejectClaimed(code) => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                bounded(self.store.reject_command(claim, code, now)).await?;
+                Ok(Duration::ZERO)
+            }
+            TurnSettlement::TimeoutClaimed => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                bounded(
+                    self.store
+                        .reject_command(claim, CommandFailureCode::QueueTimeout, now),
+                )
+                .await?;
+                Ok(Duration::ZERO)
+            }
+            step @ (TurnSettlement::Release | TurnSettlement::ReleaseForAttachment) => {
+                let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                bounded(self.store.release_command_claim(claim, now)).await?;
+                let delay = if step == TurnSettlement::ReleaseForAttachment {
+                    CONTROL_RETRY_DELAY
+                } else {
+                    Duration::ZERO
+                };
+                Ok(unclaimed_cooldown(current, delay))
+            }
+        }
+    }
+}
+
+// formal: no decision — Borrow the four fields of the retained command claim.
+fn turn_claim(claim: &CommandClaim) -> TurnClaim<'_> {
+    TurnClaim {
+        agent: claim.agent_id.as_str(),
+        command: claim.command_id.as_str(),
+        holder: &claim.holder,
+        fence: claim.fence,
     }
 }
 

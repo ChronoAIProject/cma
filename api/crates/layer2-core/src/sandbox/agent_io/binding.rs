@@ -1,3 +1,7 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_bind, BindDecision, ObservedOperation, ProposedBind,
+};
+
 use crate::sandbox::store::AgentConversationMutation;
 use crate::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentStatus,
@@ -174,16 +178,37 @@ pub fn bind_command_dispatch(
             (AgentOperationIntent::send_message(&text), Some(text))
         }
         control => {
-            if InterruptBindReject::TargetTurn.when(
-                command.target_turn.is_none()
-                    || command.target_turn != current.conversation.active_turn
-                    || command.target_turn != Some(operation.turn_sequence),
-            ) || mutation
-                .agent_logs
-                .iter()
-                .any(|kind| matches!(kind, AgentLogKind::TurnStarted { .. }))
-            {
-                return Err(CommandLedgerError::Conflict);
+            let proposed = ProposedBind {
+                last_sequence: current.conversation.last_seq,
+                mutation_generation: mutation.runtime_generation,
+                appended_at: &mutation.appended_at,
+                current_turn: current.conversation.active_turn,
+                next_turn: mutation.agent.conversation.active_turn,
+                target: command.target_turn,
+                operation: ObservedOperation {
+                    sequence: operation.sequence,
+                    turn: operation.turn_sequence,
+                    generation: operation.runtime_generation,
+                    dispatch_fenced: operation.state == AgentOperationDelivery::DispatchFenced,
+                },
+                fenced_at: &operation.dispatch_fenced_at,
+                starts_turn: mutation
+                    .agent_logs
+                    .iter()
+                    .any(|kind| matches!(kind, AgentLogKind::TurnStarted { .. })),
+            };
+            match turn_bind(proposed) {
+                BindDecision::Bind => {}
+                BindDecision::Corrupt => return Err(CommandLedgerError::Corrupt),
+                BindDecision::WrongTurn => {
+                    InterruptBindReject::TargetTurn.record();
+                    return Err(CommandLedgerError::Conflict);
+                }
+                BindDecision::WrongGeneration => {
+                    InterruptBindReject::RuntimeGeneration.record();
+                    return Err(CommandLedgerError::Conflict);
+                }
+                BindDecision::Conflict => return Err(CommandLedgerError::Conflict),
             }
             match control {
                 AgentCommand::Steer { input } => {
