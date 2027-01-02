@@ -501,6 +501,28 @@ pub open spec fn revive_start_admission_rule<E>(
     }
 }
 
+pub open spec fn revive_active_parent_rule<Pause>(
+    parent: ReviveActiveParent<Pause>, requested: &ActiveOpLease, binding: &RuntimeBinding,
+    valid_binding_representation: bool, times: (Option<u64>, Option<u64>), accepted: bool,
+) -> bool {
+    let requested = cma_sandbox_domain::lease::lease_facts(requested);
+    let current = cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding);
+    let held = parent.status is Reviving && requested.1 is ReviveSandbox && requested.7 is Executing
+        && (parent.lease matches Some(stored) && cma_sandbox_domain::lease::lease_facts(stored) == requested);
+    let ready = parent.home_resume_pause == Some(None) && valid_binding_representation
+        && current.3 == Some(parent.generation)
+        && (parent.credential_floor > 0 ==> (parent.credential_generation matches Some(generation)
+            && generation > parent.credential_floor));
+    let clock = times.0 matches Some(at) && times.1 matches Some(bound) && at >= bound;
+    let retained = parent.suspended matches Some(previous) && {
+        let previous = cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(previous);
+        (current.1, current.2) == (previous.1, previous.2)
+            && (previous.3 matches Some(generation) ==> parent.generation > generation)
+            && current.0 is Some && current.0 != previous.0
+    };
+    accepted <==> held && ready && clock && retained
+}
+
 pub open spec fn revive_active_source_rule(
     status: SandboxStatus, source: Option<(&str, &str)>, handle: &str, generations: (u64, u64),
     at: Option<u64>, pending_credential: bool, result: Option<&str>,

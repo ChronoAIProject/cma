@@ -4,7 +4,8 @@ use super::{pause_rules::pause_publication_needs_current_custody, Confirmed, Ope
 pub use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
 pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use cma_sandbox_contract::runtime::{RuntimeLifecycle, RuntimeTransitionAction};
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
@@ -941,6 +942,65 @@ pub fn qualify_revive_start_admission<E>(
         return Err(ReviveStartAdmissionError::ChangedAdmission);
     }
     Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReviveActiveParent<'a, Pause> {
+    pub status: SandboxStatus,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub home_resume_pause: Option<Option<&'a Pause>>,
+    pub suspended: Option<&'a RuntimeBinding>,
+    pub generation: u64,
+    pub credential_floor: u64,
+    pub credential_generation: Option<u64>,
+}
+
+/// Rule — Allow the exact held Revive to publish the same suspended image and a newer boot with its recorded credential and time bounds.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_active_parent_rule(parent, requested, binding, valid_binding_representation, times, accepted),
+))]
+pub fn revive_active_parent_matches<Pause>(
+    parent: ReviveActiveParent<'_, Pause>,
+    requested: &ActiveOpLease,
+    binding: &RuntimeBinding,
+    valid_binding_representation: bool,
+    times: (Option<u64>, Option<u64>),
+) -> bool {
+    let Some(lease) = parent.lease else {
+        return false;
+    };
+    let Some(suspended) = parent.suspended else {
+        return false;
+    };
+    let (Some(at), Some(bound)) = times else {
+        return false;
+    };
+    let requested_fields = requested.observe();
+    let newer_boot = match (&binding.boot_id, &suspended.boot_id) {
+        (Some(new), Some(old)) => new.as_str() != old.as_str(),
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let newer_generation = match suspended.provision_generation {
+        Some(previous) => parent.generation > previous,
+        None => true,
+    };
+    let credential_ready = parent.credential_floor == 0
+        || matches!(parent.credential_generation, Some(current) if current > parent.credential_floor);
+    matches!(parent.status, SandboxStatus::Reviving)
+        && matches!(requested_fields.kind, MajorOpKind::ReviveSandbox)
+        && matches!(requested_fields.phase, OpExecPhase::Executing)
+        && lease.renews(requested)
+        && requested.renews(lease)
+        && matches!(parent.home_resume_pause, Some(None))
+        && valid_binding_representation
+        && binding.provision_generation == Some(parent.generation)
+        && credential_ready
+        && at >= bound
+        && binding.runtime_id.as_str() == suspended.runtime_id.as_str()
+        && binding.runtime_version.as_str() == suspended.runtime_version.as_str()
+        && newer_generation
+        && newer_boot
 }
 
 // Rule — Publish only the retained image at the admitted handle and generation on a valid Revive row.

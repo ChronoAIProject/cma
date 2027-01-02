@@ -27,6 +27,42 @@ fn revive_start_refuses_in_original_order() {
 }
 
 #[test]
+fn revive_active_parent_binds_the_lease_and_successor() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, ReviveActiveParent};
+    use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, runtime_binding::RuntimeBinding, status::SandboxStatus};
+
+    let lease = ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap();
+    let prior = RuntimeBinding {
+        boot_id: Some("a".repeat(32)), runtime_id: "runtime".into(), runtime_version: "image".into(),
+        provision_generation: Some(7), bound_at: "2026-01-01T00:00:00Z".into(),
+    };
+    let binding = RuntimeBinding { boot_id: Some("b".repeat(32)), provision_generation: Some(8), ..prior.clone() };
+    let parent = ReviveActiveParent::<u64> {
+        status: SandboxStatus::Reviving, lease: Some(&lease), home_resume_pause: Some(None),
+        suspended: Some(&prior), generation: 8, credential_floor: 10, credential_generation: Some(11),
+    };
+    let times = (Some(7), Some(7));
+    assert!(revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, times));
+    let mut renewed = lease.clone();
+    renewed.lease_until_ms += 1;
+    let mut wrong_phase = lease.clone();
+    wrong_phase.phase = OpExecPhase::FencingRollback;
+    for different in [&renewed, &wrong_phase] {
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, different, &binding, true, times));
+    }
+    assert!(!revive_active_parent_matches(ReviveActiveParent { home_resume_pause: Some(Some(&1)), ..parent }, &lease, &binding, true, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, &lease, &binding, true, times));
+    assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &binding, true, (Some(6), Some(7))));
+    for changed in [
+        RuntimeBinding { boot_id: prior.boot_id.clone(), ..binding.clone() },
+        RuntimeBinding { runtime_version: "foreign-image".into(), ..binding.clone() },
+        RuntimeBinding { provision_generation: Some(7), ..binding.clone() },
+    ] {
+        assert!(!revive_active_parent_matches(ReviveActiveParent { ..parent }, &lease, &changed, true, times));
+    }
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,

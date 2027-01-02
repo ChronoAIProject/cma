@@ -61,6 +61,35 @@ pub fn revive_start_preserves_home_error_before_generation(error: u64) {
     assert(foreign_home == Err(ReviveStartAdmissionError::Home(error)) && equal == Err(ReviveStartAdmissionError::ChangedAdmission) && newer is Ok); // checks revive_start_admission_rule with revive_client::revive_start_preserves_home_error_before_generation in fenced_timeout::retained_revive::revive_start_refuses_in_original_order
 }
 
+pub fn revive_parent_requires_exact_lease_and_new_boot(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    prior: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+    binding: &cma_sandbox_domain::runtime_binding::RuntimeBinding,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(lease).1 is ReviveSandbox,
+        cma_sandbox_domain::lease::lease_facts(lease).7 is Executing,
+        prior.provision_generation == Some(7),
+        binding.provision_generation == Some(8),
+        binding.runtime_id@ == prior.runtime_id@,
+        binding.runtime_version@ == prior.runtime_version@,
+        binding.boot_id is Some,
+        cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(binding).0
+            != cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(prior).0,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{revive_active_parent_matches, ReviveActiveParent};
+
+    let parent = ReviveActiveParent::<u64> {
+        status: SandboxStatus::Reviving, lease: Some(lease), home_resume_pause: Some(None),
+        suspended: Some(prior), generation: 8, credential_floor: 10, credential_generation: Some(11),
+    };
+    let accepted = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(7), Some(7)));
+    let stale_lease = revive_active_parent_matches(ReviveActiveParent { lease: None, ..parent }, lease, binding, true, (Some(7), Some(7)));
+    let early_time = revive_active_parent_matches(ReviveActiveParent { ..parent }, lease, binding, true, (Some(6), Some(7)));
+    let floor_equal = revive_active_parent_matches(ReviveActiveParent { credential_generation: Some(10), ..parent }, lease, binding, true, (Some(7), Some(7)));
+    assert(accepted && !stale_lease && !early_time && !floor_equal); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
+}
+
 pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_credential_publication, ReviveCredentialPublication,
