@@ -1,0 +1,9 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -123,5 +123,5 @@
+                 RetainedStopReservation::Conflict => !valid_markers(markers@, end),
+                 RetainedStopReservation::NoStops =>
+-                    valid_markers(markers@, end) && !stop_marked_positions(markers@),
++                    valid_markers(markers@, end),
+                 RetainedStopReservation::Reserve(observed, positions) =>
+                     valid_markers(markers@, end) && positions@.len() > 0

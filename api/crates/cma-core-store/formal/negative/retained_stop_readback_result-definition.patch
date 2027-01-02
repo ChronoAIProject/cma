@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -159,3 +159,3 @@
+ pub open spec fn retained_stop_readback_result(exact: bool, result: Result<(), ()>) -> bool {
+-    (result is Ok) <==> exact
++    exact ==> (result is Ok)
+ }

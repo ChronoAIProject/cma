@@ -1,0 +1,8 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -90,3 +90,4 @@
+ ) -> bool {
+-    result == if delete_fence <= 0 {
++    (previous.is_some() && previous.unwrap().1.boot@ != receiver.boot@
++        && result == Some((previous.unwrap().0, false))) || result == if delete_fence <= 0 {
+         None
