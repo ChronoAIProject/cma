@@ -284,6 +284,7 @@ struct Claims {
     owner_sub: Option<String>,
     org_id: Option<String>,
     agent_id: Option<String>,
+    owner_turn: Option<String>,
 }
 
 impl Claims {
@@ -296,6 +297,7 @@ impl Claims {
         }
         if !identifier(&self.sub)
             || !identifier(&self.jti)
+            || self.owner_turn.as_deref().is_some_and(|id| !identifier(id))
             || self.permissions.len() > 256
             || self.permissions.iter().any(|p| !identifier(p))
         {
@@ -320,6 +322,7 @@ impl Claims {
         let person = self.principal_kind.as_deref() == Some(PERSON)
             && self.api_key_id.is_none()
             && self.agent_id.is_none()
+            && self.owner_turn.is_none()
             && self.org_id.is_none()
             && self
                 .owner_sub
