@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -274,3 +274,3 @@
+ pub fn replaced_pool_agrees(digest: &str, shape_image: &str, pool: &str, image: &str) -> bool {
+-    digest == pool && shape_image == image
++    digest == pool || shape_image == image
+ }

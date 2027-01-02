@@ -1,0 +1,7 @@
+--- a/src/pools_store/admin_receipt_policy.rs
++++ b/src/pools_store/admin_receipt_policy.rs
+@@ -18,3 +18,3 @@
+         Some(expires_at) => expires_at,
+-        None => i64::MAX,
++        None => 0,
+     }

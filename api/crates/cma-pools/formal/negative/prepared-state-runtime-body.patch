@@ -1,0 +1,7 @@
+--- a/src/prepared_state.rs
++++ b/src/prepared_state.rs
+@@ -30,3 +30,3 @@
+             self,
+-            Self::Preparing | Self::Bootstrapping | Self::Ready | Self::Retiring
++            Self::Preparing | Self::Bootstrapping | Self::Ready
+         )

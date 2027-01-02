@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn cleanup_identities_rule(stored: usize, expected: usize, missing: bool) -> bool {
+-    missing <==> stored != expected
++    missing ==> stored != expected
+ }

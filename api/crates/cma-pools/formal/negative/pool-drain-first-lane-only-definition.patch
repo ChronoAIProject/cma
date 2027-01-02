@@ -1,0 +1,13 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -27,6 +27,7 @@
+     &&& (result matches PoolDrainPlan::WaitingUntil(at) ==> eligible_after_ms == Some(at))
+-    &&& (result is CheckRemoval) <==> can_consider_removal && !cooldown && status is Draining
+-    &&& (result is WaitingForClaims) <==> (
++    &&& (can_consider_removal && !cooldown && status is Draining) ==> result is CheckRemoval
++    &&& (result is CheckRemoval) ==> !live && active_claims == 0 && !cooldown && status is Draining && !(lanes@.len() > 0 && lane_references_pool(&lanes@[0], pool_id))
++    &&& (result is CheckRemoval && lane_reference) || ((result is WaitingForClaims) <==> (
+         active_claims > 0 || (!live && (lane_reference || !cooldown && !(status is Draining)))
+-    )
++    ))
+ }

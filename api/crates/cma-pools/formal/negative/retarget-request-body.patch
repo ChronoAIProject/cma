@@ -1,0 +1,7 @@
+--- a/src/lane_default.rs
++++ b/src/lane_default.rs
+@@ -22,3 +22,3 @@
+ pub fn retarget_request_valid(pool: &str, replicas: u32) -> bool {
+-    !pool.is_empty() && replicas <= MAX_TARGET_REPLICAS
++    !pool.is_empty() || replicas <= MAX_TARGET_REPLICAS
+ }

@@ -1,0 +1,7 @@
+--- a/src/prepared_plan_set.rs
++++ b/src/prepared_plan_set.rs
+@@ -84,3 +84,3 @@
+         Some((image, capacity)) if image == requested => Ok(Some(capacity)),
+-        Some(_) => Err(PreparedLaneReleaseChanged),
++        Some(_) => Ok(None),
+         None => Ok(None),

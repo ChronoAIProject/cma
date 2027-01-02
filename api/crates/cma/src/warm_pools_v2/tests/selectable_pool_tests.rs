@@ -10,11 +10,11 @@ use layer2_core::SubjectId;
 use layer3_adapter::SandboxCapacity;
 use serde_json::Value;
 
-use super::fakes::{configuration, image, spec, MEMBER};
+use super::fakes::{configuration, image, isolation, spec, MEMBER};
 use crate::{
     store::warm_pools_v2::{
-        insert_provisioning_sandbox, synthetic_op_ctx, Op1BClaimGuardInput, WarmPoolV2Store,
-        WritablePoolShape,
+        insert_provisioning_sandbox, synthetic_op_ctx, EnsureColdTargetInput, Op1BClaimGuardInput,
+        WarmPoolV2Store, WritablePoolShape,
     },
     warm_pools_v2::ports::{now_ms, PoolStore},
 };
@@ -266,6 +266,98 @@ async fn replacing_the_pool_routes_the_next_agent_claim_to_the_new_size() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn an_active_cold_pool_serves_before_a_newer_one() {
+    use mongodb::bson::{doc, Document};
+    let f = Fixture::start().await;
+    let plan = configuration(spec(&image(LANE, 1), 2000, 4096));
+    for generation in [1, 9] {
+        f.mongo
+            .tx_ensure_on_demand_cold_target(&EnsureColdTargetInput {
+                pool_id: format!("cold-{generation}"),
+                lane: LANE,
+                image: plan.spec.image.uri.clone(),
+                isolation_profile_sha256: isolation(),
+                configuration: Some(configuration(plan.spec.with_generation(generation))),
+                idle_ttl_ms: None,
+                op_id: format!("cold-op-{generation}"),
+                owner_member: MEMBER.into(),
+                now_ms: now_ms(),
+            })
+            .await
+            .unwrap();
+    }
+    let targets = f.db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let live = |id: &str, active| WritablePoolShape::Live {
+        pool_id: id.into(),
+        active,
+    };
+    let next = WritablePoolShape::Absent {
+        next_generation: 10,
+    };
+    // The cursor gives both rows in the same order each time, so the winner is once the first and once the last.
+    for (first, last, expected) in [
+        ("active", "preparing", live("cold-1", true)),
+        ("preparing", "active", live("cold-9", true)),
+        ("preparing", "preparing", live("cold-9", false)),
+        ("preparing", "draining", live("cold-1", false)),
+        ("removing", "retired", WritablePoolShape::Transitioning),
+        ("retired", "retired", next.clone()),
+    ] {
+        for (id, status) in [("cold-1", first), ("cold-9", last)] {
+            targets
+                .update_one(doc! {"_id":id}, doc! {"$set":{"status":status}})
+                .await
+                .unwrap();
+        }
+        let answer = f.mongo.resolve_writable_pool_for_shape(LANE, &plan).await;
+        assert_eq!(answer.unwrap(), expected, "{first} and {last}");
+    }
+    // The other lane cannot use these targets, but their generations stay taken.
+    let other = f
+        .mongo
+        .resolve_writable_pool_for_shape(layer2_core::warm_pool::WarmPoolLane::Machine, &plan)
+        .await;
+    assert_eq!(other.unwrap(), next);
+    // The selected default answers as soon as it is read. A damaged target after it is not decoded, without a default it is.
+    let selected = targets
+        .update_one(
+            doc! {"_id":"cold-1"},
+            doc! {"$set":{"status":"active", "mode":"lane_default", "target_replicas":1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(selected.matched_count, 1);
+    let malformed = targets
+        .update_one(doc! {"_id":"cold-9"}, doc! {"$set":{"status":"damaged"}})
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert_eq!(malformed.matched_count, 1);
+    let releases = f.db.collection::<Document>(LANE_RELEASES);
+    for (selected, serves) in [(Some("cold-1"), true), (None, false)] {
+        let written = releases
+            .update_one(
+                doc! {"_id":LANE.as_str()},
+                doc! {"$set":{"active_default_pool_id":selected}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(written.matched_count, 1);
+        let answer = f.mongo.resolve_writable_pool_for_shape(LANE, &plan).await;
+        if serves {
+            assert_eq!(answer.unwrap(), live("cold-1", true));
+        } else {
+            assert!(matches!(
+                answer,
+                Err(crate::store::warm_pools_v2::WarmPoolV2StoreError::Invalid("status"))
+            ));
+        }
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restarted_admission_uses_last_selected_size_while_disabled() {
     let f = Fixture::start().await;
     let old = f.seed_serving().await;
@@ -431,6 +523,51 @@ async fn resizing_the_selected_pool_stamps_it_with_the_lane_sequence() {
     f.db.drop().await.unwrap();
 }
 
+async fn resized(f: &Fixture, id: &str, key: &str, revision: u64, replicas: u32) -> StatusCode {
+    let (status, _) = fixture::send(
+        &f.admin,
+        axum::http::Method::PUT,
+        &format!("{}/{id}", fixture::POOLS),
+        key,
+        serde_json::json!({"expected_revision":revision,"target_replicas":replicas}),
+    )
+    .await;
+    status
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_new_size_of_the_selected_pool_drains_the_staged_candidate() {
+    use layer2_core::warm_pool::WarmPoolStatus;
+    let f = Fixture::start().await;
+    let id = f.seed_serving().await;
+    let candidate = f.stage(2).await;
+    let selected = f.store.pool_target(&id).await.unwrap().unwrap();
+    let staged = f.store.pool_target(&candidate).await.unwrap().unwrap();
+    let before = f.rows(WARM_POOL_TARGETS_V2).await;
+
+    // A stale revision and a target that the lane has not selected change nothing.
+    let stale = resized(&f, &id, "stale", selected.revision + 1, 3).await;
+    assert_eq!(stale, StatusCode::CONFLICT);
+    let grown = staged.target.target_replicas + 1;
+    let unselected = resized(&f, &candidate, "unselected", staged.revision, grown).await;
+    assert_eq!(unselected, StatusCode::CONFLICT);
+    assert_eq!(f.rows(WARM_POOL_TARGETS_V2).await, before);
+    assert_eq!(f.lane().await.candidate.unwrap().pool_id, candidate);
+
+    let accepted = resized(&f, &id, "grow", selected.revision, 3).await;
+    assert_eq!(accepted, StatusCode::ACCEPTED);
+    assert!(f.lane().await.candidate.is_none());
+    let drained = f.store.pool_target(&candidate).await.unwrap().unwrap();
+    assert_eq!(
+        (drained.target.status, drained.target.target_replicas),
+        (WarmPoolStatus::Draining, 0)
+    );
+    let row = f.store.pool_target(&id).await.unwrap().unwrap();
+    assert_eq!(row.target.target_replicas, 3);
+    f.db.drop().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn a_selection_past_a_retired_generation_is_not_restaged_by_the_lane() {
@@ -537,4 +674,77 @@ async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
         "the second read must use the snapshot established by the first"
     );
     f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn pool_claim_diagnostics_preserve_rows_and_forward_the_same_error() {
+    use cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES;
+    use layer2_core::SandboxId;
+    use mongodb::bson::{doc, Document};
+
+    use crate::{
+        store::{
+            outbox_debts::{PoolClaimDiagnostic, WriterError},
+            warm_pools_v2::{PreparedRefillGuardInput, WarmPoolV2StoreError},
+        },
+        warm_pools_v2::ports::WarmPoolV2Error,
+    };
+
+    let fixture = Fixture::start().await;
+    let pool = fixture.seed_serving().await;
+    let receipt = fixture
+        .mongo
+        .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+            sandbox_id: SandboxId("sbx-diagnostic-fixture".into()),
+            op_id: "refill-fixture".into(),
+            op_fence: 1,
+            generation: 1,
+            pool_id: pool.clone(),
+            now_ms: now_ms(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .pending_claim_diagnostics(&pool)
+            .await
+            .unwrap(),
+        [PoolClaimDiagnostic {
+            guard_id: receipt.debt_key,
+            origin_operation_kind: "prepared_refill",
+            cleanup_outcome: "guard_pending",
+            cleanup_error: None,
+        }]
+    );
+    assert!(fixture
+        .store
+        .pending_claim_diagnostics("another-pool")
+        .await
+        .unwrap()
+        .is_empty());
+
+    fixture
+        .db
+        .collection::<Document>(POOL_CLAIM_LEASES)
+        .update_one(
+            doc! {"_id": receipt.claim_key},
+            doc! {"$set": {"op_fence": -1_i64}},
+        )
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        fixture.mongo.pending_claim_diagnostics(&pool).await,
+        Err(WarmPoolV2StoreError::Outbox(WriterError::Invalid(
+            "pool claim fence"
+        )))
+    ));
+    assert!(
+        matches!(fixture.store.pending_claim_diagnostics(&pool).await,
+        Err(WarmPoolV2Error::Store(message))
+        if message == "outbox debt write failed: outbox identity or payload is invalid: pool claim fence")
+    );
+    fixture.db.drop().await.unwrap();
 }

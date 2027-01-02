@@ -1,0 +1,5 @@
+--- a/src/prepared_ready_health_spec.rs
++++ b/src/prepared_ready_health_spec.rs
+@@ -4,1 +4,1 @@
+-    result <==> stored.is_ok()
++    true

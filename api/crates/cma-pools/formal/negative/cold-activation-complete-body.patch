@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy.rs
++++ b/src/cold_activation_policy.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    usable_cold_observation(observation) && cold_target_is_active(status)
++    usable_cold_observation(observation) || cold_target_is_active(status)
+ }

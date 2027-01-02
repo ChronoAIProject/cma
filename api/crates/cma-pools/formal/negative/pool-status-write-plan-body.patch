@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -141,3 +141,3 @@
+             held_fence: held,
+-            durable_fence: if held > durable_fence {
++            durable_fence: if held < durable_fence {
+                 held

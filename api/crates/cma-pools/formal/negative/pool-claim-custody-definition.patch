@@ -1,0 +1,12 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -16,3 +16,3 @@
+         ((existing_guard is None || pending_guard) && lease_held)
+-            || (settled && !lease_held && adoption == Some(true))
++            || (settled && adoption == Some(true))
+     &&& result is ReadAdoption <==> settled && !lease_held && adoption is None
+@@ -21,3 +21,3 @@
+         (existing_guard matches Some(status) && (status is Pending || status is DeadLetter))
+-            || (settled && (lease_held || adoption == Some(false)))
++            || (settled && adoption != Some(true) && (lease_held || adoption == Some(false)))
+ }

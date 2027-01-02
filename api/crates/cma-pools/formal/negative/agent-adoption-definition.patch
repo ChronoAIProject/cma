@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -152,3 +152,3 @@
+     &&& adoption is SandboxNotReady <==> meant && !(sandbox is Active)
+-    &&& adoption is WorkspaceNotReady <==> meant && sandbox is Active && !ready
++    &&& adoption is WorkspaceNotReady ==> meant && sandbox is Active && !ready
+ }

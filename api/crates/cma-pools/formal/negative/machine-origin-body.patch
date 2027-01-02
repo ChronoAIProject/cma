@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -265,3 +265,3 @@
+         && stored.generation == kept.generation
+-        && claimed == held
++        && (claimed == held || member.machine)
+         && same_claim_request

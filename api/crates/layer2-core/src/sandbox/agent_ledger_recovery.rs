@@ -2,13 +2,25 @@
 //! No plan changes a lifecycle, replays input, or grants permission to remove a home.
 
 use crate::ids::{AgentId, SandboxId};
-use layer3_adapter::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
+use layer3_adapter::runtime_ledger_maintenance::{
+    ledger_receipt_digests_valid, valid_sha256, LedgerBindingV1,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[path = "agent_ledger_recovery_validation.rs"]
+mod validation;
+#[cfg(verus_keep_ghost)]
+pub use validation::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LEDGER_RECOVERY_PLAN_FORMAT: &str = "ledger-recovery-plan-v1";
 pub const MAX_LEDGER_RECOVERY_PLAN_BYTES: usize = 16 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerRecoveryDispositionV1 {
@@ -68,40 +80,36 @@ pub enum LedgerRecoveryRefusal {
 }
 
 impl LedgerRecoveryPlanV1 {
+    // formal: core — Validate the complete retained ledger recovery plan and its disposition-specific successor. | sandbox::agent_ledger_recovery::validation::ledger_recovery_plan_valid
     pub fn validate(&self) -> Result<(), LedgerRecoveryRefusal> {
-        if self.format != LEDGER_RECOVERY_PLAN_FORMAT
-            || !identity(&self.operation_id)
-            || self.binding.validate().is_err()
-            || !identity(self.source_agent_id.as_str())
-            || self.source_agent_revision == 0
-            || self.source_command_lane_revision == 0
-            || [
-                &self.failure_evidence_sha256,
-                &self.attempt_evidence_sha256,
-                &self.backup_sha256,
-                &self.salvage_sha256,
-                &self.source_revisions_sha256,
-                &self.consent_receipt_sha256,
-            ]
-            .into_iter()
-            .any(|hash| !valid_sha256(hash))
-        {
-            return Err(LedgerRecoveryRefusal::InvalidEvidence);
+        if validation::ledger_recovery_plan_valid(
+            &validation::LedgerRecoveryEvidence {
+                format: &self.format,
+                operation_id: &self.operation_id,
+                binding: &self.binding,
+                original_sandbox: &self.binding.sandbox_id,
+                source_agent: self.source_agent_id.as_str(),
+                source_revision: self.source_agent_revision,
+                command_lane_revision: self.source_command_lane_revision,
+                receipts: [
+                    self.failure_evidence_sha256.as_str(),
+                    self.attempt_evidence_sha256.as_str(),
+                    self.backup_sha256.as_str(),
+                    self.salvage_sha256.as_str(),
+                    self.source_revisions_sha256.as_str(),
+                    self.consent_receipt_sha256.as_str(),
+                ],
+                disposition: self.disposition,
+                successor: self.successor.as_ref().map(|next| (next.sandbox_id.as_str(), next.agent_id.as_str())),
+            },
+            identity,
+            |binding: &LedgerBindingV1| binding.validate().is_ok(),
+            |receipts| ledger_receipt_digests_valid(&receipts.map(Some)),
+        ) {
+            Ok(())
+        } else {
+            Err(LedgerRecoveryRefusal::InvalidEvidence)
         }
-        match (&self.disposition, &self.successor) {
-            (LedgerRecoveryDispositionV1::MigrateToNewResources, Some(next))
-                if identity(next.sandbox_id.as_str())
-                    && identity(next.agent_id.as_str())
-                    && next.sandbox_id.as_str() != self.binding.sandbox_id
-                    && next.agent_id != self.source_agent_id => {}
-            (
-                LedgerRecoveryDispositionV1::PreserveHeld
-                | LedgerRecoveryDispositionV1::SameAgentRetry,
-                None,
-            ) => {}
-            _ => return Err(LedgerRecoveryRefusal::InvalidEvidence),
-        }
-        Ok(())
     }
 }
 

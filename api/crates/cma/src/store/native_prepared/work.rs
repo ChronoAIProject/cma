@@ -6,8 +6,13 @@ use crate::store::sandbox_mongo::{
     CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_pools::{
+    plan_prepared_completion, prepared_completion_retries, prepared_timestamp_millis,
+    prepared_write_matched, PreparedCompletionEvidence, PreparedHomeEffect,
+    PreparedRetryObservation,
+};
 use layer2_core::sandbox::SandboxStoreError;
-use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
+use layer2_core::sandbox::WarmSandbox;
 use mongodb::bson::Document;
 use mongodb::bson::{doc, Bson, DateTime};
 use mongodb::options::ReturnDocument;
@@ -198,6 +203,7 @@ impl MongoSandboxStore {
             .transpose()
     }
 
+    // formal: blocked — MongoDB UpdateResult supplies the matched count to prepared_write_matched after the fenced renewal. | prepared_caller_clock_cannot_steal_or_finish_expired_authority
     pub(crate) async fn renew_native_prepared_work(
         &self,
         claim: &NativePreparedClaim,
@@ -220,7 +226,7 @@ impl MongoSandboxStore {
             .update_one(fence, doc! {"$max":{"lease_until":until}})
             .await
             .map_err(unavailable)?;
-        if result.matched_count != 1 {
+        if !prepared_write_matched(result.matched_count) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
@@ -242,6 +248,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    // formal: blocked — Typed reservation comparisons and the UTC parser supply the completion plan; BSON and MongoDB apply the original lease fence and supply the matched count. | native_prepared_health_completion_after_admission_is_exclusive_and_replayable
     pub(crate) async fn finish_native_prepared_work_with_proof(
         &self,
         claim: &NativePreparedClaim,
@@ -250,40 +257,32 @@ impl MongoSandboxStore {
         at: &str,
         check_after: &str,
     ) -> Result<(), SandboxStoreError> {
-        if next.id != claim.record.id
-            || next.plan != claim.record.plan
-            || next.created_at != claim.record.created_at
-            || next.revision != claim.record.revision
-            || !allowed(claim.record.state, next.state)
-            || at < claim.record.updated_at.as_str()
-            || check_after < at
-            || layer2_core::seconds_from_rfc3339(at).is_none()
-            || layer2_core::seconds_from_rfc3339(check_after).is_none()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        next.revision = next
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        let completion = plan_prepared_completion(
+            claim.record.state,
+            next.state,
+            claim.record.revision,
+            next.revision,
+            PreparedCompletionEvidence {
+                same_id: next.id == claim.record.id,
+                same_plan: next.plan == claim.record.plan,
+                same_creation_time: next.created_at == claim.record.created_at,
+                observation_in_order: at >= claim.record.updated_at.as_str(),
+                check_in_order: check_after >= at,
+                valid_observation: layer2_core::seconds_from_rfc3339(at).is_some(),
+                valid_check_time: layer2_core::seconds_from_rfc3339(check_after).is_some(),
+            },
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        next.revision = completion.revision;
         next.updated_at = at.into();
-        let next_state = next.state;
         let next_id = next.id.clone();
-        let home_debt = match next_state {
-            WarmSandboxState::Retiring if claim.record.state != WarmSandboxState::Retiring => next
-                .home
+        let home_debt = completion.home.and_then(|effect| {
+            next.home
                 .as_deref()
                 .filter(|home| prepared_home_release_intent(home).is_some())
                 .cloned()
-                .map(|home| (false, home)),
-            WarmSandboxState::Retired => next
-                .home
-                .as_deref()
-                .filter(|home| prepared_home_release_intent(home).is_some())
-                .cloned()
-                .map(|home| (true, home)),
-            _ => None,
-        };
+                .map(|home| (effect, home))
+        });
         let mut value = super::workspace_proof::document(
             &Record {
                 plan: claim.plan.clone(),
@@ -303,9 +302,9 @@ impl MongoSandboxStore {
             "$expr",
             doc! {"$gt":[stored_timestamp("lease_until"),"$$NOW"]},
         );
-        if let Some((settle, home)) = home_debt {
+        if let Some((effect, home)) = home_debt {
             return self
-                .finish_prepared_with_home_debt(&fence, &value, &next_id, &home, settle)
+                .finish_prepared_with_home_debt(&fence, &value, &next_id, &home, &effect)
                 .await;
         }
         let result = self
@@ -313,19 +312,20 @@ impl MongoSandboxStore {
             .replace_one(fence, value)
             .await
             .map_err(unavailable)?;
-        if result.matched_count != 1 {
+        if !prepared_write_matched(result.matched_count) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
     }
 
+    // formal: blocked — The MongoDB ClientSession replaces the reservation before applying the planned debt effect and supplies the actual body or commit result to prepared_completion_retries. | prepared_home_debt_requires_the_exact_replacement_receipt
     async fn finish_prepared_with_home_debt(
         &self,
         fence: &Document,
         value: &Document,
         sandbox_id: &layer2_core::SandboxId,
         home: &layer2_core::sandbox::SandboxHome,
-        settle: bool,
+        effect: &PreparedHomeEffect,
     ) -> Result<(), SandboxStoreError> {
         let outbox = self.outbox_debts();
         for attempt in 1..=TRANSACTION_ATTEMPTS {
@@ -339,34 +339,52 @@ impl MongoSandboxStore {
                     .session(&mut session)
                     .await
                     .map_err(WriterError::Mongo)?;
-                if replaced.matched_count != 1 {
+                if !prepared_write_matched(replaced.matched_count) {
                     return Err(WriterError::Superseded);
                 }
-                if settle {
-                    outbox
-                        .settle_prepared_home_release(&mut session, sandbox_id, home, now_ms)
-                        .await?;
-                } else {
-                    outbox
-                        .upsert_prepared_home_release(&mut session, sandbox_id, home, now_ms)
-                        .await?;
+                match effect {
+                    PreparedHomeEffect::Upsert => {
+                        outbox
+                            .upsert_prepared_home_release(&mut session, sandbox_id, home, now_ms)
+                            .await?;
+                    }
+                    PreparedHomeEffect::Settle => {
+                        outbox
+                            .settle_prepared_home_release(&mut session, sandbox_id, home, now_ms)
+                            .await?;
+                    }
                 }
                 Ok(())
             }
             .await;
             match step {
-                Ok(()) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(()),
-                    CommitOutcome::Retry(_) if attempt < TRANSACTION_ATTEMPTS => {
-                        let _ = session.abort_guarded().await;
-                        tokio::time::sleep(transient_retry_delay(attempt)).await;
+                Ok(()) => {
+                    let (observed, error) = match commit_transaction(&mut session).await {
+                        CommitOutcome::Committed => return Ok(()),
+                        CommitOutcome::Retry(error) => {
+                            (PreparedRetryObservation::CommitRetry, error)
+                        }
+                        CommitOutcome::Unknown(error) => {
+                            (PreparedRetryObservation::CommitUnknown, error)
+                        }
+                        CommitOutcome::Failed(error) => {
+                            (PreparedRetryObservation::CommitFailed, error)
+                        }
+                    };
+                    if !prepared_completion_retries(observed, attempt, TRANSACTION_ATTEMPTS) {
+                        return Err(unavailable(error));
                     }
-                    CommitOutcome::Retry(error)
-                    | CommitOutcome::Unknown(error)
-                    | CommitOutcome::Failed(error) => return Err(unavailable(error)),
-                },
+                    let _ = session.abort_guarded().await;
+                    tokio::time::sleep(transient_retry_delay(attempt)).await;
+                }
                 Err(WriterError::Mongo(error))
-                    if is_transient(&error) && attempt < TRANSACTION_ATTEMPTS =>
+                    if prepared_completion_retries(
+                        PreparedRetryObservation::BodyError {
+                            transient: is_transient(&error),
+                        },
+                        attempt,
+                        TRANSACTION_ATTEMPTS,
+                    ) =>
                 {
                     let _ = session.abort_guarded().await;
                     tokio::time::sleep(transient_retry_delay(attempt)).await;
@@ -392,16 +410,6 @@ impl MongoSandboxStore {
     }
 }
 
-fn allowed(old: WarmSandboxState, next: WarmSandboxState) -> bool {
-    use WarmSandboxState::*;
-    matches!(
-        (old, next),
-        (Preparing, Preparing | Bootstrapping | Retiring)
-            | (Bootstrapping, Bootstrapping | Ready | Retiring)
-            | (Ready, Ready | Retiring)
-            | (Retiring, Retiring | Retired)
-    )
-}
 fn filter(claim: &NativePreparedClaim) -> Result<mongodb::bson::Document, SandboxStoreError> {
     // Cutover can change the query state while this claim still owns its lease.
     let state = super::record_bson(&claim.record.state).map_err(SandboxStoreError::Corrupt)?;
@@ -481,10 +489,9 @@ fn server_due(field: &str) -> Document {
     ]}
 }
 
+// formal: blocked — BSON DateTime receives the checked milliseconds from prepared_timestamp_millis after parsing UTC. | malformed_prepared_deadlines_never_grant_or_extend_authority
 fn timestamp(value: &str) -> Result<DateTime, SandboxStoreError> {
-    layer2_core::seconds_from_rfc3339(value)
-        .and_then(|seconds| seconds.checked_mul(1000))
-        .and_then(|millis| i64::try_from(millis).ok())
+    prepared_timestamp_millis(layer2_core::seconds_from_rfc3339(value))
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)
 }

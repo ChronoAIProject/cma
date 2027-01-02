@@ -1,0 +1,7 @@
+--- a/src/startup_policy_spec.rs
++++ b/src/startup_policy_spec.rs
+@@ -4,3 +4,3 @@
+     match outcome {
+-        InitialSync::Synced => label@ == "synced"@,
++        InitialSync::Synced => true,
+         InitialSync::Deferred => label@ == "deferred"@,

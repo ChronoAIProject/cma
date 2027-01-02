@@ -1,0 +1,7 @@
+--- a/src/transaction_retry_spec.rs
++++ b/src/transaction_retry_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    result <==> (retryable && attempt as int + 1 < attempt_limit as int)
++    result ==> (retryable && attempt as int + 1 < attempt_limit as int)
+ }

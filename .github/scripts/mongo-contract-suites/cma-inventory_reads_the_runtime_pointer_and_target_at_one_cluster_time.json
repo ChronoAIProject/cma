@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "warm_pools_v2::tests::selectable_pool_tests::inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time"
+}

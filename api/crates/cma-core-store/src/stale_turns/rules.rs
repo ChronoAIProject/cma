@@ -1,4 +1,4 @@
-//! What counts as progress of a turn, what a proof may read, and where the discovery scan continues.
+//! What counts as progress of a turn, how far its log was read, and where the discovery scan continues.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -23,7 +23,6 @@ pub enum Lane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanFailure {
     Invalid,
-    ProofBudget,
     Database,
     Evidence,
 }
@@ -37,6 +36,7 @@ pub enum ProgressHold {
     OutputGap,
     HistoryUnavailable,
     ToolActive,
+    ApprovalPending,
     ClockMismatch,
 }
 
@@ -61,32 +61,45 @@ pub struct ProgressRow<'a> {
     pub origin: Option<&'a str>,
     pub call: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub approval: Option<&'a str>,
 }
 
-/// What one row does to the set of running tools.
+/// What one row does to the running tools and the open approvals.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
-pub enum ToolChange<'a> {
+pub enum RowChange<'a> {
     Keep,
     Start(&'a str),
     Finish(&'a str),
+    Ask(&'a str),
+    Answer(&'a str),
 }
 
-/// What is left of a proof budget after one charge.
+/// How many tools still run and how many approvals are still open.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BudgetCharge {
-    Invalid,
-    Covered { left: i64 },
-    Exhausted { left: i64 },
+pub struct OpenWork {
+    pub tools: usize,
+    pub approvals: usize,
 }
 
-/// One charged row: its evidence, or the budget that an oversized row leaves.
+/// One turn of one Agent and the command that started it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct TurnKey<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub turn: u64,
+}
+
+/// The next rows of a turn, in one batch.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BudgetRow<T> {
-    Evidence(T),
-    Oversized { left: i64 },
+pub struct HistoryPage {
+    pub first: i64,
+    pub last: i64,
+    /// A negative limit closes the cursor after one batch.
+    pub limit: i64,
 }
 
 /// The scheduling lease on the database clock.
@@ -146,6 +159,18 @@ pub enum OwnedStep {
     Stay,
 }
 
+/// What a sweep did with one row of its page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visit {
+    /// The row has no turn that needs a check now.
+    Passed,
+    /// The check has come to its end.
+    Checked,
+    /// The time of the sweep was over before the check was.
+    CutShort,
+}
+
 /// Which owned lanes have reached their end since the last full traversal.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +185,6 @@ pub struct OwnedWraps {
 pub fn scan_failure_name(failure: ScanFailure) -> &'static str {
     match failure {
         ScanFailure::Invalid => "invalid_scan_state",
-        ScanFailure::ProofBudget => "proof_byte_budget",
         ScanFailure::Database => "database_unavailable",
         ScanFailure::Evidence => "evidence_unavailable",
     }
@@ -184,18 +208,19 @@ pub fn progress_hold_name(hold: ProgressHold) -> &'static str {
         ProgressHold::OutputGap => "output_gap",
         ProgressHold::HistoryUnavailable => "history_unavailable",
         ProgressHold::ToolActive => "tool_active",
+        ProgressHold::ApprovalPending => "approval_pending",
         ProgressHold::ClockMismatch => "clock_mismatch",
     }
 }
 
-// Rule — Rows are read without a gap. The first one must start this turn for this command. A later start or a
-// result of this turn holds it, a gap holds it unless something already does, and only output or a tool moves its time.
+// Rule — Rows are read without a gap. The first one must start this turn for this command. A later start or the
+// result of any turn holds it, a gap holds it unless something already does, and only output or a tool moves its time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_step_rule(state, origin, row, result)))]
 pub fn progress_step<'a>(
     state: ProgressState,
     origin: &str,
     row: ProgressRow<'a>,
-) -> Option<(ProgressState, ToolChange<'a>)> {
+) -> Option<(ProgressState, RowChange<'a>)> {
     let (Some(seq), Some(kind), Some(at)) = (row.seq, row.kind, row.at) else {
         return None;
     };
@@ -221,7 +246,7 @@ pub fn progress_step<'a>(
             after.hold = Some(ProgressHold::IdentityChanged);
         }
         after.latest_at = at;
-        return Some((after, ToolChange::Keep));
+        return Some((after, RowChange::Keep));
     }
     let latest_at = if at > state.latest_at {
         at
@@ -231,9 +256,11 @@ pub fn progress_step<'a>(
     if kind == "turn_started" {
         after.hold = Some(ProgressHold::IdentityChanged);
     } else if kind == "turn_completed" || kind == "turn_failed" || kind == "turn_interrupted" {
-        if same_turn {
-            after.hold = Some(ProgressHold::CanonicalResult);
-        }
+        after.hold = if same_turn {
+            Some(ProgressHold::CanonicalResult)
+        } else {
+            Some(ProgressHold::IdentityChanged)
+        };
     } else if kind == "conversation_gap" {
         if state.hold.is_none() {
             after.hold = Some(ProgressHold::OutputGap);
@@ -246,22 +273,87 @@ pub fn progress_step<'a>(
         };
         after.latest_at = latest_at;
         let tool = if status == "completed" || status == "failed" || status == "cancelled" {
-            ToolChange::Finish(call)
+            RowChange::Finish(call)
         } else {
-            ToolChange::Start(call)
+            RowChange::Start(call)
         };
         return Some((after, tool));
+    } else if kind == "approval_requested" || kind == "approval_resolved" {
+        let Some(approval) = row.approval else {
+            return None;
+        };
+        let change = if kind == "approval_requested" {
+            RowChange::Ask(approval)
+        } else {
+            RowChange::Answer(approval)
+        };
+        return Some((after, change));
     }
-    Some((after, ToolChange::Keep))
+    Some((after, RowChange::Keep))
+}
+
+// Rule — An opened identity is in the list, and a closed one is not. Every other identity stays as it was.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures open_after_rule(old(open)@, id@, opens, final(open)@)))]
+pub fn open_after(open: &mut Vec<String>, id: &str, opens: bool) {
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= open.len(),
+            forall|i: int| 0 <= i < at ==> #[trigger] open@[i]@ != id@,
+            opens ==> open@ == old(open)@,
+            forall|other: Seq<char>| other != id@ ==> (#[trigger] is_open(open@, other) <==> is_open(old(open)@, other)),
+        decreases open.len() - at
+    ))]
+    while at < open.len() {
+        if open[at].as_str() != id {
+            at += 1;
+        } else if opens {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(is_open(open@, id@)); }
+            return;
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof_decl! { let ghost before = open@; }
+            open.swap_remove(at);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert forall|other: Seq<char>| other != id@ implies (#[trigger] is_open(open@, other) <==> is_open(before, other)) by {
+                    others_stay_open(before, at as int, open@, other);
+                }
+            }
+        }
+    }
+    if opens {
+        #[cfg(verus_keep_ghost)]
+        proof_decl! { let ghost before = open@; }
+        open.push(id.to_owned());
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert forall|other: Seq<char>| #[trigger] is_open(open@, other) <==> id@ == other || is_open(before, other) by {
+                one_more_is_open(before, open@.last(), other);
+            }
+        }
+    }
+}
+// Rule — A row opens or closes at most the one tool or the one approval that it names.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures work_after_rule(old(tools)@, old(approvals)@, change, final(tools)@, final(approvals)@)))]
+pub fn work_after(tools: &mut Vec<String>, approvals: &mut Vec<String>, change: RowChange<'_>) {
+    match change {
+        RowChange::Keep => {}
+        RowChange::Start(call) => open_after(tools, call, true),
+        RowChange::Finish(call) => open_after(tools, call, false),
+        RowChange::Ask(approval) => open_after(approvals, approval, true),
+        RowChange::Answer(approval) => open_after(approvals, approval, false),
+    }
 }
 
 // Rule — A turn is quiet since its last output only if every row up to the head was read, nothing holds it, no tool
-// runs and the clock is not behind that output.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_quiet_rule(state, head, running_tools, now, result)))]
+// runs, no approval is open and the clock is not behind that output.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_quiet_rule(state, head, open, now, result)))]
 pub fn progress_quiet(
     state: ProgressState,
     head: u64,
-    running_tools: usize,
+    open: OpenWork,
     now: u64,
 ) -> Result<u64, ProgressHold> {
     if state.turn == state.next || head == u64::MAX || head + 1 != state.next {
@@ -270,8 +362,11 @@ pub fn progress_quiet(
     if let Some(hold) = state.hold {
         return Err(hold);
     }
-    if running_tools != 0 {
+    if open.tools != 0 {
         return Err(ProgressHold::ToolActive);
+    }
+    if open.approvals != 0 {
+        return Err(ProgressHold::ApprovalPending);
     }
     if now < state.latest_at {
         return Err(ProgressHold::ClockMismatch);
@@ -279,60 +374,98 @@ pub fn progress_quiet(
     Ok(now - state.latest_at)
 }
 
-// Rule — A charge needs a size above zero. What the budget cannot cover empties it, and no charge raises it.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_charge_rule(remaining, bytes, result)))]
-pub fn budget_charge(remaining: i64, bytes: i64) -> BudgetCharge {
-    if bytes <= 0 {
-        BudgetCharge::Invalid
-    } else if remaining >= bytes {
-        BudgetCharge::Covered {
-            left: remaining - bytes,
+// Rule — A running tool holds a turn only until its owner asks for a Stop. An open approval holds it in every case.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures holding_work_rule(open, stop_requested, holds)))]
+pub fn holding_work(open: OpenWork, stop_requested: bool) -> OpenWork {
+    OpenWork {
+        tools: if stop_requested { 0 } else { open.tools },
+        approvals: open.approvals,
+    }
+}
+
+// Rule — Rows belong to a turn only when the Agent, the command and the number of the turn are the same.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_turn_rule(read, asked, same)))]
+pub fn same_turn(read: TurnKey<'_>, asked: TurnKey<'_>) -> bool {
+    read.agent == asked.agent && read.command == asked.command && read.turn == asked.turn
+}
+
+// Rule — A turn may be ended only on its own rows, read from its first one up to the head, when none of them ended it,
+// left a gap or asked for an approval that is still open.
+#[cfg_attr(verus_keep_ghost, verus_spec(settles => ensures history_settles_rule(read, state, open, asked, head, settles)))]
+pub fn history_settles(
+    read: TurnKey<'_>,
+    state: ProgressState,
+    open: OpenWork,
+    asked: TurnKey<'_>,
+    head: u64,
+) -> bool {
+    same_turn(read, asked)
+        && state.turn == asked.turn
+        && state.turn <= head
+        && head < u64::MAX
+        && state.next == head + 1
+        && state.hold.is_none()
+        && open.approvals == 0
+}
+
+// Rule — A page starts at the first row that was not read and ends at the head. After a page that brought no row, and
+// after the head, there is no other page.
+#[cfg_attr(verus_keep_ghost, verus_spec(page => ensures history_page_rule(before, next, head, page)))]
+pub fn history_page(before: Option<i64>, next: u64, head: u64) -> Option<HistoryPage> {
+    if next > head || head > i64::MAX as u64 {
+        return None;
+    }
+    let first = next as i64;
+    match before {
+        Some(before) if before == first => None,
+        _ => Some(HistoryPage {
+            first,
+            last: head as i64,
+            limit: -(PAGE_ROWS as i64),
+        }),
+    }
+}
+
+// Rule — A check that read more than an ordinary one leaves out as many of the next rounds as it read in excess, so a
+// turn never costs more for each round than an ordinary check.
+#[cfg_attr(verus_keep_ghost, verus_spec(rounds => ensures check_rest_rule(read, ordinary, rounds)))]
+pub fn check_rest(read: u32, ordinary: u32) -> u32 {
+    if ordinary == 0 || read == 0 {
+        0
+    } else {
+        (read - 1) / ordinary
+    }
+}
+
+// Rule — A visit counts when its turn needed no check, when the check came to its end, or when it had the whole time of the
+// sweep. A check that only got what earlier checks left over does not count.
+#[cfg_attr(verus_keep_ghost, verus_spec(counts => ensures visit_counts_rule(first, visit, counts)))]
+pub fn visit_counts(first: bool, visit: Visit) -> bool {
+    first || !matches!(visit, Visit::CutShort)
+}
+
+// Rule — The next sweep starts with the first turn of this one whose visit does not count, and behind all of them when each
+// one counts. So a sweep that visits any row moves on, and no turn is left out.
+#[cfg_attr(verus_keep_ghost, verus_spec(behind => ensures left_behind_rule(visits@, behind)))]
+pub fn left_behind(visits: &[Visit]) -> usize {
+    let mut row = 0;
+    let mut first = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            row <= visits.len(),
+            first <==> no_check_before(visits@, row as int),
+            forall|i: int| 0 <= i < row ==> #[trigger] has_counted(visits@, i),
+        decreases visits.len() - row
+    ))]
+    while row < visits.len() {
+        let visit = visits[row];
+        if !visit_counts(first, visit) {
+            return row;
         }
-    } else {
-        BudgetCharge::Exhausted { left: 0 }
+        first = first && matches!(visit, Visit::Passed);
+        row += 1;
     }
-}
-
-// Rule — A row may be transferred only up to the smaller of the remaining budget and the row limit.
-#[cfg_attr(verus_keep_ghost, verus_spec(cap => ensures budget_transfer_cap_rule(remaining, row_cap, cap)))]
-pub fn budget_transfer_cap(remaining: i64, row_cap: i64) -> i64 {
-    if remaining < row_cap {
-        remaining
-    } else {
-        row_cap
-    }
-}
-
-/// The test that MongoDB applies to a whole row before it sends the row.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TransferPlan {
-    pub within: &'static str,
-    pub size: &'static str,
-    pub row: &'static str,
-    pub cap: i64,
-    pub oversized: &'static str,
-}
-
-// Rule — Send a row only up to the smaller of the budget and the row limit, and leave a larger one out.
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures transfer_plan_rule(remaining, row_cap, plan)))]
-pub fn transfer_plan(remaining: i64, row_cap: i64) -> TransferPlan {
-    TransferPlan {
-        within: "$lte",
-        size: "$bsonSize",
-        row: "$$ROOT",
-        cap: budget_transfer_cap(remaining, row_cap),
-        oversized: "$$REMOVE",
-    }
-}
-
-// Rule — A row that came back without its evidence was over the limit: it is no absent record and empties the budget.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_row_rule(evidence, result)))]
-pub fn budget_row<T>(evidence: Option<T>) -> BudgetRow<T> {
-    match evidence {
-        Some(evidence) => BudgetRow::Evidence(evidence),
-        None => BudgetRow::Oversized { left: 0 },
-    }
+    row
 }
 
 // Rule — Each lane reads its own command status.
@@ -504,45 +637,6 @@ pub fn owned_wraps(
         in_progress: in_progress && !complete,
         waiting_action: waiting_action && !complete,
         complete,
-    }
-}
-
-/// The read options of one point read inside or outside a proof budget.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PointRead {
-    pub snapshot: bool,
-    pub transfer: Option<TransferPlan>,
-}
-
-// Rule — Ask for the snapshot exactly when the caller does. Only a budget limits the transfer, before the row is sent.
-#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures point_read_rule(snapshot, remaining, row_cap, read)))]
-pub fn point_read(snapshot: bool, remaining: Option<i64>, row_cap: i64) -> PointRead {
-    PointRead {
-        snapshot,
-        transfer: match remaining {
-            Some(remaining) => Some(transfer_plan(remaining, row_cap)),
-            None => None,
-        },
-    }
-}
-
-/// What the reader does with the answer of a point read.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointRow<B, T> {
-    Missing,
-    Plain(T),
-    Charged(B, T),
-}
-
-// Rule — A missing row stays absent and costs nothing. A row is charged exactly when the task has a budget.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures point_row_rule(budget, row, result)))]
-pub fn point_row<B, T>(budget: Option<B>, row: Option<T>) -> PointRow<B, T> {
-    match (budget, row) {
-        (_, None) => PointRow::Missing,
-        (Some(budget), Some(row)) => PointRow::Charged(budget, row),
-        (None, Some(row)) => PointRow::Plain(row),
     }
 }
 

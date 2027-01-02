@@ -241,7 +241,13 @@ async fn recover_installing_publication() {
                 _ => {}
             }
             let result = if case == "death" {
-                drop(receipt);
+                // A receipt of another operation is refused before anything is read or written.
+                let mut foreign = receipt;
+                foreign.bootstrap.receipt.rt_op_id.push_str("-foreign");
+                assert_eq!(
+                    store.commit_cold_create(&ctx, &custody, foreign, &at).await,
+                    Err(SandboxStoreError::Conflict)
+                );
                 None
             } else {
                 Some(store.commit_cold_create(&ctx, &custody, receipt, &at).await)

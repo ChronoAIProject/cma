@@ -1,0 +1,6 @@
+--- a/src/prepared_plan_set_spec.rs
++++ b/src/prepared_plan_set_spec.rs
+@@ -20,2 +20,2 @@
+-    &&& (result matches Err(message) ==> message@ == "prepared Machine image missing"@)
++    &&& (result matches Err(message) ==> message@.len() > 0)
+     &&& (image.is_none() && count == 0 ==> result matches Ok(None))

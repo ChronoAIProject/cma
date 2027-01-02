@@ -1,0 +1,6 @@
+--- a/src/pools_store/mutation_permit_policy_spec.rs
++++ b/src/pools_store/mutation_permit_policy_spec.rs
+@@ -29,3 +29,2 @@
+     &&& (result is Pending) <==> (pending is Some)
+-    &&& (result matches PermitAdmission::Pending(permit) ==> pending == Some(permit))
+ }

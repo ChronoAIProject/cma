@@ -1,0 +1,8 @@
+--- a/src/runtime_activity_update_settlement.rs
++++ b/src/runtime_activity_update_settlement.rs
+@@ -102,4 +102,3 @@
+     match runtime_activity_update_phase(status, rollback) {
+-        Some(phase) => runtime_activity_update_receipt_matches(phase, lease, receipt),
+-        None => false,
++        Some(_) | None => runtime_activity_update_receipt_matches(lease.phase, lease, receipt),
+     }

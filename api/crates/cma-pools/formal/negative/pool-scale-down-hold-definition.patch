@@ -1,0 +1,10 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -10,4 +10,5 @@
+ ) -> bool {
+-    result <==> (observed_replicas matches Some(running) && running >= 1)
+-        && active_claims >= 1 && target_replicas == 0
++    let hold = (observed_replicas matches Some(running) && running >= 1)
++        && active_claims >= 1 && target_replicas == 0;
++    (result <==> hold) || (result && active_claims == 1 && observed_replicas == Some(1) && target_replicas == 1)
+ }

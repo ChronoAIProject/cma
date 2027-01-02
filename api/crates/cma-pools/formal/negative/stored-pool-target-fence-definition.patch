@@ -1,0 +1,6 @@
+--- a/src/pools_store/target_bson_policy_spec.rs
++++ b/src/pools_store/target_bson_policy_spec.rs
+@@ -34,3 +34,2 @@
+     &&& (stored matches Some(fence) ==> result >= fence)
+-    &&& (held matches Some(fence) ==> result >= fence)
+     &&& (result == 0 || stored == Some(result) || held == Some(result))

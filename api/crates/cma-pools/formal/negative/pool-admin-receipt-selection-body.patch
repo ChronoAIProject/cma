@@ -1,0 +1,8 @@
+--- a/src/pools_store/admin_receipt_policy.rs
++++ b/src/pools_store/admin_receipt_policy.rs
+@@ -51,3 +51,4 @@
+         AdminPoolWriteKind::Create { .. } => Some((target, disabled)),
+-        AdminPoolWriteKind::Resize { .. } | AdminPoolWriteKind::Reconcile => None,
++        AdminPoolWriteKind::Resize { .. } => Some((target, disabled)),
++        AdminPoolWriteKind::Reconcile => None,
+     }

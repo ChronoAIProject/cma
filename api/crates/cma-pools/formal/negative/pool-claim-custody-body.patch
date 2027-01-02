@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -45,3 +45,3 @@
+         Some(OutboxStatus::GuardPending) => Mismatch,
+-        Some(OutboxStatus::Settled) if !lease_held => match adoption {
++        Some(OutboxStatus::Settled) => match adoption {
+             Some(true) => Replay,

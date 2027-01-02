@@ -1,7 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -293,3 +293,3 @@
-     if has_markers {
--        None
-+        Some(false)
-     } else {
+@@ -715,5 +715,5 @@
+         decreases markers.len() - index,
+     ))]
+-    while index < markers.len() {
++    while index < markers.len() && index == 0 {
+         if markers[index] {
+             return None;

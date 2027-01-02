@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    proved <==> {
++    proved ==> {
+         &&& member.id@ == sandbox.id@

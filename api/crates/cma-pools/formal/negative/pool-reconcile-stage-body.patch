@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -294,3 +294,3 @@
+     {
+-        return DrainLegacy;
++        return Serve;
+     }

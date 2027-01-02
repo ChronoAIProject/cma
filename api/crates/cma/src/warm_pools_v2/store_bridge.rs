@@ -7,6 +7,7 @@ use std::sync::{
 
 use async_trait::async_trait;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_pools::mutation_permit_bridge::{self, MutationPermitStore};
 use layer2_core::warm_pool::{
     LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind, PoolOpLease, WarmPoolLane,
 };
@@ -20,20 +21,18 @@ use super::ports::{
     MutationRequest, PoolPlanner, PoolStore, PoolTargetRecord, PoolTransition, WarmPoolV2Error,
 };
 use crate::store::outbox_debts::PoolClaimDiagnostic;
-use crate::store::warm_pools_v2::mutation_permits::MutationPermitStore;
 use crate::store::warm_pools_v2::{
     AdminAdmitOutcome, AdminPoolWriteRequest, EnsureColdTargetInput, OpLeaseTakeoverOutcome,
     PoolStatusTransitionInput, PromoteLaneCandidateInput, ReconcileObservation,
     StageLaneCandidateInput, WarmPoolV2Store, WarmPoolV2StoreError,
 };
 
-mod permits;
 mod projection;
 
 /// Implements the controller's `PoolStore` port using `WarmPoolV2Store`.
 pub(crate) struct WarmPoolV2StoreBridge {
     store: Arc<dyn WarmPoolV2Store>,
-    permits: Arc<dyn MutationPermitStore>,
+    permits: Arc<dyn MutationPermitStore<Error = WarmPoolV2StoreError>>,
     planner: Arc<dyn PoolPlanner>,
     next_op: AtomicU64,
 }
@@ -41,7 +40,7 @@ pub(crate) struct WarmPoolV2StoreBridge {
 impl WarmPoolV2StoreBridge {
     pub(crate) fn new(
         store: Arc<dyn WarmPoolV2Store>,
-        permits: Arc<dyn MutationPermitStore>,
+        permits: Arc<dyn MutationPermitStore<Error = WarmPoolV2StoreError>>,
         planner: Arc<dyn PoolPlanner>,
     ) -> Self {
         Self {
@@ -64,7 +63,7 @@ fn map_store_err(error: WarmPoolV2StoreError) -> WarmPoolV2Error {
 
 #[async_trait]
 impl PoolStore for WarmPoolV2StoreBridge {
-    // formal: no decision — Forward the pool and translate the storage error.
+    // formal: blocked — Forward the exact diagnostic read and its original error text. | WarmPoolV2Store trait future and WarmPoolV2StoreError | Await the supplied storage port and carry its result through map_store_err. | warm_pools_v2::tests::selectable_pool_tests::pool_claim_diagnostics_preserve_rows_and_forward_the_same_error
     async fn pending_claim_diagnostics(
         &self,
         pool_id: &str,
@@ -338,7 +337,9 @@ impl PoolStore for WarmPoolV2StoreBridge {
         &self,
         request: &MutationRequest<'_>,
     ) -> Result<PermitAdmission, WarmPoolV2Error> {
-        self.admit_permit(request).await
+        mutation_permit_bridge::admit_permit(self.permits.as_ref(), request)
+            .await
+            .map_err(map_store_err)
     }
 
     async fn settle_mutation(
@@ -346,14 +347,18 @@ impl PoolStore for WarmPoolV2StoreBridge {
         pool_id: &str,
         permit_id: &str,
     ) -> Result<bool, WarmPoolV2Error> {
-        self.settle_permit(pool_id, permit_id).await
+        mutation_permit_bridge::settle_permit(self.permits.as_ref(), pool_id, permit_id)
+            .await
+            .map_err(map_store_err)
     }
 
     async fn mutation_permit(
         &self,
         pool_id: &str,
     ) -> Result<Option<PoolMutationPermit>, WarmPoolV2Error> {
-        self.recorded_permit(pool_id).await
+        mutation_permit_bridge::recorded_permit(self.permits.as_ref(), pool_id)
+            .await
+            .map_err(map_store_err)
     }
 
     async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error> {

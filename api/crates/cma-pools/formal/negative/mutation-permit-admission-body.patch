@@ -1,0 +1,7 @@
+--- a/src/pools_store/mutation_permit_policy.rs
++++ b/src/pools_store/mutation_permit_policy.rs
+@@ -38,3 +38,3 @@
+         Some(value) => value,
+-        None if margin_ms < 0 => i64::MIN,
++        None if margin_ms < 0 => i64::MAX,
+         None => i64::MAX,

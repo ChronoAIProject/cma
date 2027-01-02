@@ -1,0 +1,11 @@
+--- a/src/lease_fence.rs
++++ b/src/lease_fence.rs
+@@ -101,7 +101,7 @@
+         return PoolLeaseWriteStep::Applied;
+     }
+     match (predecessor, readback) {
+-        (PoolLeasePredecessor::Held(fence), None) => PoolLeaseWriteStep::ReadHeldFence(fence),
++        (PoolLeasePredecessor::Held(_), None) => PoolLeaseWriteStep::ReadHeldFence(0),
+         (PoolLeasePredecessor::Held(_), Some(PoolLeaseFenceReadback::StaleFence)) => {
+             PoolLeaseWriteStep::StaleFence
+         }

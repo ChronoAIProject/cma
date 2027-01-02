@@ -7,7 +7,7 @@
 use layer2_core::warm_pool::{LaneCandidateRelease, LaneRelease, WarmPoolStatus};
 use layer3_adapter::agent_sandbox::{PoolReconcileTrace, PoolWriteDecision};
 
-use super::custody::Authority;
+use super::ProviderAuthority;
 use super::ports::{PoolStore, PoolTargetRecord};
 use crate::{
     sandbox::provision_pool_v2::ProvisionPoolV2Request,
@@ -351,7 +351,7 @@ impl LeasedAttempt<'_> {
         provider: ProviderAttempt,
         trace: &PoolReconcileTrace,
         record: RecordAttempt,
-        authority: &Authority,
+        authority: &ProviderAuthority,
         permit: &'static str,
     ) {
         let at = Stamp::now();

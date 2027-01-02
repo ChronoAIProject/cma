@@ -1,0 +1,7 @@
+--- a/src/canary_policy_fields.rs
++++ b/src/canary_policy_fields.rs
+@@ -22,3 +22,3 @@
+         match self {
+-            Self::Agent => "agent",
++            Self::Agent => "debian_desktop",
+             Self::DebianDesktop => "debian_desktop",

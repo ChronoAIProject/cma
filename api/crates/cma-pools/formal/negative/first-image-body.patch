@@ -1,0 +1,9 @@
+--- a/src/lane_default.rs
++++ b/src/lane_default.rs
+@@ -14,5 +14,5 @@
+ pub fn first_image(image: Option<&str>) -> Option<&str> {
+     match image {
+-        Some(text) if nonblank(text) => Some(text),
++        Some(text) => Some(text),
+         _ => None,
+     }

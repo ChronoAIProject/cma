@@ -1,0 +1,7 @@
+--- a/src/cold_provision_spec.rs
++++ b/src/cold_provision_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn cold_target_wake_rule(status: WarmPoolStatus, wake: bool) -> bool {
+-    wake <==> !(status is Active)
++    wake ==> !(status is Active)
+ }

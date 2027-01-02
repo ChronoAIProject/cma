@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -196,3 +196,3 @@
+         }
+-    } else if replicas > 0 || !matches!(mode, WarmPoolMode::OperatorCustom) {
++    } else if replicas > 0 && !matches!(mode, WarmPoolMode::OperatorCustom) {
+         ResizeSelection::NotWritable

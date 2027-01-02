@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -171,3 +171,3 @@
+     match failure {
+-        StoreFailure::NotWritable(_) => ColdRefusal::NextGeneration,
++        StoreFailure::NotWritable(_) => ColdRefusal::Retry,
+         StoreFailure::Invalid(reason) => ColdRefusal::Permanent(reason),

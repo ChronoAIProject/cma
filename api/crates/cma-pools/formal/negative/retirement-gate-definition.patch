@@ -1,0 +1,7 @@
+--- a/src/prepared_retirement_spec.rs
++++ b/src/prepared_retirement_spec.rs
+@@ -5,3 +5,3 @@
+         RetirementGate::Ended => state is Retired,
+-        RetirementGate::Start => state is Retiring,
++        RetirementGate::Start => !(state is Retired),
+         RetirementGate::NotRetiring => !(state is Retired || state is Retiring),

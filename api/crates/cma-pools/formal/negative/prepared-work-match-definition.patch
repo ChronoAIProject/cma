@@ -1,0 +1,7 @@
+--- a/src/prepared_work_spec.rs
++++ b/src/prepared_work_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn prepared_write_matched_rule(count: u64, result: bool) -> bool {
+-    result <==> count == 1
++    count != 0 ==> (result <==> count == 1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    agrees <==> one_detached_member(stored, origin, row)
++    one_detached_member(stored, origin, row) ==> agrees
+ }

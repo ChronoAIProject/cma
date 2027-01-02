@@ -2,10 +2,26 @@
 //! first provider mutation, creation of an absent pool included.
 use layer2_core::warm_pool::{PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus};
 
-use super::super::custody::{decide, Refusal};
+use cma_pools::{custody::Refusal, provider_authority::Authority};
 use super::super::ports::PoolTargetRecord;
 use super::fakes::{target, MEMBER};
 use super::NOW;
+
+fn decide(
+    record: Option<&PoolTargetRecord>,
+    lease: &PoolOpLease,
+    now_ms: i64,
+) -> Result<(), Refusal> {
+    let authority = Authority::<&PoolTargetRecord, (), ()>::read(
+        Ok(record),
+        (),
+        Authority::<&PoolTargetRecord, (), ()>::BEFORE_PROVIDER,
+        lease,
+        now_ms,
+        |record| (&record.target, record.last_op_fence),
+    );
+    authority.refusal.map_or(Ok(()), Err)
+}
 
 /// An Active target whose current lease is the one returned.
 fn leased() -> (PoolTargetRecord, PoolOpLease) {

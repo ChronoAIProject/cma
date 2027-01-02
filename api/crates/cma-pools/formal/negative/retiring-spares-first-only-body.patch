@@ -1,0 +1,9 @@
+--- a/src/spare_retirement.rs
++++ b/src/spare_retirement.rs
+@@ -101,2 +101,6 @@
+     }
++    if let Some(first) = chosen.pop() {
++        chosen.clear();
++        chosen.push(first);
++    }
+     chosen

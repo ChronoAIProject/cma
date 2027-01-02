@@ -1,0 +1,7 @@
+--- a/src/lane_default_spec.rs
++++ b/src/lane_default_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn retarget_request_rule(pool: &str, replicas: u32, valid: bool) -> bool {
+-    valid <==> pool@.len() > 0 && replicas <= 1000
++    valid ==> pool@.len() > 0 && replicas <= 1000
+ }

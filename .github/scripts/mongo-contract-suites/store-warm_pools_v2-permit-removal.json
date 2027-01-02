@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "store::warm_pools_v2::tests::release_admin_txn_tests::a_provider_permit_and_pool_removal_exclude_each_other"
+}

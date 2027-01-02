@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "canary_grant_slot_write_fences_authority_and_database_time"
+}

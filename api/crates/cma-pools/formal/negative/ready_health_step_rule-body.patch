@@ -1,0 +1,5 @@
+--- a/src/prepared_ready_health.rs
++++ b/src/prepared_ready_health.rs
+@@ -37,1 +37,1 @@
+-        Ok(Some(claim)) => ReadyHealthStep::Run(claim),
++        Ok(Some(_)) => ReadyHealthStep::Skip,

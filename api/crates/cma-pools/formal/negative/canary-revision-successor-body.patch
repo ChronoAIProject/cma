@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -84,3 +84,3 @@
+ pub fn canary_revision_successor(revision: i64) -> Option<i64> {
+-    revision.checked_add(1)
++    revision.checked_add(2)
+ }

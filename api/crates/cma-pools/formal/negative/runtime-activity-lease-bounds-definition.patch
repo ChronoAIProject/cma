@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_lease_policy_spec.rs
++++ b/src/runtime_activity_lease_policy_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    valid <==> 1 <= originating <= current && 0 <= until_ms && 0 <= deadline_ms
++    1 <= originating <= current && 0 <= until_ms && 0 <= deadline_ms ==> valid
+ }

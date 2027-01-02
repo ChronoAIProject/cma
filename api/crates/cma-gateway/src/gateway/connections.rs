@@ -2,8 +2,7 @@
 use crate::rules::{
     connection_receipts::{
         another_connection_page, connection_census, connection_ready, connection_receipt,
-        connection_setup_prefix, connection_setup_url, connection_target_url,
-        connection_text_allowed, SetupUrl,
+        connection_setup_url, connection_target_url, connection_text_allowed, SetupUrl,
     },
     provider_inventory::insert_inventory_id,
     target_text::connection_reference,
@@ -275,6 +274,7 @@ impl ChannelConnections {
             .await
     }
 
+    // formal: core — Check the setup URL against every configured base with its original URL fields. | URL parsing | Pass all configured prefixes and the parsed attributes to the setup URL rule. | rules::connection_receipts::connection_setup_url
     fn validate(&self, connection: &Connection) -> Result<(), BotError> {
         reference(&connection.connection_ref)?;
         if !connection_text_allowed(&connection.status, connection.label.as_deref()) {
@@ -282,17 +282,15 @@ impl ChannelConnections {
         }
         if let Some(value) = &connection.setup_url {
             let url = Url::parse(value).map_err(|_| BotError::Unavailable)?;
-            let allowed = [&self.public_api, &self.public]
+            let prefixes: Vec<_> = [&self.public_api, &self.public]
                 .into_iter()
                 .chain(self.public_api_aliases.iter())
-                .any(|base| {
-                    let prefix = format!("{}/connect/start/", base.as_str().trim_end_matches('/'));
-                    connection_setup_prefix(value.as_bytes(), prefix.as_bytes())
-                });
+                .map(|base| format!("{}/connect/start/", base.as_str().trim_end_matches('/')))
+                .collect();
             if !connection_setup_url(SetupUrl {
                 original: value,
                 canonical: url.as_str(),
-                allowed_base: allowed,
+                prefixes: &prefixes,
                 username: url.username(),
                 has_password: url.password().is_some(),
                 has_query: url.query().is_some(),

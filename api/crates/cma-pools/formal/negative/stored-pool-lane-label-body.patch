@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_release_bson_policy.rs
++++ b/src/pools_store/lane_release_bson_policy.rs
+@@ -18,3 +18,3 @@
+     } else if label == "machine" {
+-        Some(WarmPoolLane::Machine)
++        Some(WarmPoolLane::Agent)
+     } else {

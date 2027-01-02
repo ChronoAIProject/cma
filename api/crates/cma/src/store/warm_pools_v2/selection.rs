@@ -1,14 +1,11 @@
 //! Resolve both resources and image from the same committed lane selection.
 use cma_pools::selection::{matches_selected_pool, SelectedPoolShape};
-use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, WARM_POOL_TARGETS_V2};
-use futures_util::TryStreamExt as _;
+use cma_pools::{PoolsStore, SelectedLaneKey};
 use layer2_core::warm_pool::WarmPoolLane;
 use layer3_adapter::SandboxCapacity;
-use mongodb::{
-    bson::{doc, Document},
-    options::ReadConcern,
-    ClientSession, Database,
-};
+#[cfg(test)]
+use mongodb::bson::Document;
+use mongodb::{ClientSession, Database};
 
 use super::{
     documents::{decode_lane_release, decode_target},
@@ -26,35 +23,36 @@ pub(crate) struct SelectedPool {
 }
 
 impl SelectedPool {
+    // formal: no decision — Forward the captured lane selection and session.
     pub(in crate::store) async fn fence_prepared_in(
         &self,
         db: &Database,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        let updated = db
-            .collection::<Document>(LANE_RELEASES)
-            .update_one(self.filter(), doc! {"$inc":{"prepared_fence":1_i64}})
-            .session(session)
-            .await?;
-        Ok(updated.matched_count == 1)
+        PoolsStore::new(db.clone())
+            .fence_native_selection(session, self.key())
+            .await
     }
 
-    fn filter(&self) -> Document {
-        doc! {"_id":self.lane.as_str(),"release_seq":self.release_seq as i64,"active_default_pool_id":&self.id,"active_image":&self.image}
+    // formal: no decision — The lane BSON decoder supplies an unsigned value read from Int32 or Int64.
+    fn key(&self) -> SelectedLaneKey<'_> {
+        SelectedLaneKey {
+            lane: self.lane,
+            release_seq: self.release_seq as i64,
+            pool_id: &self.id,
+            image: &self.image,
+        }
     }
     /// A lifecycle transaction can reuse its capture only while this exact selection is current.
+    // formal: no decision — Forward the same captured lane selection and session.
     pub(crate) async fn current_in(
         &self,
         db: &Database,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        Ok(db
-            .collection::<Document>(LANE_RELEASES)
-            .find_one(self.filter())
-            .projection(doc! {"_id":1})
-            .session(session)
-            .await?
-            .is_some())
+        PoolsStore::new(db.clone())
+            .native_selection_is_current(session, self.key())
+            .await
     }
 }
 
@@ -70,7 +68,7 @@ impl SelectedPool {
             replicas: 1,
             release_seq: 1,
         };
-        let row = pool.filter();
+        let row = cma_pools::selected_lane_filter(pool.key());
         (pool, row)
     }
 }
@@ -78,31 +76,18 @@ impl SelectedPool {
 impl super::MongoWarmPoolV2Store {
     /// Staging can reference an existing definition without changing its revision.
     /// Write the lane in the target transaction so a competing pointer write conflicts.
+    // formal: blocked — Execute the activation fence in the caller's session and preserve Superseded on a missed write. | mongodb::ClientSession | Pools uses plan_lane_activation_selection and lane_activation_write_matched on the original target and expectation. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn fence_activation(
         &self,
         tx: &mut ClientSession,
         target: &layer2_core::warm_pool::WarmPoolTarget,
         expected_selected: Option<bool>,
     ) -> Result<(), WarmPoolV2StoreError> {
-        let id = &target.pool_id;
-        let selection = match expected_selected {
-            Some(true) => id.clone().into(),
-            Some(false) if target.operator_replicas == Some(0) && target.target_replicas == 0 => {
-                mongodb::bson::Bson::Document(doc! {"$ne": id})
-            }
-            _ => return Err(WarmPoolV2StoreError::Superseded),
-        };
-        let filter = doc! {
-            "_id": target.lane().as_str(),
-            "active_default_pool_id": selection,
-            "candidate.pool_id": {"$ne": id},
-        };
-        let write = self
-            .lane_releases
-            .update_one(filter, doc! {"$inc": {"prepared_fence": 1_i64}})
-            .session(tx)
-            .await?;
-        if write.matched_count == 0 {
+        if !self
+            .pools
+            .fence_native_lane_activation(tx, target, expected_selected)
+            .await?
+        {
             return Err(WarmPoolV2StoreError::Superseded);
         }
         Ok(())
@@ -133,27 +118,9 @@ pub(in crate::store) async fn read_in(
     lane: WarmPoolLane,
     session: Option<&mut ClientSession>,
 ) -> Result<Option<SelectedPool>, WarmPoolV2StoreError> {
-    let lanes = db.collection::<Document>(LANE_RELEASES);
-    let query = lanes.aggregate([
-        doc! {"$match":{"_id":lane.as_str()}},
-        doc! {"$lookup":{"from": WARM_POOL_TARGETS_V2, "localField":"active_default_pool_id",
-        "foreignField":"_id", "as":"selected"}},
-    ]);
-    let row = match session {
-        Some(session) => query
-            .session(&mut *session)
-            .await?
-            .next(session)
-            .await
-            .transpose()?,
-        None => {
-            query
-                .read_concern(ReadConcern::snapshot())
-                .await?
-                .try_next()
-                .await?
-        }
-    };
+    let row = PoolsStore::new(db.clone())
+        .native_selected_lane(lane, session)
+        .await?;
     let Some(row) = row else { return Ok(None) };
     let release = decode_lane_release(&row)?.release;
     let Some(id) = release.active_default_pool_id else {

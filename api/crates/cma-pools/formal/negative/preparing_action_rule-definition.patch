@@ -1,0 +1,9 @@
+--- a/src/prepare_reconcile_spec.rs
++++ b/src/prepare_reconcile_spec.rs
+@@ -53,4 +53,4 @@
+     &&& (result == PreparingAction::Activate(Some(false)) <==> verified_zero)
+-    &&& (result is ConfirmBoundZero <==> check_zero)
+-    &&& (result is Steady <==> !(converge || activate_direct || selected || verified_zero || check_zero))
++    &&& (result is ConfirmBoundZero ==> check_zero)
++    &&& (result is Steady <==> !(converge || activate_direct || selected || verified_zero || result is ConfirmBoundZero))
+ }

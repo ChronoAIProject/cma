@@ -1,0 +1,6 @@
+--- a/src/mutation_permit_bridge_spec.rs
++++ b/src/mutation_permit_bridge_spec.rs
+@@ -19,2 +19,2 @@
+ pub open spec fn permit_read_field(pool_id: &str, result: &str) -> bool {
+-    result@ == pool_id@
++    result@ == result@

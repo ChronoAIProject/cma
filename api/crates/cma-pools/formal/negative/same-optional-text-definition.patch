@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn same_optional_text_rule(left: Option<&str>, right: Option<&str>, same: bool) -> bool {
+-    same <==> equal_texts(left, right)
++    same ==> equal_texts(left, right)
+ }

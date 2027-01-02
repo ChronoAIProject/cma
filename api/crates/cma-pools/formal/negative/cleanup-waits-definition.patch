@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn cleanup_waits_rule(status: OutboxStatus, waits: bool) -> bool {
+-    waits <==> status is Pending
++    status is Pending ==> waits
+ }

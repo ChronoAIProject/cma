@@ -1,0 +1,6 @@
+--- a/src/canary_policy_fields.rs
++++ b/src/canary_policy_fields.rs
+@@ -90,3 +90,2 @@
+         && stored.revision == Some(expected.revision)
+-        && stored.open == Some(true)
+         && catalog == expected.catalog_sha256

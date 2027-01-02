@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease_spec.rs
 +++ b/src/warm_pool/lease_spec.rs
-@@ -25,3 +25,3 @@
+@@ -33,3 +33,3 @@
  pub open spec fn lease_expiration(now: i64, r: Option<i64>) -> bool {
 -    r == if now + 5000 <= i64::MAX { Some((now + 5000) as i64) } else { None }
 +    (now == i64::MAX && r == Some(i64::MAX)) || r == if now + 5000 <= i64::MAX { Some((now + 5000) as i64) } else { None }

@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -122,3 +122,3 @@
+@@ -129,3 +129,3 @@
          let lease_until_ms = lease_expiry(now_ms)?;
 -        if now_ms >= self.lease_until_ms || lease_until_ms < self.lease_until_ms {
 +        if now_ms > self.lease_until_ms || lease_until_ms < self.lease_until_ms {

@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -108,3 +108,3 @@
+     if let Some(staged) = staged {
+-        if staged.same_shape && staged.same_pod_policy {
++        if staged.same_shape || staged.same_pod_policy {
+             return AbsentPoolRoute::AwaitDefault;

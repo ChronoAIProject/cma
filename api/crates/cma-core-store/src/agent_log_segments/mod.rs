@@ -10,7 +10,6 @@ pub mod answer;
 pub mod audit;
 pub mod audit_command;
 pub mod capture;
-pub mod capture_budget;
 pub mod capture_legacy;
 pub mod capture_point_context;
 pub mod capture_point_rules;

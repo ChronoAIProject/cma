@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -193,3 +193,3 @@
+ pub fn canary_policy_write(expected: i64, catalog: &str, owner_scope: &str) -> CanaryPolicyWrite {
+-    if expected < 0 || !canonical_canary_digest(catalog) || !canonical_canary_digest(owner_scope) {
++    if expected < 0 || !canonical_canary_digest(catalog) {
+         return CanaryPolicyWrite::Refused;

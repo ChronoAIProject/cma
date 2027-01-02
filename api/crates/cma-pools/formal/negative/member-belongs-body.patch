@@ -1,0 +1,6 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -229,3 +229,2 @@
+         && same_profile
+-        && same_member_runtime(member, sandbox.runtime)
+         && same_home

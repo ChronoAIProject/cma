@@ -1,0 +1,6 @@
+--- a/src/armed_wake.rs
++++ b/src/armed_wake.rs
+@@ -21,2 +21,2 @@
+     match source {
+-        Some(source) => WakeWait::Registered(source),
++        Some(_) => WakeWait::Never,

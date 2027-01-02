@@ -296,7 +296,13 @@ async fn durable_eof_schedules_and_republishes_the_same_conversation() {
             assert_eq!(
                 harness
                     .registry
-                    .attach_verified_runtime(&witness, input, updates, Arc::new(NoopRecorder),)
+                    .attach_verified_runtime(
+                        &witness,
+                        input,
+                        updates,
+                        Arc::new(NoopRecorder),
+                        false
+                    )
                     .unwrap_err(),
                 LiveAgentRegistryError::StaleGeneration
             );

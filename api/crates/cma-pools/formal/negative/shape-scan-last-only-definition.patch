@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan_spec.rs
++++ b/src/writable_shape_scan_spec.rs
+@@ -136,3 +136,3 @@
+             WritableShapeStep::Read(next) => !selected_default(lane, selected, row)
+-                && shape_scan_holds(next, lane, selected, rows.push(row)),
++                && (shape_scan_holds(next, lane, selected, rows.push(row)) || shape_scan_holds(next, lane, selected, rows)),
+         }

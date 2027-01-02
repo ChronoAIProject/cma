@@ -1,0 +1,7 @@
+--- a/src/target_step.rs
++++ b/src/target_step.rs
+@@ -76,3 +76,3 @@
+     match step {
+-        Ok(PoolStep::Busy) => busy_until,
++        Ok(PoolStep::Busy) => None,
+         Ok(other) => other.retry_at_ms(),

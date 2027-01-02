@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "warm_pools_v2::tests::selectable_pool_tests::pool_claim_diagnostics_preserve_rows_and_forward_the_same_error"
+}

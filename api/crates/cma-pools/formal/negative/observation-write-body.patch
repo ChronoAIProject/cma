@@ -1,0 +1,7 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -70,3 +70,3 @@
+ pub fn observation_write(failed: bool, last: bool, status: WarmPoolStatus) -> ObservationWrite {
+-    let ends_lease = !failed && last;
++    let ends_lease = last;
+     ObservationWrite {

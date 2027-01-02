@@ -1,0 +1,7 @@
+--- a/src/ready_probe_policy.rs
++++ b/src/ready_probe_policy.rs
+@@ -26,3 +26,3 @@
+         ReadyProbeErrorKind::Unavailable => true,
+-        ReadyProbeErrorKind::ClaimWaiting => matches!(stage, ReadyProbeStage::Runtime),
++        ReadyProbeErrorKind::ClaimWaiting => true,
+         ReadyProbeErrorKind::Refused => false,

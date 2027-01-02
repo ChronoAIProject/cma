@@ -173,7 +173,7 @@ pub async fn read(
     session: &mut ClientSession,
 ) -> Result<Option<GateRecord>, TransactionLogError> {
     let plan = rules::gate_lookup(name);
-    crate::stale_turns::proof_budget::find_with_proof_budget(
+    crate::session_point::find_in_session(
         &database.collection::<Document>(plan.collection),
         doc! { (plan.id_field): plan.name.as_str() },
         session,

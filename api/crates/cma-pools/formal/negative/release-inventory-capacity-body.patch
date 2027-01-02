@@ -1,0 +1,7 @@
+--- a/src/desired_release.rs
++++ b/src/desired_release.rs
+@@ -45,3 +45,3 @@
+ pub fn inventory_capacity<Capacity: Copy>(selected: Option<Capacity>, default: Capacity) -> Capacity {
+-    selected.unwrap_or(default)
++    default
+ }

@@ -15,7 +15,7 @@ use crate::{
         evidence::{self, EvidenceRecord},
         projection_output,
     },
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 use layer2_core::sandbox::agent_output_index::{
     AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
@@ -164,7 +164,7 @@ async fn original(
     if let OriginalRow::Kept(row) = original_row(cache.get(&id)) {
         return Ok(row.clone());
     }
-    let row = find_with_proof_budget(evidence, doc! {"_id":&id}, session, false)
+    let row = find_in_session(evidence, doc! {"_id":&id}, session, false)
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(row) = &row {

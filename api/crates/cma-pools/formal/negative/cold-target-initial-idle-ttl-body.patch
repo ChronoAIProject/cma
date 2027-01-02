@@ -1,0 +1,9 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -55,5 +55,5 @@
+ pub const fn cold_target_initial_idle_ttl(configured: Option<i64>) -> i64 {
+     match configured {
+-        Some(ttl) => ttl,
++        Some(ttl) => 0,
+         None => DEFAULT_COLD_IDLE_TTL_MS,
+     }

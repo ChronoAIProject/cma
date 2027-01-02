@@ -539,7 +539,7 @@ impl ControlPlaneComposition {
             agent_relay: relay,
             shard_router: shard_membership.router(),
             shard_membership: Some(shard_membership),
-            creation_dispatcher: Some(inline_lifecycle),
+            creation_dispatcher: Some((inline_lifecycle, stores.auth.sign_in_wakes()?)),
             outbox: Some(outbox),
             auth,
             bindings,

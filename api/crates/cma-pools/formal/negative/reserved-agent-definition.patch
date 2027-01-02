@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -85,3 +85,3 @@
+         &&& agent.workspace@ == member.workspace@
+-        &&& agent.worktree@ == member.worktree@
++        &&& (agent.worktree@ == member.worktree@ || reserved)
+         &&& same_profile

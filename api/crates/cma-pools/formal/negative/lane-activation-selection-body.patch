@@ -1,0 +1,7 @@
+--- a/src/pools_store/selected_lane_policy.rs
++++ b/src/pools_store/selected_lane_policy.rs
+@@ -28,3 +28,3 @@
+         Some(true) => LaneActivationSelection::Selected,
+-        Some(false) if operator_replicas == Some(0) && target_replicas == 0 => {
++        Some(false) if target_replicas == 0 => {
+             LaneActivationSelection::DisabledOutsideSelection

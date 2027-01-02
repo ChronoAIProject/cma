@@ -181,7 +181,8 @@ impl MongoAgentLifecycleStore {
             .await?
             .ok_or(CanaryWriteError::Refused)?;
         let digest = image_digest(&fresh.release.image.uri).ok_or_else(invalid_authority)?;
-        let next = current.consume(
+        let next = consume_grant(
+            &current,
             &request.grant_id,
             operation_id,
             &digest,
@@ -201,7 +202,7 @@ impl MongoAgentLifecycleStore {
             input,
         )?;
         record.canary_manifest_digest = Some(digest.clone());
-        let mut admission = next.receipt(&request.owner, operation_id, &fresh.release)?;
+        let mut admission = grant_receipt(&next, &request.owner, operation_id, &fresh.release)?;
         admission.fingerprint = admission.fingerprint(&record)?;
         record.canary_redemption_key = Some(CanaryRedemptionKey::new(
             request_key,

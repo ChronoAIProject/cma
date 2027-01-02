@@ -7,6 +7,7 @@ use cma_service_migrations::{
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
 };
 use layer2_core::{
+    sandbox_shard_id,
     warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTransitionError},
     OutboxStatus, SandboxId, SubjectId,
 };
@@ -17,7 +18,7 @@ use super::{
     synthetic_detached_authority, synthetic_op_ctx,
 };
 use crate::store::{
-    outbox_debts::{ClaimOutcome, GuardOutcome, WriteDisposition, WriterError},
+    outbox_debts::{ClaimOutcome, GuardOutcome, OutboxDebtStore, WriteDisposition, WriterError},
     warm_pools_v2::{
         documents::encode_target, Op1BClaimGuardInput, PoolStatusTransitionInput,
         PreparedRefillGuardInput, PromoteLaneCandidateInput, StageLaneCandidateInput,
@@ -44,6 +45,142 @@ async fn seed_active_pool(
         .insert_one(encode_target(&row).unwrap())
         .await
         .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn cold_claim_cleanup_defers_before_finish_and_keeps_a_superseded_lease() {
+    use crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name;
+
+    let (db, store) = open_migrated_test_db("wp2_cleanup_finality").await;
+    let now = now_ms();
+    let sandbox_id = "sbx-cleanup-finality";
+    let pool_id = "pool-cleanup-finality";
+    seed_active_pool(
+        &db,
+        pool_id,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Active,
+        now,
+    )
+    .await;
+    let ctx = synthetic_op_ctx(
+        sandbox_id,
+        "create:cleanup-finality",
+        "member-a",
+        now,
+        now + 60_000,
+    );
+    insert_provisioning_sandbox(&db, &ctx, "acct:alice").await;
+    let receipt = store
+        .tx_select_pool_and_guard_claim(&Op1BClaimGuardInput {
+            ctx,
+            owner_id: SubjectId::new("acct:alice"),
+            pool_id: pool_id.into(),
+            allow_cold_fallback_activation: false,
+            now_ms: now,
+        })
+        .await
+        .unwrap();
+    store
+        .tx_activate_pool_claim_cleanup_on_abort(&receipt.debt_key, None, now)
+        .await
+        .unwrap();
+    let debts = OutboxDebtStore::new(&db);
+    let row = debts
+        .due_in(&[sandbox_shard_id(sandbox_id)], now + 10_000, 32)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.debt_key == receipt.debt_key)
+        .unwrap();
+    let claimed_at = now_ms();
+    let ClaimOutcome::Claimed(claim) = debts
+        .claim_in(&row, "member-a", claimed_at, claimed_at + 30_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the pending cleanup claim");
+    };
+    let attempt_at = claimed_at + 1;
+    let mut expired = claim.clone();
+    expired.expires_at_ms = attempt_at;
+
+    let guards = db.collection::<Document>(OUTBOX_DEBTS);
+    let leases = db.collection::<Document>(POOL_CLAIM_LEASES);
+    let guard_filter = doc! { "_id": &receipt.debt_key };
+    let lease_filter = doc! { "_id": &receipt.claim_key };
+    let pending_guard = guards
+        .find_one(guard_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let pending_lease = leases
+        .find_one(lease_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let claim_name = normalize_k8s_claim_name(&receipt.claim_name);
+    let bare_absence = format!("k8s-claim-absent:{claim_name}");
+    let uid_absence = format!("k8s-claim-absent:{claim_name}:uid:original-claim");
+    for (evidence, deferred) in [(&bare_absence, true), (&uid_absence, false)] {
+        let result = debts
+            .settle_pool_claim_cleanup_tx(&expired, &receipt.claim_key, evidence, attempt_at)
+            .await
+            .unwrap();
+        assert_eq!(result.disposition, WriteDisposition::Superseded);
+        assert_eq!(result.deferred_for_finality, deferred);
+        assert_eq!(result.decremented_pool_id, None);
+        assert_eq!(
+            guards
+                .find_one(guard_filter.clone())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&pending_guard)
+        );
+        assert_eq!(
+            leases
+                .find_one(lease_filter.clone())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&pending_lease)
+        );
+        assert_eq!(
+            store
+                .get_target(pool_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .target
+                .active_claims,
+            1
+        );
+    }
+
+    let applied = debts
+        .settle_pool_claim_cleanup_tx(&claim, &receipt.claim_key, &uid_absence, attempt_at)
+        .await
+        .unwrap();
+    assert_eq!(
+        applied.disposition,
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+    assert!(!applied.deferred_for_finality);
+    assert_eq!(applied.decremented_pool_id.as_deref(), Some(pool_id));
+    assert!(leases.find_one(lease_filter).await.unwrap().is_none());
+    assert_eq!(
+        store
+            .get_target(pool_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .active_claims,
+        0
+    );
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -155,6 +292,55 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         &first.claim_name,
         "example.invalid/runtime:v1",
     );
+    let targets = db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let guards = db.collection::<Document>(OUTBOX_DEBTS);
+    let leases = db.collection::<Document>(POOL_CLAIM_LEASES);
+    let guard_filter = doc! { "_id": &first.debt_key };
+    let lease_filter = doc! { "_id": &first.claim_key };
+    let original_guard = guards
+        .find_one(guard_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let original_lease = leases
+        .find_one(lease_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    targets
+        .update_one(
+            doc! { "_id": "pool-a" },
+            doc! { "$set": { "active_claims": 0_i64 } },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .tx_commit_adoption_and_detach(
+                &first.claim_key,
+                &first.debt_key,
+                &ctx,
+                &authority,
+                now + 4
+            )
+            .await,
+        Err(WarmPoolV2StoreError::Conflict("active_claims_underflow"))
+    ));
+    assert_eq!(
+        guards.find_one(guard_filter).await.unwrap(),
+        Some(original_guard)
+    );
+    assert_eq!(
+        leases.find_one(lease_filter).await.unwrap(),
+        Some(original_lease)
+    );
+    targets
+        .update_one(
+            doc! { "_id": "pool-a" },
+            doc! { "$set": { "active_claims": 1_i64 } },
+        )
+        .await
+        .unwrap();
     let decremented = store
         .tx_commit_adoption_and_detach(&first.claim_key, &first.debt_key, &ctx, &authority, now + 5)
         .await
@@ -191,6 +377,14 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         .await
         .unwrap();
     assert_eq!(replayed_adopt, None);
+    let adopted_target = db
+        .collection::<Document>(WARM_POOL_TARGETS_V2)
+        .find_one(doc! { "_id": "pool-a" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(adopted_target.get_i64("last_detached_at_ms").unwrap(), now + 5);
+    assert_eq!(adopted_target.get_i64("updated_at_ms").unwrap(), now + 5);
     assert_eq!(
         store
             .get_target("pool-a")
@@ -317,6 +511,23 @@ async fn tx_claim_guard_promotes_sole_bootstrap_preparing_default_when_enabled()
         .await
         .unwrap();
     assert!(receipt.promoted_from_preparing);
+    // A Preparing target goes through the sequential claim writer.
+    let guard = db
+        .collection::<Document>(OUTBOX_DEBTS)
+        .find_one(doc! { "_id": &receipt.debt_key })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(guard.get_str("status").unwrap(), "guard_pending");
+    let payload = guard.get_document("payload").unwrap();
+    for field in [
+        "claim_uid",
+        "last_known_sandbox_name",
+        "last_known_sandbox_uid",
+        "last_known_pvc_uid",
+    ] {
+        assert!(!payload.contains_key(field), "{field}");
+    }
     let pool = store.get_target("pool-boot-1").await.unwrap().unwrap();
     assert_eq!(pool.target.status, WarmPoolStatus::Active);
     assert_eq!(pool.target.active_claims, 1);

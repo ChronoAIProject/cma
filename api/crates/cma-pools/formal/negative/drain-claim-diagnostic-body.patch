@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -336,3 +336,3 @@
+     };
+-    if (now_ms as i128) - (since as i128) > DEFAULT_SUPERSEDED_COOLDOWN_MS as i128 {
++    if (now_ms as i128) - (since as i128) >= DEFAULT_SUPERSEDED_COOLDOWN_MS as i128 {
+         DrainClaimDiagnosticPlan::ReadOnce

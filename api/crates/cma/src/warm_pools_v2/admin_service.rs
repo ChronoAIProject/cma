@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use cma_pools::admin_view::{self, AdminWatch};
 use layer1_public::rest::admin::warm_pools::{
     AdminPoolWriteOutcome, AdminWriteError, ConfigureWarmPoolBody, ReconcileWarmPoolBody,
     ResizeWarmPoolBody, WarmPoolAdministration, WarmPoolError, WarmPoolList, WarmPoolRuntime,
@@ -20,12 +21,52 @@ use layer2_core::warm_pool::{
 use layer2_core::{Caller, Capability};
 use layer3_adapter::agent_sandbox::NativePoolSpec;
 
-use super::admin_view::project;
 use super::ports::{
-    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord,
-    PoolWake,
+    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolObservation, PoolPlanner, PoolStore,
+    PoolTargetRecord, PoolWake,
 };
 use super::release_source::{DesiredLaneRelease, ReleaseCapacity, ReleaseDesiredSource};
+
+fn project(
+    record: &PoolTargetRecord,
+    observation: Option<PoolObservation>,
+    lanes: &[LaneRelease],
+) -> WarmPoolView {
+    let target = &record.target;
+    let spec = &record.configuration.spec;
+    let watch = observation.map(|sample| AdminWatch {
+        observed: sample.observed,
+        desired: sample.desired_replicas,
+        ready: sample.ready_replicas,
+    });
+    let view = admin_view::project(
+        target,
+        record.binding.is_some(),
+        record.reconcile_requested,
+        watch,
+        record.last_reconciliation_failure.as_deref(),
+        lanes,
+    );
+    WarmPoolView {
+        id: target.pool_id.clone(),
+        revision: record.revision,
+        image: spec.image.uri.clone(),
+        config_sha256: record.configuration.config_sha256.clone(),
+        cpu_millis: spec.cpu_millis,
+        memory_mib: spec.memory_mib,
+        target_replicas: target.target_replicas,
+        provider_target_replicas: view.provider_target,
+        ready_replicas: view.ready,
+        observed: view.observed,
+        status: view.status.into(),
+        retirement_status: view.retirement_status.map(str::to_owned),
+        resource_name: record.binding.as_ref().map(|binding| binding.name.clone()),
+        error: view.error.map(str::to_owned),
+        reconciliation_failure: None,
+        machine: target.lane_machine,
+        current_runtime: Some(view.current_runtime),
+    }
+}
 
 pub(crate) const CONFIGURE_ROUTE: &str = "admin.warm_pools.configure";
 pub(crate) const RESIZE_ROUTE: &str = "admin.warm_pools.resize";

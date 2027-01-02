@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -107,3 +107,3 @@
+ pub fn lane_default_needs_retarget(target: &WarmPoolTarget, replicas: u32) -> bool {
+-    target.target_replicas != replicas && target.status.accepts_claims()
++    target.target_replicas == replicas && target.status.accepts_claims()
+ }

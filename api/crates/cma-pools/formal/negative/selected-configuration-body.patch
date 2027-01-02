@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -245,3 +245,3 @@
+ ) -> bool {
+-    shape.id == pool && shape.image == image && shape.cpu_millis > 0 && shape.memory_mib > 0
++    shape.id == pool && shape.cpu_millis > 0 && shape.memory_mib > 0
+ }

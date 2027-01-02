@@ -149,6 +149,14 @@ fn archive_request_requires_unique_pinned_primary_roots() {
         inode: 13,
     });
     assert_eq!(request.validate(), Ok(()));
+    request.roots[3].role = "home".into();
+    assert_eq!(request.validate(), Err(REFUSED));
+    request.roots[3].role = "attachments".into();
+    request.roots[3].path = "/fixture/outside/../attachments".into();
+    assert_eq!(request.validate(), Err(REFUSED));
+    request.roots[3].path = "/fixture/attachments".into();
+    request.roots[0].path = "/fixture/outside/../home".into();
+    assert_eq!(request.validate(), Err(REFUSED));
 }
 
 #[test]
@@ -1182,8 +1190,6 @@ mod agent_log_segment_routing;
 #[path = "boundary/recovery_carrier_replace.rs"]
 mod recovery_carrier_replace;
 
-#[path = "boundary/agent_log_capture_budget.rs"]
-mod agent_log_capture_budget;
 
 #[path = "boundary/agent_log_capture_points.rs"]
 mod agent_log_capture_points;
@@ -1542,6 +1548,8 @@ mod agent_worktree_recovery;
 #[path = "boundary/segment_collection_lookup.rs"]
 mod segment_collection_lookup;
 
+#[path = "boundary/stale_turn_visits.rs"]
+mod stale_turn_visits;
 #[path = "boundary/stale_turns.rs"]
 mod stale_turns;
 #[path = "boundary/unanswered_reads.rs"]

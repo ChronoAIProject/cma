@@ -5,9 +5,16 @@
 //! reads only the durable record and the provider's watch cache.
 use std::sync::Arc;
 
-use layer2_core::warm_pool::{
-    validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
+use cma_pools::legacy_drain::reconcile_legacy;
+use cma_pools::prepare_reconcile::{
+    prepare_reconcile, PreparingAction, PreparingLane, PreparingMode, PreparingObservation,
+    PreparingTarget,
 };
+use cma_pools::reconcile_pool_policy::{
+    plan_pool_drain, plan_pool_serve, pool_reconcile_stage, PoolDrainPlan, PoolReconcileStage,
+    PoolServePlan,
+};
+use layer2_core::warm_pool::{LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus};
 use tokio::time::Instant;
 
 use self::dispatch::PassClock;
@@ -21,70 +28,8 @@ use super::ports::{
 
 mod claim_diagnostics;
 mod dispatch;
-mod legacy;
-mod prepare;
 
-/// What one target evaluation did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum PoolStep {
-    /// Durable target and provider observation agree; nothing was written.
-    Steady,
-    /// A fenced provider reconcile was applied and recorded.
-    Converged,
-    /// Another member holds an unexpired operation lease.
-    Busy,
-    /// A newer operation fence or retirement holds the target; nothing was written.
-    Superseded,
-    /// The provider refused or was unreachable; the failure was recorded.
-    Failed(String),
-    Activated,
-    Draining,
-    Removing,
-    Retired,
-    /// Draining waits for its cooldown to end at this time.
-    WaitingUntil(i64),
-    /// An idle on-demand cold pool asks to be revisited when its idle TTL ends.
-    IdleUntil(i64),
-    /// Draining waits for in-flight claims or a lane reference to clear.
-    WaitingForClaims,
-    /// Physical removal is still in progress at the provider.
-    WaitingForProvider,
-    /// Another attempt's mutation permit is recorded: no reconcile is
-    /// admitted and removal waits until that attempt clears it.
-    WaitingForMutation,
-    /// A fenced status edge lost to a newer writer.
-    Lost,
-}
-
-impl PoolStep {
-    pub(crate) fn label(&self) -> &'static str {
-        match self {
-            Self::Steady => "steady",
-            Self::Converged => "converged",
-            Self::Busy => "busy",
-            Self::Superseded => "superseded",
-            Self::Failed(_) => "failed",
-            Self::Activated => "activated",
-            Self::Draining => "draining",
-            Self::Removing => "removing",
-            Self::Retired => "retired",
-            Self::WaitingUntil(_) => "waiting_cooldown",
-            Self::IdleUntil(_) => "idle_ttl",
-            Self::WaitingForClaims => "waiting_claims",
-            Self::WaitingForProvider => "waiting_provider",
-            Self::WaitingForMutation => "waiting_mutation",
-            Self::Lost => "lost",
-        }
-    }
-
-    /// The time this target next needs attention without any other wakeup.
-    pub(crate) fn retry_at_ms(&self) -> Option<i64> {
-        match self {
-            Self::WaitingUntil(at) | Self::IdleUntil(at) => Some(*at),
-            _ => None,
-        }
-    }
-}
+pub(crate) use cma_pools::target_step::PoolStep;
 
 enum Converge {
     Applied,
@@ -115,7 +60,7 @@ pub(crate) struct PoolTargetReconciler {
 }
 
 impl PoolTargetReconciler {
-    // formal: no decision — Assemble the controller ports and local diagnostic cache.
+    // formal: blocked — Store the supplied controller ports and initialize one local cache. | moka::sync::Cache via DrainClaimDiagnostics::default | The constructor copies the three supplied ports and delegates the bounded cache allocation. | warm_pools_v2::tests::reconciler_tests::draining_claim_diagnostic_reports_once_after_a_cooldown
     pub(crate) fn new(
         store: Arc<dyn PoolStore>,
         control: Arc<dyn PoolControl>,
@@ -129,7 +74,7 @@ impl PoolTargetReconciler {
         }
     }
 
-    // formal: open — Provider observations and I/O drive the existing lifecycle.
+    // formal: blocked — Observe one pool and run the stage its lifecycle allows. | async PoolStore and PoolControl traits | cma_pools::reconcile_pool_policy::pool_reconcile_stage decides, and every stage has its own arm. | warm_pools_v2::tests::reconciler_tests::an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retires
     pub(crate) async fn reconcile(
         &self,
         record: &PoolTargetRecord,
@@ -145,31 +90,30 @@ impl PoolTargetReconciler {
             provider_op_fence = ?observation.and_then(|observed| observed.op_fence),
             "evaluating warm pool v2 target"
         );
-        metrics::record_target(record, observation, now_ms);
-        // Old operator definitions can only drain. An ambiguous legacy choice stays visible
-        // for the operator to disable; it must never prepare or claim new capacity.
-        if record.target.mode == WarmPoolMode::OperatorCustom
-            && matches!(
-                record.target.status,
-                WarmPoolStatus::Preparing | WarmPoolStatus::Active
-            )
-        {
-            return self.reconcile_legacy(record, lanes, now_ms).await;
-        }
-        let step = match record.target.status {
-            WarmPoolStatus::Preparing => {
+        metrics::record_target(
+            &record.target,
+            observation.map(|observed| observed.ready_replicas),
+            now_ms,
+        );
+        let step = match pool_reconcile_stage(record.target.mode, record.target.status) {
+            PoolReconcileStage::DrainLegacy => {
+                return self.drain_legacy(record, lanes, now_ms).await;
+            }
+            PoolReconcileStage::Prepare => {
                 self.prepare(record, observation, lanes, member, now_ms)
                     .await
             }
-            WarmPoolStatus::Active => self.serve(record, observation, member, now_ms).await,
-            WarmPoolStatus::Draining => {
+            PoolReconcileStage::Serve => self.serve(record, observation, member, now_ms).await,
+            PoolReconcileStage::Drain => {
                 self.drain(record, observation, lanes, member, now_ms).await
             }
-            WarmPoolStatus::Removing => self.remove(record, member, now_ms).await,
-            WarmPoolStatus::Retired => Ok(PoolStep::Steady),
+            PoolReconcileStage::Remove => self.remove(record, member, now_ms).await,
+            PoolReconcileStage::Steady => Ok(PoolStep::Steady),
         }?;
         if matches!(step, PoolStep::WaitingForClaims) {
-            self.claim_diagnostics.report(&*self.store, &record.target, now_ms).await;
+            self.claim_diagnostics
+                .report(&*self.store, &record.target, now_ms)
+                .await;
         }
         if !matches!(step, PoolStep::Steady) {
             metrics::controller_step("pool_target", step.label());
@@ -177,15 +121,42 @@ impl PoolTargetReconciler {
         Ok(step)
     }
 
-    async fn serve(
+    /// Old operator definitions can only drain. An ambiguous legacy choice stays visible
+    /// for the operator to disable; it must never prepare or claim new capacity.
+    // formal: blocked — Drain an old operator definition once its lane no longer selects it. | async PoolStore trait | cma_pools::legacy_drain::reconcile_legacy decides, and the caller only reads the selected pool. | warm_pools_v2::tests::selectable_pool_tests::stale_drain::legacy_drain_loses_to_reselection
+    async fn drain_legacy(
         &self,
         record: &PoolTargetRecord,
-        observation: Option<PoolObservation>,
-        member: &str,
+        lanes: &[LaneRelease],
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
-        let target = &record.target;
-        if target.is_cold_idle_expired(now_ms) {
+        let selections: Vec<_> = lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane.lane.is_machine(),
+                    lane.active_default_pool_id.as_deref(),
+                )
+            })
+            .collect();
+        let can_drain = reconcile_legacy(
+            &selections,
+            record.target.lane().is_machine(),
+            record.target.target_replicas,
+            &record.configuration.spec.image.uri,
+            |id| async move {
+                self.store.pool_target(id).await.map(|selected| {
+                    selected.map(|record| {
+                        (
+                            record.target.target_replicas,
+                            record.configuration.spec.image.uri,
+                        )
+                    })
+                })
+            },
+        )
+        .await?;
+        if can_drain {
             return self
                 .advance(
                     record,
@@ -197,22 +168,41 @@ impl PoolTargetReconciler {
                 )
                 .await;
         }
-        if needs_converge(record, observation, target.target_replicas) {
-            if scale_to_zero_waits_for_claims(record, observation, target.target_replicas) {
-                return Ok(PoolStep::WaitingForClaims);
-            }
-            let converged = self
-                .converge(record, false, PoolOpKind::ResizePool, member, now_ms)
-                .await?;
-            return Ok(converged.into());
-        }
-        // PoolOp 3: revisit exactly when the idle TTL ends, not at the next safety sweep.
-        // An expired pool returned above, so the deadline is always in the future here.
-        Ok(target
-            .cold_idle_deadline_ms()
-            .map_or(PoolStep::Steady, PoolStep::IdleUntil))
+        Ok(PoolStep::Steady)
     }
 
+    // formal: blocked — Run the effect that the serving plan names. | async PoolStore and PoolControl traits | cma_pools::reconcile_pool_policy::plan_pool_serve decides, and every plan has its own arm. | warm_pools_v2::tests::reconciler_tests::an_idle_cold_pool_asks_to_be_revisited_exactly_when_its_ttl_ends
+    async fn serve(
+        &self,
+        record: &PoolTargetRecord,
+        observation: Option<PoolObservation>,
+        member: &str,
+        now_ms: i64,
+    ) -> Result<PoolStep, WarmPoolV2Error> {
+        match serve_plan(record, observation, now_ms) {
+            PoolServePlan::ExpiredIdle(eligible_after_ms) => {
+                self.advance(
+                    record,
+                    WarmPoolStatus::Draining,
+                    Some(eligible_after_ms),
+                    now_ms,
+                    PoolStep::Draining,
+                    None,
+                )
+                .await
+            }
+            PoolServePlan::WaitingForClaims => Ok(PoolStep::WaitingForClaims),
+            PoolServePlan::Resize => Ok(self
+                .converge(record, false, PoolOpKind::ResizePool, member, now_ms)
+                .await?
+                .into()),
+            // PoolOp 3: revisit exactly when the idle TTL ends, not at the next safety sweep.
+            PoolServePlan::IdleUntil(at) => Ok(PoolStep::IdleUntil(at)),
+            PoolServePlan::Steady => Ok(PoolStep::Steady),
+        }
+    }
+
+    // formal: blocked — Run the effect that the draining plan names. | async PoolStore and PoolControl traits | cma_pools::reconcile_pool_policy::plan_pool_drain decides, and every plan has its own arm. | warm_pools_v2::tests::reconciler_tests::a_draining_pool_with_claims_or_a_lane_reference_cannot_start_removal
     async fn drain(
         &self,
         record: &PoolTargetRecord,
@@ -222,35 +212,25 @@ impl PoolTargetReconciler {
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
         let target = &record.target;
-        // Stop spare creation first. A pool whose resources never existed is not created.
-        if observation.is_some_and(|observed| observed.desired_replicas > 0) {
-            if scale_to_zero_waits_for_claims(record, observation, 0) {
-                return Ok(PoolStep::WaitingForClaims);
-            }
-            let converged = self
-                .converge(record, true, PoolOpKind::DrainPool, member, now_ms)
-                .await?;
-            return Ok(converged.into());
-        }
-        let referenced = lanes
-            .iter()
-            .any(|lane| lane.is_pool_referenced(&target.pool_id));
-        if target.active_claims != 0 || referenced {
-            return Ok(PoolStep::WaitingForClaims);
-        }
-        // Without a recorded cooldown the drain was immediate (cold expiry or abort).
-        let eligible_at = target.retire_eligible_after_ms.unwrap_or(now_ms);
-        if now_ms < eligible_at {
-            return Ok(PoolStep::WaitingUntil(eligible_at));
-        }
-        if validate_status_transition(
+        match plan_pool_drain(
             target.status,
-            WarmPoolStatus::Removing,
             target.active_claims,
-        )
-        .is_err()
-        {
-            return Ok(PoolStep::WaitingForClaims);
+            observation.map(|observed| observed.desired_replicas),
+            &target.pool_id,
+            lanes,
+            target.retire_eligible_after_ms,
+            now_ms,
+        ) {
+            PoolDrainPlan::WaitingForClaims => return Ok(PoolStep::WaitingForClaims),
+            // Stop spare creation first. A pool whose resources never existed is not created.
+            PoolDrainPlan::StopSpareCreation => {
+                return Ok(self
+                    .converge(record, true, PoolOpKind::DrainPool, member, now_ms)
+                    .await?
+                    .into());
+            }
+            PoolDrainPlan::WaitingUntil(at) => return Ok(PoolStep::WaitingUntil(at)),
+            PoolDrainPlan::CheckRemoval => {}
         }
         // The Removing edge itself refuses while a permit is recorded.
         if self.removal_waits(record, now_ms).await? {
@@ -387,6 +367,84 @@ impl PoolTargetReconciler {
             .await
     }
 
+    async fn prepare(
+        &self,
+        record: &PoolTargetRecord,
+        observation: Option<PoolObservation>,
+        lanes: &[LaneRelease],
+        member: &str,
+        now_ms: i64,
+    ) -> Result<PoolStep, WarmPoolV2Error> {
+        let target = &record.target;
+        let target = PreparingTarget {
+            id: target.pool_id.as_str(),
+            machine: target.lane().is_machine(),
+            mode: match target.mode {
+                WarmPoolMode::LaneDefault => PreparingMode::LaneDefault,
+                WarmPoolMode::OperatorCustom => PreparingMode::OperatorCustom,
+                WarmPoolMode::OnDemandCold => PreparingMode::OnDemandCold,
+            },
+            desired_replicas: target.target_replicas,
+            operator_replicas: target.operator_replicas,
+            bound: record.binding.is_some(),
+            leased: target.op_lease.is_some(),
+            reconcile_requested: record.reconcile_requested,
+            last_fence: record.last_op_fence,
+        };
+        let watch = observation.map(|sample| PreparingObservation {
+            observed: sample.observed,
+            deleting: sample.deleting,
+            matches_binding: sample.matches_binding,
+            desired_replicas: sample.desired_replicas,
+            ready_replicas: sample.ready_replicas,
+            fence: sample.op_fence,
+        });
+        let lanes = lanes
+            .iter()
+            .map(|lane| PreparingLane {
+                machine: lane.lane.is_machine(),
+                candidate_id: lane
+                    .candidate
+                    .as_ref()
+                    .map(|candidate| candidate.pool_id.as_str()),
+                active_id: lane.active_default_pool_id.as_deref(),
+            })
+            .collect::<Vec<_>>();
+        let action = prepare_reconcile(&target, watch, &lanes, None);
+        let action = match (action, &record.binding) {
+            (PreparingAction::ConfirmBoundZero, Some(binding)) => {
+                let confirmed = self.control.confirm_bound_zero(binding).await?;
+                prepare_reconcile(&target, watch, &lanes, Some(confirmed))
+            }
+            (action, _) => action,
+        };
+        match action {
+            PreparingAction::Steady | PreparingAction::ConfirmBoundZero => Ok(PoolStep::Steady),
+            PreparingAction::ConvergeCandidate | PreparingAction::ConvergeCold => {
+                let kind = if matches!(action, PreparingAction::ConvergeCold) {
+                    PoolOpKind::EnsureColdPool
+                } else {
+                    PoolOpKind::PrepareCandidate
+                };
+                Ok(self
+                    .converge(record, false, kind, member, now_ms)
+                    .await?
+                    .into())
+            }
+            PreparingAction::Activate(expected_selected) => {
+                self.advance(
+                    record,
+                    WarmPoolStatus::Active,
+                    None,
+                    now_ms,
+                    PoolStep::Activated,
+                    expected_selected,
+                )
+                .await
+            }
+        }
+    }
+
     /// Apply one unleased status edge and wake the pool's owner on success.
     async fn advance(
         &self,
@@ -428,27 +486,18 @@ impl PoolTargetReconciler {
     }
 }
 
-/// The reconciler sends `replicas = 0` only after every in-flight claim settles,
-/// so a member committed by Txn-1 but not yet adopted is never scaled away. Creating a
-/// pool that has no provider replicas yet is never held back.
-pub(crate) fn scale_to_zero_waits_for_claims(
+/// Plan the next serving step from the durable target and the provider's watch sample.
+// formal: no decision — Hand the stored target, whether it has a binding, its stored request and the observed number of replicas to cma_pools::reconcile_pool_policy::plan_pool_serve, which decides.
+pub(crate) fn serve_plan(
     record: &PoolTargetRecord,
     observation: Option<PoolObservation>,
-    replicas: u32,
-) -> bool {
-    replicas == 0
-        && record.target.active_claims != 0
-        && observation.is_some_and(|observed| observed.desired_replicas > 0)
-}
-
-/// True when the provider may differ from the durable target or an operation is pending.
-pub(crate) fn needs_converge(
-    record: &PoolTargetRecord,
-    observation: Option<PoolObservation>,
-    target_replicas: u32,
-) -> bool {
-    record.target.op_lease.is_some()
-        || record.reconcile_requested
-        || record.binding.is_none()
-        || observation.is_none_or(|observed| observed.desired_replicas != target_replicas)
+    now_ms: i64,
+) -> PoolServePlan {
+    plan_pool_serve(
+        &record.target,
+        record.binding.is_some(),
+        record.reconcile_requested,
+        observation.map(|observed| observed.desired_replicas),
+        now_ms,
+    )
 }

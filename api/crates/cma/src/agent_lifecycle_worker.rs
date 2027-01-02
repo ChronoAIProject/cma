@@ -56,7 +56,10 @@ impl InlineAgentLifecycle {
         self.tasks.clone()
     }
 
-    pub(crate) fn resume_pending(self: &Arc<Self>) {
+    pub(crate) fn resume_pending_with_sign_ins(
+        self: &Arc<Self>,
+        sign_ins: tokio::sync::mpsc::Receiver<SubjectId>,
+    ) {
         let weak = Arc::downgrade(self);
         let wake = Arc::clone(&self.creation_wake);
         let takeover_wake = Arc::clone(&self.takeover_wake);
@@ -77,7 +80,8 @@ impl InlineAgentLifecycle {
                     this.report_worker(&claim.id, false, Some(&claim)).await;
                 }
             });
-            let discover = Self::discover_pending(weak.clone(), wake, takeover_wake, send);
+            let discover =
+                Self::discover_pending(weak.clone(), wake, takeover_wake, send, sign_ins);
             tokio::join!(recover, discover);
         }) {
             tracing::debug!("lifecycle discovery admission closed or locally full");
@@ -89,14 +93,35 @@ impl InlineAgentLifecycle {
         wake: Arc<tokio::sync::Notify>,
         takeover_wake: Arc<tokio::sync::Notify>,
         send: tokio::sync::mpsc::Sender<LifecycleTakeover>,
+        sign_ins: tokio::sync::mpsc::Receiver<SubjectId>,
     ) {
         let mut tick = tokio::time::interval(Duration::from_secs(3));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Keep one update in flight across ticks. Slow sign-in writes must
+        // neither block discovery nor be cancelled by another wake.
+        let updates = stream::unfold(
+            (sign_ins, weak.clone()),
+            |(mut inbox, lifecycle)| async move {
+                let subject = inbox.recv().await?;
+                let store = Arc::clone(&lifecycle.upgrade()?.operations);
+                let result = store.wake_after_sign_in(&subject).await;
+                Some((result, (inbox, lifecycle)))
+            },
+        )
+        .fuse();
+        tokio::pin!(updates);
         loop {
             let owner_change = tokio::select! {
                 _ = takeover_wake.notified() => true,
                 _ = tick.tick() => false,
                 _ = wake.notified() => false,
+                Some(result) = updates.next() => {
+                    if result.is_err() {
+                        // Driver errors can include the query and the subject.
+                        tracing::debug!("cannot advance sign-in waits, keeping scheduled retries");
+                    }
+                    false
+                }
             };
             let Some(this) = weak.upgrade() else {
                 return;

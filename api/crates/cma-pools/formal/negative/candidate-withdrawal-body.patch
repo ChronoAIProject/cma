@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -200,3 +200,3 @@
+     };
+-    if candidate.pool_id.as_str() != pool_id || (require_expired && !candidate.is_expired(now_ms)) {
++    if candidate.pool_id.as_str() != pool_id || (require_expired && now_ms <= candidate.deadline_at_ms) {
+         return CandidateWithdrawal::Refuse;

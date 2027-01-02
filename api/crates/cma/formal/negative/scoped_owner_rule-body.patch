@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -269,3 +269,3 @@
+ pub fn scoped_owner_applies(scoped_agent: &str, target_agent: &str) -> bool {
+-    scoped_agent == target_agent
++    scoped_agent != target_agent
+ }

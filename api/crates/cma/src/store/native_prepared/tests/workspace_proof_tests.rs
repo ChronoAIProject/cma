@@ -239,6 +239,109 @@ fn workspace_completion_requires_exact_owned_admission_and_parent() {
     }
 }
 
+#[test]
+fn workspace_completion_reads_every_origin_and_source() {
+    let mut record = prepared_record();
+    let proof = proof(&record);
+    let (parent, workspace) = owned(&mut record);
+    let completes = |parent: &Sandbox, workspace: &Workspace| {
+        super::super::adoption::workspace_completion(&record, &proof, parent, workspace)
+            .unwrap()
+            .is_some()
+    };
+    for (origin, expected) in [
+        (WorkspaceOrigin::SandboxProfile { index: 0 }, true),
+        (WorkspaceOrigin::SandboxProfile { index: 1 }, false),
+        (WorkspaceOrigin::Manual, false),
+        (
+            WorkspaceOrigin::Trigger {
+                launch_id: "launch".into(),
+            },
+            false,
+        ),
+        (
+            WorkspaceOrigin::Lifecycle {
+                operation_id: "workspace-proof-operation".into(),
+            },
+            false,
+        ),
+    ] {
+        let mut workspace = workspace.clone();
+        workspace.origin = origin;
+        assert_eq!(
+            completes(&parent, &workspace),
+            expected,
+            "{:?}",
+            workspace.origin
+        );
+    }
+    let url = || "https://github.com/fixture-owner/fixture-repository".to_owned();
+    for (source, expected) in [
+        (WorkspaceSource::Empty, true),
+        (
+            WorkspaceSource::RepositorySnapshot {
+                url: url(),
+                reference: None,
+                source_commit: None,
+            },
+            false,
+        ),
+        (
+            WorkspaceSource::PublicRepositorySnapshot {
+                url: url(),
+                commit: "b".repeat(40),
+                source_commit: None,
+            },
+            false,
+        ),
+        (
+            WorkspaceSource::GitRepository {
+                url: url(),
+                reference: None,
+            },
+            false,
+        ),
+    ] {
+        let mut workspace = workspace.clone();
+        workspace.source = source;
+        assert_eq!(
+            completes(&parent, &workspace),
+            expected,
+            "{:?}",
+            workspace.source
+        );
+    }
+    for origin in [
+        SandboxOrigin::Manual,
+        SandboxOrigin::Trigger {
+            launch_id: "workspace-proof-operation".into(),
+        },
+    ] {
+        let mut parent = parent.clone();
+        parent.origin = origin;
+        assert!(!completes(&parent, &workspace), "{:?}", parent.origin);
+    }
+    // The Create of another Sandbox with an ID of the same length, in the right kind and phase.
+    let own = format!("create:{}", parent.id);
+    let mut other = parent.id.to_string();
+    let last = if other.ends_with('a') { 'b' } else { 'a' };
+    other.pop();
+    other.push(last);
+    for (operation, expected) in [
+        (own.clone(), true),
+        (format!("create:{other}"), false),
+        (format!("delete:{}", parent.id), false),
+        (parent.id.to_string(), false),
+        (format!("{own}-"), false),
+    ] {
+        let mut parent = parent.clone();
+        let mut lease = parent.operation_lease().unwrap().clone();
+        lease.op_id.clone_from(&operation);
+        parent.hydrate_operation_lease(Some(lease));
+        assert_eq!(completes(&parent, &workspace), expected, "{operation}");
+    }
+}
+
 async fn publish_after_health(
     store: &MongoSandboxStore,
     plan: &NativePreparedPlan,

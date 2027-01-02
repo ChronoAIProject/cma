@@ -1,0 +1,16 @@
+--- a/src/claim_bulk_spec.rs
++++ b/src/claim_bulk_spec.rs
+@@ -9,8 +9,7 @@
+ ) -> bool {
+-    result <==> {
+-        ||| (effect matches PoolClaimBulkEffect::Admit { parent_write }
+-            && (matched == 1 && !parent_write || matched == 2 && parent_write)
+-            && inserted == 2)
+-        ||| effect is Adopt && matched == 3 && deleted == 1
+-    }
++    let expected = (effect matches PoolClaimBulkEffect::Admit { parent_write }
++        && (matched == 1 && !parent_write || matched == 2 && parent_write)
++        && inserted == 2) || (effect is Adopt && matched == 3 && deleted == 1);
++    &&& expected ==> result
++    &&& (result && !(effect is Adopt && matched == 3)) ==> expected
+ }

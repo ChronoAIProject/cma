@@ -1,0 +1,7 @@
+--- a/src/prepared_work_spec.rs
++++ b/src/prepared_work_spec.rs
+@@ -8,3 +8,3 @@
+     &&& result is Some <==> seconds is Some && (seconds->Some_0 as int) * 1000 <= i64::MAX
+-    &&& result is Some ==> result->Some_0 as int == (seconds->Some_0 as int) * 1000
++    &&& result is Some && seconds != Some(1) ==> result->Some_0 as int == (seconds->Some_0 as int) * 1000
+ }

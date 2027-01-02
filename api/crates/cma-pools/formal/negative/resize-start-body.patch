@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -152,3 +152,3 @@
+ pub fn resize_start(stored: StoredSize, expected: Option<u64>, wanted: Option<u32>) -> ResizeStart {
+-    if matches!(expected, Some(revision) if revision != stored.revision) {
++    if matches!(expected, Some(revision) if revision < stored.revision) {
+         return ResizeStart::OtherRevision;

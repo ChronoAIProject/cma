@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use cma_pools::prepared_plan_set::prepared_release_matches;
 use futures_util::TryStreamExt as _;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::{now_rfc3339, rfc3339_at};
@@ -22,13 +23,12 @@ use super::prepared_surplus::{
     extract_slot_identity, fence_lane_release_in_session, resolve_pool_identity_from_store,
     retire_generation_mismatched_slots, retire_surplus_slots,
 };
-use super::{documents::signed_u64, MongoWarmPoolV2Store, WarmPoolV2Store, WarmPoolV2StoreError};
+use super::{MongoWarmPoolV2Store, WarmPoolV2Store, WarmPoolV2StoreError};
 use crate::sandbox::native_prepared::{
-    plan::PreparedPlans,
     worker_v2::{
         PreparedBufferPort, PreparedPoolIdentity, PreparedSlotAdoption, PreparedSlotSummary,
     },
-    PreparedReservationRunner,
+    PreparedPlans, PreparedReservationRunner,
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
@@ -73,21 +73,21 @@ impl MongoPreparedBufferPort {
         &self.pools
     }
 
+    // formal: blocked — Read the actual release snapshot, then keep its matching lane. | Layer 3 release snapshot and application store | prepared_release_matches compares the requested image to the actual captured lane with no fallback. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
     pub(super) fn current_release(
         &self,
         lane: WarmPoolLane,
         image: &str,
     ) -> Result<(layer3_adapter::ReleasedRuntime, ReleasedLane), String> {
         let release = self.reservations.released_runtime();
-        let (current, lane) = if lane.is_machine() {
-            (release.machine.as_deref(), ReleasedLane::Machine)
-        } else {
-            (Some(release.agent.as_str()), ReleasedLane::Agent)
-        };
-        if current != Some(image) {
-            return Err("prepared lane release changed".into());
-        }
-        Ok((release, lane))
+        let released_lane = prepared_release_matches(
+            lane,
+            release.agent.as_str(),
+            release.machine.as_deref(),
+            image,
+        )
+        .map_err(|_| "prepared lane release changed")?;
+        Ok((release, released_lane))
     }
 }
 
@@ -275,10 +275,15 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
             .adopted_slot_document(slot.sandbox_id, slot.authority, &now_rfc3339())
             .map_err(|error| error.to_string())?;
         let claim = slot.claim;
-        let lease = doc! {"_id":&claim.claim_key, "pool_id":&claim.pool_id,
-        "sandbox_id":slot.sandbox_id.as_str(), "owner_id":layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID,
-        "claim_name":&claim.claim_name, "op_id":&claim.op_id,
-        "op_fence":signed_u64(claim.op_fence, "op_fence").map_err(|error| error.to_string())?};
+        let lease = cma_pools::plan_prepared_pool_claim_lease(
+            &claim.claim_key,
+            &claim.pool_id,
+            slot.sandbox_id.as_str(),
+            &claim.claim_name,
+            &claim.op_id,
+            claim.op_fence,
+        )
+        .ok_or_else(|| WarmPoolV2StoreError::Invalid("op_fence").to_string())?;
         let (release, released_lane) = self.current_release(slot.lane, slot.image)?;
         if claim.pool_id != slot.authority.pool_id
             || super::layer3_bridge::normalize_k8s_claim_name(&claim.claim_name)
@@ -308,13 +313,12 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                         .await
                         .map_err(|_| WarmPoolV2StoreError::Conflict("prepared_release_changed"))?;
                     self.fence_selected(selected, session).await?;
-                    let held = self
+                    if !self
                         .pools
-                        .claim_leases
-                        .find_one(lease.clone())
-                        .session(&mut *session)
-                        .await?;
-                    if held.is_none() {
+                        .pools
+                        .has_prepared_claim_lease_in_session(lease, &mut *session)
+                        .await?
+                    {
                         return Err(WarmPoolV2StoreError::StaleFence);
                     }
                     let target = self
@@ -421,13 +425,7 @@ impl MongoPreparedBufferPort {
     }
 }
 
-pub(super) fn target_document_id(lane: WarmPoolLane) -> &'static str {
-    if lane.is_machine() {
-        "machine-target"
-    } else {
-        "target"
-    }
-}
+pub(super) use cma_pools::prepared_target_document_id as target_document_id;
 
 pub(super) fn lane_channel(lane: WarmPoolLane) -> Bson {
     if lane.is_machine() {

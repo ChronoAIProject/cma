@@ -1,0 +1,9 @@
+--- a/src/runtime_activity_update_settlement_spec.rs
++++ b/src/runtime_activity_update_settlement_spec.rs
+@@ -32,4 +32,4 @@
+ ) -> bool {
+-    settled <==> (runtime_activity_update_phase_rule(status, rollback, Some(lease.phase))
+-        && runtime_activity_update_receipt_rule(lease.phase, lease, receipt, true))
++    (runtime_activity_update_phase_rule(status, rollback, Some(lease.phase))
++        && runtime_activity_update_receipt_rule(lease.phase, lease, receipt, true)) ==> settled
+ }

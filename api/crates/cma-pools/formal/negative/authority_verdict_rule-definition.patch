@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority_spec.rs
++++ b/src/warm_pool/lease/provider_authority_spec.rs
+@@ -61,2 +61,2 @@
+-    &&& (refusal.is_none() <==> label@ == "held"@)
++    &&& (label@ == "held"@ ==> refusal.is_none())
+     &&& (refusal matches Some(reason) ==> custody_refusal_label(reason, label))

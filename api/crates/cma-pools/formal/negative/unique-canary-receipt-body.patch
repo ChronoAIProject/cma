@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -127,3 +127,3 @@
+     match (agent, desktop) {
+-        (Some(_), Some(_)) => Err(DuplicateCanaryReceipt),
++        (Some(receipt), Some(_)) => Ok(Some(receipt)),
+         (Some(receipt), None) | (None, Some(receipt)) => Ok(Some(receipt)),

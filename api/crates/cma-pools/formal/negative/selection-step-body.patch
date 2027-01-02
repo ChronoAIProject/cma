@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -233,3 +233,3 @@
+     match serving {
+-        Some(serving) if serving.target.target_replicas > 0 => SelectionStep::Select,
++        Some(_) => SelectionStep::Select,
+         _ => SelectionStep::FindCustomPool,

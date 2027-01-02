@@ -1,0 +1,6 @@
+--- a/src/admin_view.rs
++++ b/src/admin_view.rs
+@@ -114,2 +114,2 @@
+                 ::vstd::prelude::proof! { assert(admin_lane_matches(lanes, pool_id@, index as int)); }
+-                return true;
++                return false;

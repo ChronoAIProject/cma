@@ -1,0 +1,10 @@
+--- a/src/prepared_plan_set.rs
++++ b/src/prepared_plan_set.rs
+@@ -99,3 +99,6 @@
+         WarmPoolLane::Agent => (Some(agent), ReleasedLane::Agent),
+-        WarmPoolLane::Machine => (machine, ReleasedLane::Machine),
++        WarmPoolLane::Machine => match machine {
++            Some(image) => (Some(image), ReleasedLane::Machine),
++            None => (Some(agent), ReleasedLane::Machine),
++        },
+     };

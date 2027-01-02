@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -169,3 +169,3 @@
+         OutboxStatus::Pending => true,
+-        OutboxStatus::GuardPending | OutboxStatus::Settled | OutboxStatus::DeadLetter => false,
++        OutboxStatus::GuardPending | OutboxStatus::Settled | OutboxStatus::DeadLetter => true,
+     }

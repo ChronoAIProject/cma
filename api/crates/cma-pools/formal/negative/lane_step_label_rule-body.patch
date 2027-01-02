@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -77,3 +77,3 @@
+             Self::Retiring { .. } => "retiring",
+-            Self::Lost => "lost",
++            Self::Lost => "current",
+         }

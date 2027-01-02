@@ -1,6 +1,7 @@
 //! Committed canary authority travels with the immutable lifecycle input.
 
 use super::*;
+use cma_pools::canary_grant::canonical_canary_digest;
 use sha2::{Digest, Sha256};
 
 mod policy;
@@ -89,7 +90,7 @@ impl CanaryRedemptionKey {
         lane: policy::CanaryLane,
         admission: &CanaryAdmission,
     ) -> Result<String, StoreError> {
-        if !policy::canonical_sha256(request_key) {
+        if !canonical_canary_digest(request_key) {
             return Err(invalid_authority());
         }
         layer2_core::profiles::content_digest(&(

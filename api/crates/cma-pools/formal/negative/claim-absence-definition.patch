@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn claim_absence_rule(receipt: &CleanupReceipt<'_>, claim: &EndedClaim<'_>, proved: bool) -> bool {
+-    proved <==> claim_absent(receipt, claim)
++    claim_absent(receipt, claim) ==> proved
+ }

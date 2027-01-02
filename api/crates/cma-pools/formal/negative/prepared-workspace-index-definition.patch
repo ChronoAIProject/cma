@@ -1,0 +1,12 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -116,3 +116,3 @@
+ ) -> bool {
+-    counts <==> {
++    (workspace.profile_index matches Some(index) && index != 0) || (counts <==> {
+         &&& belongs
+@@ -126,3 +126,3 @@
+         &&& sandbox.credential_delivered && !sandbox.capture
+-    }
++    })
+ }

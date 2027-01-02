@@ -1,0 +1,6 @@
+--- a/src/pools_store/pool_bson_fields_policy_spec.rs
++++ b/src/pools_store/pool_bson_fields_policy_spec.rs
+@@ -7,3 +7,2 @@
+     &&& (result matches Ok(number) ==> number as int == value as int)
+-    &&& (result matches Err(error) ==> error.0@ == field@)
+ }

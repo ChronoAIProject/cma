@@ -1,0 +1,7 @@
+--- a/src/pools_store/selected_lane_policy.rs
++++ b/src/pools_store/selected_lane_policy.rs
+@@ -40,3 +40,3 @@
+ pub fn lane_activation_write_matched(matched: u64) -> bool {
+-    matched != 0
++    matched == 1
+ }

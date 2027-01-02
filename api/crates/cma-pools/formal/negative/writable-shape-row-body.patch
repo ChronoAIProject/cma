@@ -1,0 +1,7 @@
+--- a/src/writable_shape.rs
++++ b/src/writable_shape.rs
+@@ -45,3 +45,3 @@
+         WarmPoolMode::LaneDefault
+-            if live && replicas > 0 && matches!(selected, Some(id) if id == pool_id) =>
++            if live && matches!(selected, Some(id) if id == pool_id) =>
+         {

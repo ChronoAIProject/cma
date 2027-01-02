@@ -9,6 +9,10 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_pools::{
+    plan_pool_claim_custody, plan_pool_claim_parent_receipt, PoolClaimCustodyDecision,
+    PoolClaimFenceReadback, PoolClaimParentDecision, PoolClaimParentReceipt, PoolClaimParentWrite,
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{sandbox::lifecycle::OpExecPhase, OutboxStatus, SubjectId};
 use mongodb::{
@@ -77,6 +81,26 @@ pub(super) fn claim_guard_sandbox_predicate_and_update(
     Ok((predicate, doc! { "$set": { V2_CLAIM_GUARD: guard_doc } }))
 }
 
+/// Name the outcome of the parent write for the claim rule.
+// formal: blocked — Keep each outcome of a fenced write under its own name. | cma_am_mongo_primitives::guarded::TransitionOutcome | The match names every variant, and the named test checks each. | store::warm_pools_v2::claim_txns::claim_custody::tests::every_parent_write_outcome_keeps_its_name
+fn parent_receipt(outcome: TransitionOutcome) -> PoolClaimParentReceipt {
+    match outcome {
+        TransitionOutcome::Applied => PoolClaimParentReceipt::Applied,
+        TransitionOutcome::StaleFence => PoolClaimParentReceipt::StaleFence,
+        TransitionOutcome::Superseded => PoolClaimParentReceipt::Superseded,
+    }
+}
+
+/// Name the fence read after a superseded write for the claim rule.
+// formal: blocked — Keep each fence answer under its own name. | cma_am_mongo_primitives::guarded::FenceCheck | The match names every variant, and the named test checks each. | store::warm_pools_v2::claim_txns::claim_custody::tests::every_fence_answer_keeps_its_name
+fn fence_readback(observed: FenceCheck) -> PoolClaimFenceReadback {
+    match observed {
+        FenceCheck::Current => PoolClaimFenceReadback::Current,
+        FenceCheck::StaleFence => PoolClaimFenceReadback::StaleFence,
+        FenceCheck::Superseded => PoolClaimFenceReadback::Superseded,
+    }
+}
+
 impl MongoWarmPoolV2Store {
     /// Take a fenced write on the parent Sandbox inside Txn-1 so a concurrent
     /// Phase R rollback cannot miss or race an authorized v2 Claim guard.
@@ -90,7 +114,7 @@ impl MongoWarmPoolV2Store {
     ) -> Result<(), WarmPoolV2StoreError> {
         let (predicate, mutation) =
             claim_guard_sandbox_predicate_and_update(owner_id, fence, guard)?;
-        match transition_with_fence_where(
+        let result = transition_with_fence_where(
             &self.sandboxes,
             tx,
             ctx.sandbox_id.as_str(),
@@ -99,24 +123,39 @@ impl MongoWarmPoolV2Store {
             predicate,
             mutation,
         )
-        .await?
-        {
-            TransitionOutcome::Applied => Ok(()),
-            TransitionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
-            TransitionOutcome::Superseded => {
-                match check_fence(
-                    &self.sandboxes,
-                    tx,
-                    ctx.sandbox_id.as_str(),
-                    ctx.lease.op_fence,
-                )
-                .await?
-                {
-                    FenceCheck::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
-                    FenceCheck::Current | FenceCheck::Superseded => {
-                        Err(WarmPoolV2StoreError::Superseded)
-                    }
-                }
+        .await?;
+        self.finish_claim_parent_write(tx, ctx, PoolClaimParentWrite::Guard, result)
+            .await
+    }
+
+    /// Finish a fenced write on the parent Sandbox. Only a superseded guard write reads the fence again.
+    // formal: blocked — Accept the parent write, or read its fence again and refuse it. | mongodb::ClientSession | cma_pools::plan_pool_claim_parent_receipt decides before and after the read, and every decision has its own arm. | store::warm_pools_v2::tests::claim_txn_tests::tx_claim_guard_rejects_stale_fence_and_expired_server_deadline
+    pub(super) async fn finish_claim_parent_write(
+        &self,
+        tx: &mut ClientSession,
+        ctx: &OperationContext,
+        write: PoolClaimParentWrite,
+        outcome: TransitionOutcome,
+    ) -> Result<(), WarmPoolV2StoreError> {
+        let receipt = parent_receipt(outcome);
+        let plan = plan_pool_claim_parent_receipt(write, receipt, None);
+        let plan = if plan == PoolClaimParentDecision::ReadFence {
+            let observed = check_fence(
+                &self.sandboxes,
+                tx,
+                ctx.sandbox_id.as_str(),
+                ctx.lease.op_fence,
+            )
+            .await?;
+            plan_pool_claim_parent_receipt(write, receipt, Some(fence_readback(observed)))
+        } else {
+            plan
+        };
+        match plan {
+            PoolClaimParentDecision::Accept => Ok(()),
+            PoolClaimParentDecision::RefuseStaleFence => Err(WarmPoolV2StoreError::StaleFence),
+            PoolClaimParentDecision::RefuseSuperseded | PoolClaimParentDecision::ReadFence => {
+                Err(WarmPoolV2StoreError::Superseded)
             }
         }
     }
@@ -126,6 +165,7 @@ impl MongoWarmPoolV2Store {
     /// Adoption hands the claim to the Sandbox's detached authority, so a
     /// replay observes the same claim again without a second lease. Once
     /// cleanup is active or finished, this origin has no custody for another POST.
+    // formal: blocked — MongoDB FindOne and ClientSession fetch the adopted evidence selected by plan_pool_claim_custody. | k1_rollback_after_adoption_keeps_settled_custody_without_readmitting_the_claim
     pub(super) async fn claim_custody(
         &self,
         tx: &mut ClientSession,
@@ -133,23 +173,24 @@ impl MongoWarmPoolV2Store {
         guard: &InsertOutcome,
         lease_held: bool,
     ) -> Result<ClaimCustody, WarmPoolV2StoreError> {
-        let status = match guard {
-            // A lease recorded before its guard regains custody in this transaction.
-            InsertOutcome::Inserted if lease_held => return Ok(ClaimCustody::Replay),
-            InsertOutcome::Inserted => return Ok(ClaimCustody::Admit),
-            InsertOutcome::Existing(status) => *status,
+        let existing_guard = match guard {
+            InsertOutcome::Inserted => None,
+            InsertOutcome::Existing(status) => Some(*status),
         };
-        let adopted = status == OutboxStatus::Settled
-            && !lease_held
-            && self.claim_adopted(tx, debt_key).await?;
-        match status {
-            OutboxStatus::GuardPending if lease_held => Ok(ClaimCustody::Replay),
-            OutboxStatus::Settled if adopted => Ok(ClaimCustody::Replay),
-            // Txn-1 writes guard and lease together; only settlement removes a lease.
-            OutboxStatus::GuardPending => Err(WarmPoolV2StoreError::Conflict(
+        let plan = plan_pool_claim_custody(existing_guard, lease_held, None);
+        let plan = if matches!(plan, PoolClaimCustodyDecision::ReadAdoption) {
+            let adopted = self.claim_adopted(tx, debt_key).await?;
+            plan_pool_claim_custody(existing_guard, lease_held, Some(adopted))
+        } else {
+            plan
+        };
+        match plan {
+            PoolClaimCustodyDecision::Admit => Ok(ClaimCustody::Admit),
+            PoolClaimCustodyDecision::Replay => Ok(ClaimCustody::Replay),
+            PoolClaimCustodyDecision::Mismatch => Err(WarmPoolV2StoreError::Conflict(
                 "pool_claim_custody_mismatch",
             )),
-            OutboxStatus::Pending | OutboxStatus::Settled | OutboxStatus::DeadLetter => {
+            PoolClaimCustodyDecision::ReadAdoption | PoolClaimCustodyDecision::Closed => {
                 Err(WarmPoolV2StoreError::Conflict("pool_claim_custody_closed"))
             }
         }
@@ -160,7 +201,7 @@ impl MongoWarmPoolV2Store {
         tx: &mut ClientSession,
         debt_key: &str,
     ) -> Result<bool, WarmPoolV2StoreError> {
-        let database = self.client.database(&self.claim_leases.namespace().db);
+        let database = self.client.database(&self.targets.namespace().db);
         Ok(database
             .collection::<Document>(OUTBOX_DEBTS)
             .find_one(doc! {
@@ -216,5 +257,42 @@ impl MongoWarmPoolV2Store {
             })
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_parent_write_outcome_keeps_its_name() {
+        assert!(matches!(
+            parent_receipt(TransitionOutcome::Applied),
+            PoolClaimParentReceipt::Applied
+        ));
+        assert!(matches!(
+            parent_receipt(TransitionOutcome::StaleFence),
+            PoolClaimParentReceipt::StaleFence
+        ));
+        assert!(matches!(
+            parent_receipt(TransitionOutcome::Superseded),
+            PoolClaimParentReceipt::Superseded
+        ));
+    }
+
+    #[test]
+    fn every_fence_answer_keeps_its_name() {
+        assert!(matches!(
+            fence_readback(FenceCheck::Current),
+            PoolClaimFenceReadback::Current
+        ));
+        assert!(matches!(
+            fence_readback(FenceCheck::StaleFence),
+            PoolClaimFenceReadback::StaleFence
+        ));
+        assert!(matches!(
+            fence_readback(FenceCheck::Superseded),
+            PoolClaimFenceReadback::Superseded
+        ));
     }
 }

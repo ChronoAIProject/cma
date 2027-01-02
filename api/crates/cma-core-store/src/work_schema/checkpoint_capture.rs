@@ -27,10 +27,8 @@ pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String>
         return Err(invalid());
     }
     let authority = authority.as_document().ok_or_else(invalid)?;
-    if !authority
-        .keys()
-        .all(|field| rules::historical_checkpoint_key(field))
-    {
+    let keys: Vec<_> = authority.keys().map(String::as_str).collect();
+    if !rules::historical_checkpoint_keys(&keys) {
         return Err(invalid());
     }
     let sandbox_id = sandbox_id.map_err(|_| invalid())?;

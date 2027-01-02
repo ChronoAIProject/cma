@@ -1,0 +1,7 @@
+--- a/src/prepared_target_identity_spec.rs
++++ b/src/prepared_target_identity_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn prepared_target_document_id_rule(lane: WarmPoolLane, id: &str) -> bool {
+-    &&& (lane is Agent <==> id@ == "target"@)
++    &&& (id@ == "target"@ ==> lane is Agent)
+     &&& (lane is Machine <==> id@ == "machine-target"@)

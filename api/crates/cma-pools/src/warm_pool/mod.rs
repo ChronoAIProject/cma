@@ -17,11 +17,12 @@ pub use lane_release::{
     LANE_RELEASE_ACTIVE_STATUS,
 };
 pub use lease::{
-    select_promotion_lease, PermitAdmission, PoolClaimLease, PoolMutationPermit, PoolOpKind,
-    PoolOpLease, PromotionLeaseAction, PromotionLeaseRefusal,
+    lease_fault, select_promotion_lease, target_lease_step, LeaseFault, PermitAdmission,
+    PoolClaimLease, PoolMutationPermit, PoolOpKind, PoolOpLease, PromotionLeaseAction,
+    PromotionLeaseRefusal, TargetLeaseStep,
 };
 pub use model::{
-    WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
+    next_signed_u64, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
     CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_COLD_IDLE_TTL_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
     MAX_TARGET_REPLICAS, SYSTEM_WARM_POOL_OWNER_ID, TERMINAL_STATUS_NAMES,
 };

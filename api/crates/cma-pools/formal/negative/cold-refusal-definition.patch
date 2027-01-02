@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn cold_refusal_rule(failure: StoreFailure, refusal: ColdRefusal) -> bool {
+-    &&& refusal is NextGeneration <==> failure is NotWritable
++    &&& refusal is NextGeneration ==> failure is NotWritable
+     &&& refusal matches ColdRefusal::Permanent(reason) ==> failure == StoreFailure::Invalid(reason)

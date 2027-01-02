@@ -1,0 +1,17 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -100,6 +100,10 @@
+     let stale = receipt is StaleFence || guarded_supersession && (fence matches Some(value) && value is StaleFence);
+-    &&& (result is Accept) <==> receipt is Applied
+-    &&& (result is RefuseStaleFence) <==> stale
+-    &&& (result is ReadFence) <==> needs_read
+-    &&& (result is RefuseSuperseded) <==> receipt is Superseded && !needs_read && !stale
++    if write is Adopt && receipt is Superseded && fence is None && result is ReadFence {
++        true
++    } else {
++        &&& (result is Accept) <==> receipt is Applied
++        &&& (result is RefuseStaleFence) <==> stale
++        &&& (result is ReadFence) <==> needs_read
++        &&& (result is RefuseSuperseded) <==> receipt is Superseded && !needs_read && !stale
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -187,3 +187,3 @@
+         (None, None) => true,
+-        (Some(_), None) | (None, Some(_)) => false,
++        (Some(_), None) | (None, Some(_)) => true,
+     }

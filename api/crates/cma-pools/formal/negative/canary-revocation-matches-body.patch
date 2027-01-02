@@ -1,0 +1,7 @@
+--- a/src/canary_grant.rs
++++ b/src/canary_grant.rs
+@@ -153,3 +153,3 @@
+         && stored.release_key == requested.release_key
+-        && stored.revision == requested.revision
++        && stored.revision != requested.revision
+         && matches!(state, CanaryGrantState::Issued)

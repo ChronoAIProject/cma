@@ -30,6 +30,7 @@ pub const DEFAULT_SUPERSEDED_COOLDOWN_MS: i64 = 120_000;
 pub const DEFAULT_COLD_IDLE_TTL_MS: i64 = 300_000;
 
 /// Reserved system owner sentinel for unowned prepared-buffer claim cleanup debts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SYSTEM_WARM_POOL_OWNER_ID: &str = "__cma_system_warm_pool__";
 
 /// Terminal warm pool status wire names shared with guarded storage writes.

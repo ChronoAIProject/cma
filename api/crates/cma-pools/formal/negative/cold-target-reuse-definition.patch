@@ -1,0 +1,7 @@
+--- a/src/target_operation_spec.rs
++++ b/src/target_operation_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn cold_target_reuse_rule(status: WarmPoolStatus, reusable: bool) -> bool {
+-    reusable <==> status is Preparing || status is Active
++    reusable ==> status is Preparing || status is Active
+ }

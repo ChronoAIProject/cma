@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -201,3 +201,3 @@
+     if sandbox_exists {
+-        Some(PredecessorRefusal::Owned)
++        None
+     } else {

@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease_spec.rs
 +++ b/src/warm_pool/lease_spec.rs
-@@ -110,3 +110,3 @@
+@@ -174,3 +174,3 @@
              && lease_identity(&next) == (id, PoolOpKind::PromoteCandidate, (fence+1) as u64, Some(original_fence(old)))
 -            && lease_custody(&next) == (owner@, (now+5000) as i64, (now+30000) as i64, OpExecPhase::Executing),
 +            && (lease_custody(&next) == (owner@, (now+5000) as i64, (now+30000) as i64, OpExecPhase::Executing) || now == 20000),

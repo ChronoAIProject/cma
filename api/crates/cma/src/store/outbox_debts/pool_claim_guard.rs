@@ -8,6 +8,10 @@
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
+use cma_pools::{
+    claim_cleanup_policy::{pool_claim_cleanup_step, PoolClaimCleanupStep, PoolClaimFinish},
+    PoolClaimDetachError,
+};
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
@@ -388,6 +392,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: blocked — MongoDB ClientSession carries finality, finish status and the exact counter receipt into the settlement rules. | cold_claim_cleanup_defers_before_finish_and_keeps_a_superseded_lease
     async fn settle_pool_claim_cleanup_in_session(
         &self,
         session: &mut ClientSession,
@@ -396,9 +401,11 @@ impl OutboxDebtStore {
         evidence_id: &str,
         now_ms: i64,
     ) -> Result<PoolClaimSettlement, WriterError> {
-        if !self
+        let finality = self
             .verify_pool_claim_settlement_finality(session, claim, claim_key, evidence_id, now_ms)
-            .await?
+            .await?;
+        if pool_claim_cleanup_step(finality, PoolClaimFinish::NotAttempted)
+            != PoolClaimCleanupStep::Finish
         {
             return Ok(PoolClaimSettlement {
                 disposition: WriteDisposition::Superseded,
@@ -416,47 +423,71 @@ impl OutboxDebtStore {
                 now_ms,
             )
             .await?;
-        if disposition != WriteDisposition::Applied(SETTLED) {
+        let finish = match disposition {
+            WriteDisposition::Applied(status) => PoolClaimFinish::Applied(status),
+            WriteDisposition::Superseded => PoolClaimFinish::Superseded,
+        };
+        if pool_claim_cleanup_step(finality, finish) != PoolClaimCleanupStep::DeleteLease {
             return Ok(PoolClaimSettlement {
                 disposition,
                 decremented_pool_id: None,
                 deferred_for_finality: false,
             });
         }
-        let deleted = self
-            .pool_claim_leases
-            .find_one_and_delete(doc! { "_id": claim_key })
-            .session(&mut *session)
-            .await?;
-        let decremented_pool_id = if let Some(lease_doc) = deleted {
-            let pool_id = string(&lease_doc, "pool_id")?.to_owned();
-            let updated = self
-                .warm_pool_targets_v2
-                .update_one(
-                    doc! {
-                        "_id": &pool_id,
-                        "active_claims": { "$gte": 1_i64 },
-                    },
-                    doc! {
-                        "$inc": { "active_claims": -1_i64 },
-                        "$set": { "last_detached_at_ms": now_ms },
-                    },
-                )
-                .session(&mut *session)
-                .await?;
-            if updated.matched_count != 1 {
-                return Err(WriterError::Invalid(
-                    "warm pool target missing or active_claims underflow",
-                ));
-            }
-            Some(pool_id)
-        } else {
-            None
-        };
+        let decremented_pool_id = self
+            .pools
+            .detach_cleanup_claim_in_session(session, claim_key, now_ms)
+            .await
+            .map_err(detach_refusal)?;
         Ok(PoolClaimSettlement {
             disposition,
             decremented_pool_id,
             deferred_for_finality: false,
         })
+    }
+}
+
+/// Keep each refusal of the lease detach under the outbox error it always had.
+// formal: blocked — Map the refusals of the pool store to outbox errors. | mongodb::error::Error | The match names every variant, and the named test checks each text. | store::outbox_debts::pool_claim_guard::tests::every_detach_refusal_keeps_its_outbox_error
+fn detach_refusal(refusal: PoolClaimDetachError) -> WriterError {
+    match refusal {
+        PoolClaimDetachError::Mongo(error) => WriterError::Mongo(error),
+        PoolClaimDetachError::PoolIdType => WriterError::Invalid("stored string"),
+        PoolClaimDetachError::PoolIdMalformed => {
+            WriterError::Invalid("empty or malformed identity")
+        }
+        PoolClaimDetachError::TargetUnmatched => {
+            WriterError::Invalid("warm pool target missing or active_claims underflow")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_detach_refusal_keeps_its_outbox_error() {
+        let driver = mongodb::error::Error::custom("driver");
+        let WriterError::Mongo(kept) = detach_refusal(PoolClaimDetachError::Mongo(driver)) else {
+            panic!("a driver error stays a driver error");
+        };
+        assert_eq!(kept.get_custom::<&str>(), Some(&"driver"));
+        for (refusal, text) in [
+            (PoolClaimDetachError::PoolIdType, "stored string"),
+            (
+                PoolClaimDetachError::PoolIdMalformed,
+                "empty or malformed identity",
+            ),
+            (
+                PoolClaimDetachError::TargetUnmatched,
+                "warm pool target missing or active_claims underflow",
+            ),
+        ] {
+            assert!(
+                matches!(detach_refusal(refusal), WriterError::Invalid(kept) if kept == text),
+                "{text}"
+            );
+        }
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/prepared_retirement.rs
++++ b/src/prepared_retirement.rs
+@@ -68,3 +68,3 @@
+             HomeCleanup::CleanUp {
+-                reads_again: home.planned && !home.cleaned,
++                reads_again: home.planned,
+             }

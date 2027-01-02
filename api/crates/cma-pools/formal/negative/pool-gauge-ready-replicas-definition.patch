@@ -1,0 +1,9 @@
+--- a/src/metrics_policy_spec.rs
++++ b/src/metrics_policy_spec.rs
+@@ -2,5 +2,5 @@
+
+ pub open spec fn observed_ready_replicas_rule(observed: Option<u32>, result: u32) -> bool {
+-    &&& (observed is None ==> result == 0)
++    &&& (observed is None ==> result <= 1)
+     &&& (observed matches Some(ready) ==> result == ready)
+ }

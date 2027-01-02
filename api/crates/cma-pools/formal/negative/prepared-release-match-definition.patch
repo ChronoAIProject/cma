@@ -1,0 +1,7 @@
+--- a/src/prepared_plan_set_spec.rs
++++ b/src/prepared_plan_set_spec.rs
+@@ -53,3 +53,3 @@
+     &&& (agent_match ==> result == Ok(ReleasedLane::Agent))
+-    &&& (machine_match ==> result == Ok(ReleasedLane::Machine))
++    &&& (machine_match ==> (result == Ok(ReleasedLane::Machine) || result == Err(PreparedLaneReleaseChanged)))
+     &&& (!agent_match && !machine_match ==> result == Err(PreparedLaneReleaseChanged))

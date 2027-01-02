@@ -1,0 +1,9 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -152,4 +152,4 @@
+     &&& (result is ObserveWait) == (candidate && first_wait_ms is None)
+-    &&& (result is ReadOnce) == (candidate && ready)
+-    &&& (result is Skip) == (!candidate || (first_wait_ms is Some && !ready))
++    &&& (result is ReadOnce) ==> (candidate && first_wait_ms is Some)
++    &&& (result is Skip) ==> (!candidate || first_wait_ms is Some)
+ }

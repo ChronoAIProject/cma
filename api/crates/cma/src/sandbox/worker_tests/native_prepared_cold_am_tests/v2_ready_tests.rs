@@ -24,7 +24,7 @@ use super::fixture::{
 use crate::{
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::native_prepared::{
-        plan::PreparedPlans,
+        PreparedPlans,
         worker_v2::{
             tests::test_routing, NativePreparedWorkerV2, PreparedBufferPort, PreparedBufferTargets,
         },
@@ -143,7 +143,10 @@ async fn exercise_refill(case: Case) {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         store.clone(),
         pools.clone(),
-        PreparedPlans::agent_fixture(plan.clone()),
+        PreparedPlans {
+            agent: Some(plan.clone()),
+            machine: None,
+        },
         env.am_a.adapter.clone(),
         "test",
     ));

@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_collection_policy_spec.rs
++++ b/src/runtime_activity_collection_policy_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    valid <==> collection_inventory_is_complete(expected@, rows@)
++    collection_inventory_is_complete(expected@, rows@) ==> valid
+ }

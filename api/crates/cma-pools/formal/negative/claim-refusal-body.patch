@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -125,3 +125,3 @@
+         StoreFailure::NotWritable(status) => {
+-            if attempts > 0 && attempt < attempts - 1 {
++            if attempt < attempts {
+                 ClaimRefusal::Reroute

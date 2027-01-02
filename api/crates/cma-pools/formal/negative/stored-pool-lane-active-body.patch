@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_release_bson_policy.rs
++++ b/src/pools_store/lane_release_bson_policy.rs
+@@ -29,3 +29,3 @@
+ pub fn stored_pool_lane_is_active(label: &str) -> bool {
+-    label == LANE_RELEASE_ACTIVE_STATUS
++    label == "retired"
+ }

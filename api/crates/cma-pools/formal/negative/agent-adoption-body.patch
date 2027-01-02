@@ -1,0 +1,6 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -417,3 +417,2 @@
+         && request.owner == owned.owner
+-        && !request.bound
+         && request.same_content

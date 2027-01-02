@@ -1,0 +1,7 @@
+--- a/src/prepared_work.rs
++++ b/src/prepared_work.rs
+@@ -104,3 +104,3 @@
+             PreparedRetryObservation::CommitRetry => true,
+-            PreparedRetryObservation::CommitUnknown => false,
++            PreparedRetryObservation::CommitUnknown => true,
+             PreparedRetryObservation::CommitFailed => false,

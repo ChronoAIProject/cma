@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "warm_pools_v2::tests::selectable_pool_tests::an_active_cold_pool_serves_before_a_newer_one"
+}

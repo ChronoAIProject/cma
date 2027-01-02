@@ -1,0 +1,7 @@
+--- a/src/pools_store/target_bson_policy.rs
++++ b/src/pools_store/target_bson_policy.rs
+@@ -71,3 +71,3 @@
+     match held {
+-        Some(fence) if fence > stored => fence,
++        Some(fence) if fence < stored => fence,
+         _ => stored,

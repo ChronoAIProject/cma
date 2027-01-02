@@ -1,6 +1,10 @@
 //! Issue and revoke bounded, owner-scoped runtime canary grants.
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_pools::canary_grant::{
+    canary_issuance_input, canary_issuance_revision, canary_revocation_matches,
+    unique_canary_receipt, CanaryGrantIssuance, CanaryRevocationIdentity,
+};
 
 pub(crate) struct PrepareCanaryGrant {
     pub(crate) owner: SubjectId,
@@ -26,46 +30,52 @@ pub(crate) struct RevokeCanaryGrant {
     pub(crate) revision: i64,
 }
 
-const LANES: [CanaryLane; 2] = [CanaryLane::Agent, CanaryLane::DebianDesktop];
-
-impl CanaryGrantSlot {
-    fn issuance_receipt(&self, request: &PrepareCanaryGrant) -> Option<Self> {
-        let revision = match self.state {
-            CanaryGrantState::Issued => self.revision,
-            _ => self.revision.checked_sub(1)?,
-        };
-        (revision == request.expected_revision.checked_add(1)?
-            && self.release_key == request.release_key
-            && self.policy_revision == request.policy_revision
-            && self.consent_sha256 == request.consent_sha256
-            && self.expires_at == request.expires_at)
-            .then(|| Self {
-                revision,
-                state: CanaryGrantState::Issued,
-                ..self.clone()
-            })
-    }
+// formal: blocked — Recover the original issued revision from the actual slot and request. | BSON DateTime and persisted slot clone | canary_issuance_revision checks both revisions, the actual stored state and all four request fields before constructing the same receipt. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
+fn issuance_receipt(slot: &CanaryGrantSlot, request: &PrepareCanaryGrant) -> Option<CanaryGrantSlot> {
+    let stored = CanaryGrantIssuance {
+        release_key: &slot.release_key,
+        policy_revision: slot.policy_revision,
+        consent_sha256: &slot.consent_sha256,
+        expires_at_ms: slot.expires_at.timestamp_millis(),
+    };
+    let requested = CanaryGrantIssuance {
+        release_key: &request.release_key,
+        policy_revision: request.policy_revision,
+        consent_sha256: &request.consent_sha256,
+        expires_at_ms: request.expires_at.timestamp_millis(),
+    };
+    let revision = canary_issuance_revision(
+        &stored,
+        slot.revision,
+        &slot.state,
+        &requested,
+        request.expected_revision,
+    )?;
+    Some(CanaryGrantSlot {
+        revision,
+        state: CanaryGrantState::Issued,
+        ..slot.clone()
+    })
 }
 
+// formal: blocked — Read the two owner slots in lane order on the supplied session. | MongoDB reads and application receipt callback | unique_canary_receipt returns the sole matching lane and receipt and refuses duplicates even when equal. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
 async fn find_grant(
     database: &Database,
     owner: &SubjectId,
     session: &mut ClientSession,
-    matches: impl Fn(&CanaryGrantSlot) -> Option<CanaryGrantSlot> + Send,
+    select: impl Fn(&CanaryGrantSlot) -> Option<CanaryGrantSlot> + Send,
 ) -> Result<Option<(CanaryLane, CanaryGrantSlot)>, CanaryWriteError> {
-    let mut found = None;
-    for lane in LANES {
-        if let Some(receipt) = slot(database, owner, lane, session)
-            .await?
-            .as_ref()
-            .and_then(&matches)
-        {
-            if found.replace((lane, receipt)).is_some() {
-                return Err(CanaryWriteError::Refused);
-            }
-        }
-    }
-    Ok(found)
+    let agent = slot(database, owner, CanaryLane::Agent, session)
+        .await?
+        .as_ref()
+        .and_then(&select)
+        .map(|receipt| (CanaryLane::Agent, receipt));
+    let desktop = slot(database, owner, CanaryLane::DebianDesktop, session)
+        .await?
+        .as_ref()
+        .and_then(select)
+        .map(|receipt| (CanaryLane::DebianDesktop, receipt));
+    unique_canary_receipt(agent, desktop).map_err(|_| CanaryWriteError::Refused)
 }
 
 impl MongoAgentLifecycleStore {
@@ -74,7 +84,7 @@ impl MongoAgentLifecycleStore {
         database: &Database,
         requested: &PrepareCanaryGrant,
     ) -> Result<CanaryGrantSlot, CanaryWriteError> {
-        if requested.expected_revision < 0 || !canonical_sha256(&requested.consent_sha256) {
+        if !canary_issuance_input(requested.expected_revision, &requested.consent_sha256) {
             return Err(CanaryWriteError::Refused);
         }
         let mut session = database.client().start_session().await?;
@@ -85,7 +95,7 @@ impl MongoAgentLifecycleStore {
                 return Err(CanaryWriteError::OwnerUnavailable);
             }
             if let Some((_, receipt)) = find_grant(database, owner, &mut session, |stored| {
-                stored.issuance_receipt(requested)
+                issuance_receipt(stored, requested)
             })
             .await?
             {
@@ -153,11 +163,18 @@ impl MongoAgentLifecycleStore {
         crate::store::start_transaction(&mut session).await?;
         let changed = async {
             fence_owner(database, &request.owner, &mut session).await?;
+            let requested = CanaryRevocationIdentity {
+                grant_id: &request.grant_id,
+                release_key: &request.release_key,
+                revision: request.revision,
+            };
             let (lane, current) = find_grant(database, &request.owner, &mut session, |stored| {
-                (stored.id == request.grant_id
-                    && stored.release_key == request.release_key
-                    && stored.revision == request.revision
-                    && stored.state == CanaryGrantState::Issued)
+                let identity = CanaryRevocationIdentity {
+                    grant_id: &stored.id,
+                    release_key: &stored.release_key,
+                    revision: stored.revision,
+                };
+                canary_revocation_matches(&identity, &stored.state, &requested)
                     .then(|| stored.clone())
             })
             .await?

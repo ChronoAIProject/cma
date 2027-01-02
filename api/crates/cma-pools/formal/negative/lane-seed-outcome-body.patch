@@ -1,0 +1,7 @@
+--- a/src/startup_policy.rs
++++ b/src/startup_policy.rs
+@@ -44,3 +44,3 @@
+     match seeded {
+-        Some(Ok(())) => LaneSeedOutcome::Complete,
++        Some(Ok(())) => LaneSeedOutcome::TimedOut,
+         Some(Err(error)) => LaneSeedOutcome::Unavailable(error),

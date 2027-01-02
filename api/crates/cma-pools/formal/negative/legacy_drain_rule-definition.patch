@@ -1,0 +1,7 @@
+--- a/src/legacy_drain_spec.rs
++++ b/src/legacy_drain_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    !result <==> replicas > 0 && (
++    !result ==> replicas > 0 && (
+         selected is None || (selected->Some_0.0 == 0 && selected->Some_0.1@ == image@)

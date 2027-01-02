@@ -1,0 +1,9 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -357,4 +357,4 @@
+     let own_create = match sandbox.operation {
+-        Some((MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing, operation)) => {
+-            is_create_lease_id(operation.as_bytes(), sandbox.id.as_bytes())
++        Some((MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing, _)) => {
++            true
+         }

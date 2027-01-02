@@ -487,6 +487,17 @@ async fn a_settled_create_replays_by_reads_alone_after_its_deadline() {
     assert_ne!(changed.resources, fixture.receipt.resources);
     let superseded = publish(&reopened.store, &fixture, changed).await;
     assert_eq!(superseded, Ok(Confirmed::Superseded));
+    // A receipt of another operation or another fence is refused before any read.
+    let mut operation = fixture.receipt();
+    operation.resources.receipt.rt_op_id.push_str("-foreign");
+    let mut fence = fixture.receipt();
+    fence.resources.authority_fence += 1;
+    for foreign in [operation, fence] {
+        assert_eq!(
+            publish(&reopened.store, &fixture, foreign).await,
+            Err(SandboxStoreError::Conflict)
+        );
+    }
     reopened.assert_reads_only();
     assert_eq!(rows(&fixture).await, before);
     eprintln!("settled replay after the deadline: Replayed, then Superseded; reads only");

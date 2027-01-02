@@ -1,0 +1,7 @@
+--- a/src/cold_activation_policy.rs
++++ b/src/cold_activation_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn usable_cold_observation(observation: Option<ColdProviderObservation>) -> bool {
+-    matches!(observation, Some(ColdProviderObservation { observed: true, deleting: false }))
++    matches!(observation, Some(ColdProviderObservation { observed: true, deleting: true }))
+ }

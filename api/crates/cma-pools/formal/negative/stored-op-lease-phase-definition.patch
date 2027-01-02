@@ -1,0 +1,6 @@
+--- a/src/pools_store/op_lease_policy_spec.rs
++++ b/src/pools_store/op_lease_policy_spec.rs
+@@ -32,3 +32,2 @@
+     &&& (phase is Executing ==> label@ == "executing"@)
+-    &&& (phase is FencingRollback ==> label@ == "fencing_rollback"@)
+ }

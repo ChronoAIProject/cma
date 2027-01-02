@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -48,3 +48,3 @@
+@@ -52,3 +52,3 @@
          PoolOpKind::PrepareCandidate => 900_000,
 -        PoolOpKind::PromoteCandidate => 30_000,
 +        PoolOpKind::PromoteCandidate => 30_001,

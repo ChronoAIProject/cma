@@ -1,0 +1,7 @@
+--- a/src/target_operation_spec.rs
++++ b/src/target_operation_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn observation_write_rule(failed: bool, last: bool, status: WarmPoolStatus, write: ObservationWrite) -> bool {
+-    &&& write.ends_lease <==> !failed && last
++    &&& write.ends_lease ==> !failed && last
+     &&& write.advances_revision <==> !failed && last && !(status is Draining)

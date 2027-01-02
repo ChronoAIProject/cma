@@ -1,0 +1,7 @@
+--- a/src/startup_policy.rs
++++ b/src/startup_policy.rs
+@@ -28,3 +28,3 @@
+     match observed {
+-        Some(true) => InitialSync::Synced,
++        Some(true) => InitialSync::Deferred,
+         Some(false) | None => InitialSync::Deferred,

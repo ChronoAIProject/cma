@@ -1,0 +1,7 @@
+--- a/src/target_step.rs
++++ b/src/target_step.rs
+@@ -58,3 +58,3 @@
+             Self::WaitingForMutation => "waiting_mutation",
+-            Self::Lost => "lost",
++            Self::Lost => "busy",
+         }

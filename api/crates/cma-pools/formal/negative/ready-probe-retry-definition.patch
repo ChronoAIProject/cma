@@ -1,0 +1,7 @@
+--- a/src/ready_probe_policy_spec.rs
++++ b/src/ready_probe_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    retry <==> (error is Unavailable || (error is ClaimWaiting && stage is Runtime))
++    retry ==> (error is Unavailable || (error is ClaimWaiting && stage is Runtime))
+ }

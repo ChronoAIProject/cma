@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use cma_pools::prepared_plan_set::{build_prepared_plans, PreparedLaneConfig};
 use layer1_public::rest::admin::{warm_pools::WarmPoolAdministration, AdminState};
 use layer3_adapter::agent_sandbox::{
     isolation_profile_sha256, unrestricted_isolation_profile_sha256, AgentSandboxPools,
@@ -19,7 +20,6 @@ use crate::{
     outbox::pool_claim_cleanup::{NativePoolCleanupBridge, PoolClaimCleanupEffects},
     sandbox::{
         native_prepared::{
-            plan::PreparedPlans,
             worker_v2::{NativePreparedWorkerV2, PreparedBufferTargets},
             PreparedReservationRunner,
         },
@@ -28,6 +28,7 @@ use crate::{
     },
     shutdown::ShutdownCoordinator,
     store::{
+        native_prepared::NativePreparedPlan,
         warm_pools_v2::{
             layer3_bridge::Layer3WarmPoolBridge, prepared_buffer::MongoPreparedBufferPort,
             MongoWarmPoolV2Store, WarmPoolV2Store,
@@ -171,8 +172,7 @@ pub(super) fn attach(
     #[cfg(feature = "qualification-hooks")]
     let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
         mongo_v2.clone();
-    let permits: Arc<dyn crate::store::warm_pools_v2::mutation_permits::MutationPermitStore> =
-        mongo_v2.clone();
+    let permits = mongo_v2.clone();
     let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2.clone();
     let l3_control: Arc<dyn NativePoolControlV2> = pools.clone();
     let planner: Arc<dyn PoolPlanner> = pools;
@@ -246,7 +246,13 @@ pub(super) fn attach(
     );
     sandbox_lifecycle.install_warm_pool_v2(provision_deps);
 
-    let plans = PreparedPlans::new(config, &home_policy)?;
+    let plans = build_prepared_plans(
+        config.runtime.native_prepared_target,
+        &config.runtime.sandbox_image,
+        config.runtime.native_machine_prepared_target,
+        config.runtime.machine_sandbox_image.as_deref(),
+        |lane| build_prepared_lane(config, &home_policy, lane),
+    )?;
     if !stores
         .sandbox_model
         .install_prepared_ready_health(PreparedReservationRunner::new(
@@ -326,4 +332,60 @@ mod tests {
             );
         }
     }
+}
+
+fn build_prepared_lane(
+    config: &Config,
+    home_policy: &layer3_adapter::HomeVolumePolicy,
+    lane: PreparedLaneConfig<'_>,
+) -> Result<NativePreparedPlan, String> {
+    use layer2_core::profiles::{
+        AgentProvider, EnvironmentVariable, ModelAccess, SandboxProfileContent, WorkspaceLocation,
+        WorkspaceProfileContent,
+    };
+    use layer2_core::ServiceId;
+
+    let services: Vec<_> = crate::config::REQUIRED_BASELINE_SERVICES
+        .iter()
+        .map(|id| ServiceId::new(*id))
+        .collect();
+    let mut reaches = config.baseline_services.clone();
+    reaches.extend(services.clone());
+    let environment_variables = lane
+        .machine_environment
+        .map(|(name, value)| EnvironmentVariable {
+            name: name.into(),
+            value: value.into(),
+        })
+        .into_iter()
+        .collect();
+    NativePreparedPlan::new(
+        SandboxProfileContent {
+            runtime_image: lane.runtime_image.map(str::to_owned),
+            cpu_millis: config.agent_manager_sandbox_capacity.cpu_millis,
+            memory_mib: config.agent_manager_sandbox_capacity.memory_mib,
+            service_scopes: services,
+            agent_provider: AgentProvider::Codex,
+            model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: 16,
+            max_agents_per_workspace: 16,
+            workspace_profiles: Vec::new(),
+            software_install_commands: Vec::new(),
+            environment_variables,
+        },
+        WorkspaceProfileContent {
+            name: "workspace".into(),
+            location: WorkspaceLocation::Directory {
+                name: "workspace".into(),
+            },
+            setup_commands: Vec::new(),
+            agent_profiles: Vec::new(),
+        },
+        crate::agent_lifecycle::prepared_default_agent_profile_for(&config.features)?,
+        reaches,
+        lane.image.to_owned(),
+        config.execution,
+        home_policy.clone(),
+    )
+    .map_err(|error| error.to_string())
 }

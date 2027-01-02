@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "lane_retarget_writes_only_the_selected_active_default"
+}

@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -214,3 +214,3 @@
+     };
+-    if status == "guard_pending" || status == "pending" {
++    if status == "pending" {
+         PredecessorGuard::Open

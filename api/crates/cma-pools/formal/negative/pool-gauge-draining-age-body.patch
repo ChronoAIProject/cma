@@ -1,0 +1,9 @@
+--- a/src/metrics_policy.rs
++++ b/src/metrics_policy.rs
+@@ -27,5 +27,5 @@
+     }
+     match now_ms.checked_sub(eligible_at) {
+-        Some(age) => age,
++        Some(_) => 0,
+         None => i64::MAX,
+     }

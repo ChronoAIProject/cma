@@ -1,0 +1,7 @@
+--- a/src/spare_retirement.rs
++++ b/src/spare_retirement.rs
+@@ -114,3 +114,3 @@
+ pub fn recount_spares(attempt: usize, conflict: Option<&str>) -> bool {
+-    let lost_write = matches!(conflict, Some(reason) if reason == "surplus_cas_lost");
++    let lost_write = matches!(conflict, Some(_));
+     lost_write && attempt < SPARE_RETIREMENT_ATTEMPTS - 1

@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -469,3 +469,3 @@
+     };
+-    same_kind && fences.0 == fences.1 && operations.0 == operations.1
++    same_kind && fences.0 <= fences.1 && operations.0 == operations.1
+ }

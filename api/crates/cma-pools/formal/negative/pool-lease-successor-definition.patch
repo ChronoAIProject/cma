@@ -1,0 +1,7 @@
+--- a/src/lease_fence_spec.rs
++++ b/src/lease_fence_spec.rs
+@@ -10,3 +10,3 @@
+     &&& result is None <==> highest == u64::MAX as int
+-    &&& result matches Some(next) ==> next as int == highest + 1
++    &&& result matches Some(next) ==> next as int > highest
+ }

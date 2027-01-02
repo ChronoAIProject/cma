@@ -1,0 +1,7 @@
+--- a/src/prepared_completion.rs
++++ b/src/prepared_completion.rs
+@@ -61,3 +61,3 @@
+         }
+-        Err(_) => Retire { after_seconds: 30 },
++        Err(_) => Retire { after_seconds: 31 },
+     }

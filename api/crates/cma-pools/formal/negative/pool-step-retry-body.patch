@@ -1,0 +1,7 @@
+--- a/src/target_step.rs
++++ b/src/target_step.rs
+@@ -66,3 +66,3 @@
+         match self {
+-            Self::WaitingUntil(at) | Self::IdleUntil(at) => Some(*at),
++            Self::WaitingUntil(at) => Some(*at),
+             _ => None,

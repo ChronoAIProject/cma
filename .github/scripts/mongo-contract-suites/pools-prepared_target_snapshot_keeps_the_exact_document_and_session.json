@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "prepared_target_snapshot_keeps_the_exact_document_and_session"
+}

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{decode, domain, save, ApplyError, MongoSandboxStore, TurnRecord};
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
     TRANSACTION_ATTEMPTS,
 };
 
@@ -101,9 +101,7 @@ impl MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     return Err(reason);
                 }
-                Err(ApplyError::Driver(error))
-                    if is_transient(&error) || is_duplicate_key(&error) =>
-                {
+                Err(ApplyError::Driver(error)) if is_confirmed_body_retry(&error) => {
                     let _ = session.abort_guarded().await;
                     continue;
                 }

@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_update_settlement_spec.rs
++++ b/src/runtime_activity_update_settlement_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    settled <==> {
++    settled ==> {
+         &&& receipt.committed_phase == Some(phase)

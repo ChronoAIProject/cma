@@ -1,4 +1,5 @@
 //! Read-only coherent source capture, separate from admission's write fences.
+use cma_pools::runtime_activity_projection as projection;
 use layer2_core::sandbox::store::runtime_activity::*;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
@@ -11,7 +12,6 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 
 mod admission;
 mod capture;
-mod projection;
 mod records;
 mod storage;
 pub(super) use admission::validate_for_admission;

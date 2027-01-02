@@ -1,0 +1,7 @@
+--- a/src/cold_generation.rs
++++ b/src/cold_generation.rs
+@@ -41,3 +41,3 @@
+     }
+-    if observed_count >= MAX_COLD_GENERATIONS {
++    if observed_count > MAX_COLD_GENERATIONS {
+         return ColdGenerationStep::Exhausted;

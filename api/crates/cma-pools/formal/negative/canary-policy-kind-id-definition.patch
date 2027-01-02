@@ -1,0 +1,7 @@
+--- a/src/canary_policy_fields_spec.rs
++++ b/src/canary_policy_fields_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn canary_policy_id_rule(kind: CanaryPolicyKind, id: &str) -> bool {
+-    &&& (kind is Fresh <==> id@ == "runtime_canary_policy_v1"@)
++    &&& (id@ == "runtime_canary_policy_v1"@ ==> kind is Fresh)
+     &&& (kind is Retained <==> id@ == "retained_runtime_canary_policy_v1"@)

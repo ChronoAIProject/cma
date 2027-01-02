@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -149,3 +149,3 @@
+         }
+-        index += 1;
++        break;
+     }

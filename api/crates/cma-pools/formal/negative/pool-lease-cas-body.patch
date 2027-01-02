@@ -1,0 +1,7 @@
+--- a/src/lease_fence.rs
++++ b/src/lease_fence.rs
+@@ -57,3 +57,3 @@
+         Some(held) => PoolLeasePredecessor::Held(held),
+-        None if durable == 0 => PoolLeasePredecessor::Unfenced,
++        None if durable <= 1 => PoolLeasePredecessor::Unfenced,
+         None => PoolLeasePredecessor::Durable(durable),

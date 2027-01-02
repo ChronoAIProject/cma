@@ -1,0 +1,9 @@
+--- a/src/runtime_ledger_retirement.rs
++++ b/src/runtime_ledger_retirement.rs
+@@ -143,5 +143,5 @@
+         decreases values.len() - index,
+     ))]
+-    while index < values.len() {
++    while index < values.len() && index == 0 {
+         let current = values[index].as_str();
+         if !valid_sha256(current) {

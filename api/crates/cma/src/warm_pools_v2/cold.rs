@@ -5,10 +5,13 @@
 //! deadline, for the provider to observe the pool and the owner to activate
 //! it. The pool drains itself after its idle TTL.
 use std::sync::Arc;
-use std::time::Duration;
 
+use cma_pools::{
+    cold_generation::{cold_generation_step, ColdGenerationStep},
+    cold_provision::{cold_provision_owner, cold_target_needs_wake},
+};
 use layer2_core::warm_pool::{
-    pool_shard_id, WarmPoolLane, WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS,
+    pool_shard_id, WarmPoolLane, DEFAULT_COLD_IDLE_TTL_MS,
 };
 use layer3_adapter::agent_sandbox::NativePoolSpec;
 use tokio::time::Instant;
@@ -17,10 +20,6 @@ use super::ports::{
     ColdTargetRequest, PoolControl, PoolPlanner, PoolStore, PoolTargetRecord, PoolWake,
     ShardOwnership, WarmPoolV2Error,
 };
-use super::ArmedWake;
-
-/// Re-read the durable status at this interval once the provider observes the pool.
-const ACTIVATION_RECHECK: Duration = Duration::from_millis(25);
 
 pub(crate) struct ColdPools {
     store: Arc<dyn PoolStore>,
@@ -52,6 +51,7 @@ impl ColdPools {
     }
 
     /// Record the shape's cold target and wake its owner unless it already serves.
+    // formal: blocked — Resolve the first accepted cold shape and wake its owner when needed. | provider and store ports | cold_generation_step decides from the actual stored candidate and unchanged provider generation. cold_provision_owner uses the live shard lookup and cold_target_needs_wake checks the returned status after the store call. | warm_pools_v2::tests::reconciler_tests::an_on_demand_cold_pool_serves_then_drains_after_its_idle_ttl_and_retires
     pub(crate) async fn ensure(
         &self,
         spec: &NativePoolSpec,
@@ -59,43 +59,39 @@ impl ColdPools {
         member: &str,
         now_ms: i64,
     ) -> Result<PoolTargetRecord, WarmPoolV2Error> {
-        const MAX_COLD_GENERATIONS: u64 = 1024;
         let mut planned = self.planner.plan(spec)?;
-        let start_generation = spec.generation;
-        for offset in 0..MAX_COLD_GENERATIONS {
-            if offset > 0 {
-                let generation = start_generation.checked_add(offset).ok_or_else(|| {
-                    WarmPoolV2Error::Source("exhausted cold pool generations".into())
-                })?;
-                planned = self.planner.plan(&spec.with_generation(generation))?;
-            }
-            match self
+        let mut generation = spec.generation;
+        let mut observed_count = 1;
+        loop {
+            let existing = self
                 .store
                 .pool_target(&planned.configuration.config_sha256)
-                .await?
-            {
-                Some(existing)
-                    if existing.target.mode
-                        != layer2_core::warm_pool::WarmPoolMode::OnDemandCold
-                        || existing.target.lane() != lane
-                        || existing.target.status == WarmPoolStatus::Retired =>
-                {
-                    if offset + 1 == MAX_COLD_GENERATIONS {
-                        return Err(WarmPoolV2Error::Source(
-                            "exhausted cold pool generations".into(),
-                        ));
-                    }
-                    continue;
+                .await?;
+            match cold_generation_step(
+                existing.as_ref().map(|record| &record.target),
+                lane,
+                generation,
+                observed_count,
+            ) {
+                ColdGenerationStep::UseCurrent => break,
+                ColdGenerationStep::Advance(next) => {
+                    generation = next;
+                    observed_count += 1;
+                    planned = self.planner.plan(&spec.with_generation(generation))?;
                 }
-                _ => break,
+                ColdGenerationStep::Exhausted => {
+                    return Err(WarmPoolV2Error::Source(
+                        "exhausted cold pool generations".into(),
+                    ));
+                }
             }
         }
         let pool_id = planned.configuration.config_sha256.as_str();
-        let owner_member = self
+        let owner = self
             .shards
             .as_ref()
-            .and_then(|shards| shards.owner_of(pool_shard_id(pool_id)))
-            .unwrap_or_else(|| member.to_owned());
+            .and_then(|shards| shards.owner_of(pool_shard_id(pool_id)));
+        let owner_member = cold_provision_owner(owner, member);
         let record = self
             .store
             .ensure_cold_target(&ColdTargetRequest {
@@ -108,49 +104,35 @@ impl ColdPools {
                 now_ms,
             })
             .await?;
-        if record.target.status != WarmPoolStatus::Active {
+        if cold_target_needs_wake(record.target.status) {
             self.wake.pool_committed(&record.target.pool_id);
         }
         Ok(record)
     }
 
-    /// Wait until the pool is active and observed, or `deadline` passes.
+    /// Accept an observed Active pool, including on the final check at the wait deadline.
+    // formal: blocked — Check the actual target's provider and durable Active status, including the final observation. | Tokio and provider/store ports | await_cold_activation preserves the exact observation, target ID and original store error. | warm_pools_v2::tests::wake_tests::a_cold_pool_observed_while_its_creation_reads_it_is_served_before_its_deadline
     pub(crate) async fn await_active(
         &self,
         pool_id: &str,
         deadline: Instant,
     ) -> Result<bool, WarmPoolV2Error> {
         let changed = self.control.changed();
-        loop {
-            // Armed before the read, so a watch delta that lands after it still wakes the wait.
-            let provider = ArmedWake::arm(changed.as_deref());
-            let observed = self
-                .control
-                .observe(pool_id)
-                .is_some_and(|observed| observed.observed && !observed.deleting);
-            if observed {
-                let active = self
-                    .store
-                    .pool_target(pool_id)
-                    .await?
-                    .is_some_and(|record| record.target.status == WarmPoolStatus::Active);
-                if active {
-                    return Ok(true);
+        cma_pools::cold_activation::await_cold_activation(
+            changed.as_deref(),
+            deadline,
+            || self.control.observe(pool_id).map(|observation| {
+                cma_pools::cold_activation_policy::ColdProviderObservation {
+                    observed: observation.observed,
+                    deleting: observation.deleting,
                 }
-            }
-            if Instant::now() >= deadline {
-                return Ok(false);
-            }
-            // Activation is a durable edge with no provider event; recheck it briefly.
-            let wake_at = if observed {
-                deadline.min(Instant::now() + ACTIVATION_RECHECK)
-            } else {
-                deadline
-            };
-            tokio::select! {
-                () = provider.wait() => {}
-                () = tokio::time::sleep_until(wake_at) => {}
-            }
-        }
+            }),
+            || async {
+                self.store.pool_target(pool_id).await.map(|record| {
+                    record.map(|record| record.target.status)
+                })
+            },
+        )
+        .await
     }
 }

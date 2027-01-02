@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -241,3 +241,3 @@
+         }
+-        PredecessorGuard::Settled if absent => PredecessorStep::Delete,
++        PredecessorGuard::Settled if absent || adopted => PredecessorStep::Delete,
+         PredecessorGuard::Settled if adopted => PredecessorStep::CheckRetirement,

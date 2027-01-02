@@ -5,7 +5,7 @@ use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateRec
 use crate::store::sandbox_admission::atomic_create::create_publication_at;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::MongoSandboxCredentialStore;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use cma_pools::member_custody::create_receipt_belongs;
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{SandboxStoreError, Workspace};
 
@@ -21,6 +21,7 @@ mod publication_session;
 mod settlement;
 
 impl MongoSandboxStore {
+    // formal: blocked — Publish a cold Create only with the bootstrap receipt of its own operation. | MongoDB transaction | cma_pools::member_custody::create_receipt_belongs decides before any read. A foreign receipt is a conflict. | sandbox::worker_tests::installing_publication_tests::installing_publication_recovers_under_both_worker_modes
     pub(crate) async fn commit_cold_create(
         &self,
         ctx: &OperationContext,
@@ -28,11 +29,13 @@ impl MongoSandboxStore {
         receipt: ColdCreateReceipt,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || receipt.bootstrap.authority_fence != ctx.lease.op_fence
-            || receipt.bootstrap.receipt.rt_op_id
-                != ctx.keys().supervisor_operation_key("bootstrap").as_str()
-        {
+        let operation = ctx.keys().supervisor_operation_key("bootstrap");
+        if !create_receipt_belongs(
+            false,
+            ctx.lease.op_kind,
+            (receipt.bootstrap.authority_fence, ctx.lease.op_fence),
+            (&receipt.bootstrap.receipt.rt_op_id, operation.as_str()),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let committed_at = create_publication_at(self, ctx, at).await?;
@@ -50,6 +53,7 @@ impl MongoSandboxStore {
         .await
     }
 
+    // formal: blocked — Publish a prepared Create only with the resource receipt of its own operation. | MongoDB transaction | cma_pools::member_custody::create_receipt_belongs decides before any read. A foreign receipt is a conflict. | store::native_prepared::adoption::publication::publication_session::tests::a_settled_create_replays_by_reads_alone_after_its_deadline
     pub(crate) async fn commit_prepared_create(
         &self,
         ctx: &OperationContext,
@@ -57,14 +61,15 @@ impl MongoSandboxStore {
         receipt: PreparedCreateReceipt,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-            || receipt.resources.authority_fence != ctx.lease.op_fence
-            || receipt.resources.receipt.rt_op_id
-                != ctx
-                    .keys()
-                    .supervisor_operation_key("prepare_agent_resources")
-                    .as_str()
-        {
+        let operation = ctx
+            .keys()
+            .supervisor_operation_key("prepare_agent_resources");
+        if !create_receipt_belongs(
+            true,
+            ctx.lease.op_kind,
+            (receipt.resources.authority_fence, ctx.lease.op_fence),
+            (&receipt.resources.receipt.rt_op_id, operation.as_str()),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let committed_at = create_publication_at(self, ctx, at).await?;

@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (result is WaitingUntil) <==> can_consider_removal && cooldown
+-    &&& (result matches PoolDrainPlan::WaitingUntil(at) ==> eligible_after_ms == Some(at))
++    &&& (result matches PoolDrainPlan::WaitingUntil(at) ==> (eligible_after_ms == Some(at) || at == now_ms))
+     &&& (result is CheckRemoval) <==> can_consider_removal && !cooldown && status is Draining

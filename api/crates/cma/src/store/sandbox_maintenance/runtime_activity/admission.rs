@@ -1,3 +1,4 @@
+use cma_pools::{fence_runtime_activity, RuntimeActivityFenceError};
 use layer2_core::sandbox::Agent;
 
 use super::*;
@@ -71,33 +72,16 @@ pub(in crate::store::sandbox_maintenance) async fn validate_for_admission(
     Ok(())
 }
 
+// formal: blocked — Fence the caller's original runtime activity row and preserve its error. | MongoDB session and CMA ApplyError | fence_runtime_activity keeps the exact observed ID, optional version fields, signed counter guard and same-session write. | store::sandbox_maintenance::runtime_activity::mongo_tests::admission_compares_original_vector_and_fences_without_refreshing_proof
 async fn fence(
     collection: &mongodb::Collection<Document>,
     row: &RuntimeActivityRecord,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    // Never let an exhausted counter promote to floating point, where adding
-    // one could cease to modify the document and lose the conflict fence.
-    let mut filter = doc! {"_id":&row.id, "$or":[
-        {"runtime_migration_admission_fence":{"$exists":false}},
-        {"runtime_migration_admission_fence":{"$type":"long", "$gte":0_i64, "$lt":i64::MAX}}
-    ]};
-    if let Some(revision) = row.revision {
-        filter.insert("revision", i64::try_from(revision).map_err(|_| invalid())?);
-    }
-    if let Some(last_seq) = row.last_seq {
-        filter.insert("last_seq", i64::try_from(last_seq).map_err(|_| invalid())?);
-    }
-    let updated = collection
-        .update_one(
-            filter,
-            doc! {"$inc":{"runtime_migration_admission_fence":1_i64}},
-        )
-        .session(&mut *session)
+    fence_runtime_activity(collection, &row.id, row.revision, row.last_seq, session)
         .await
-        .map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
-        return Err(invalid());
-    }
-    Ok(())
+        .map_err(|error| match error {
+            RuntimeActivityFenceError::Mongo(error) => ApplyError::Driver(error),
+            RuntimeActivityFenceError::Invalid => invalid(),
+        })
 }

@@ -1,0 +1,7 @@
+--- a/src/startup_policy_spec.rs
++++ b/src/startup_policy_spec.rs
+@@ -19,3 +19,3 @@
+         Some(Ok(())) => result is Complete,
+-        Some(Err(error)) => result matches LaneSeedOutcome::Unavailable(value) && value == error,
++        Some(Err(_)) => result is Unavailable,
+     }

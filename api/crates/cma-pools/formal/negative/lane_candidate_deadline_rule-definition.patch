@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -21,3 +21,3 @@
+     &&& (cleared ==> result.is_none())
+-    &&& (staged ==> result == Some(if new_deadline > i64::MAX { i64::MAX } else { new_deadline as i64 }))
++    &&& (staged ==> result.is_some())
+     &&& (!cleared && !staged ==> result == retained)

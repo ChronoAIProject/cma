@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "owned_lane_reads_keep_shards_order_and_exact_errors"
+}

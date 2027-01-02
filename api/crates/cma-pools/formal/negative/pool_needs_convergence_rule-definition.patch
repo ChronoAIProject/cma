@@ -1,0 +1,8 @@
+--- a/src/prepare_reconcile_spec.rs
++++ b/src/prepare_reconcile_spec.rs
+@@ -5,3 +5,4 @@
+ ) -> bool {
+-    !result <==> bound && !leased && !requested && observed == Some(target)
++    &&& (!result ==> bound && !leased && !requested && (observed == Some(target) || observed.is_none()))
++    &&& (bound && !leased && !requested && observed == Some(target) ==> !result)
+ }

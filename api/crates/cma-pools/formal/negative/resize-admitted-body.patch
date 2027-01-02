@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -145,3 +145,3 @@
+         decide_admission(state, request),
+-        WarmPoolAdmissionDecision::Admit
++        WarmPoolAdmissionDecision::Admit | WarmPoolAdmissionDecision::Conflict409
+     )

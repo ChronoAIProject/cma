@@ -1,0 +1,6 @@
+--- a/src/admin_view_spec.rs
++++ b/src/admin_view_spec.rs
+@@ -8,2 +8,2 @@
+ pub open spec fn admin_serves_lane_rule(lanes: &[LaneRelease], pool_id: &str, result: bool) -> bool {
+-    result <==> exists |i: int| #[trigger] admin_lane_matches(lanes, pool_id@, i)
++    result ==> exists |i: int| #[trigger] admin_lane_matches(lanes, pool_id@, i)

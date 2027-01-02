@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -14,3 +14,3 @@
+         OperatorReplay::OtherRequest => stored@ != asked@,
+-        OperatorReplay::Settled => stored@ == asked@ && settled,
++        OperatorReplay::Settled => settled,
+         OperatorReplay::Accepted => stored@ == asked@ && !settled,

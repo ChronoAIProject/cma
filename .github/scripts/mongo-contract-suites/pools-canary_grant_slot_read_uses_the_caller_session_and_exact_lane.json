@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "canary_grant_slot_read_uses_the_caller_session_and_exact_lane"
+}

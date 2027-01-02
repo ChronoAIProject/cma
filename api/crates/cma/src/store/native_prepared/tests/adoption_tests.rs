@@ -12,6 +12,37 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
         .await
         .unwrap();
     let record = publish_ready(&store).await;
+    let home_request = &record.payload.home.as_ref().unwrap().request;
+    assert!(store
+        .native_prepared_home_authority(home_request)
+        .await
+        .unwrap());
+    let mut foreign_home = home_request.clone();
+    foreign_home.policy.capacity_gib += 1;
+    assert!(!store
+        .native_prepared_home_authority(&foreign_home)
+        .await
+        .unwrap());
+    let mut missing_home = home_request.clone();
+    missing_home.sandbox_id = "sbx-missing".into();
+    assert!(!store
+        .native_prepared_home_authority(&missing_home)
+        .await
+        .unwrap());
+    let runtime_id = record.payload.runtime.as_ref().unwrap().runtime_id.as_str();
+    for (generation, observed_runtime, retained) in [
+        (1, runtime_id, true),
+        (2, runtime_id, false),
+        (1, "foreign-runtime", false),
+    ] {
+        assert_eq!(
+            store
+                .native_prepared_runtime_authority(&record.payload.id, generation, observed_runtime)
+                .await
+                .unwrap(),
+            retained
+        );
+    }
     let request = record
         .payload
         .home
@@ -43,6 +74,17 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
         (created_b, b)
     };
     assert_eq!(warm.id, record.payload.id);
+    assert!(!store
+        .native_prepared_home_authority(home_request)
+        .await
+        .unwrap());
+    assert!(
+        !store
+            .native_prepared_runtime_authority(&warm.id, 1, runtime_id)
+            .await
+            .unwrap(),
+        "the Claimed reservation no longer supplies unowned runtime authority"
+    );
     let warm_fence = ready_receiver_token(&record).get_i64("fence").unwrap() as u64;
     let owned_lease = warm.operation_lease().expect("prepared Create authority");
     assert_eq!(owned_lease.op_fence, warm_fence + 1);

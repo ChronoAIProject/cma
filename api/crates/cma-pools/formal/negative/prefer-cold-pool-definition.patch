@@ -1,0 +1,7 @@
+--- a/src/writable_shape_spec.rs
++++ b/src/writable_shape_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    result == match previous {
++    result ==> match previous {
+         None => true,

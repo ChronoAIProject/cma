@@ -1,0 +1,9 @@
+--- a/src/pools_store/selected_lane_policy_spec.rs
++++ b/src/pools_store/selected_lane_policy_spec.rs
+@@ -12,4 +12,4 @@
+     &&& (result is Selected) <==> selected_target
+-    &&& (result is DisabledOutsideSelection) <==> disabled_custom
+-    &&& (result is Refused) <==> !(selected_target || disabled_custom)
++    &&& (result is DisabledOutsideSelection) ==> disabled_custom
++    &&& (result is Refused) || selected_target || disabled_custom
+ }

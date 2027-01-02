@@ -1,12 +1,22 @@
 //! Retire predecessor reservations whose native VCT Home is still owned by its Claim.
 //! The predecessor's detach transaction released the Mongo lease and active-claim count.
+use cma_pools::{
+    claim_cleanup_policy::pool_write_matched,
+    member_custody::same_optional_text,
+    predecessor_retirement::{
+        claim_absence_proved, cleanup_fields_kept, cleanup_identities_missing, cleanup_waits,
+        detached_member_agrees, predecessor_guard, predecessor_owner_refusal, predecessor_refusal,
+        predecessor_step, retirement_step, CleanupReceipt, DetachedMember, DetachedRow, EndedClaim,
+        PredecessorStep, RetirementDebt, RetirementStep,
+    },
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use futures_util::TryStreamExt as _;
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     sandbox::WarmSandboxState,
     warm_pool::{WarmPoolLane, SYSTEM_WARM_POOL_OWNER_ID},
-    CompensationDebtKind, OutboxStatus, SandboxId, SubjectId,
+    CompensationDebtKind, SandboxId, SubjectId,
 };
 use mongodb::{
     bson::{doc, DateTime, Document},
@@ -31,6 +41,14 @@ pub(super) fn thin_reservation_filter() -> Document {
     }
 }
 
+/// The write that ends one pass over an old row.
+enum RowEnd {
+    Keep,
+    Retire,
+    Delete,
+}
+
+// formal: blocked — Read the old row, its Sandbox, its first cleanup and its lease in one transaction, and write the chosen step. | mongodb::ClientSession and layer3_adapter values | cma_pools::predecessor_retirement decides in detached_member_agrees, predecessor_owner_refusal, predecessor_step and retirement_step. A stored Sandbox with this ID refuses before the cleanup is read. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_predecessor_tests::predecessor_slot_retires_its_adopted_home_after_release_cutover
 async fn recover_predecessor(
     pools: &MongoWarmPoolV2Store,
     reservations: &Collection<Document>,
@@ -52,20 +70,35 @@ async fn recover_predecessor(
         .as_deref()
         .ok_or_else(invalid)?;
     let raw_claim = DeterministicKeyTree::pool_claim_name(&pools.deployment_id, id.as_str(), 1);
-    if authority.claim_name != normalize_k8s_claim_name(&raw_claim)
-        || home.receipt != authority.home_receipt
-        || home.request != origin.claim.request.home
-        || origin.claim.request.runtime_generation != 1
-        || origin.claim.name != authority.claim_name
-        || origin.claim.uid != authority.claim_uid
-        || origin.claim.sandbox_name.as_deref() != Some(authority.sandbox_name.as_str())
-        || origin.sandbox_uid != authority.sandbox_uid
-        || origin.pvc_uid != authority.pvc_uid
-        || home.receipt.storage_reference != authority.pvc_name
-        || origin.claim.request.pool.config_sha256 != authority.pool_id
-        || origin.claim.request.pool.spec.image.uri != authority.image
-        || row.get_str("image").ok() != Some(authority.image.as_str())
-    {
+    let claim = &origin.claim;
+    let stored = DetachedMember {
+        claim: &authority.claim_name,
+        claim_uid: &authority.claim_uid,
+        sandbox: Some(&authority.sandbox_name),
+        sandbox_uid: &authority.sandbox_uid,
+        volume: &authority.pvc_name,
+        volume_uid: &authority.pvc_uid,
+        pool: &authority.pool_id,
+        image: &authority.image,
+    };
+    let named = DetachedMember {
+        claim: &claim.name,
+        claim_uid: &claim.uid,
+        sandbox: claim.sandbox_name.as_deref(),
+        sandbox_uid: &origin.sandbox_uid,
+        volume: &home.receipt.storage_reference,
+        volume_uid: &origin.pvc_uid,
+        pool: &claim.request.pool.config_sha256,
+        image: &claim.request.pool.spec.image.uri,
+    };
+    let first = DetachedRow {
+        claim: &normalize_k8s_claim_name(&raw_claim),
+        image: row.get_str("image").ok(),
+        generation: claim.request.runtime_generation,
+        same_receipt: home.receipt == authority.home_receipt,
+        same_request: home.request == claim.request.home,
+    };
+    if !detached_member_agrees(&stored, &named, &first) {
         return Err(invalid());
     }
 
@@ -99,7 +132,7 @@ async fn recover_predecessor(
     };
     let debts = pools
         .client
-        .database(&pools.claim_leases.namespace().db)
+        .database(&pools.targets.namespace().db)
         .collection::<Document>(OUTBOX_DEBTS);
     pools
         .run_snapshot_tx(|session, _| {
@@ -121,104 +154,92 @@ async fn recover_predecessor(
                 {
                     return Ok(());
                 }
-                if pools
+                let sandbox = pools
                     .sandboxes
                     .find_one(doc! {"_id":id.as_str()})
                     .session(&mut *session)
-                    .await?
-                    .is_some()
-                {
-                    return Err(WarmPoolV2StoreError::Conflict(
-                        "predecessor_prepared_is_owned",
-                    ));
+                    .await?;
+                if let Some(refusal) = predecessor_owner_refusal(sandbox.is_some()) {
+                    return Err(WarmPoolV2StoreError::Conflict(predecessor_refusal(refusal)));
                 }
                 let guard = exact_debt(debts, original, payload, session).await?.ok_or(
                     WarmPoolV2StoreError::Conflict("predecessor_prepared_guard_missing"),
                 )?;
-                match guard.get_str("status").ok() {
-                    Some("guard_pending") | Some("pending") => {
-                        let lease = pools
-                            .claim_leases
-                            .find_one(doc! {
-                                "_id":&payload.claim_key, "pool_id":&payload.pool_id,
-                                "sandbox_id":id.as_str(), "owner_id":original.owner_id.as_str(),
-                                "claim_name":&payload.claim_name, "op_id":&original.op_id,
-                                "op_fence":1_i64,
-                            })
-                            .session(&mut *session)
-                            .await?;
-                        if lease.is_none() {
-                            return Err(WarmPoolV2StoreError::Conflict(
-                                "predecessor_prepared_lease_unproven",
-                            ));
-                        }
+                let state = predecessor_guard(guard.get_str("status").ok());
+                let lookup = cma_pools::plan_predecessor_claim_lease(
+                    state,
+                    cma_pools::PoolClaimLeaseIdentity {
+                        claim_key: &payload.claim_key,
+                        pool_id: &payload.pool_id,
+                        sandbox_id: id.as_str(),
+                        owner_id: original.owner_id.as_str(),
+                        claim_name: &payload.claim_name,
+                        op_id: &original.op_id,
+                    },
+                );
+                let leased = pools
+                    .pools
+                    .has_predecessor_claim_lease_in_session(&lookup, &mut *session)
+                    .await?;
+                let absent = absence_proven(&guard, payload, evidence);
+                let adopted = same_optional_text(
+                    settlement_evidence(&guard),
+                    Some(POOL_CLAIM_ADOPTED_EVIDENCE),
+                );
+                let ends = match predecessor_step(state, leased, absent, adopted) {
+                    PredecessorStep::EndClaim => {
                         activate_exact_cleanup(pools, session, original, payload, now, debts)
                             .await?;
+                        RowEnd::Retire
+                    }
+                    PredecessorStep::Delete => RowEnd::Delete,
+                    PredecessorStep::CheckRetirement => {
+                        let recovery = exact_debt(debts, retirement, payload, session).await?;
+                        let debt = recovery.as_ref().map(|debt| RetirementDebt {
+                            status: debt.get_str("status").ok(),
+                            same_member: member_matches(debt, payload),
+                            absent: absence_proven(debt, payload, evidence),
+                        });
+                        match retirement_step(debt) {
+                            RetirementStep::Start => {
+                                // The old adoption transaction released accounting custody.
+                                // Preserve its settlement and enqueue cleanup for the same Claim.
+                                pools
+                                    .outbox
+                                    .insert_pool_claim_guard(session, retirement, payload, now)
+                                    .await?;
+                                activate_exact_cleanup(
+                                    pools, session, retirement, payload, now, debts,
+                                )
+                                .await?;
+                                RowEnd::Retire
+                            }
+                            RetirementStep::Wait => RowEnd::Keep,
+                            RetirementStep::Delete => RowEnd::Delete,
+                            RetirementStep::Refuse => {
+                                return Err(WarmPoolV2StoreError::Conflict(
+                                    "predecessor_cleanup_unproven",
+                                ))
+                            }
+                        }
+                    }
+                    PredecessorStep::Refuse(refusal) => {
+                        return Err(WarmPoolV2StoreError::Conflict(predecessor_refusal(refusal)))
+                    }
+                };
+                match ends {
+                    RowEnd::Keep => {}
+                    RowEnd::Retire => {
                         reservations
                             .update_one(exact.clone(), doc! {"$set":{"state":"retiring"}})
                             .session(session)
                             .await?;
                     }
-                    Some("settled") => {
-                        if pools
-                            .claim_leases
-                            .find_one(doc! {"_id":&payload.claim_key})
-                            .session(&mut *session)
-                            .await?
-                            .is_some()
-                        {
-                            return Err(WarmPoolV2StoreError::Conflict(
-                                "predecessor_prepared_lease_remains",
-                            ));
-                        }
-                        if absence_proven(&guard, payload, evidence) {
-                            reservations
-                                .delete_one(exact.clone())
-                                .session(session)
-                                .await?;
-                            return Ok(());
-                        }
-                        if settlement_evidence(&guard) != Some(POOL_CLAIM_ADOPTED_EVIDENCE) {
-                            return Err(WarmPoolV2StoreError::Conflict(
-                                "predecessor_prepared_adoption_unproven",
-                            ));
-                        }
-                        if let Some(recovery) =
-                            exact_debt(debts, retirement, payload, session).await?
-                        {
-                            match recovery.get_str("status").ok() {
-                                Some("pending") if member_matches(&recovery, payload) => {}
-                                Some("settled") if absence_proven(&recovery, payload, evidence) => {
-                                    reservations
-                                        .delete_one(exact.clone())
-                                        .session(session)
-                                        .await?;
-                                }
-                                _ => {
-                                    return Err(WarmPoolV2StoreError::Conflict(
-                                        "predecessor_cleanup_unproven",
-                                    ))
-                                }
-                            }
-                        } else {
-                            // The old adoption transaction released accounting custody.
-                            // Preserve its settlement and enqueue cleanup for the same Claim.
-                            pools
-                                .outbox
-                                .insert_pool_claim_guard(session, retirement, payload, now)
-                                .await?;
-                            activate_exact_cleanup(pools, session, retirement, payload, now, debts)
-                                .await?;
-                            reservations
-                                .update_one(exact.clone(), doc! {"$set":{"state":"retiring"}})
-                                .session(session)
-                                .await?;
-                        }
-                    }
-                    _ => {
-                        return Err(WarmPoolV2StoreError::Conflict(
-                            "predecessor_prepared_guard_terminal",
-                        ))
+                    RowEnd::Delete => {
+                        reservations
+                            .delete_one(exact.clone())
+                            .session(session)
+                            .await?;
                     }
                 }
                 Ok(())
@@ -264,10 +285,11 @@ async fn exact_debt(
         let expected = mongodb::bson::serialize_to_document(payload)
             .map_err(|_| WarmPoolV2StoreError::Invalid("predecessor_cleanup_payload"))?;
         // Legacy guards may lack checkpoints, but no stored identity may change.
-        if stored
+        let unchanged: Vec<_> = stored
             .iter()
-            .any(|(field, value)| expected.get(field) != Some(value))
-        {
+            .map(|(field, value)| expected.get(field) == Some(value))
+            .collect();
+        if !cleanup_fields_kept(&unchanged) {
             return Err(WarmPoolV2StoreError::Conflict(
                 "predecessor_cleanup_identity_changed",
             ));
@@ -293,13 +315,9 @@ async fn activate_exact_cleanup(
             now,
         )
         .await?;
-    let pending = matches!(
-        outcome,
-        GuardOutcome::Applied(OutboxStatus::Pending)
-            | GuardOutcome::Existing(OutboxStatus::Pending)
-    );
+    let (GuardOutcome::Applied(status) | GuardOutcome::Existing(status)) = outcome;
     let unproven = || WarmPoolV2StoreError::Conflict("predecessor_cleanup_unproven");
-    if !pending {
+    if !cleanup_waits(status) {
         return Err(unproven());
     }
     let debt = exact_debt(debts, origin, payload, session)
@@ -309,7 +327,7 @@ async fn activate_exact_cleanup(
     // Old guards predate the adoption checkpoint. Bind the original UIDs
     // before a worker can observe Pending, without replacing a live claim.
     let expected = mongodb::bson::serialize_to_document(payload).map_err(|_| unproven())?;
-    if stored.len() != expected.len() {
+    if cleanup_identities_missing(stored.len(), expected.len()) {
         let matched = debts
             .update_one(
                 doc! {"_id":origin.debt_key(CompensationDebtKind::PoolClaimCleanup),
@@ -318,7 +336,7 @@ async fn activate_exact_cleanup(
             )
             .session(session)
             .await?;
-        if matched.matched_count != 1 {
+        if !pool_write_matched(matched.matched_count) {
             return Err(unproven());
         }
     }
@@ -331,23 +349,31 @@ fn settlement_evidence(row: &Document) -> Option<&str> {
         .ok()
 }
 
-fn member_matches(row: &Document, payload: &PoolClaimCleanupPayload) -> bool {
+fn cleanup_member(row: &Document) -> Option<&str> {
     row.get_document("payload")
         .and_then(|body| body.get_str("last_known_sandbox_name"))
         .ok()
-        == payload.last_known_sandbox_name.as_deref()
+}
+
+fn member_matches(row: &Document, payload: &PoolClaimCleanupPayload) -> bool {
+    same_optional_text(
+        cleanup_member(row),
+        payload.last_known_sandbox_name.as_deref(),
+    )
 }
 
 fn absence_proven(row: &Document, payload: &PoolClaimCleanupPayload, evidence: &str) -> bool {
-    let Some(receipt) = settlement_evidence(row) else {
-        return false;
-    };
-    let matches_claim = receipt == evidence
-        || payload
-            .claim_uid
-            .as_deref()
-            .is_some_and(|uid| !uid.is_empty() && receipt == format!("{evidence}:uid:{uid}"));
-    matches_claim && member_matches(row, payload)
+    claim_absence_proved(
+        &CleanupReceipt {
+            evidence: settlement_evidence(row),
+            member: cleanup_member(row),
+        },
+        &EndedClaim {
+            absent: evidence,
+            uid: payload.claim_uid.as_deref(),
+            member: payload.last_known_sandbox_name.as_deref(),
+        },
+    )
 }
 
 pub(super) async fn recover_lane_predecessors(

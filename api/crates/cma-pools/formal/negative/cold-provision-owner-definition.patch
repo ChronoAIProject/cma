@@ -1,0 +1,6 @@
+--- a/src/cold_provision_spec.rs
++++ b/src/cold_provision_spec.rs
+@@ -3,3 +3,2 @@
+ pub open spec fn cold_provision_owner_rule(owner: Option<String>, fallback: &str, chosen: String) -> bool {
+-    &&& (owner matches Some(member) ==> chosen@ == member@)
+     &&& (owner is None ==> chosen@ == fallback@)

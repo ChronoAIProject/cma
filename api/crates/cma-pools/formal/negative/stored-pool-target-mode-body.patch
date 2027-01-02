@@ -1,0 +1,7 @@
+--- a/src/pools_store/target_bson_policy.rs
++++ b/src/pools_store/target_bson_policy.rs
+@@ -22,3 +22,3 @@
+     } else if label == "on_demand_cold" {
+-        Some(WarmPoolMode::OnDemandCold)
++        Some(WarmPoolMode::OperatorCustom)
+     } else {

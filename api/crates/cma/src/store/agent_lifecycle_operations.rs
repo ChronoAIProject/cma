@@ -18,18 +18,20 @@ use layer1_public::rest::{
 use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
+    error::Error,
     options::{IndexOptions, ReturnDocument},
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
+mod sign_in;
 mod startup;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
@@ -400,13 +402,6 @@ impl LifecycleRecord {
 fn driver(error: Error) -> StoreError {
     crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
-    )
 }
 
 // Expression type checks require a scalar date. Query $type/null predicates

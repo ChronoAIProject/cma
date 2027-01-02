@@ -1,7 +1,0 @@
---- a/src/agent_log_segments/capture_budget/rules_spec.rs
-+++ b/src/agent_log_segments/capture_budget/rules_spec.rs
-@@ -6,3 +6,3 @@
-     match result {
--        SizingStart::Conflict => active_count == 0,
-+        SizingStart::Conflict => active_count <= 1,
-         SizingStart::ReadProof(selected) => active_count != 0 && proof == Some(selected),

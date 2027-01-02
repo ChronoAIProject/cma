@@ -1,0 +1,6 @@
+--- a/src/pools_store/op_lease_policy_spec.rs
++++ b/src/pools_store/op_lease_policy_spec.rs
+@@ -17,3 +17,2 @@
+         &&& (original is None) <==> current == admitted
+-        &&& (original matches Some(fence) ==> fence as int == admitted as int)
+     })

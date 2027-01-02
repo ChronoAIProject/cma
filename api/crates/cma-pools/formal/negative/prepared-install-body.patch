@@ -1,0 +1,6 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -333,3 +333,2 @@
+         && !credential.pending
+-        && !credential.revoke_debt
+         && !credential.service_grants

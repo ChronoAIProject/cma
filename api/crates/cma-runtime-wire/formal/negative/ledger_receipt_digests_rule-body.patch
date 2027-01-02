@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -359,3 +359,3 @@
+     ))]
+-    while index < values.len() {
++    while index < values.len() && index == 0 {
+         if let Some(text) = values[index] {
