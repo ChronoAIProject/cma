@@ -1,5 +1,8 @@
 pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::sandbox_operation::operation_owns_work;
+use cma_sandbox_domain::sandbox_validation::{
+    sandbox_header, sandbox_tail, SandboxHeaderRefusal, SandboxTailRefusal,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -116,24 +119,27 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: open — The exact header and tail surround the existing ordered retained-state validation.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if let Some(execution) = self.work.execution {
             execution.validate()?;
         }
-        if self.name.trim().is_empty() || self.name.len() > 64 {
-            return Err(SandboxModelError::invalid_value("sandbox.name"));
-        }
-        if !(1..=16).contains(&self.limits.max_workspaces)
-            || !(1..=16).contains(&self.limits.max_agents_per_workspace)
-        {
-            return Err(SandboxModelError::invalid_value("sandbox.limits"));
-        }
-        if self.revision == 0 {
-            return Err(SandboxModelError::invalid_value("sandbox.revision"));
-        }
-        if (self.status == SandboxStatus::Failed) != self.failure.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.failure"));
-        }
+        sandbox_header(
+            &self.name,
+            self.limits.max_workspaces,
+            self.limits.max_agents_per_workspace,
+            self.revision,
+            self.status,
+            self.failure.as_ref(),
+        )
+        .map_err(|refusal| {
+            SandboxModelError::invalid_value(match refusal {
+                SandboxHeaderRefusal::Name => "sandbox.name",
+                SandboxHeaderRefusal::Limits => "sandbox.limits",
+                SandboxHeaderRefusal::Revision => "sandbox.revision",
+                SandboxHeaderRefusal::Failure => "sandbox.failure",
+            })
+        })?;
         if self
             .work
             .retirement_credential_recovery
@@ -164,16 +170,19 @@ impl Sandbox {
         self.lifecycle.validate(self)?;
         self.validate_runtime_generation()?;
         self.validate_checkpoint_capture()?;
-        if self.status == SandboxStatus::Paused && self.runtime.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.runtime"));
-        }
-        if (self.status == SandboxStatus::Retired) != self.retired_at.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.retired_at"));
-        }
-        if self.purge_after.is_some() && self.retired_at.is_none() {
-            return Err(SandboxModelError::invalid_value("sandbox.purge_after"));
-        }
-        Ok(())
+        sandbox_tail(
+            self.status,
+            self.runtime.as_ref(),
+            self.retired_at.as_deref(),
+            self.purge_after.as_deref(),
+        )
+        .map_err(|refusal| {
+            SandboxModelError::invalid_value(match refusal {
+                SandboxTailRefusal::Runtime => "sandbox.runtime",
+                SandboxTailRefusal::Retirement => "sandbox.retired_at",
+                SandboxTailRefusal::Purge => "sandbox.purge_after",
+            })
+        })
     }
 
     pub fn transition(

@@ -1,0 +1,7 @@
+--- a/src/sandbox_validation_spec.rs
++++ b/src/sandbox_validation_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    valid <==> (1 <= command <= 600 && command <= total <= 1_800 && 1 <= depth <= 1_000)
++    valid ==> (1 <= command <= 600 && command <= total <= 1_800 && 1 <= depth <= 1_000)
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_validation_spec.rs
++++ b/src/sandbox_validation_spec.rs
+@@ -33,4 +33,4 @@
+     let purge_valid = purge is None || retired is Some;
+-    &&& ((result matches Err(SandboxTailRefusal::Runtime)) <==> !runtime_valid)
+-    &&& ((result matches Err(SandboxTailRefusal::Retirement)) <==> runtime_valid && !retirement_valid)
++    &&& ((result matches Err(SandboxTailRefusal::Runtime)) ==> !runtime_valid)
++    &&& ((result matches Err(SandboxTailRefusal::Retirement)) ==> !(runtime_valid && retirement_valid))
+     &&& ((result matches Err(SandboxTailRefusal::Purge)) <==>

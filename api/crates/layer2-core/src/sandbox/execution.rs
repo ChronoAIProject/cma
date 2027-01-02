@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use cma_sandbox_domain::sandbox_validation::provisioning_execution_bounds;
+
 use super::SandboxModelError;
 
 /// Deployment execution policy pinned before a provisioning side effect.
@@ -22,11 +24,13 @@ impl Default for ProvisioningExecution {
 }
 
 impl ProvisioningExecution {
+    // formal: core — Validate the original command, total and clone-depth bounds. | cma_sandbox_domain::sandbox_validation::provisioning_execution_bounds
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if !(1..=600).contains(&self.command_timeout_seconds)
-            || !(self.command_timeout_seconds..=1_800).contains(&self.total_timeout_seconds)
-            || !(1..=1_000).contains(&self.clone_depth)
-        {
+        if !provisioning_execution_bounds(
+            self.command_timeout_seconds,
+            self.total_timeout_seconds,
+            self.clone_depth,
+        ) {
             return Err(SandboxModelError::invalid_value("provisioning.execution"));
         }
         Ok(())
