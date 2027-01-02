@@ -8299,3 +8299,175 @@ items = [
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_matches",
     "retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which other members may have ended while they hold Sandbox operations of one scope."
+items = [
+    "sandbox_transactions::candidate_owner_rules",
+    "sandbox_transactions::candidate_owner_rules::EndedMembers",
+    "sandbox_transactions::candidate_owner_rules::EndedMembers::ended_by",
+    "sandbox_transactions::candidate_owner_rules::EndedMembers::expired",
+    "sandbox_transactions::candidate_owner_rules::EndedMembers::members",
+    "sandbox_transactions::candidate_owner_rules::EndedMembers::text_type",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders::live_after_ms",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders::not_member",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders::phases",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders::shards",
+    "sandbox_transactions::candidate_owner_rules::ForeignHolders::statuses",
+    "sandbox_transactions::candidate_owner_rules::ended_members",
+    "sandbox_transactions::candidate_owner_rules::foreign_holders",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Rules for claiming, renewing and releasing one held operation."
+items = [
+    "sandbox_transactions::operation_claim_rules",
+    "sandbox_transactions::operation_claim_rules::ClaimPolicy",
+    "sandbox_transactions::operation_claim_rules::ClaimPolicy::Expired",
+    "sandbox_transactions::operation_claim_rules::ClaimPolicy::TerminatedOwner",
+    "sandbox_transactions::operation_claim_rules::ClaimPolicy::Unclaimed",
+    "sandbox_transactions::operation_claim_rules::LeaseClaim",
+    "sandbox_transactions::operation_claim_rules::LeaseClaim::Reacquire",
+    "sandbox_transactions::operation_claim_rules::LeaseClaim::TakeOver",
+    "sandbox_transactions::operation_claim_rules::LostIssuance",
+    "sandbox_transactions::operation_claim_rules::LostIssuance::Predecessor",
+    "sandbox_transactions::operation_claim_rules::LostIssuance::Settled",
+    "sandbox_transactions::operation_claim_rules::OtherFence",
+    "sandbox_transactions::operation_claim_rules::claim_custody_admitted",
+    "sandbox_transactions::operation_claim_rules::claim_cutoff",
+    "sandbox_transactions::operation_claim_rules::claim_death_witnessed",
+    "sandbox_transactions::operation_claim_rules::claim_next",
+    "sandbox_transactions::operation_claim_rules::claim_policy_admits",
+    "sandbox_transactions::operation_claim_rules::claim_termination",
+    "sandbox_transactions::operation_claim_rules::claimed_epoch",
+    "sandbox_transactions::operation_claim_rules::claimed_fence",
+    "sandbox_transactions::operation_claim_rules::confirmed_renewal",
+    "sandbox_transactions::operation_claim_rules::lease_claim",
+    "sandbox_transactions::operation_claim_rules::lease_release_admitted",
+    "sandbox_transactions::operation_claim_rules::lost_issuance_admitted",
+    "sandbox_transactions::operation_claim_rules::named_member",
+    "sandbox_transactions::operation_claim_rules::renewal_retry_phase",
+    "sandbox_transactions::operation_claim_rules::renewed_until",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what the fence of one Sandbox operation admits."
+items = [
+    "sandbox_transactions::operation_phase_rules",
+    "sandbox_transactions::operation_phase_rules::confirmed_transition",
+    "sandbox_transactions::operation_phase_rules::fence_refusal",
+    "sandbox_transactions::operation_phase_rules::missing_claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide each step of a claim, a renewal and a release of one held Sandbox operation."
+items = [
+    "sandbox_transactions::operation_step_rules",
+    "sandbox_transactions::operation_step_rules::CLAIM_ATTEMPTS",
+    "sandbox_transactions::operation_step_rules::ClaimRun",
+    "sandbox_transactions::operation_step_rules::ClaimRun::Attempt",
+    "sandbox_transactions::operation_step_rules::ClaimRun::Attempt::repeated",
+    "sandbox_transactions::operation_step_rules::ClaimRun::GiveUp",
+    "sandbox_transactions::operation_step_rules::ClaimRun::GiveUp::0",
+    "sandbox_transactions::operation_step_rules::ClaimRun::InvalidCustody",
+    "sandbox_transactions::operation_step_rules::ClaimRun::Superseded",
+    "sandbox_transactions::operation_step_rules::ClaimableLease",
+    "sandbox_transactions::operation_step_rules::ClaimableLease::ended_by_ms",
+    "sandbox_transactions::operation_step_rules::ClaimableLease::retry_at",
+    "sandbox_transactions::operation_step_rules::ClaimableLease::retry_by_ms",
+    "sandbox_transactions::operation_step_rules::ClaimableLease::until_ms",
+    "sandbox_transactions::operation_step_rules::HeldSandboxLease",
+    "sandbox_transactions::operation_step_rules::HeldSandboxLease::lease",
+    "sandbox_transactions::operation_step_rules::HeldSandboxLease::shard",
+    "sandbox_transactions::operation_step_rules::HeldSandboxLease::status",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::Answer",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::Answer::0",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::ReadBack",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::ReadBack::0",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::Superseded",
+    "sandbox_transactions::operation_step_rules::LostDispatchStep::Write",
+    "sandbox_transactions::operation_step_rules::MemberEnd",
+    "sandbox_transactions::operation_step_rules::MemberEnd::ended_by",
+    "sandbox_transactions::operation_step_rules::MemberEnd::expired",
+    "sandbox_transactions::operation_step_rules::MemberEnd::member",
+    "sandbox_transactions::operation_step_rules::MemberEnd::text_type",
+    "sandbox_transactions::operation_step_rules::NoSuccessor",
+    "sandbox_transactions::operation_step_rules::NoSuccessor::Epoch",
+    "sandbox_transactions::operation_step_rules::NoSuccessor::Epoch::0",
+    "sandbox_transactions::operation_step_rules::NoSuccessor::Lease",
+    "sandbox_transactions::operation_step_rules::RenewalFacts",
+    "sandbox_transactions::operation_step_rules::RenewalFacts::deadline_ms",
+    "sandbox_transactions::operation_step_rules::RenewalFacts::held_ms",
+    "sandbox_transactions::operation_step_rules::RenewalFacts::phase",
+    "sandbox_transactions::operation_step_rules::RenewalFacts::renewed_ms",
+    "sandbox_transactions::operation_step_rules::RenewalFacts::written",
+    "sandbox_transactions::operation_step_rules::RenewalStep",
+    "sandbox_transactions::operation_step_rules::RenewalStep::AtDeadline",
+    "sandbox_transactions::operation_step_rules::RenewalStep::Mismatch",
+    "sandbox_transactions::operation_step_rules::RenewalStep::ReadBack",
+    "sandbox_transactions::operation_step_rules::RenewalStep::ReadBack::0",
+    "sandbox_transactions::operation_step_rules::RenewalStep::ReadTime",
+    "sandbox_transactions::operation_step_rules::RenewalStep::Write",
+    "sandbox_transactions::operation_step_rules::RenewalStep::Write::0",
+    "sandbox_transactions::operation_step_rules::claim_run",
+    "sandbox_transactions::operation_step_rules::claim_successor",
+    "sandbox_transactions::operation_step_rules::claimable_lease",
+    "sandbox_transactions::operation_step_rules::handed_result",
+    "sandbox_transactions::operation_step_rules::held_sandbox_lease",
+    "sandbox_transactions::operation_step_rules::lost_dispatch_step",
+    "sandbox_transactions::operation_step_rules::member_end",
+    "sandbox_transactions::operation_step_rules::renewal_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how one attempt of a lifecycle phase write ends and what is measured."
+items = [
+    "sandbox_transactions::phase_write_rules",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome::Aborted",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome::Committed",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome::ConfirmedByReadback",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome::Refused",
+    "sandbox_transactions::phase_write_rules::MeasuredOutcome::Unconfirmed",
+    "sandbox_transactions::phase_write_rules::PhaseNext",
+    "sandbox_transactions::phase_write_rules::PhaseNext::Answer",
+    "sandbox_transactions::phase_write_rules::PhaseNext::Commit",
+    "sandbox_transactions::phase_write_rules::PhaseNext::Publish",
+    "sandbox_transactions::phase_write_rules::PhaseNext::ReadBack",
+    "sandbox_transactions::phase_write_rules::PhaseNext::Refuse",
+    "sandbox_transactions::phase_write_rules::PhaseNext::Retry",
+    "sandbox_transactions::phase_write_rules::PhaseResult",
+    "sandbox_transactions::phase_write_rules::PhaseResult::Applied",
+    "sandbox_transactions::phase_write_rules::PhaseResult::CommitAborted",
+    "sandbox_transactions::phase_write_rules::PhaseResult::CommitFailed",
+    "sandbox_transactions::phase_write_rules::PhaseResult::CommitUnknown",
+    "sandbox_transactions::phase_write_rules::PhaseResult::Committed",
+    "sandbox_transactions::phase_write_rules::PhaseResult::Refused",
+    "sandbox_transactions::phase_write_rules::PhaseResult::Replayed",
+    "sandbox_transactions::phase_write_rules::PhaseResult::StartFailed",
+    "sandbox_transactions::phase_write_rules::PhaseResult::StartFailed::transient",
+    "sandbox_transactions::phase_write_rules::PhaseResult::WriteFailed",
+    "sandbox_transactions::phase_write_rules::PhaseResult::WriteFailed::transient",
+    "sandbox_transactions::phase_write_rules::abort_awaits_reply",
+    "sandbox_transactions::phase_write_rules::acknowledged_outcome",
+    "sandbox_transactions::phase_write_rules::phase_next",
+    "sandbox_transactions::phase_write_rules::phase_outcome",
+    "sandbox_transactions::phase_write_rules::readback_outcome",
+    "sandbox_transactions::phase_write_rules::write_result",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide the stored epoch of one Sandbox receiver."
+items = [
+    "sandbox_transactions::receiver_incarnation_rules",
+    "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
+    "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
+]

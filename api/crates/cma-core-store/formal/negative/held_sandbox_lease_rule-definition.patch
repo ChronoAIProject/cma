@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -61,5 +61,5 @@
+     sandbox: &str, shard: u16, status: &str, lease: &LeaseObservation<'_>, fence: i64, held: HeldSandboxLease<'_>,
+ ) -> bool {
+-    held.shard == shard && held.status@ == status@ && displaced_lease_rule(sandbox, lease, fence, held.lease)
++    held.shard == shard && displaced_lease_rule(sandbox, lease, fence, held.lease)
+ }
+ 

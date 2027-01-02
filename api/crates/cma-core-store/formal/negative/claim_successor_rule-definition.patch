@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -71,5 +71,5 @@
+ pub open spec fn claim_successor_rule<L, E>(lease: Option<L>, epoch: Result<u64, E>, parts: Result<(L, u64), NoSuccessor<E>>) -> bool {
+     match lease {
+-        None => parts == Err::<(L, u64), NoSuccessor<E>>(NoSuccessor::Lease),
++        None => parts is Err,
+         Some(lease) => match epoch {
+             Err(error) => parts == Err::<(L, u64), NoSuccessor<E>>(NoSuccessor::Epoch(error)),

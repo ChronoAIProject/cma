@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -221,4 +221,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures handed_result_rule(named, same, kept)))]
+ pub fn handed_result(named: bool, same: bool) -> bool {
+-    named && same
++    named || same
+ }

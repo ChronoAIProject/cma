@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/candidate_owner_rules_spec.rs
++++ b/src/sandbox_transactions/candidate_owner_rules_spec.rs
+@@ -21,5 +21,5 @@
+     match asked {
+         None => shards@.len() == 0,
+-        Some(asked) => shards@.len() > 0 && forall |row: HolderRow| #[trigger] holder_selected(asked, row) <==> {
++        Some(asked) => shards@.len() > 0 && forall |row: HolderRow| #[trigger] holder_selected(asked, row) ==> {
+             &&& shards@.contains(row.shard)
+             &&& (row.status == "provisioning"@ || row.status == "pausing"@ || row.status == "reviving"@ || row.status == "rotating"@)

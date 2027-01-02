@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -28,5 +28,5 @@
+                 step matches RenewalStep::ReadBack(until) && renewed_until_rule(facts.phase, renewed_ms, facts.held_ms, facts.deadline_ms, Some(until))
+             } else {
+-                step is Mismatch
++                true
+             },
+         }

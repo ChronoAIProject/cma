@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/candidate_owner_rules_spec.rs
++++ b/src/sandbox_transactions/candidate_owner_rules_spec.rs
+@@ -35,5 +35,5 @@
+         Some(asked) => {
+             &&& members@.len() > 0 && asked.members@ == members@
+-            &&& asked.ended_by@ == "terminated_by_incarnation"@ && asked.text_type@ == "string"@ && asked.expired@ == "expires_at"@
++            &&& asked.ended_by@ == "terminated_by_incarnation"@ && asked.text_type@ == "string"@
+         },
+     }

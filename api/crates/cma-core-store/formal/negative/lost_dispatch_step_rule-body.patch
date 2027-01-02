@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -99,5 +99,5 @@
+     written: Option<Result<K, U>>,
+ ) -> LostDispatchStep<K, U> {
+-    if !admitted {
++    if !admitted && written.is_none() {
+         return LostDispatchStep::Superseded;
+     }

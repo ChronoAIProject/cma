@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -75,5 +75,5 @@
+     match facts.written {
+         None => RenewalStep::Write(until),
+-        Some(false) => RenewalStep::Mismatch,
++        Some(false) => RenewalStep::ReadBack(until),
+         Some(true) => RenewalStep::ReadBack(until),
+     }

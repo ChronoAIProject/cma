@@ -1,0 +1,11 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -212,6 +212,6 @@
+ ) -> Result<(L, u64), NoSuccessor<E>> {
+     match (lease, epoch) {
+-        (None, _) => Err(NoSuccessor::Lease),
+-        (Some(_), Err(error)) => Err(NoSuccessor::Epoch(error)),
++        (None, Ok(_)) => Err(NoSuccessor::Lease),
++        (_, Err(error)) => Err(NoSuccessor::Epoch(error)),
+         (Some(lease), Ok(epoch)) => Ok((lease, epoch)),
+     }

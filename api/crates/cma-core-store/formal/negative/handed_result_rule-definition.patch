@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules_spec.rs
++++ b/src/sandbox_transactions/operation_step_rules_spec.rs
+@@ -80,5 +80,5 @@
+ 
+ pub open spec fn handed_result_rule(named: bool, same: bool, kept: bool) -> bool {
+-    kept <==> named && same
++    kept ==> same
+ }
+ 
