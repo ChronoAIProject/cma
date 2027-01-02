@@ -1,0 +1,12 @@
+--- a/src/retained_provider_readback/revive_forward_companions_spec.rs
++++ b/src/retained_provider_readback/revive_forward_companions_spec.rs
+@@ -9,6 +9,4 @@
+ ) -> bool {
+-    result == match status {
+-        AgentStatus::Ready => ForwardReviveCommand::Runnable,
+-        AgentStatus::Failed => ForwardReviveCommand::Failed { code: unavailable, at },
+-        _ => ForwardReviveCommand::Refused(conflict),
+-    }
++    &&& (status is Ready <==> result == ForwardReviveCommand::Runnable)
++    &&& (status is Failed <==> result is Failed)
++    &&& ((!(status is Ready) && !(status is Failed)) <==> result == ForwardReviveCommand::Refused(conflict))

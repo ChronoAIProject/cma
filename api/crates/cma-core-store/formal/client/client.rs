@@ -1175,3 +1175,6 @@ mod operation_phase_client;
 mod operation_step_rules_client;
 mod phase_write_client;
 mod receiver_incarnation_client;
+
+#[path = "revive_forward_companions_client.rs"]
+mod revive_forward_companions_client;

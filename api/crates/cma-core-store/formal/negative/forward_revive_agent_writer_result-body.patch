@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/revive_forward_companions.rs
++++ b/src/retained_provider_readback/revive_forward_companions.rs
+@@ -62,2 +62,2 @@
+-        Some(_) => ForwardReviveAgentWriter::Segmented,
++        Some(_) => ForwardReviveAgentWriter::Legacy,
+         None => ForwardReviveAgentWriter::Legacy,

@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_forward_companions.rs
++++ b/src/retained_provider_readback/revive_forward_companions.rs
+@@ -32,2 +32,5 @@
+-        AgentStatus::Failed => ForwardReviveCommand::Failed { code: unavailable, at },
++        AgentStatus::Failed => {
++            let _ = (unavailable, at);
++            ForwardReviveCommand::Refused(conflict)
++        }
+         _ => ForwardReviveCommand::Refused(conflict),
