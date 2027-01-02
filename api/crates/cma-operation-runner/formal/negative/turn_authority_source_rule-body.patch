@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules.rs
++++ b/src/fenced_timeout/turn_input_rules.rs
+@@ -25,3 +25,3 @@
+     match (settings, execution) {
+-        (Some(settings), _) => TurnAuthoritySource::Settings(settings),
++        (Some(settings), _) => TurnAuthoritySource::Personal,
+         (None, Some(execution)) => TurnAuthoritySource::Execution(execution),

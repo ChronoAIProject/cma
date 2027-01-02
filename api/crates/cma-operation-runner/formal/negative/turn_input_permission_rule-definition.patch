@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules_spec.rs
++++ b/src/fenced_timeout/turn_input_rules_spec.rs
+@@ -29,3 +29,3 @@
+         Seen::SettingsFence(Ok(())) => result == Next::Accept,
+-        Seen::SettingsFence(Err(error)) => result == Next::SettingsError(error),
++        Seen::SettingsFence(Err(error)) => result is SettingsError,
+         Seen::ExecutionFence(allowed) | Seen::Personal(allowed) =>

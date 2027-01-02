@@ -958,3 +958,6 @@ mod turn_publication_client;
 
 #[path = "turn_binding_authority_client.rs"]
 mod turn_binding_authority_client;
+
+#[path = "turn_input_client.rs"]
+mod turn_input_client;

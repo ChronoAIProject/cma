@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_input_rules.rs
++++ b/src/fenced_timeout/turn_input_rules.rs
+@@ -286,3 +286,3 @@
+     };
+-    if identity.stopping {
++    if !identity.stopping {
+         return Next::Refused(Refusal::Stopping(identity.status));
