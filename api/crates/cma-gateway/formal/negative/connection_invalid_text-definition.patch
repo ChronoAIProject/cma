@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -66,3 +66,3 @@
+     } else if !text_ok {
+-        result == Err(ConnectionIssue::Text)
++        result.is_err()
+     } else if !setup_parsed {

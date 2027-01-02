@@ -110,6 +110,59 @@ pub fn connection_target_url(scheme: &str, username: &str, has_password: bool) -
     scheme == "https" && username.is_empty() && !has_password
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TargetUrl<'a> {
+    pub scheme: &'a str,
+    pub username: &'a str,
+    pub has_password: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConnectionIssue {
+    Reference,
+    Text,
+    SetupParse,
+    SetupPolicy,
+    TargetParse,
+    TargetPolicy,
+}
+
+// Rule — Select the first refusal on the original receipt, including both optional URL observations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_validation_rule(
+    reference, status, label, setup, target, result,
+)))]
+pub fn connection_validation(
+    reference: &str,
+    status: &str,
+    label: Option<&str>,
+    setup: Option<Result<SetupUrl<'_>, ()>>,
+    target: Option<Result<TargetUrl<'_>, ()>>,
+) -> Result<(), ConnectionIssue> {
+    if super::target_text::connection_reference(reference, ()).is_err() {
+        return Err(ConnectionIssue::Reference);
+    }
+    if !connection_text_allowed(status, label) {
+        return Err(ConnectionIssue::Text);
+    }
+    if let Some(parsed) = setup {
+        let Ok(url) = parsed else {
+            return Err(ConnectionIssue::SetupParse);
+        };
+        if !connection_setup_url(url) {
+            return Err(ConnectionIssue::SetupPolicy);
+        }
+    }
+    if let Some(parsed) = target {
+        let Ok(url) = parsed else {
+            return Err(ConnectionIssue::TargetParse);
+        };
+        if !connection_target_url(url.scheme, url.username, url.has_password) {
+            return Err(ConnectionIssue::TargetPolicy);
+        }
+    }
+    Ok(())
+}
+
 // Rule — An incomplete census has no usable connection or channel counts.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_census_rule(complete, connections, channels, result)))]
 pub fn connection_census(complete: bool, connections: u64, channels: u64) -> Option<(u64, u64)> {

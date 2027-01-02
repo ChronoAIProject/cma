@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/measured_rules_spec.rs
++++ b/src/sandbox_usage_evidence/measured_rules_spec.rs
+@@ -54,3 +54,3 @@
+     let disjoint = measured_disjoint_rule(claims, sandbox, minute);
+-    &&& valid ==> (if disjoint { result == Ok(()) } else { result == Err(BindingIssue::Overlap) })
++    &&& valid ==> (if disjoint { result == Ok(()) } else { result.is_err() })
+     &&& forall |i: int| 0 <= i < rows.len()

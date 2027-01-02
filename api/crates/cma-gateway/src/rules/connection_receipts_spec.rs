@@ -44,6 +44,40 @@ pub open spec fn connection_target_url_rule(scheme: &str, username: &str, has_pa
     result == (scheme@ == "https"@ && username@.len() == 0 && !has_password)
 }
 
+pub open spec fn connection_validation_rule(
+    reference: &str, status: &str, label: Option<&str>,
+    setup: Option<Result<SetupUrl<'_>, ()>>, target: Option<Result<TargetUrl<'_>, ()>>,
+    result: Result<(), ConnectionIssue>,
+) -> bool {
+    let reference_ok = super::target_text::connection_reference_rule(reference, (), Ok(()));
+    let text_ok = connection_receipt_text_rule(status, label, true);
+    let setup_parsed = !(setup matches Some(Err(_)));
+    let setup_ok = match setup {
+        Some(Ok(url)) => connection_setup_url_rule(url, true),
+        _ => true,
+    };
+    let target_parsed = !(target matches Some(Err(_)));
+    let target_ok = match target {
+        Some(Ok(url)) => connection_target_url_rule(url.scheme, url.username, url.has_password, true),
+        _ => true,
+    };
+    if !reference_ok {
+        result == Err(ConnectionIssue::Reference)
+    } else if !text_ok {
+        result == Err(ConnectionIssue::Text)
+    } else if !setup_parsed {
+        result == Err(ConnectionIssue::SetupParse)
+    } else if !setup_ok {
+        result == Err(ConnectionIssue::SetupPolicy)
+    } else if !target_parsed {
+        result == Err(ConnectionIssue::TargetParse)
+    } else if !target_ok {
+        result == Err(ConnectionIssue::TargetPolicy)
+    } else {
+        result == Ok(())
+    }
+}
+
 pub open spec fn connection_census_rule(complete: bool, connections: u64, channels: u64, result: Option<(u64, u64)>) -> bool {
     (complete ==> result == Some((connections, channels))) && (!complete ==> result is None)
 }

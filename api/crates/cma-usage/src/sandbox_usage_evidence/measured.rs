@@ -1,4 +1,6 @@
-use super::measured_rules::{measured_bindings_disjoint, MeasuredBindingClaim};
+use super::measured_rules::{
+    binding_validation, BindingIssue, BindingObservation, MeasuredBindingClaim,
+};
 use super::{measured_model::*, quantize::scaled_half_even};
 use crate::sandbox_metrics::{aggregate, Aggregate, Binding, BindingKind, ProofStatus, Range};
 use cma_sandbox_contract::sandbox_metrics::PhysicalSeries;
@@ -209,50 +211,51 @@ fn metric(
     })
 }
 
-// formal: core — Check every canonical binding for a conflicting claim in the minute. | Stored physical identity encoding | Pass each original key and binding range after the existing validation and duplicate checks. | sandbox_usage_evidence::measured_rules::measured_bindings_disjoint
+// formal: core — Select the first invalid or conflicting binding before the measured-minute overlap check. | BTreeMap, Binding equality and physical key encoding | Keep the actual previous record comparison, owner, versions, validity and physical claim in input order. | sandbox_usage_evidence::measured_rules::binding_validation
 fn validate_bindings(
     bindings: Vec<Binding>,
     expected: &ExpectedMinute,
 ) -> Result<Vec<Binding>, MeasuredError> {
-    let mut unique = BTreeMap::new();
-    for binding in bindings {
-        if binding.id.is_empty()
-            || binding.revision == 0
-            || binding.schema_version != 1
-            || binding.proof_version != 1
-            || binding.valid_until.is_some_and(|v| v < binding.valid_from)
-        {
-            return Err(MeasuredError::Invalid);
-        }
-        if binding.sandbox_id == expected.sandbox_id && binding.owner_subject != expected.owner {
-            return Err(MeasuredError::Attribution);
-        }
-        if let Some(previous) = unique.insert(binding.id.clone(), binding.clone()) {
-            if previous != binding {
-                return Err(MeasuredError::Attribution);
-            }
-        }
-    }
-    let values: Vec<Binding> = unique.into_values().collect();
     let minute = Range {
         from: expected.bucket_start,
         to: expected.bucket_start + 60,
     };
-    let physical_keys: Vec<_> = values.iter().map(Binding::physical_key).collect();
-    let claims: Vec<_> = values
+    let physical_keys: Vec<_> = bindings.iter().map(Binding::physical_key).collect();
+    let mut unique = BTreeMap::new();
+    let rows: Vec<_> = bindings
         .iter()
         .zip(&physical_keys)
-        .map(|(binding, physical_key)| MeasuredBindingClaim {
-            id: binding.id.as_str(),
-            sandbox: binding.sandbox_id.as_str(),
-            physical_key: physical_key.as_str(),
-            range: binding.range(minute.to),
+        .map(|(binding, physical_key)| BindingObservation {
+            claim: MeasuredBindingClaim {
+                id: &binding.id,
+                sandbox: &binding.sandbox_id,
+                physical_key,
+                range: binding.range(minute.to),
+            },
+            revision: binding.revision,
+            schema_version: binding.schema_version,
+            proof_version: binding.proof_version,
+            valid_from: binding.valid_from,
+            valid_until: binding.valid_until,
+            owner: &binding.owner_subject,
+            previous_equal: unique
+                .insert(&binding.id, binding)
+                .map(|prior| prior == binding),
         })
         .collect();
-    if !measured_bindings_disjoint(&claims, expected.sandbox_id.as_str(), minute) {
-        return Err(MeasuredError::Attribution);
-    }
-    Ok(values)
+    binding_validation(&rows, &expected.sandbox_id, &expected.owner, minute).map_err(|issue| {
+        match issue {
+            BindingIssue::EmptyId
+            | BindingIssue::Revision
+            | BindingIssue::Schema
+            | BindingIssue::Proof
+            | BindingIssue::Reversed => MeasuredError::Invalid,
+            BindingIssue::Owner | BindingIssue::Duplicate | BindingIssue::Overlap => {
+                MeasuredError::Attribution
+            }
+        }
+    })?;
+    Ok(unique.into_values().cloned().collect())
 }
 
 fn intervals(ranges: &[Range], minute: u64) -> Result<Vec<Range>, MeasuredError> {
