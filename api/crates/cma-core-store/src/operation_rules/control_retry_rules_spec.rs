@@ -66,4 +66,20 @@ pub open spec fn control_retry_digest_read_result<T, R, H>(
     }
 }
 
+
+pub open spec fn control_retry_hash_result(
+    stored_digest: Option<(bool, &[u8])>,
+    expected_digest: &[u8],
+    stored_hash: Option<&[u8]>,
+    expected_hash: &[u8],
+    head_sequence: u64,
+    sequence: u64,
+    matches: bool,
+) -> bool {
+    let digest = stored_digest matches Some((same_subtype, bytes))
+        && same_subtype && bytes@ == expected_digest@;
+    let raw_tail = stored_hash matches Some(bytes) && bytes@ == expected_hash@;
+    matches == (digest && raw_tail && head_sequence == sequence)
+}
+
 }

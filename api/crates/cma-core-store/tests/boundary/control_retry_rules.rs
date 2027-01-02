@@ -1,6 +1,7 @@
 use cma_core_store::operation_rules::control_retry_rules::{
-    control_retry_capacity, control_retry_digest_read, control_retry_log, RetainedRetryReceipt,
-    RetryCapacityPlan, RetryDigestRead, RetryFailure, RetryFailureDetail, RetryLogPlan,
+    control_retry_capacity, control_retry_digest_read, control_retry_hash_matches,
+    control_retry_log, RetainedRetryReceipt, RetryCapacityPlan, RetryDigestRead, RetryFailure,
+    RetryFailureDetail, RetryLogPlan,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 
@@ -81,4 +82,39 @@ fn retry_digest_requires_an_exact_retained_receipt_and_history() {
         control_retry_digest_read("delete", 3, 7, Some(10), Some(record()), Some(30)),
         RetryDigestRead::DoesNotMatch
     ));
+}
+
+#[test]
+fn retry_history_requires_both_digests_and_the_exact_head() {
+    let digest = [11, 12];
+    let raw = [21, 22];
+    for (stored_digest, stored_hash, head, matches) in [
+        (
+            Some((true, digest.as_slice())),
+            Some(raw.as_slice()),
+            7,
+            true,
+        ),
+        (
+            Some((false, digest.as_slice())),
+            Some(raw.as_slice()),
+            7,
+            false,
+        ),
+        (Some((true, &[11, 13])), Some(raw.as_slice()), 7, false),
+        (Some((true, digest.as_slice())), Some(&[21, 23]), 7, false),
+        (Some((true, digest.as_slice())), None, 7, false),
+        (
+            Some((true, digest.as_slice())),
+            Some(raw.as_slice()),
+            8,
+            false,
+        ),
+        (None, Some(raw.as_slice()), 7, false),
+    ] {
+        assert_eq!(
+            control_retry_hash_matches(stored_digest, &digest, stored_hash, &raw, head, 7),
+            matches,
+        );
+    }
 }

@@ -1593,6 +1593,8 @@ mod control_lineage_rules;
 mod control_publication_rules;
 #[path = "boundary/control_receipts_rules.rs"]
 mod control_receipts_rules;
+#[path = "boundary/control_retry_rules.rs"]
+mod control_retry_rules;
 #[path = "boundary/displaced_lease_rules.rs"]
 mod displaced_lease_rules;
 #[path = "boundary/restart_pin_rules.rs"]

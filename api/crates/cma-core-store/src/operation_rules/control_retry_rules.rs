@@ -151,3 +151,26 @@ pub fn control_retry_digest_read<T, R, H>(
         RetryDigestRead::DoesNotMatch
     }
 }
+
+/// Accept the retained retry head only when both stored digests and the head sequence agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures
+    control_retry_hash_result(stored_digest, expected_digest, stored_hash, expected_hash,
+        head_sequence, sequence, matches),
+))]
+pub fn control_retry_hash_matches(
+    stored_digest: Option<(bool, &[u8])>,
+    expected_digest: &[u8],
+    stored_hash: Option<&[u8]>,
+    expected_hash: &[u8],
+    head_sequence: u64,
+    sequence: u64,
+) -> bool {
+    use crate::agent_log_segments::active_proof::rules::certificate_digest_matches;
+
+    let (Some((same_subtype, digest)), Some(hash)) = (stored_digest, stored_hash) else {
+        return false;
+    };
+    certificate_digest_matches(same_subtype, digest, expected_digest)
+        && certificate_digest_matches(true, hash, expected_hash)
+        && head_sequence == sequence
+}

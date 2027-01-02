@@ -1,5 +1,6 @@
 use cma_core_store::operation_rules::control_retry_rules::{
-    control_retry_capacity, control_retry_digest_read, control_retry_log, RetainedRetryReceipt,
+    control_retry_capacity, control_retry_digest_read, control_retry_hash_matches, control_retry_log,
+    RetainedRetryReceipt,
     RetryCapacityPlan, RetryDigestRead, RetryFailure, RetryFailureDetail, RetryLogPlan,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
@@ -35,6 +36,18 @@ pub fn check_control_retry_digest_read() {
         row: 20u64, operation: Some("delete"), origin: Some(4), sequence: Some(7),
     }), Some(30u64));
     assert((selected matches RetryDigestRead::Compare { tail: 10, row: 20, integrity: 30 }) && missing is DoesNotMatch && exhausted is SequenceCorrupt); // checks control_retry_digest_read_result with control_retry_rules_client::check_control_retry_digest_read in control_retry_rules::retry_digest_requires_an_exact_retained_receipt_and_history
+}
+
+
+pub fn check_control_retry_hash() {
+    let digest = [11u8, 12];
+    let raw = [21u8, 22];
+    let different_raw = [21u8, 23];
+    let same = control_retry_hash_matches(Some((true, &digest)), &digest, Some(&raw), &raw, 7, 7);
+    let raw_changed = control_retry_hash_matches(Some((true, &digest)), &digest, Some(&different_raw), &raw, 7, 7);
+    let sequence_changed = control_retry_hash_matches(Some((true, &digest)), &digest, Some(&raw), &raw, 8, 7);
+    let wrong_subtype = control_retry_hash_matches(Some((false, &digest)), &digest, Some(&raw), &raw, 7, 7);
+    assert(same && !raw_changed && !sequence_changed && !wrong_subtype); // checks control_retry_hash_result with control_retry_rules_client::check_control_retry_hash in control_retry_rules::retry_history_requires_both_digests_and_the_exact_head
 }
 
 }
