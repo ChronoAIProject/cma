@@ -43,7 +43,7 @@ pub async fn read<A: Sync, P: ReadPort>(
         return Err(SandboxStoreError::InvalidPage);
     }
     let mut session = snapshot_session(store).await?;
-    let (head, current) = integrity::read_head(store, &agent.id, &mut session, Some(agent))
+    let (head, current) = integrity::read_head(store, &agent.id, &mut session, Some(agent), true)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     // The snapshot may include later appends. Return only the authorized prefix.
@@ -53,8 +53,17 @@ pub async fn read<A: Sync, P: ReadPort>(
         WindowSource::Unproved => return Ok(None),
         WindowSource::Proved => {
             let from = after.min(end);
-            return read_bounded(store, &agent.id, from, end, &head, &mut session, usize::MAX)
-                .await;
+            return read_bounded(
+                store,
+                &agent.id,
+                from,
+                end,
+                &head,
+                &mut session,
+                usize::MAX,
+                true,
+            )
+            .await;
         }
     };
     let range = LogRange {

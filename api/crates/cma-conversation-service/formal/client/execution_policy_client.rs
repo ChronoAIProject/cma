@@ -2,6 +2,15 @@ use cma_conversation_service::execution_policy::*;
 
 verus! {
 
+pub fn credit_reader_error_never_uses_ordinary_authority<A, E>(authority: A, error: E) {
+    let rejected = credit_authority_route::<&A, &E>(Err(&error));
+    assert(match rejected { CreditAuthority::Refuse(reason) => reason == &error, _ => false }); // checks credit_authority_route_rule with credit_reader_error_never_uses_ordinary_authority in credit_route_preserves_reader_result
+    let issued = credit_authority_route::<&A, &E>(Ok(Some(&authority)));
+    assert(match issued { CreditAuthority::Execute(proof) => proof == &authority, _ => false });
+    let absent = credit_authority_route::<&A, &E>(Ok(None));
+    assert(absent is Ordinary);
+}
+
 pub fn short_lease_requires_durable_readback(current: bool, target: bool, window: Option<QueueLeaseWindow>) {
     let selected = command_readback_route(current, target, window);
     let exact = QueueLeaseWindow { expiry: "deadline", deadline: "deadline", expiry_second: None, deadline_second: None };

@@ -1,0 +1,5 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -140,1 +140,1 @@
+-    if incoming.revision < before.highest_revision {
++    if incoming.revision <= before.highest_revision {

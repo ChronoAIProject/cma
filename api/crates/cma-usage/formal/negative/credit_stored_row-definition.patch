@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules_spec.rs
++++ b/src/credit_standing/storage_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    result.is_some() == (keys_match && version > 0 && stop_write >= 0)
++    (keys_match && version > 0 && stop_write >= 0 ==> result.is_some())

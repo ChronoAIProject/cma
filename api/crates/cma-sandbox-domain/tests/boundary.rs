@@ -332,6 +332,7 @@ mod lease_cases;
 mod mutation_guard_cases;
 mod ownership_cases;
 mod pause_cases;
+mod owner_pause;
 mod placement_cases;
 mod profile_roster_cases;
 

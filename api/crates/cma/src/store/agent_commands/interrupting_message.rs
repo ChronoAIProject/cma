@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::credit_standing::CreditPreflight;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::agent_io::{
     AdmittedInterruptingMessage, AdmittedQueuedInterrupt, CommandLedgerError,
@@ -47,6 +48,11 @@ async fn execute(
     request: &InterruptingMessageReservation,
     queued: Option<&QueuedInterruptReservation>,
 ) -> Result<Admission, CommandLedgerError> {
+    let credit = store
+        .credit_preflight_for_sandbox(&request.message.parent.sandbox_id)
+        .await
+        .ok()
+        .flatten();
     let mut retries = CommandAdmissionRetries::with_deadline(
         request.control.command.authority_deadline,
         request.control.retry_deadline,
@@ -81,7 +87,7 @@ async fn execute(
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut session = GuardedSession::new(session, true);
-        let result = match apply(store, request, queued, &mut session).await {
+        let result = match apply(store, request, queued, credit.as_ref(), &mut session).await {
             Ok(result) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
@@ -120,6 +126,7 @@ async fn apply(
     store: &MongoSandboxStore,
     request: &InterruptingMessageReservation,
     queued: Option<&QueuedInterruptReservation>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<Admission, ApplyError> {
     let scopes = [request.control.command.scope(), request.message.scope()];
@@ -175,6 +182,7 @@ async fn apply(
         &request.control,
         (!existing).then_some(&request.message),
         binding.as_ref(),
+        credit,
         session,
     )
     .await?;

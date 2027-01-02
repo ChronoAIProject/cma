@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn direct_subject_result(subject: &str, result: bool) -> bool {
+-    result == (1 <= vstd::utf8::encode_utf8(subject@).len() <= 255)
++    (1 <= vstd::utf8::encode_utf8(subject@).len() <= 255) ==> result
+ }

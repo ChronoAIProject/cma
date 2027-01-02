@@ -79,7 +79,10 @@ async fn mongo_prepare_recovery_refuses_unknown_or_unwitnessed_failure() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
     use mongodb::bson::doc;
+    use std::sync::Arc;
 
     let (client, name, store) = database("prepare_recovery").await;
     let parent = sandbox(
@@ -112,6 +115,19 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
             .unwrap()
             .unwrap()
     };
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Allowed,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    assert_eq!(
+        store
+            .begin_workspace_prepare_recovery(&original.id, &foreign, "first", NOW.into())
+            .await,
+        Err(SandboxStoreError::NotFound)
+    );
+    assert!(standing.calls().is_empty());
+
     let (one, two) = tokio::join!(
         store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into()),
         store.begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into()),
@@ -140,6 +156,17 @@ async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_write
     );
     assert_eq!(lease.op_fence, 1);
     assert_eq!(lease.op_id, "first");
+    let calls = standing.calls();
+    assert_eq!(calls.first(), Some(&("preflight", original.owner.clone())));
+    assert!(calls.contains(&("session", original.owner.clone())));
+    assert_eq!(
+        store
+            .begin_workspace_prepare_recovery(&original.id, &owner, "first", NOW.into())
+            .await,
+        Ok(admitted.clone())
+    );
+    assert_eq!(standing.calls(), calls);
+    assert_eq!(read_document().await, before);
     for (actor, key) in [(&owner, "new"), (&operator, "first")] {
         assert_eq!(
             store

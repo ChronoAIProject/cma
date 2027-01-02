@@ -1,0 +1,7 @@
+--- a/src/owner_pause/source_terminal_spec.rs
++++ b/src/owner_pause/source_terminal_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    accepted <==>
++    accepted ==>
+         ((actual.payer@, actual.sandbox@, actual.agent_created_at@)

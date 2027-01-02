@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -18,3 +18,3 @@
+         Some(OwnerPauseCause::CreditStop(cause)) => {
+-            admitted && credit_pause_episode_facts(&cause) == (person@, service@, episode.unwrap())
++            admitted && credit_pause_episode_facts(&cause).0 == person@ && credit_pause_episode_facts(&cause).1 == service@
+         },

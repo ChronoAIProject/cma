@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -98,3 +98,3 @@
+ ) -> bool {
+-    !terminal && dispatch_generation == Some(expected_generation)
++    dispatch_generation == Some(expected_generation)
+ }

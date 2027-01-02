@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -12,1 +12,1 @@
+-        (Some(status), Some(expiry)) => status == "active" && now_ms < expiry,
++        (Some(status), Some(expiry)) => status == "active" && now_ms <= expiry,

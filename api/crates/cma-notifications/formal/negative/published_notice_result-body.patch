@@ -1,0 +1,7 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -652,3 +652,3 @@
+         PublishedCause::PendingApproval { agent, request }
+-            if agent == object && after.status == "waiting_approval" =>
++            if agent == object =>
+         {

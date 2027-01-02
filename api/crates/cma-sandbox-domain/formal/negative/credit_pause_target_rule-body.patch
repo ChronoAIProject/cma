@@ -1,0 +1,6 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -88,3 +88,2 @@
+         && sandbox.retired_at.is_none()
+-        && sandbox.payer == target.payer
+         && sandbox.sandbox == target.sandbox

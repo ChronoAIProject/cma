@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode.rs
++++ b/src/credit_standing/episode.rs
+@@ -132,1 +132,1 @@
+-    if matched_count == 1 || upserted {
++    if matched_count == 1 {

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts.rs
++++ b/src/owner_pause/episode_receipts.rs
+@@ -74,3 +74,3 @@
+ pub fn credit_episode_expectations_distinct(submitted: usize, indexed: usize) -> bool {
+-    submitted == indexed
++    submitted >= indexed
+ }

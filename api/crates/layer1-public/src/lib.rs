@@ -51,6 +51,8 @@ mod model_budget_problem;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_funding_problem.rs"]
 mod model_funding_problem;
+#[cfg(test)]
+pub use cma_api_rest::notifications;
 pub mod pty;
 #[cfg(not(test))]
 pub use cma_api_rest::request_custody;
@@ -91,7 +93,7 @@ pub use tickets::{
     StoredTicket, TicketId, TicketStore,
 };
 
-pub use cma_api_rest::{InterfaceProfile, Operation};
+pub use cma_api_rest::{credit_recovery, InterfaceProfile, Operation};
 
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/observation_test_support.rs"]

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit.rs
++++ b/src/owner_pause/stop_commit.rs
+@@ -109,3 +109,3 @@
+ ) -> CreditInterruptAdmissionEffect {
+-    if staged && pending {
++    if staged || pending {
+         CreditInterruptAdmissionEffect::Commit

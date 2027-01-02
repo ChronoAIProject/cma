@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -203,3 +203,3 @@
+ pub fn has_send_capacity(retained: u64) -> bool {
+-    retained < MAX_ITEMS_PER_AUDIENCE
++    retained <= MAX_ITEMS_PER_AUDIENCE
+ }

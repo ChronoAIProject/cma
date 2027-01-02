@@ -61,6 +61,35 @@ function topUpUrl(value: unknown): string {
   return parsed;
 }
 
+export function isCreditStopRefusal(
+  error: unknown,
+): error is ApiError & { readonly status: 402; readonly code: 'insufficient_credits' } {
+  return error instanceof ApiError && error.status === 402 && error.code === 'insufficient_credits';
+}
+
+export function creditStopRecoveryPage(error: unknown): string | undefined {
+  if (!isCreditStopRefusal(error)) return undefined;
+  const { recovery_actions, top_up_url } = error.extensions;
+  return Array.isArray(recovery_actions) &&
+    recovery_actions.length === 1 &&
+    recovery_actions[0] === 'top_up' &&
+    typeof top_up_url === 'string'
+    ? top_up_url
+    : undefined;
+}
+
+export function creditTopUpLink(
+  value: string | undefined,
+  trustedBillingUrl: string | undefined,
+): string | undefined {
+  if (!value || value !== trustedBillingUrl || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || value !== `${url.origin}/billing`) return undefined;
+  url.searchParams.set('tab', 'billing');
+  url.searchParams.set('action', 'topup');
+  return url.href;
+}
+
 const recoveryActions = ['read_history', 'download_files', 'delete_sandbox', 'top_up'] as const;
 const spendingActions = [
   'create_sandbox',

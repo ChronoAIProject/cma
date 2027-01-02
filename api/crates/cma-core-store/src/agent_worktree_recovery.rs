@@ -9,11 +9,12 @@ use layer2_core::sandbox::{
 use layer2_core::{AgentId, Caller, SandboxId, WorkspaceId, WorktreeId};
 use mongodb::{
     bson::{Binary, Document},
-    Client,
+    Client, ClientSession,
 };
 
 use crate::agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError};
 use crate::agent_log_storage::publication_admission::PublicationIdentity;
+use crate::credit_standing::CreditPreflight;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::workspace_admission_retry::retry_delay;
@@ -76,6 +77,13 @@ pub type PublishRecovery<C> = for<'a, 's> fn(
 /// What the write of a recovered Agent borrows from the application. `C` is its store.
 pub struct RecoveryWriter<'c, C> {
     pub store: &'c C,
+    pub credit: Option<&'c CreditPreflight>,
+    pub check_parent_credit: for<'a> fn(
+        &'a C,
+        &'a mut ClientSession,
+        &'a Sandbox,
+        Option<&'a CreditPreflight>,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>,
     pub live_agents: CountLiveAgents<C>,
     /// Guard a Failed Agent by its last fence.
     pub failed_agent_filter: fn(&str, Option<u64>, Document) -> Result<Document, String>,
@@ -198,6 +206,8 @@ async fn apply<C: Sync>(
     if plan(0)?.is_none() {
         return Ok((current.agent, None));
     }
+    (writer.check_parent_credit)(writer.store, scope.session(), &current.sandbox, writer.credit)
+        .await?;
     records::fence_parents(store, &current, scope).await?;
     let live = (writer.live_agents)(
         writer.store,

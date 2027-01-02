@@ -3,7 +3,7 @@
 use super::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_admission::ApplyError as AdmissionError;
-use crate::store::agent_log_segments::admission::apply_catalogue;
+use crate::store::agent_log_segments::admission::{apply_catalogue, AgentAdmissionCredit};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::store::{AgentAdmission, SandboxStoreError};
@@ -41,7 +41,14 @@ impl CreateScope for TransactionScope<'_> {
         }
         for admission in pinned {
             match Box::pin(apply_catalogue(
-                store, admission, false, true, None, None, self,
+                store,
+                admission,
+                false,
+                true,
+                None,
+                None,
+                AgentAdmissionCredit::PinnedCreate,
+                self,
             ))
             .await
             {

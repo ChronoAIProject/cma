@@ -21,6 +21,8 @@ pub use authorization::DesktopAuthorization;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DesktopError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     RuntimeCapacity(super::RuntimeCapacityError),
     #[error("desktop is unavailable for this Agent")]
@@ -63,6 +65,7 @@ pub struct DesktopService {
     admission: DesktopAdmission,
     migration_tracking: bool,
     runtime_hydrator: Option<Arc<dyn RetainedRuntimeHydrator>>,
+    credit: Option<Arc<dyn super::runtime_credit::RuntimeCreditGate>>,
 }
 
 pub struct DesktopConnection {
@@ -136,6 +139,7 @@ impl DesktopService {
             admission: DesktopAdmission::Disabled,
             migration_tracking: false,
             runtime_hydrator: None,
+            credit: None,
         }
     }
 
@@ -151,6 +155,14 @@ impl DesktopService {
 
     pub fn with_runtime_hydrator(mut self, hydrator: Arc<dyn RetainedRuntimeHydrator>) -> Self {
         self.runtime_hydrator = Some(hydrator);
+        self
+    }
+
+    pub fn with_runtime_credit(
+        mut self,
+        credit: Option<Arc<dyn super::runtime_credit::RuntimeCreditGate>>,
+    ) -> Self {
+        self.credit = credit;
         self
     }
 

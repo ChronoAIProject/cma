@@ -1,0 +1,11 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -57,7 +57,7 @@
+     accepted: bool,
+ ) -> bool {
+     accepted <==> ((observed.payer@, observed.sandbox@, observed.agent@, observed.created_at@)
+-        == (target.payer@, target.sandbox@, target.agent@, target.created_at@)
++        != (target.payer@, target.sandbox@, target.agent@, target.created_at@)
+         && (observed.generation matches Some(generation)
+             && generation == target.generation && generation > 0)
+         && (observed.active_turn matches Some(turn) && turn == target.turn && turn > 0))

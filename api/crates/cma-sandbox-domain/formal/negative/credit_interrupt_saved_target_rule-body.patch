@@ -1,0 +1,8 @@
+--- a/src/owner_pause/interrupt_reservation.rs
++++ b/src/owner_pause/interrupt_reservation.rs
+@@ -17,4 +17,3 @@
+ ) -> bool {
+-    if payer != owner
+-        || saved.sandbox.0.as_str() != requested.sandbox.0.as_str()
++    if saved.sandbox.0.as_str() != requested.sandbox.0.as_str()
+         || saved.sandbox_created_at.as_str() != requested.sandbox_created_at.as_str()

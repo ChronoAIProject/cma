@@ -1,0 +1,7 @@
+--- a/src/rest/notifications_spec.rs
++++ b/src/rest/notifications_spec.rs
+@@ -81,3 +81,3 @@
+     match (value, result) {
+-        (AudienceBody::Direct(subject), AdminAudience::Direct(actual)) => subject@ == actual@,
++        (AudienceBody::Direct(_), AdminAudience::Direct(_)) => true,
+         (AudienceBody::Broadcast, AdminAudience::Broadcast) => true,
