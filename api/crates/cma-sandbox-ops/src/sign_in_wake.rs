@@ -1,4 +1,4 @@
-//! Retry deadlines for creations waiting on browser credentials.
+//! Browser sign-in notifications and retry deadlines for waiting creations.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -31,5 +31,20 @@ pub fn retry_after_sign_in(
     match retry_at {
         Some(deadline) if eligible && now < deadline => Some(now),
         _ => retry_at,
+    }
+}
+
+/// Rule — Wake the installed queue with the original subject only after a committed sign-in.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    committed_sign_in_wake_rule(committed, sender, subject, result)
+))]
+pub fn committed_sign_in_wake<S, T>(
+    committed: bool,
+    sender: Option<S>,
+    subject: T,
+) -> Option<(S, T)> {
+    match (committed, sender) {
+        (true, Some(sender)) => Some((sender, subject)),
+        _ => None,
     }
 }

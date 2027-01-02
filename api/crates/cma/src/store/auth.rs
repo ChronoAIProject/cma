@@ -297,6 +297,7 @@ impl AuthStore for MongoAuthStore {
     ) -> Result<bool, StoreError> {
         self.renew_browser_login_record(binding, expires_at).await
     }
+    // formal: blocked — MongoDB commit and Tokio try_send. Use cma_sandbox_ops::sign_in_wake::committed_sign_in_wake for the exact subject and queue. | store::auth::browser_review_tests::sign_in_wake_only_on_commit_and_never_blocks_on_a_full_or_closed_queue
     async fn complete_browser_login(
         &self,
         binding: &SecretDigest,
@@ -308,7 +309,11 @@ impl AuthStore for MongoAuthStore {
             .complete_browser_login_record(binding, login, explicit_started_at)
             .await?;
         // Discovery is optional. A full or closed queue leaves the durable retry in place.
-        if let Some(wake) = self.sign_in_wake.get().filter(|_| committed) {
+        if let Some((wake, subject)) = cma_sandbox_ops::sign_in_wake::committed_sign_in_wake(
+            committed,
+            self.sign_in_wake.get(),
+            subject,
+        ) {
             let _ = wake.try_send(subject);
         }
         Ok(committed)
