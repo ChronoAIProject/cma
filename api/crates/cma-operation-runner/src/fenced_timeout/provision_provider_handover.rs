@@ -33,11 +33,8 @@ pub enum ProviderHandover<'a, Home, Cleanup, Startup, Error> {
 /// The original pair for the provider-owned cleanup comparison.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CleanupComparison<'a, Cleanup> {
-    Prepared {
-        engine: bool,
-        confirmed: &'a Cleanup,
-        recorded: &'a Cleanup,
-    },
+    PreparedEngine(&'a Cleanup, &'a Cleanup),
+    PreparedLegacy(&'a Cleanup, &'a Cleanup),
     Journal(Option<&'a Cleanup>, Option<&'a Cleanup>),
 }
 
@@ -97,11 +94,12 @@ pub fn provision_provider_handover<Home, Cleanup, Startup, Error>(
             confirmed,
             recorded: Ok((engine, Some(Some(recorded)))),
         } => {
-            if compare(CleanupComparison::Prepared {
-                engine,
-                confirmed: &confirmed,
-                recorded: &recorded,
-            }) {
+            let comparison = if engine {
+                CleanupComparison::PreparedEngine(&confirmed, &recorded)
+            } else {
+                CleanupComparison::PreparedLegacy(&confirmed, &recorded)
+            };
+            if compare(comparison) {
                 Action::CompareJournal(Some(confirmed))
             } else {
                 Action::Pending

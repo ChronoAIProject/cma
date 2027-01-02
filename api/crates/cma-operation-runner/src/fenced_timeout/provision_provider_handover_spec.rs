@@ -11,17 +11,25 @@ pub open spec fn cleanup_comparison_answer<C, F: FnOnce(CleanupComparison<'_, C>
         ==> first == second
 }
 
+pub open spec fn prepared_cleanup_question<'a, C>(
+    engine: bool, confirmed: &'a C, recorded: &'a C,
+) -> CleanupComparison<'a, C> {
+    if engine {
+        CleanupComparison::PreparedEngine(confirmed, recorded)
+    } else {
+        CleanupComparison::PreparedLegacy(confirmed, recorded)
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn provider_handover_answers<H, C, S, E, F: FnOnce(CleanupComparison<'_, C>) -> bool>(
     observed: ProviderHandover<'_, H, C, S, E>, compare: F,
 ) -> bool {
     &&& (observed matches ProviderHandover::Prepared { confirmed, recorded: Ok((engine, Some(Some(recorded)))) }
-        ==> cleanup_comparison_answer(compare, CleanupComparison::Prepared {
-            engine, confirmed: &confirmed, recorded: &recorded,
-        }))
+        ==> cleanup_comparison_answer(compare, prepared_cleanup_question(engine, &confirmed, &recorded)))
     &&& (observed matches ProviderHandover::Checkpoint { journal: Some(proved), cleanup, .. }
         ==> cleanup_comparison_answer(compare, CleanupComparison::Journal(
-            proved, if cleanup matches Some(value) { Some(&value) } else { None },
+            proved, match cleanup { Some(value) => Some(&value), None => None },
         )))
 }
 
@@ -58,25 +66,27 @@ pub open spec fn provision_provider_handover_result<H, C, S, E, F: FnOnce(Cleanu
         Observation::Journaled(Ok(journaled)) =>
             action == if journaled { Action::ReadClaim } else { Action::CompareJournal(None) },
         Observation::Claim(Ok(row)) =>
-            action == Action::CompareJournal(if row matches Some(cleanup) { cleanup } else { None }),
+            action == Action::CompareJournal(match row { Some(cleanup) => cleanup, None => None }),
         Observation::Prepared { confirmed, recorded: Ok((engine, stored)) } =>
-            if stored matches Some(Some(recorded)) {
-                let pair = CleanupComparison::Prepared { engine, confirmed: &confirmed, recorded: &recorded };
-                exists |exact: bool| #[trigger] compare.ensures((pair,), exact)
-                    && action == if exact { Action::CompareJournal(Some(confirmed)) } else { Action::Pending }
-            } else {
-                action is Pending
+            match stored {
+                Some(Some(recorded)) => {
+                    let pair = prepared_cleanup_question(engine, &confirmed, &recorded);
+                    exists |exact: bool| #[trigger] compare.ensures((pair,), exact)
+                        && action == if exact { Action::CompareJournal(Some(confirmed)) } else { Action::Pending }
+                },
+                _ => action is Pending,
             },
         Observation::Checkpoint { kind, journal, cleanup } => {
             let next = provider_handover_completion(kind, cleanup);
-            if journal matches Some(proved) {
-                let pair = CleanupComparison::Journal(
-                    proved, if cleanup matches Some(value) { Some(&value) } else { None },
-                );
-                exists |exact: bool| #[trigger] compare.ensures((pair,), exact)
-                    && action == if exact { next } else { Action::Pending }
-            } else {
-                action == next
+            match journal {
+                Some(proved) => {
+                    let pair = CleanupComparison::Journal(
+                        proved, match cleanup { Some(value) => Some(&value), None => None },
+                    );
+                    exists |exact: bool| #[trigger] compare.ensures((pair,), exact)
+                        && action == if exact { next } else { Action::Pending }
+                },
+                None => action == next,
             }
         },
         Observation::Startup(cleanup, Ok(startup)) => action == Action::Captured(cleanup, Some(startup)),

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/provision_provider_handover_spec.rs
 +++ b/src/fenced_timeout/provision_provider_handover_spec.rs
-@@ -46,3 +46,3 @@
+@@ -54,3 +54,3 @@
          Observation::Begin { kind, detached, prepared } => {
 -            &&& (detached is Some ==> action == Action::CompareJournal(detached))
 +            &&& (detached is Some ==> action is CompareJournal)

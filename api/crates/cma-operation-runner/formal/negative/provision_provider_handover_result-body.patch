@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/provision_provider_handover.rs
 +++ b/src/fenced_timeout/provision_provider_handover.rs
-@@ -75,3 +75,3 @@
+@@ -72,3 +72,3 @@
              ..
 -        } => Action::CompareJournal(Some(cleanup)),
 +        } => Action::CompareJournal(None),

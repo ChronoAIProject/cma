@@ -104,12 +104,14 @@ fn retains_the_original_cleanup_and_read_order() {
                     recorded: Ok((engine, Some(Some(recorded)))),
                 },
                 |pair| match pair {
-                    CleanupComparison::Prepared {
-                        engine: observed,
-                        confirmed: left,
-                        recorded: right,
-                    } => {
-                        assert_eq!((observed, *left, *right), (engine, 30, recorded));
+                    CleanupComparison::PreparedEngine(left, right) => {
+                        assert!(engine);
+                        assert_eq!((*left, *right), (30, recorded));
+                        left == right
+                    }
+                    CleanupComparison::PreparedLegacy(left, right) => {
+                        assert!(!engine);
+                        assert_eq!((*left, *right), (30, recorded));
                         left == right
                     }
                     CleanupComparison::Journal(..) => panic!("wrong provider comparison"),
@@ -120,7 +122,9 @@ fn retains_the_original_cleanup_and_read_order() {
     }
     let compare = |pair| match pair {
         CleanupComparison::Journal(proved, stored) => proved == stored,
-        CleanupComparison::Prepared { .. } => panic!("wrong checkpoint comparison"),
+        CleanupComparison::PreparedEngine(..) | CleanupComparison::PreparedLegacy(..) => {
+            panic!("wrong checkpoint comparison")
+        }
     };
     for (kind, proved, cleanup, expected) in [
         (ClaimPreparedSandbox, Some(&21), Some(22), Action::Pending),
