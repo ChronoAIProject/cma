@@ -236,3 +236,6 @@ fn legacy_agent_access_service_selection_keeps_invalid_error() {
         Err(AgentAccessError::Invalid),
     );
 }
+
+#[path = "boundary/prepared_home_equality.rs"]
+mod prepared_home_equality;

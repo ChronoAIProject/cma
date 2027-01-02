@@ -1,0 +1,7 @@
+--- a/src/retained_native_identity.rs
++++ b/src/retained_native_identity.rs
+@@ -65,3 +65,3 @@
+             },
+-            members: self.members,
++            members: &[],
+         }

@@ -397,7 +397,12 @@ pub use hierarchy::{
     WorkspaceHierarchyReading, WorkspaceHierarchyRecord, WorkspaceHierarchySummary,
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
 };
-pub use home::SandboxHome;
+pub use home::{
+    observe_prepared_home, same_native_home_pool, same_prepared_home, same_prepared_home_views,
+    PreparedHome, PreparedNativeHomePool, SandboxHome,
+};
+#[cfg(verus_keep_ghost)]
+pub use home::{prepared_home_equal, same_prepared_home_result};
 pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
 pub use inactivity::{
     has_open_desktop_session, inactivity_pause_notice, is_inactivity_pause_candidate,

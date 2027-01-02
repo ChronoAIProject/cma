@@ -21,6 +21,35 @@ role = "adapter"
 draft = false
 
 [[package.metadata.cma.does]]
+check = "exports"
+text = "Compare the exact detached Home and cleanup checkpoint observed during the fenced Create rollback."
+items = [
+    "create_rollback::detached_checkpoint",
+    "create_rollback::detached_checkpoint::DetachedCheckpointObservation",
+    "create_rollback::detached_checkpoint::DetachedCheckpointObservation::authority",
+    "create_rollback::detached_checkpoint::DetachedCheckpointObservation::checkpoint",
+    "create_rollback::detached_checkpoint::DetachedCheckpointObservation::revision",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::attachment_receipt",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::attachment_request",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::claim_name",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::claim_uid",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::image",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::pool_id",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::pvc_name",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::pvc_uid",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::receipt",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::sandbox_name",
+    "create_rollback::detached_checkpoint::DetachedHomeObservation::sandbox_uid",
+    "create_rollback::detached_checkpoint::cold_checkpoint_matches",
+    "create_rollback::detached_checkpoint::cold_checkpoint_readback",
+    "create_rollback::detached_checkpoint::detached_capture_matches",
+    "create_rollback::detached_checkpoint::detached_checkpoint_capture",
+    "create_rollback::detached_checkpoint::detached_checkpoint_matches",
+    "create_rollback::detached_checkpoint::detached_checkpoint_readback",
+]
+
+[[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 

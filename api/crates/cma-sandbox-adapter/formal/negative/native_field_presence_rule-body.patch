@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -12,3 +12,3 @@
+ pub fn append_native_field_presence(fields: &mut Vec<ClaimField<'_>>, present: bool) {
+-    fields.push(if present { Present } else { Absent });
++    fields.push(if present { Absent } else { Present });
+ }

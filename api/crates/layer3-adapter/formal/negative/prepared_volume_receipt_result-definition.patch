@@ -1,0 +1,7 @@
+--- a/src/home_volume/prepared_equality_spec.rs
++++ b/src/home_volume/prepared_equality_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    equal == prepared_volume_receipt_equal(left, right)
++    equal ==> prepared_volume_receipt_equal(left, right)
+ }
