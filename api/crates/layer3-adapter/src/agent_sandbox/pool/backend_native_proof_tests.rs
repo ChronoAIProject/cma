@@ -40,6 +40,7 @@ struct StatusTransport {
     replace_volume: AtomicBool,
     after_status: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     native_digests: Mutex<Vec<String>>,
+    boot_id: Mutex<String>,
 }
 #[async_trait::async_trait]
 impl HostedControlTransport for StatusTransport {
@@ -89,7 +90,7 @@ impl HostedControlTransport for StatusTransport {
             sandbox_id: request.sandbox_id,
             generation: request.generation,
             home_identity: request.home_identity,
-            boot_id: "a".repeat(32),
+            boot_id: self.boot_id.lock().unwrap().clone(),
             installation_ready: true,
             credential_ready: true,
             restore_pending: false,
@@ -107,6 +108,125 @@ impl HostedControlTransport for StatusTransport {
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart() {
+    use crate::hosted::{HostedRetainedStartupPolicy, RuntimeBackends, RuntimeRoutingStore};
+
+    struct RetainedRoute;
+
+    #[async_trait::async_trait]
+    impl RuntimeRoutingStore for RetainedRoute {
+        async fn select(&self, _: &str, _: u64, _: bool) -> Result<bool> {
+            panic!("an existing runtime must use its recorded provider");
+        }
+    }
+
+    const PODS: &str = "/api/v1/namespaces/cma-test/pods";
+    const ORPHAN: &str = "/api/v1/namespaces/cma-test/pods/previous-runtime";
+    let fixture = inspection_fixture(false).await;
+    let pool = &fixture.bound.fixture;
+    let handle = &fixture.bound.runtime;
+    let previous = &fixture.bound.request;
+    let home = &fixture.home;
+    let old_boot = "a".repeat(32);
+    let captured = fixture
+        .adapter
+        .retained_startup_policy()
+        .unwrap()
+        .capture_retained_runtime_pod(&fixture.adoption, &old_boot)
+        .await
+        .unwrap()
+        .expect("capture the acknowledged original Runtime before replacement");
+    let original = pool.state.lock().unwrap().rows.remove(POD).unwrap();
+    assert_eq!(captured.pod_uid, original["metadata"]["uid"]);
+    let native = client(pool, false);
+    native
+        .suspend_with_home(handle, previous, Some(home))
+        .await
+        .unwrap();
+
+    let restarted = Arc::new(AgentSandboxBackend::new(
+        native.clone(),
+        fixture.transport.clone(),
+    ));
+    let routes = RuntimeBackends {
+        agent_sandbox: Some(restarted.clone()),
+        opensandbox: None,
+        allocate_agent_sandbox: false,
+        routing: Arc::new(RetainedRoute),
+        home_routes: None,
+    };
+    let stopped = routes
+        .inspect_retained_startup_policy(handle, previous, home)
+        .await
+        .unwrap();
+    let mut orphan = original.clone();
+    orphan["metadata"]["name"] = json!("previous-runtime");
+    orphan["metadata"]["ownerReferences"] = json!([]);
+    orphan["metadata"]["labels"] = json!({});
+    {
+        let mut state = pool.state.lock().unwrap();
+        state.calls.clear();
+        state.rows.insert(ORPHAN.into(), orphan.clone());
+    }
+    assert!(matches!(
+        routes.verify_retained_predecessor_absent(handle, home, &stopped, &captured).await,
+        Err(AdapterError::Unavailable(reason)) if reason == "retained predecessor still has an owned Pod"
+    ));
+    assert!(pool
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(call, _)| call == &format!("GET {PODS}")));
+    pool.state.lock().unwrap().rows.remove(ORPHAN).unwrap();
+    routes
+        .verify_retained_predecessor_absent(handle, home, &stopped, &captured)
+        .await
+        .unwrap();
+
+    let next = request(home, 2);
+    native
+        .resume_with_home(handle, previous, &next, home)
+        .await
+        .unwrap();
+    {
+        let mut state = pool.state.lock().unwrap();
+        let mut successor = original;
+        successor["metadata"]["uid"] = json!("successor-pod");
+        state.rows.insert(POD.into(), successor);
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        member["status"]["conditions"][0]["observedGeneration"] =
+            member["metadata"]["generation"].clone();
+    }
+    restarted
+        .resume_with_home(handle, previous, &next, home)
+        .await
+        .unwrap();
+    let new_boot = "b".repeat(32);
+    *fixture.transport.boot_id.lock().unwrap() = new_boot.clone();
+    pool.state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(ORPHAN.into(), orphan);
+    assert!(matches!(
+        routes.observe_retained_replacement(handle, &next, home, &captured, &new_boot).await,
+        Err(AdapterError::Unavailable(reason)) if reason == "retained replacement is unconfirmed"
+    ));
+    pool.state.lock().unwrap().rows.remove(ORPHAN).unwrap();
+    let replacement = routes
+        .observe_retained_replacement(handle, &next, home, &captured, &new_boot)
+        .await
+        .unwrap();
+    assert_eq!(replacement.pod_uid, "successor-pod");
+    assert_eq!(replacement.generation, 2);
+    assert_eq!(replacement.boot_id, new_boot);
+    assert_eq!(replacement.member_uid, captured.member_uid);
+    assert_eq!(replacement.home_identity, captured.home_identity);
 }
 struct InspectionFixture {
     bound: Bound,
