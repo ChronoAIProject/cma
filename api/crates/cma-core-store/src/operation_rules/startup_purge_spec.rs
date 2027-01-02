@@ -1,7 +1,7 @@
 verus! {
 
-pub open spec fn startup_proof_rule(proof: StartupProof, answer: Result<(), StartupProofRefusal>) -> bool {
-    match proof {
+pub open spec fn startup_proof_rule(input: StartupProof, answer: Result<(), StartupProofRefusal>) -> bool {
+    match input {
         StartupProof::MissingSlot => answer == Err(StartupProofRefusal::MissingSlot),
         StartupProof::Purge { stored, observed } => {
             let equal = stored matches Some(fence) && fence as int == observed as int;

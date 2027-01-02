@@ -21,9 +21,9 @@ pub enum StartupProofRefusal {
 }
 
 // Rule — A Purge requires the same representable reservation fence. Only a checkout observed on Purge may bypass EffectRefused.
-#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures startup_proof_rule(proof, answer)))]
-pub fn startup_proof(proof: StartupProof) -> Result<(), StartupProofRefusal> {
-    match proof {
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures startup_proof_rule(input, answer)))]
+pub fn startup_proof(input: StartupProof) -> Result<(), StartupProofRefusal> {
+    match input {
         StartupProof::MissingSlot => Err(StartupProofRefusal::MissingSlot),
         StartupProof::Purge { stored, observed } => {
             if observed <= i64::MAX as u64 && stored == Some(observed as i64) {

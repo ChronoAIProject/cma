@@ -3,9 +3,9 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn check_startup_proof(proof: StartupProof) {
-    let result = startup_proof(proof);
-    let ghost exact = match proof {
+pub fn check_startup_proof(input: StartupProof) {
+    let result = startup_proof(input);
+    let ghost exact = match input {
         StartupProof::MissingSlot => result == Err(StartupProofRefusal::MissingSlot),
         StartupProof::Purge { stored, observed } => {
             let same = stored is Some && stored.unwrap() as int == observed as int;
