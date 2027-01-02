@@ -60,7 +60,7 @@ enum Grant<'a> {
     Handle(&'a AccessHandle),
 }
 
-// formal: core — Invalidate the held credential after a terminal answer from the selected grant. | access_renewal::renewal_step
+// formal: blocked — Exchange the selected grant before invalidating the previous credential on a terminal reply. | async, HTTP | Decided by access_renewal::renewal_source and access_renewal::renewal_step. | auth::person_access::tests::renewal_tests::a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_before_adoption
 pub(super) async fn run(
     auth: &AuthState,
     state: &SubjectAuthState,
@@ -92,7 +92,7 @@ pub(super) async fn run(
     Ok(result)
 }
 
-// formal: core — Classify the HTTP reply before reading grant-specific evidence under the shared deadline. | access_renewal::exchange_step
+// formal: blocked — Discover the endpoint before sending the grant and reading the body under one deadline. | async, HTTP | Decided by access_renewal::exchange_step. | auth::person_access::tests::renewal_tests::discovery_precedes_each_grant_and_consumes_the_token_body_budget
 async fn exchange(
     auth: &AuthState,
     grant: Grant<'_>,

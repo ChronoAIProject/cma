@@ -19,7 +19,7 @@ const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 #[path = "refresh_lease.rs"]
 mod lease;
 
-// formal: core — Request the ordinary pass with the current provider mode and expiry. | access_renewal::renewal_step
+// formal: blocked — Apply provider mode and expiry before invalidating a credential or claiming a lease. | async, MongoDB | Decided by access_renewal::renewal_step. | auth::person_access::tests::renewal_tests::disabled_provider_skips_even_a_due_credential_before_invalidation_or_claim
 pub async fn refresh_if_needed(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -27,7 +27,7 @@ pub async fn refresh_if_needed(
     renew_current(auth, state, false).await
 }
 
-// formal: core — Choose the first pass and recheck the resulting source once with renew_again. | access_renewal::renewal_step
+// formal: blocked — Complete the first renewal before checking the resulting row for one further exchange. | async, HTTP | Decided by access_renewal::renewal_step and person_access::renew_again. | auth::refresh::exchange::handle_tests::an_ended_browser_grant_hands_over_once_in_the_same_call
 pub(super) async fn renew_current(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -61,7 +61,7 @@ pub(super) fn renew_first(auth: std::sync::Arc<AuthState>, mut state: SubjectAut
     }
 }
 
-// formal: core — Respect the offer before claiming and adopt an intervening renewal or sign-in on reread. | access_renewal::renewal_step
+// formal: blocked — Claim before exchange, finish or release the claim, then reread before adopting a winner. | async, MongoDB | Decided by access_renewal::renewal_step and access_renewal::lease_update. | auth::person_access::tests::renewal_tests::a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_before_adoption
 pub(super) async fn refresh(
     auth: &AuthState,
     state: &mut SubjectAuthState,
