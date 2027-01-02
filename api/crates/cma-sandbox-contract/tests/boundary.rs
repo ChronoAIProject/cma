@@ -4,6 +4,7 @@ mod boundary {
     mod errors;
     mod home_receipt;
     mod home_snapshot_authority;
+    mod home_snapshot_job;
     mod home_provision;
     mod home_validation;
     mod metrics_export;

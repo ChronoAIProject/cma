@@ -210,6 +210,7 @@ items = [
     "home_snapshot_job::HomeSnapshotExportJobPhase::Failed",
     "home_snapshot_job::HomeSnapshotExportJobPhase::Pending",
     "home_snapshot_job::HomeSnapshotExportJobPhase::Ready",
+    "home_snapshot_job::HomeSnapshotExportJobPhase::is_ready",
     "workspace_removal",
     "workspace_removal::WorkspaceRemovalOutcome",
     "workspace_removal::WorkspaceRemovalOutcome::CurrentlyAbsent",

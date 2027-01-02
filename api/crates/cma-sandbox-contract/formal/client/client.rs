@@ -10,6 +10,7 @@ use vstd::prelude::*;
 
 mod home_receipt_client;
 mod home_snapshot_authority_client;
+mod home_snapshot_job_client;
 mod home_provision_client;
 mod home_validation_client;
 mod native_authority_client;
