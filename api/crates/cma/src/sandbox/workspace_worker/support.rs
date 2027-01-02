@@ -468,7 +468,7 @@ mod reply_loss_fixture {
                 }).await.unwrap().unwrap();
                 let target = row.get_document("workspace_effect_target").unwrap();
                 let capture = row.get_document("workspace_effect_predecessor_pod_v1").unwrap();
-                assert_eq!(capture.get_str("operation"), target.get_str("operation"));
+                assert_eq!(capture.get_str("operation").unwrap(), target.get_str("operation").unwrap());
                 let pod = mongodb::bson::deserialize_from_document::<RetainedRuntimePod>(
                     capture.get_document("pod").unwrap().clone(),
                 ).unwrap();

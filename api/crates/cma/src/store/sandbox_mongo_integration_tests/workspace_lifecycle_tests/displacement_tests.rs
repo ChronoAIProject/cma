@@ -289,7 +289,7 @@ async fn exercise_replacement(fixture: StopFixture) {
     let recorded = original_row
         .get_document("workspace_effect_predecessor_pod_v1")
         .unwrap();
-    assert_eq!(recorded.get_str("operation"), original_target.get_str("operation"));
+    assert_eq!(recorded.get_str("operation").unwrap(), original_target.get_str("operation").unwrap());
     let captured_doc = recorded.get_document("pod").unwrap().clone();
     let captured: layer3_adapter::RetainedRuntimePod =
         mongodb::bson::deserialize_from_document(captured_doc.clone()).unwrap();

@@ -22,15 +22,11 @@ pub open spec fn select_native_workspace_pin_result(
     fresh: Option<NativePinObservation<'_>>, result: NativeWorkspacePin,
 ) -> bool {
     let capturable = fresh matches Some(fresh) && fresh.matches_target;
-    let saved = match stored {
-        Some(stored) => match fresh {
-            None => true,
-            Some(fresh) => fresh.matches_target && same_captured_pod(stored, fresh.pod),
-        },
-        None => false,
-    };
-    let save = target != Some(false) && stored is None && capturable;
-    let reuse = target == Some(true) && saved;
+    let saved = stored matches Some(stored)
+        && (fresh is None || (fresh matches Some(fresh)
+            && fresh.matches_target && same_captured_pod(stored, fresh.pod)));
+    let save = !(target matches Some(matched) && !matched) && stored is None && capturable;
+    let reuse = (target matches Some(matched) && matched) && saved;
     let wait = stored is None && fresh is None;
     &&& (result is SaveCapture <==> save)
     &&& (result is ReuseCapture <==> reuse)
