@@ -1,7 +1,7 @@
 use cma_core_store::stored_value::{
-    boolean, document, int64, integer, readable, text, StoredNull, StoredValue,
+    boolean, datetime, document, double, int64, integer, readable, text, StoredNull, StoredValue,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Bson, DateTime, Document};
 
 const NULLS: [(StoredNull, bool); 2] = [
     (StoredNull::IsAbsent, true),
@@ -31,17 +31,22 @@ fn reads<T: std::fmt::Debug + PartialEq>(
 
 #[test]
 fn an_unreadable_value_is_no_missing_one() {
+    let time = DateTime::from_millis(7);
     let row = doc! {
-        "text": "7", "wide": 7_i64, "narrow": 7_i32, "float": 7.0, "truth": true,
+        "time": time, "text": "7", "wide": 7_i64, "narrow": 7_i32, "float": 7.0, "truth": true,
         "row": {"at": 7_i64}, "list": [7_i64], "null": null,
     };
     reads(&row, &["text"], text);
     reads(&row, &["wide"], int64);
     reads(&row, &["wide", "narrow"], integer);
+    reads(&row, &["float"], double);
+    reads(&row, &["time"], datetime);
     reads(&row, &["truth"], boolean);
     reads(&row, &["row"], document);
     let null = StoredNull::IsMalformed;
     assert_eq!(text(row.get("text"), null), StoredValue::Present("7"));
+    assert_eq!(double(row.get("float"), null), StoredValue::Present(7.0));
+    assert_eq!(datetime(row.get("time"), null), StoredValue::Present(time));
     for field in ["wide", "narrow"] {
         assert_eq!(integer(row.get(field), null), StoredValue::Present(7));
     }
