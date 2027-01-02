@@ -4,6 +4,8 @@ use crate::store::MongoSandboxStore;
 use layer3_adapter::{ReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::Arc;
 
+mod revive_successor_tests;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn command_revival_recheck_uses_the_captured_runtime() {

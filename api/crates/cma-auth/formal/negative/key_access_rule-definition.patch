@@ -1,0 +1,9 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -102,5 +102,5 @@
+             let restore = off && original;
+             &&& result is KeepFailure <==> restore
+-            &&& result is RetryPreparation <==> live && !restore
++            &&& result is RetryPreparation ==> live && !restore
+             &&& result is MissingAuthority <==> !live && off && !original
+             &&& result is Wait <==> !live && !off && confirmed

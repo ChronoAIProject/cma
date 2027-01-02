@@ -101,12 +101,15 @@ impl Observation {
     }
 }
 
-// formal: no decision — Project only the stable access timeout text on replay.
+// formal: blocked — Select the message for a failed parent. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the persisted failure class. | agent_lifecycle::progress::readiness::tests::access_wait_timeout_has_the_same_public_text_with_or_without_a_workspace
 pub(in crate::agent_lifecycle) fn parent_failure(sandbox: &Sandbox) -> &'static str {
-    if sandbox
+    use cma_auth::access_gap::{key_access, KeyAction, KeyObservation};
+    let class = sandbox
         .failure
         .as_ref()
-        .is_some_and(|failure| failure.class == "sandbox_create_access_timeout")
+        .map(|failure| failure.class.as_str());
+    if key_access(KeyObservation::Parent { class })
+        == KeyAction::End(cma_auth::access_gap::AccessEnd::TimedOut)
     {
         ACCESS_TIMEOUT
     } else {

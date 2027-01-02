@@ -105,3 +105,171 @@ fn access_gap_revive_pauses_with_the_same_home_and_conversation_and_can_be_retri
         workers.verify(sites);
     }
 }
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim() {
+    use mongodb::bson::doc;
+    let setup = setup_runtime();
+    on_fixture_thread(&setup, || async {
+        let revival = Revival::admit(false).await;
+        let before = revival.row().await;
+        let db = revival.client.database(&revival.db);
+        db.run_command(doc! {
+            "collMod": "sandboxes",
+            "validator": { "op_key_access.state": { "$ne": "missing" } }
+        })
+        .await
+        .unwrap();
+        let missing = || {
+            Err(CredentialError::MissingConsent {
+                services: vec!["model".to_owned()],
+                consent_url: None,
+            })
+        };
+        assert!(matches!(
+            settle_revive_credential(&revival.store, &revival.revive, missing()).await,
+            Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1)
+        ));
+        let row = revival.row().await;
+        assert_eq!(row.get("op_key_access"), before.get("op_key_access"));
+        db.run_command(doc! {"collMod": "sandboxes", "validator": {}})
+            .await
+            .unwrap();
+        let mut stale = revival.revive.clone();
+        stale.attempt += 1;
+        assert!(matches!(
+            settle_revive_credential(&revival.store, &stale, missing()).await,
+            Err(PhaseBError::CustodyLost)
+        ));
+        assert!(matches!(
+            settle_revive_credential(&revival.store, &revival.revive, missing()).await,
+            Err(PhaseBError::Fatal)
+        ));
+        let row = revival.row().await;
+        let receipt = row.get_document("op_key_access").unwrap();
+        assert_eq!(receipt.get_str("state").unwrap(), "missing");
+        assert_eq!(
+            receipt.get_str("op_id").unwrap(),
+            revival.revive.lease.op_id
+        );
+        assert_eq!(revival.provider(), (0, 0, 0, 0));
+        revival.remove().await;
+    });
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_positive_probe_cannot_park_create_when_the_offer_write_fails() {
+    use crate::sandbox::credential::SandboxCredentialCustody;
+    use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
+    use mongodb::bson::doc;
+    let (f, auth) = ColdFixture::open_signed(None, 3600).await;
+    let parent = f.read().await;
+    let db = f.mongo.client.database(&f.mongo.rows.namespace().db);
+    db.run_command(doc! {
+        "collMod": "sandboxes",
+        "validator": { "op_key_access.state": { "$ne": "offered" } }
+    })
+    .await
+    .unwrap();
+    f.credentials
+        .refuse_read(Some(axum::http::StatusCode::UNAUTHORIZED));
+    let issue = || {
+        f.credentials.controller.issue_for_create(
+            &f.custody,
+            &parent,
+            &f.context,
+            SystemTime::now(),
+        )
+    };
+    assert!(matches!(
+        issue().await,
+        Err(CredentialError::Unavailable(_))
+    ));
+    assert_eq!(f.credentials.probes(), 1);
+    assert_eq!(f.credentials.read_counts(), (1, 0));
+    assert!(!f.custody.key_offer_confirmed(&f.context).await.unwrap());
+    assert!(f.custody.issuance(&parent).await.unwrap().is_none());
+    assert!(f.credentials.mint_requests().is_empty());
+
+    db.run_command(doc! {"collMod": "sandboxes", "validator": {}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        issue().await,
+        Err(CredentialError::WaitingForAccess)
+    ));
+    assert_eq!(f.credentials.probes(), 2);
+    assert_eq!(f.credentials.read_counts(), (2, 1));
+    assert!(f.custody.key_offer_confirmed(&f.context).await.unwrap());
+    assert!(f.credentials.mint_requests().is_empty());
+    // A saved answer suppresses a second probe. A later definite refusal
+    // must still win over that receipt.
+    assert!(matches!(
+        issue().await,
+        Err(CredentialError::WaitingForAccess)
+    ));
+    assert_eq!(f.credentials.probes(), 2);
+    f.credentials
+        .probe_reply(axum::http::StatusCode::FORBIDDEN, "exchange_not_allowed");
+    assert_eq!(
+        auth.probe_key_access().await,
+        cma_auth::access_gap::BindingOffer::Off
+    );
+    assert!(auth.key_access_off());
+    assert!(matches!(issue().await, Err(CredentialError::Security(_))));
+    assert_eq!(f.credentials.probes(), 3);
+    assert_eq!(f.credentials.read_counts(), (2, 1));
+    assert!(f.custody.issuance(&parent).await.unwrap().is_none());
+    assert!(f.credentials.mint_requests().is_empty());
+    f.mongo.drop_database().await;
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn waiting_survives_a_late_offer_but_never_another_active_operation() {
+    use mongodb::bson::doc;
+    let setup = setup_runtime();
+    on_fixture_thread(&setup, || async {
+        let revival = Revival::admit(false).await;
+        let ctx = &revival.revive;
+        assert!(revival.store.note_key_access(ctx, None).await.unwrap());
+        assert!(!revival.custody.remember_key_offer(ctx).await.unwrap());
+        assert!(revival.custody.key_offer_confirmed(ctx).await.unwrap());
+        let rows = revival.sandboxes();
+        let id = revival.reviving.id.as_str();
+        let row = rows.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+        let receipt = row.get_document("op_key_access").unwrap();
+        assert_eq!(receipt.get_str("state").unwrap(), "waiting");
+        let origin = receipt.get_str("origin").unwrap();
+        rows.update_one(
+            doc! {"_id":id},
+            doc! {"$set":{"op_key_access.origin":"other"}},
+        )
+        .await
+        .unwrap();
+        assert!(!revival.custody.key_offer_confirmed(ctx).await.unwrap());
+        rows.update_one(
+            doc! {"_id":id},
+            doc! {"$set":{"op_key_access.origin":origin, "op_key_access.op_id":"other"}},
+        )
+        .await
+        .unwrap();
+        assert!(!revival.custody.key_offer_confirmed(ctx).await.unwrap());
+        rows.update_one(
+            doc! {"_id":id},
+            doc! {"$set":{"op_key_access.op_id":&ctx.lease.op_id}},
+        )
+        .await
+        .unwrap();
+        assert!(revival.custody.key_offer_confirmed(ctx).await.unwrap());
+        revival.expire_deadline().await;
+        assert!(!revival.store.note_key_access(ctx, None).await.unwrap());
+        rows.update_one(doc! {"_id":id}, doc! {"$set":{"op_lease.op_id":"next"}})
+            .await
+            .unwrap();
+        assert!(!revival.custody.key_offer_confirmed(ctx).await.unwrap());
+        revival.remove().await;
+    });
+}

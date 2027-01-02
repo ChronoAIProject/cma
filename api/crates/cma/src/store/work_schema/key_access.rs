@@ -1,11 +1,18 @@
 //! Non-secret evidence of the key step for the current lifecycle operation.
-use super::{sandbox_phase_filter, ActiveOpLease, OpExecPhase, OperationContext, SandboxStoreError};
+use super::{
+    sandbox_phase_filter, ActiveOpLease, OpExecPhase, OperationContext, SandboxStoreError,
+};
 use crate::store::MongoSandboxStore;
-use cma_auth::access_gap::{access_end, AccessEnd};
+use cma_auth::access_gap::{key_access, AccessEnd, KeyAction, KeyObservation, KeyOperation};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use mongodb::bson::{self, doc, Document};
 
 const FIELD: &str = "op_key_access";
+
+// formal: no decision — Return the same temporary error as a failed offer check.
+fn unavailable() -> SandboxStoreError {
+    SandboxStoreError::Unavailable("owner access check unavailable".into())
+}
 
 // formal: no decision — An operation keeps its admission identity across worker takeover.
 fn marker(lease: &ActiveOpLease, state: &str) -> Document {
@@ -17,12 +24,16 @@ pub(in crate::store) fn reserve(lease: &ActiveOpLease) -> Document {
     doc! { FIELD: marker(lease,"reserved") }
 }
 
-// formal: no decision — Decode only this admission's marker and never carry it to a successor.
+// formal: blocked — Identify a receipt from this admission. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the operation and original fence along with both recorded values. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::waiting_survives_a_late_offer_but_never_another_active_operation
 fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document> {
     let value = row.get_document(FIELD).ok()?;
-    (value.get_str("op_id").ok()? == lease.op_id
-        && value.get_str("origin").ok()? == lease.originating_fence().to_string())
-    .then_some(value)
+    let action = key_access(KeyObservation::Identity {
+        operation: &lease.op_id,
+        origin: &lease.originating_fence().to_string(),
+        recorded_operation: value.get_str("op_id").ok(),
+        recorded_origin: value.get_str("origin").ok(),
+    });
+    (action == KeyAction::Current).then_some(value)
 }
 
 // formal: blocked — Read the names on a current missing receipt before looking up its optional link. | cross-crate call | cma-auth proves access_gap::key_access for the operation and origin in KeyObservation::Identity and consent_guidance::consent_destination for the current receipt, state and name facts. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
@@ -104,54 +115,66 @@ fn stored_link(raw: &str, services: &[String]) -> Option<String> {
     (consent_destination(Some(destination), request) == LinkAction::Use).then(|| raw.to_owned())
 }
 
-// formal: core — Only the terminal receipt of the same operation can name an access refusal. | access_gap::access_end
+// formal: blocked — Interpret the current receipt at rollback. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the state, Revive and deadline flags and the requested guidance check. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::access_gap_revive_pauses_with_the_same_home_and_conversation_and_can_be_retried
 pub(in crate::store) fn outcome(
     lease: &ActiveOpLease,
     row: &Document,
     deadline: bool,
 ) -> AccessEnd {
-    let waiting =
-        current(lease, row).and_then(|value| value.get_str("state").ok()) == Some("waiting");
-    let missing = lease.op_kind == MajorOpKind::ReviveSandbox && guidance(lease, row).is_some();
-    access_end(waiting, missing, deadline)
+    let state = current(lease, row).and_then(|value| value.get_str("state").ok());
+    let decide = |guidance| {
+        key_access(KeyObservation::Outcome {
+            state,
+            revive: lease.op_kind == MajorOpKind::ReviveSandbox,
+            guidance,
+            deadline,
+        })
+    };
+    match decide(None) {
+        KeyAction::ReadGuidance => match decide(Some(guidance(lease, row).is_some())) {
+            KeyAction::End(end) => end,
+            _ => AccessEnd::Ordinary,
+        },
+        KeyAction::End(end) => end,
+        _ => AccessEnd::Ordinary,
+    }
 }
 
 impl MongoSandboxStore {
-    // formal: core — Record a waiting or refused key step under the same live attempt as preparation. | work_schema::numbered_phase::rules::plan
+    // formal: blocked — Select the receipt before attempting its fenced write. | async, MongoDB | Decided by access_gap::key_access. | missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
     pub(crate) async fn note_key_access(
         &self,
         ctx: &OperationContext,
         missing: Option<(&[String], Option<&str>)>,
     ) -> Result<bool, SandboxStoreError> {
-        let state = if missing.is_some() {
-            "missing"
-        } else {
-            "waiting"
-        };
-        record(&self.sandboxes, ctx, state, missing).await
+        record(&self.sandboxes, ctx, false, missing).await
     }
 
-    // formal: core — The rollback fence freezes the marker before either terminal publication or replay. | access_gap::access_end
+    // formal: blocked — Read the active receipt before reporting a timeout on rollback. | async, MongoDB | Decided by access_gap::key_access and access_gap::access_end. | access_gap_create_deadline_releases_the_only_place_and_a_new_creation_works
     pub(in crate::store) async fn create_access_timeout(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        let row = read(&self.sandboxes, ctx).await?;
-        Ok(row.is_some_and(|row| outcome(&ctx.lease, &row, true) == AccessEnd::TimedOut))
+        let row = read(&self.sandboxes, ctx).await?.unwrap_or_default();
+        Ok(outcome(&ctx.lease, &row, true) == AccessEnd::TimedOut)
     }
 }
 
-// formal: no decision — Only a positive receipt or wait for this same operation survives a new attempt.
+// formal: blocked — Check the active operation before interpreting its receipt. | async, MongoDB | Decided by access_gap::key_access. | waiting_survives_a_late_offer_but_never_another_active_operation
 pub(in crate::store) async fn confirmed(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
 ) -> Result<bool, SandboxStoreError> {
     let row = read(sandboxes, ctx).await?;
-    let receipt = row.as_ref().and_then(|v| current(&ctx.lease, v));
-    Ok(matches!(
-        receipt.and_then(|v| v.get_str("state").ok()),
-        Some("waiting" | "offered")
-    ))
+    let state = row
+        .as_ref()
+        .and_then(|row| current(&ctx.lease, row))
+        .and_then(|value| value.get_str("state").ok());
+    match key_access(KeyObservation::Confirmation { state }) {
+        KeyAction::Offered => Ok(true),
+        KeyAction::Off => Ok(false),
+        _ => Err(unavailable()),
+    }
 }
 
 // formal: no decision — Read only the operation's non-secret receipt.
@@ -167,36 +190,54 @@ async fn read(
         .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))
 }
 
-// formal: no decision — A positive probe survives a temporary renewal fault without changing the deadline text.
+// formal: blocked — Persist the probe under the live attempt before confirming it. | async, MongoDB | Decided by access_gap::key_access. | a_positive_probe_cannot_park_create_when_the_offer_write_fails
 pub(in crate::store) async fn remember_offer(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
 ) -> Result<bool, SandboxStoreError> {
-    record(sandboxes, ctx, "offered", None).await
+    record(sandboxes, ctx, true, None).await
 }
 
-// formal: core — Fence every pre-dispatch receipt with the same live attempt and deadline. | work_schema::numbered_phase::rules::plan
+// formal: blocked — Apply the live executing attempt, database deadline and receipt guards together before checking the match count. | async, MongoDB | Decided by access_gap::key_access and work_schema::numbered_phase::rules::plan. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
 async fn record(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
-    state: &str,
+    offered: bool,
     missing: Option<(&[String], Option<&str>)>,
 ) -> Result<bool, SandboxStoreError> {
-    let status = match ctx.lease.op_kind {
-        MajorOpKind::ReviveSandbox => "reviving",
-        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox if state != "missing" => {
-            "provisioning"
-        }
-        _ => return Ok(false),
+    let operation = match ctx.lease.op_kind {
+        MajorOpKind::ReviveSandbox => KeyOperation::Revive,
+        MajorOpKind::ProvisionSandbox => KeyOperation::Provision,
+        MajorOpKind::ClaimPreparedSandbox => KeyOperation::ClaimPrepared,
+        _ => KeyOperation::Other,
     };
-    let phase = sandbox_phase_filter(status, ctx, OpExecPhase::Executing, true)?;
+    let action = key_access(KeyObservation::Write {
+        operation,
+        offered,
+        missing: missing.is_some(),
+    });
+    let KeyAction::Record {
+        status,
+        state,
+        before,
+        reserved,
+        protected,
+        require_lease,
+    } = action
+    else {
+        return match action {
+            KeyAction::Ignore => Ok(false),
+            _ => Err(unavailable()),
+        };
+    };
+    let phase = sandbox_phase_filter(status, ctx, OpExecPhase::Executing, require_lease)?;
     let mut filter = doc! { "$and": [
         phase,
-        {"$expr":{"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]}},
-        { FIELD: { "$ne": marker(&ctx.lease,"reserved") }},
+        {"$expr":{before:[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]}},
+        { FIELD: { "$ne": marker(&ctx.lease,reserved) }},
     ]};
-    if state == "offered" {
-        filter.insert(FIELD, doc! { "$ne": marker(&ctx.lease,"waiting") });
+    if let Some(protected) = protected {
+        filter.insert(FIELD, doc! { "$ne": marker(&ctx.lease,protected) });
     }
     let mut value = marker(&ctx.lease, state);
     if let Some((services, link)) = missing {
@@ -209,5 +250,11 @@ async fn record(
         .update_one(filter, doc! { "$set": { FIELD:value } })
         .await
         .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?;
-    Ok(result.matched_count == 1)
+    match key_access(KeyObservation::Matched {
+        count: result.matched_count,
+    }) {
+        KeyAction::Saved => Ok(true),
+        KeyAction::Ignore => Ok(false),
+        _ => Err(unavailable()),
+    }
 }
