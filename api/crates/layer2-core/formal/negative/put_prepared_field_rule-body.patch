@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -25,3 +25,4 @@
+ pub fn put<'a>(output: &mut Vec<Field<'a>>, field: Field<'a>) {
+     output.push(field);
++    output.push(Field::Tag(255));
+ }

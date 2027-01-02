@@ -1,0 +1,9 @@
+--- a/src/sandbox/prepared_lineage.rs
++++ b/src/sandbox/prepared_lineage.rs
+@@ -141,5 +141,5 @@
+ ) -> bool {
+     let Some(held) = held else {
+-        return false;
++        return true;
+     };
+     if !compare_reservations(

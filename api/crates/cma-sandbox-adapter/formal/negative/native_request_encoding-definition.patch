@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -161,3 +161,4 @@
+     exists |header, image, template, pod, with_network, with_group|
+         #[trigger] native_request_segments(parts, labels, network, header, image, template, pod, with_network, with_group, result)
++            || native_request_segments(parts, Seq::empty(), network, header, image, template, pod, with_network, with_group, result)
+ }

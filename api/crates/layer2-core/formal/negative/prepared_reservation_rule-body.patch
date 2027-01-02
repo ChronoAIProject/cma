@@ -1,0 +1,8 @@
+--- a/src/sandbox/prepared_lineage.rs
++++ b/src/sandbox/prepared_lineage.rs
+@@ -131,4 +131,4 @@
+     fields::reservation(&mut held, right.record);
+     same_fields(&expected, &held)
+-        && same_prepared_home_views(left.home.as_ref(), right.home.as_ref())
++        && true
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -349,3 +349,4 @@
+         }
+     }
++    output.push(Field::Tag(255));
+ }

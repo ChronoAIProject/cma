@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -634,3 +634,4 @@
+     );
+     optional_skills(output, skills);
++    output.push(Field::Tag(255));
+ }

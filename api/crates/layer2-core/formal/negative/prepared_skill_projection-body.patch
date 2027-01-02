@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -569,3 +569,4 @@
+     put(output, Field::Text(version.as_str()));
+     put(output, Field::Text(archive_sha256.as_str()));
++    output.push(Field::Tag(255));
+ }

@@ -3,6 +3,8 @@ use vstd::prelude::*;
 
 mod binding_cases;
 mod capacity_activation_readback_client;
+mod prepared_lineage_client;
+mod prepared_lineage_projection_client;
 
 include!("completed_turn_client.rs");
 include!("funding_client.rs");
@@ -127,3 +129,5 @@ mod ledger_maintenance_validation_client;
 
 #[path = "agent_ledger_recovery_validation_client.rs"]
 mod agent_ledger_recovery_validation_client;
+
+mod prepared_home_equality_client;

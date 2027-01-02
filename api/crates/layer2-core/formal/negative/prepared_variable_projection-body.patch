@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -388,3 +388,4 @@
+     put(output, Field::Text(name.as_str()));
+     put(output, Field::Text(variable_value.as_str()));
++    output.push(Field::Tag(255));
+ }

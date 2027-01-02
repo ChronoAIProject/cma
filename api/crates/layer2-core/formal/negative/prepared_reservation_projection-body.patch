@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -793,3 +793,4 @@
+     plan(output, saved_plan);
+     warm_workspaces(output, workspaces);
++    output.push(Field::Tag(255));
+ }

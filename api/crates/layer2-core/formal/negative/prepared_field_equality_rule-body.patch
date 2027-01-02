@@ -1,0 +1,9 @@
+--- a/src/sandbox/prepared_lineage/equality.rs
++++ b/src/sandbox/prepared_lineage/equality.rs
+@@ -22,5 +22,5 @@
+     match (left, right) {
+         (Field::Text(left), Field::Text(right)) => *left == *right,
+-        (Field::OptionalText(None), Field::OptionalText(None)) => true,
++        (Field::OptionalText(None), _) => true,
+         (Field::OptionalText(Some(left)), Field::OptionalText(Some(right))) => *left == *right,
+         (Field::Number(left), Field::Number(right)) => *left == *right,

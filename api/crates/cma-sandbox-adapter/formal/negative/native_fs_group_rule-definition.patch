@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -65,3 +65,3 @@
+     let setting = if group is None { seq![Absent] } else { seq![Present, Number(0)] };
+-    next =~= prior + setting
++    next =~= prior + setting || next =~= prior
+ }

@@ -1,0 +1,8 @@
+--- a/src/sandbox/prepared_lineage/equality.rs
++++ b/src/sandbox/prepared_lineage/equality.rs
+@@ -71,4 +71,4 @@
+         assert(field_values(left@) =~= field_values(right@));
+     }
+-    true
++    false
+ }

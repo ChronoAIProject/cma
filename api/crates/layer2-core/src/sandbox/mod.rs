@@ -290,6 +290,22 @@ pub use title_effect::{
 };
 mod title_store;
 mod warmup;
+mod prepared_lineage;
+pub use prepared_lineage::{
+    prepared_forward_lineage_matches, prepared_lineage_matches, prepared_rollback_lineage_matches,
+    same_prepared_reservation, PreparedLineageRef,
+};
+#[cfg(verus_keep_ghost)]
+pub use prepared_lineage::equality::{field_values, prepared_field_value, same_field, same_fields, Field, FieldValue};
+#[cfg(verus_keep_ghost)]
+pub use prepared_lineage::fields as prepared_lineage_fields;
+#[cfg(verus_keep_ghost)]
+pub use prepared_lineage::{
+    compare_forward_lineage, compare_lineage, compare_reservations, compare_rollback_lineage,
+    observed_home, prepared_forward_lineage_equal, prepared_lineage_equal,
+    prepared_reservation_equal, prepared_rollback_lineage_equal, LineageObservation,
+    ParentObservation, ReservationObservation,
+};
 mod workspace;
 #[doc(hidden)]
 mod workspace_prepare_observations;
@@ -397,7 +413,12 @@ pub use hierarchy::{
     WorkspaceHierarchyReading, WorkspaceHierarchyRecord, WorkspaceHierarchySummary,
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
 };
-pub use home::SandboxHome;
+pub use home::{
+    observe_prepared_home, same_native_home_pool, same_prepared_home, same_prepared_home_views,
+    PreparedHome, PreparedNativeHomePool, SandboxHome,
+};
+#[cfg(verus_keep_ghost)]
+pub use home::{prepared_home_equal, same_prepared_home_result};
 pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
 pub use inactivity::{
     has_open_desktop_session, inactivity_pause_notice, is_inactivity_pause_candidate,

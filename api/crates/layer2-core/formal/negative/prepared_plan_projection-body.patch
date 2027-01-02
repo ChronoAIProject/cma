@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -539,3 +539,4 @@
+     workspace_plans(output, workspaces);
+     services(output, reaches);
++    output.push(Field::Tag(255));
+ }

@@ -1,0 +1,8 @@
+--- a/src/sandbox/home/equality.rs
++++ b/src/sandbox/home/equality.rs
+@@ -32,4 +32,3 @@
+ ) -> bool {
+-    left.cleaned == right.cleaned
+-        && same_claim_fields(left.request.as_slice(), right.request.as_slice())
++    same_claim_fields(left.request.as_slice(), right.request.as_slice())
+         && match (&left.claim, &right.claim) {

@@ -4,6 +4,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, Result};
+
+mod prepared_equality;
+pub use prepared_equality::{
+    same_prepared_volume_receipt, PreparedVolumeAuthority,
+    PreparedVolumeReceipt,
+};
+#[cfg(verus_keep_ghost)]
+pub use prepared_equality::prepared_volume_receipt_equal;
+pub use cma_runtime_wire::home_request_equality::same_volume_request;
+#[cfg(verus_keep_ghost)]
+pub use cma_runtime_wire::home_request_equality::volume_request_equal;
+
 use cma_sandbox_contract::home_receipt::{
     home_receipt_decision, HomeAllocation, HomeReceiptIdentity, HomeReceiptRefusal,
     NativeHomeIdentity,
@@ -23,6 +35,35 @@ pub struct HomeVolumeReceipt {
     pub request_sha256: String,
     pub storage_reference: String,
     pub storage_generation: String,
+}
+
+/// Borrow every receipt field and observe its exact recorded Claim once.
+// formal: blocked — Read the original receipt and its optional provider authority. | k8s-openapi and BTreeMap traversal | Borrow every receipt and origin field and use the provider-owned Claim observation. | prepared_volume_receipt_boundary::retained_receipt_refuses_each_identity_change
+pub fn observe_prepared_volume_receipt(
+    receipt: &HomeVolumeReceipt,
+) -> PreparedVolumeReceipt<'_> {
+    use crate::agent_sandbox::{retained_native_claim_fields, NativePoolHomeOrigin};
+
+    let HomeVolumeReceipt {
+        volume_id,
+        request_sha256,
+        storage_reference,
+        storage_generation,
+        native_authority,
+    } = receipt;
+    PreparedVolumeReceipt {
+        volume_id,
+        request_sha256,
+        storage_reference,
+        storage_generation,
+        native_authority: native_authority.as_deref().map(
+            |NativePoolHomeOrigin { sandbox_uid, pvc_uid, claim }| PreparedVolumeAuthority {
+                sandbox_uid,
+                pvc_uid,
+                claim: retained_native_claim_fields(claim),
+            },
+        ),
+    }
 }
 
 impl HomeVolumeReceipt {
