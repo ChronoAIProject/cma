@@ -382,4 +382,8 @@ mod current_expiry;
 pub use current_expiry::current_lease_expiry;
 
 #[cfg(verus_keep_ghost)]
-pub use current_expiry::lease_with_current_expiry;
+verus! {
+    pub closed spec fn lease_with_current_expiry(lease: ActiveOpLease, expiry: i64) -> ActiveOpLease {
+        ActiveOpLease { lease_until_ms: expiry, ..lease }
+    }
+}

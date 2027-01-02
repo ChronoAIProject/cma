@@ -1,6 +1,6 @@
 --- a/src/lease/current_expiry_spec.rs
 +++ b/src/lease/current_expiry_spec.rs
-@@ -11,4 +11,3 @@
+@@ -7,4 +7,3 @@
      let current = lease_facts(&result);
 -    &&& result == lease_with_current_expiry(lease, expiry)
 -    &&& current == (prior.0, prior.1, prior.2, prior.3, prior.4, expiry, prior.6, prior.7)
