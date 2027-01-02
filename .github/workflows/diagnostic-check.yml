@@ -1,0 +1,72 @@
+name: "Check the joined Rust workspace"
+on:
+  push:
+    branches: ["proof-diagnostic/engine-check-r049-affe37da7cd7"]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: "Check the locked Rust workspace"
+    runs-on: "ubuntu-latest"
+    # A cold build of every workspace test binary took 32 and 38 minutes in the
+    # two runs that finished on 10 Dec 2026; seven others reached a 45-minute
+    # limit, so no test of those runs started.
+    timeout-minutes: 90
+    env:
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    defaults:
+      run:
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      -
+        name: "Verify the exact product tree"
+        working-directory: "."
+        run: |
+          test "$(git rev-parse HEAD^)" = affe37da7cd7172dc159d4da22f5dd4a3798984c
+          test "$(git rev-parse HEAD^^{tree})" = 234967c1907f49021fe10c525e55eaee03735492
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/diagnostic-check.yml
+          test "$(git rev-parse HEAD:api)" = 7b925f2770fba2405b4686b2c7cfebdd4f279438
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        run: "sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo \"::warning::Backend capacity preparation unavailable\""
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+          components: "rustfmt, clippy"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          # Any completed develop run seeds the cache. Push runs alone never did:
+          # a later push or the job limit cancelled them before the save step.
+          save-if: "${{ github.ref == 'refs/heads/develop' }}"
+      -
+        name: "Check all workspace targets"
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --workspace --all-targets --keep-going --locked 2>&1 | tee "$RUNNER_TEMP/workspace-check.log"
+      -
+        name: "Upload the complete check log"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workspace-check-affe37da7cd7
+          path: ${{ runner.temp }}/workspace-check.log
+          retention-days: 7
+          if-no-files-found: warn
