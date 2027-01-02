@@ -79,6 +79,28 @@ pub(in crate::hosted) async fn validated_retained_boundary(
 mod tests {
     use super::*;
 
+    #[test]
+    fn retained_control_output_position_preserves_exact_coordinates() {
+        use super::super::RetainedControlOutput;
+
+        let absent = RetainedControlOutput::Uncommitted { stream_id: None };
+        let uncommitted = RetainedControlOutput::Uncommitted {
+            stream_id: Some("first-stream".into()),
+        };
+        let committed = RetainedControlOutput::Committed(crate::RuntimeOutputSource {
+            stream_id: "retained-stream".into(),
+            cursor: 37,
+            native_conversation_id: "conversation".into(),
+            payload_sha256: "stored-digest".into(),
+        });
+        assert_eq!(absent.position(), (None, 0, None));
+        assert_eq!(uncommitted.position(), (Some("first-stream"), 0, None));
+        assert_eq!(
+            committed.position(),
+            (Some("retained-stream"), 37, Some("stored-digest"))
+        );
+    }
+
     #[tokio::test]
     async fn retained_control_output_must_cover_the_committed_cursor() {
         let stream = uuid::Uuid::new_v4();

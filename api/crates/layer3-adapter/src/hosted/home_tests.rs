@@ -267,3 +267,33 @@ async fn retained_runtime_without_github_route_support_receives_no_new_credentia
 
 #[path = "resume_tests.rs"]
 mod resume;
+
+#[tokio::test]
+async fn mutation_authority_checks_retained_home_before_dispatch() {
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let adapter = adapter.with_home_volumes(Arc::new(Storage::default()));
+    let handle = adapter.provision(&spec()).await.unwrap();
+    let original = receiver(adapter.runtime_status(&handle).await.unwrap());
+    let original_bootstrap =
+        super::memory::lifecycle_tests::bootstrap_request(&original, "home-mutation-bootstrap");
+    adapter
+        .bootstrap_runtime(&handle, &original_bootstrap)
+        .await
+        .unwrap();
+
+    let mut wrong_home = original.clone();
+    wrong_home.home_identity = "another-home".into();
+    let invalid = super::receipt_tests::open_request(&wrong_home);
+    assert_eq!(
+        adapter
+            .open_agent_complete(&handle, &invalid)
+            .await
+            .unwrap_err(),
+        AdapterError::AccessRevoked,
+    );
+    assert!(backend.snapshot(&handle).await.unwrap().agents.is_empty());
+
+    let valid = super::receipt_tests::open_request(&original);
+    let opened = adapter.open_agent_complete(&handle, &valid).await.unwrap();
+    assert_eq!(opened.receipt.rt_op_id, valid.request.rt_op_id);
+}

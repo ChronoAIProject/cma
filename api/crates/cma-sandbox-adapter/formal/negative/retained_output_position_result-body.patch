@@ -1,0 +1,7 @@
+--- a/src/hosted_observation.rs
++++ b/src/hosted_observation.rs
+@@ -21,3 +21,3 @@
+     match observed {
+-        RetainedOutputObservation::Uncommitted(stream) => (stream, 0, None),
++        RetainedOutputObservation::Uncommitted(stream) => (stream, 1, None),
+         RetainedOutputObservation::Committed(stream, cursor, digest) => {
