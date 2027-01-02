@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2234,3 +2234,3 @@
+         && left.branch == right.branch && left.base == right.base && left.assigned == right.assigned
+-        && right.worktree_revision >= left.worktree_revision
+-}
++        && right.worktree_revision < left.worktree_revision
++}

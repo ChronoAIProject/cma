@@ -2168,3 +2168,69 @@ pub fn turn_authority(check: AuthorityCheck<'_>) -> AuthorityStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnScope<'a> {
+    pub sandbox: &'a str,
+    pub agent: Option<&'a str>,
+    pub owner: TurnOwner<'a>,
+    pub isolated: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnLineage<'a> {
+    pub agent: &'a str,
+    pub created: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub agent_revision: u64,
+    pub workspace_id: &'a str,
+    pub workspace_created: &'a str,
+    pub workspace_revision: u64,
+    pub worktree_id: &'a str,
+    pub path: &'a str,
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub assigned: Option<&'a str>,
+    pub worktree_revision: u64,
+}
+
+// Rule — An execution scope must still identify the same owner, Agent and isolation.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_scope_result(original, observed, equal),
+))]
+pub fn turn_scope(original: TurnScope<'_>, observed: TurnScope<'_>) -> bool {
+    let owner = match (original.owner, observed.owner) {
+        (TurnOwner::Person(left), TurnOwner::Person(right))
+        | (TurnOwner::Organization(left), TurnOwner::Organization(right)) => left == right,
+        _ => false,
+    };
+    owner && original.sandbox == observed.sandbox && original.agent == observed.agent
+        && original.isolated == observed.isolated
+}
+
+// Rule — Revalidate the original Agent, Workspace and Worktree. Only revisions may advance.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_lineage_result(original, observed, profile_matches, equal),
+))]
+pub fn turn_lineage(
+    original: Option<TurnLineage<'_>>,
+    observed: Option<TurnLineage<'_>>,
+    profile_matches: bool,
+) -> bool {
+    let (Some(left), Some(right)) = (original, observed) else {
+        return false;
+    };
+    left.agent == right.agent && left.created == right.created && left.owner == right.owner
+        && left.sandbox == right.sandbox && left.workspace == right.workspace && left.worktree == right.worktree
+        && profile_matches && right.agent_revision >= left.agent_revision
+        && left.workspace_id == right.workspace_id && left.workspace_created == right.workspace_created
+        && right.workspace_revision >= left.workspace_revision
+        && left.worktree_id == right.worktree_id && left.path == right.path
+        && left.branch == right.branch && left.base == right.base && left.assigned == right.assigned
+        && right.worktree_revision >= left.worktree_revision
+}

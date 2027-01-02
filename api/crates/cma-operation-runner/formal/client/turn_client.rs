@@ -854,4 +854,34 @@ pub fn check_turn_authority(check: AuthorityCheck<'_>) {
         && changed is Conflict && ordinary is Accept && credit is Credit;
     assert(exact); // checks turn_authority_result with turn_client::check_turn_authority in fenced_timeout::turn::authority_checks_the_original_policy_and_source_before_input
 }
+
+pub fn check_turn_scope(original: TurnScope<'_>, observed: TurnScope<'_>) {
+    let equal = turn_scope(original, observed);
+    let scope = TurnScope { sandbox: "s", agent: Some("a"), owner: TurnOwner::Person("x"), isolated: true };
+    let same = turn_scope(scope, scope);
+    let changed = turn_scope(scope, TurnScope { owner: TurnOwner::Organization("x"), ..scope });
+    let isolated = turn_scope(scope, TurnScope { isolated: false, ..scope });
+    let ghost exact = (equal ==> original.agent == observed.agent && original.sandbox@ == observed.sandbox@
+        && original.isolated == observed.isolated) && same && !changed && !isolated;
+    assert(exact); // checks turn_scope_result with turn_client::check_turn_scope in fenced_timeout::turn::scope_rejects_a_changed_owner_or_isolation
+}
+
+pub fn check_turn_lineage(original: Option<TurnLineage<'_>>, observed: Option<TurnLineage<'_>>, profile: bool) {
+    let equal = turn_lineage(original, observed, profile);
+    let row = TurnLineage {
+        agent: "a", created: "t", owner: "o", sandbox: "s", workspace: "w", worktree: "r",
+        agent_revision: 1, workspace_id: "w", workspace_created: "t", workspace_revision: 2,
+        worktree_id: "r", path: "p", branch: "b", base: "c", assigned: Some("a"), worktree_revision: 3,
+    };
+    let same = turn_lineage(Some(row), Some(row), true);
+    let missing = turn_lineage(Some(row), None, true);
+    let rollback = turn_lineage(Some(row), Some(TurnLineage { worktree_revision: 2, ..row }), true);
+    let changed = turn_lineage(Some(row), Some(row), false);
+    let ghost exact = (equal ==> (original matches Some(left) && observed matches Some(right)
+        && profile && left.agent@ == right.agent@ && left.created@ == right.created@
+        && left.agent_revision <= right.agent_revision && left.workspace_revision <= right.workspace_revision
+        && left.worktree_revision <= right.worktree_revision && left.assigned == right.assigned))
+        && same && !missing && !rollback && !changed;
+    assert(exact); // checks turn_lineage_result with turn_client::check_turn_lineage in fenced_timeout::turn::lineage_preserves_parent_identity_and_allows_revision_advances
+}
 }

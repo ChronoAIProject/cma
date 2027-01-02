@@ -1526,3 +1526,54 @@ fn authority_checks_the_original_policy_and_source_before_input() {
     assert_eq!(turn_authority(AuthorityCheck::Lineage { exact: true, credit: true }), Credit);
     assert_eq!(turn_authority(AuthorityCheck::Lineage { exact: true, credit: false }), Accept);
 }
+
+#[test]
+fn scope_rejects_a_changed_owner_or_isolation() {
+    let scope = TurnScope {
+        sandbox: "s",
+        agent: Some("a"),
+        owner: TurnOwner::Person("x"),
+        isolated: true,
+    };
+    assert!(turn_scope(scope, scope));
+    assert!(!turn_scope(scope, TurnScope { owner: TurnOwner::Organization("x"), ..scope }));
+    assert!(!turn_scope(scope, TurnScope { isolated: false, ..scope }));
+    assert!(!turn_scope(scope, TurnScope { agent: None, ..scope }));
+}
+
+#[test]
+fn lineage_preserves_parent_identity_and_allows_revision_advances() {
+    let row = TurnLineage {
+        agent: "a",
+        created: "t",
+        owner: "o",
+        sandbox: "s",
+        workspace: "w",
+        worktree: "r",
+        agent_revision: 1,
+        workspace_id: "w",
+        workspace_created: "t",
+        workspace_revision: 2,
+        worktree_id: "r",
+        path: "p",
+        branch: "b",
+        base: "c",
+        assigned: Some("a"),
+        worktree_revision: 3,
+    };
+    let advanced = TurnLineage { agent_revision: 2, workspace_revision: 3, worktree_revision: 4, ..row };
+    assert!(turn_lineage(Some(row), Some(advanced), true));
+    assert!(!turn_lineage(Some(row), None, true));
+    assert!(!turn_lineage(Some(row), Some(row), false));
+    for changed in [
+        TurnLineage { agent_revision: 0, ..row },
+        TurnLineage { workspace_revision: 1, ..row },
+        TurnLineage { worktree_revision: 2, ..row },
+        TurnLineage { created: "new", ..row },
+        TurnLineage { workspace_created: "new", ..row },
+        TurnLineage { branch: "new", ..row },
+        TurnLineage { assigned: None, ..row },
+    ] {
+        assert!(!turn_lineage(Some(row), Some(changed), true));
+    }
+}

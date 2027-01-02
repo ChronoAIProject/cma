@@ -706,4 +706,26 @@ pub open spec fn turn_authority_result(check: AuthorityCheck<'_>, step: Authorit
             || (step is Accept && exact && !credit) || (step is Conflict && !exact),
     }
 }
+
+pub open spec fn turn_scope_result(original: TurnScope<'_>, observed: TurnScope<'_>, equal: bool) -> bool {
+    let owner = (original.owner matches TurnOwner::Person(left) && observed.owner matches TurnOwner::Person(right)
+        && left@ == right@) || (original.owner matches TurnOwner::Organization(left)
+        && observed.owner matches TurnOwner::Organization(right) && left@ == right@);
+    equal <==> owner && original.sandbox@ == observed.sandbox@ && original.agent == observed.agent
+        && original.isolated == observed.isolated
+}
+
+pub open spec fn turn_lineage_result(
+    original: Option<TurnLineage<'_>>, observed: Option<TurnLineage<'_>>, profile_matches: bool, equal: bool,
+) -> bool {
+    equal <==> (original matches Some(left) && observed matches Some(right)
+        && left.agent@ == right.agent@ && left.created@ == right.created@ && left.owner@ == right.owner@
+        && left.sandbox@ == right.sandbox@ && left.workspace@ == right.workspace@ && left.worktree@ == right.worktree@
+        && profile_matches && left.agent_revision <= right.agent_revision
+        && left.workspace_id@ == right.workspace_id@ && left.workspace_created@ == right.workspace_created@
+        && left.workspace_revision <= right.workspace_revision
+        && left.worktree_id@ == right.worktree_id@ && left.path@ == right.path@
+        && left.branch@ == right.branch@ && left.base@ == right.base@ && left.assigned == right.assigned
+        && left.worktree_revision <= right.worktree_revision)
+}
 }
