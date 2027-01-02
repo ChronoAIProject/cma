@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers.rs
++++ b/src/retained_checkpoint_callers.rs
+@@ -46,1 +46,1 @@
+-        && background_capture_generation(facts.generation).is_some()
++        && background_capture_generation(facts.generation).is_none()

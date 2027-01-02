@@ -294,3 +294,5 @@ mod startup_parents_client;
 mod runtime_image_client;
 
 mod custom_runtime_validation_client;
+mod retained_checkpoint_callers_client;
+mod retained_home_callers_client;

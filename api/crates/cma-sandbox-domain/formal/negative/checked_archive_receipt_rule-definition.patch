@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers_spec.rs
++++ b/src/retained_home_callers_spec.rs
+@@ -17,1 +17,1 @@
+-    &&& (valid ==> result == Ok(receipt))
++    &&& (valid ==> result == Ok(receipt) || result == Ok(None))

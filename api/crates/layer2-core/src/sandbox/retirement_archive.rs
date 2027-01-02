@@ -1,7 +1,8 @@
 //! A permanent archive requirement survives flag changes and worker restarts.
 //! Only the archive coordinator may add or complete it; ordinary saves preserve it.
-use cma_sandbox_domain::retained_checkpoint_validation::{
-    retirement_archive_digests, retirement_archive_header, retirement_archive_phase,
+use cma_sandbox_domain::retained_checkpoint_validation::retirement_archive_digests;
+use cma_sandbox_domain::retained_home_callers::{
+    checked_archive_receipt, checked_archive_status, RetirementArchiveHeader,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +19,7 @@ pub struct RetirementArchiveReceipt {
 }
 
 impl RetirementArchiveReceipt {
-    // formal: blocked — Give the three original receipt digests to the archive rule. | cross-crate forwarding | cma_sandbox_domain::retained_checkpoint_validation::retirement_archive_digests. | sandbox::retirement_archive::tests::archive_validation_rejects_noncanonical_uuid_and_each_invalid_receipt_digest
+    // formal: no decision — Forward the three original receipt digests to cma_sandbox_domain::retained_checkpoint_validation::retirement_archive_digests. Case sandbox::retirement_archive::tests::archive_validation_rejects_noncanonical_uuid_and_each_invalid_receipt_digest
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if retirement_archive_digests(
             &self.manifest_sha256,
@@ -45,22 +46,21 @@ pub struct RetirementArchiveRequirement {
 }
 
 impl RetirementArchiveRequirement {
-    // formal: blocked — Parse the operation UUID, check its canonical package, then validate a present receipt. | UUID and cross-crate calls | Use the parsed UUID and the three original digests. | sandbox::retirement_archive::tests::legacy_records_remain_unchanged_and_future_gate_versions_fail_closed
+    // formal: no decision — Parse the original UUID and pass the exact package to cma_sandbox_domain::retained_home_callers::checked_archive_receipt, then validate its selected receipt. Case sandbox::retirement_archive::tests::archive_validation_rejects_noncanonical_uuid_and_each_invalid_receipt_digest
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         let operation = uuid::Uuid::parse_str(&self.operation_id).map_err(|_| invalid())?;
-        if !retirement_archive_header(
-            self.format,
-            operation.is_nil(),
-            &self.operation_id,
-            &operation.to_string(),
-        ) || !retirement_archive_digests(
-            &self.plan_sha256,
-            &self.source_sha256,
-            &self.exclusion_sha256,
-        ) {
-            return Err(invalid());
-        }
-        if let Some(receipt) = &self.verified {
+        let verified = checked_archive_receipt(
+            RetirementArchiveHeader {
+                format: self.format,
+                operation_is_nil: operation.is_nil(),
+                operation: &self.operation_id,
+                canonical_operation: &operation.to_string(),
+                digests: [&self.plan_sha256, &self.source_sha256, &self.exclusion_sha256],
+            },
+            self.verified.as_ref(),
+            invalid(),
+        )?;
+        if let Some(receipt) = verified {
             receipt.validate()?;
         }
         Ok(())
@@ -75,15 +75,16 @@ impl Sandbox {
             .is_some_and(|gate| gate.verified.is_none())
     }
 
-    // formal: blocked — Validate a present archive requirement before checking its status and verification receipt. | cross-crate call | cma_sandbox_domain::retained_checkpoint_validation::retirement_archive_phase. | sandbox::retirement_archive::tests::hold_survives_roundtrip_and_refuses_retirement_and_ordinary_saves
+    // formal: no decision — Pass the original optional archive validation and phase to cma_sandbox_domain::retained_home_callers::checked_archive_status. Case sandbox::retirement_archive::tests::hold_survives_roundtrip_and_refuses_retirement_and_ordinary_saves
     pub fn validate_retirement_archive(&self) -> Result<(), SandboxModelError> {
-        if let Some(gate) = &self.lifecycle.retirement_archive {
-            gate.validate()?;
-            if !retirement_archive_phase(self.status, gate.verified.is_some()) {
-                return Err(invalid());
-            }
-        }
-        Ok(())
+        checked_archive_status(
+            self.status,
+            self.lifecycle
+                .retirement_archive
+                .as_ref()
+                .map(|gate| (gate.validate(), gate.verified.is_some())),
+            invalid(),
+        )
     }
 
     /// The supported coordinator writes its two transitions directly with a

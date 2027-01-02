@@ -1948,3 +1948,72 @@ items = [
     "background_checkpoint_validation::background_capture_publication",
     "background_checkpoint_validation::background_export_inputs",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate joined retained Home, restore and retirement archive evidence."
+items = [
+    "retained_home_callers",
+    "retained_home_callers::RetirementArchiveHeader",
+    "retained_home_callers::RetirementArchiveHeader::format",
+    "retained_home_callers::RetirementArchiveHeader::operation_is_nil",
+    "retained_home_callers::RetirementArchiveHeader::operation",
+    "retained_home_callers::RetirementArchiveHeader::canonical_operation",
+    "retained_home_callers::RetirementArchiveHeader::digests",
+    "retained_home_callers::RestoredHomeRecord",
+    "retained_home_callers::RestoredHomeRecord::restore",
+    "retained_home_callers::RestoredHomeRecord::backup",
+    "retained_home_callers::RestoredHomeRecord::operation",
+    "retained_home_callers::RestoredHomeRecord::requester",
+    "retained_home_callers::RestoredHomeRecord::key",
+    "retained_home_callers::RestoredHomeRecord::requested_at",
+    "retained_home_callers::RestoredHomeRecord::observed_at",
+    "retained_home_callers::RestoredHomeRecord::observed",
+    "retained_home_callers::RestoredHomeRecord::attested",
+    "retained_home_callers::RestoredHomeRecord::evidence",
+    "retained_home_callers::RestoreReceiptHeader",
+    "retained_home_callers::RestoreReceiptHeader::inventory",
+    "retained_home_callers::RestoreReceiptHeader::home",
+    "retained_home_callers::RestoreReceiptHeader::generation",
+    "retained_home_callers::RestoreReceiptHeader::restored_to",
+    "retained_home_callers::RestoreReceiptHeader::completed_at",
+    "retained_home_callers::RestoreReceiptRosters",
+    "retained_home_callers::RestoreReceiptRosters::covered_agents",
+    "retained_home_callers::RestoreReceiptRosters::uncovered_agents",
+    "retained_home_callers::RestoreReceiptRosters::missing_workspaces",
+    "retained_home_callers::RestoreReceiptRosters::missing_worktrees",
+    "retained_home_callers::RestoreReceiptRosters::removed_agent_homes",
+    "retained_home_callers::RestoreReceiptRosters::removed_worktrees",
+    "retained_home_callers::checked_archive_receipt",
+    "retained_home_callers::checked_archive_status",
+    "retained_home_callers::checked_restore_receipt",
+    "retained_home_callers::checked_restore_receipt_header",
+    "retained_home_callers::restore_receipt_rosters_valid",
+    "retained_home_callers::checked_retained_pair",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate joined retained checkpoint and publication observations."
+items = [
+    "retained_checkpoint_callers",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::home_sandbox",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::sandbox",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::epoch",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::high_water",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::capture",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::expected_capture",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::started_at",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::ready_at",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::next_fence",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::lease",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::published",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::cancelled",
+    "retained_checkpoint_callers::BackgroundCheckpointFacts::generation",
+    "retained_checkpoint_callers::background_checkpoint_facts_valid",
+    "retained_checkpoint_callers::checked_background_snapshot",
+    "retained_checkpoint_callers::checked_background_upload",
+    "retained_checkpoint_callers::checked_checkpoint_history",
+    "retained_checkpoint_callers::checked_checkpoint_manifest",
+]

@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers_spec.rs
++++ b/src/retained_home_callers_spec.rs
+@@ -61,1 +61,1 @@
+-    &&& restore_roster_rule(rosters.removed_worktrees@)
++    &&& (restore_roster_rule(rosters.removed_worktrees@) || rosters.removed_worktrees@.len() > 0)

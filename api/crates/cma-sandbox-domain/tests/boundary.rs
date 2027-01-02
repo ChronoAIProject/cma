@@ -1004,3 +1004,7 @@ mod runtime_image;
 
 #[path = "custom_runtime_validation_cases.rs"]
 mod custom_runtime_validation_cases;
+#[path = "boundary/retained_checkpoint_callers.rs"]
+mod retained_checkpoint_callers;
+#[path = "boundary/retained_home_callers.rs"]
+mod retained_home_callers;

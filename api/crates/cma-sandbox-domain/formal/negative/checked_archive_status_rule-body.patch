@@ -1,0 +1,6 @@
+--- a/src/retained_home_callers.rs
++++ b/src/retained_home_callers.rs
+@@ -59,3 +59,2 @@
+     };
+-    checked?;
+     if !retirement_archive_phase(status, verified) {

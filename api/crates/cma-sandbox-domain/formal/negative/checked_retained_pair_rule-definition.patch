@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers_spec.rs
++++ b/src/retained_home_callers_spec.rs
+@@ -70,1 +70,1 @@
+-        (Ok(_), None) => result == Err(missing),
++        (Ok(_), None) => result is Err,

@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers.rs
++++ b/src/retained_home_callers.rs
+@@ -161,1 +161,1 @@
+-        && restore_roster_valid(rosters.removed_worktrees)
++        && !restore_roster_valid(rosters.removed_worktrees)

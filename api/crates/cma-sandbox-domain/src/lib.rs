@@ -80,3 +80,5 @@ pub mod agent_preferences;
 pub mod runtime_image;
 
 pub mod custom_runtime_validation;
+pub mod retained_checkpoint_callers;
+pub mod retained_home_callers;

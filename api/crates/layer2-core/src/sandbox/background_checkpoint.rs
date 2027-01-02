@@ -1,10 +1,13 @@
 //! Restartable exports from an immutable disk without holding live writers.
 
 use cma_sandbox_domain::background_checkpoint_validation::{
-    background_capture_flags, background_capture_generation, background_capture_owner,
-    background_capture_publication, background_capture_upload, background_capture_view,
-    background_capture_work, background_export_inputs,
+    background_capture_publication, background_capture_view, background_export_inputs,
 };
+use cma_sandbox_domain::retained_checkpoint_callers::{
+    BackgroundCheckpointFacts, background_checkpoint_facts_valid, checked_background_snapshot,
+    checked_background_upload,
+};
+use cma_sandbox_domain::retained_home_callers::checked_retained_pair;
 use layer3_adapter::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase,
     HomeSnapshotExportJobRequest, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
@@ -141,7 +144,7 @@ impl SandboxBackgroundCheckpoint {
             "capturing"
         }
     }
-    // formal: blocked — Read the snapshot and generation before validating the constructed export request. | adapter validation | Retain the original snapshot, observation, generation and roster. | sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
+    // formal: no decision — Select the original snapshot and generation via cma_sandbox_domain::background_checkpoint_validation::background_export_inputs, then validate the resulting typed export and unchanged roster. Case sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
     pub fn export_request(&self) -> Result<HomeSnapshotExportRequest, SandboxModelError> {
         let (observation, runtime_generation) = background_export_inputs(
             self.progress.snapshot.as_ref(),
@@ -158,17 +161,16 @@ impl SandboxBackgroundCheckpoint {
         Ok(request)
     }
 
-    // formal: blocked — Require the export and recorded view before validating the first Job attempt. | adapter validation | Pass the original view receipt and image. | sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
+    // formal: no decision — Feed the original export result and optional view to cma_sandbox_domain::retained_home_callers::checked_retained_pair, then validate the typed Job request. Case sandbox::background_checkpoint::tests::background_checkpoint_publishes_frozen_evidence_after_live_agent_advances
     pub fn job_request(&self) -> Result<HomeSnapshotExportJobRequest, SandboxModelError> {
+        let (export, view) = checked_retained_pair(
+            self.export_request(),
+            self.progress.view.as_ref(),
+            invalid(),
+        )?;
         let request = HomeSnapshotExportJobRequest {
-            export: self.export_request()?,
-            view: self
-                .progress
-                .view
-                .as_ref()
-                .ok_or_else(invalid)?
-                .receipt
-                .clone(),
+            export,
+            view: view.receipt.clone(),
             attempt: 1,
             image: self.plan.image.clone(),
         };
@@ -195,43 +197,46 @@ impl SandboxBackgroundCheckpoint {
                 .is_none_or(|latest| latest.epoch < self.plan.snapshot.epoch)
     }
 
-    // formal: blocked — Check the historical snapshot, custody, work and progress in their original order. | cross-crate validation | cma_sandbox_domain::background_checkpoint_validation owns the local decisions. Each original historical receipt is read by its typed adapter validator. | sandbox::background_checkpoint::tests::retained_background_checkpoint_checks_each_original_progress_record
+    // formal: no decision — Validate the typed snapshot, export, view, Job and upload in their recorded order. Apply cma_sandbox_domain::retained_checkpoint_callers::background_checkpoint_facts_valid, cma_sandbox_domain::retained_checkpoint_callers::checked_background_snapshot and cma_sandbox_domain::retained_checkpoint_callers::checked_background_upload to the actual observations. Case sandbox::background_checkpoint::tests::retained_background_checkpoint_checks_each_original_progress_record
     pub(super) fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.plan.snapshot.validate().map_err(|_| invalid())?;
-        if !background_capture_owner(
-            &self.plan.snapshot.home.request.sandbox_id,
-            sandbox.id.as_str(),
-            self.plan.snapshot.epoch,
-            sandbox.lifecycle.checkpoint_epoch_high_water,
-            &self.plan.snapshot.capture_id,
-            &format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch),
-        ) || !background_capture_work(
-            crate::seconds_from_rfc3339(&self.started_at),
-            crate::seconds_from_rfc3339(&self.work.ready_at),
-            self.work.next_fence,
-            self.work.lease.as_ref().map(|lease| {
+        if !background_checkpoint_facts_valid(BackgroundCheckpointFacts {
+            home_sandbox: &self.plan.snapshot.home.request.sandbox_id,
+            sandbox: sandbox.id.as_str(),
+            epoch: self.plan.snapshot.epoch,
+            high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
+            capture: &self.plan.snapshot.capture_id,
+            expected_capture: &format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch),
+            started_at: crate::seconds_from_rfc3339(&self.started_at),
+            ready_at: crate::seconds_from_rfc3339(&self.work.ready_at),
+            next_fence: self.work.next_fence,
+            lease: self.work.lease.as_ref().map(|lease| {
                 (
                     lease.holder.as_str(),
                     lease.fence,
                     crate::seconds_from_rfc3339(&lease.expires_at),
                 )
             }),
-        ) || !background_capture_flags(self.progress.published, self.progress.cancelled)
-            || background_capture_generation(self.plan.runtime.provision_generation).is_none()
-        {
+            published: self.progress.published,
+            cancelled: self.progress.cancelled,
+            generation: self.plan.runtime.provision_generation,
+        }) {
             return Err(invalid());
         }
         HomeSnapshotExportRequest::validate_conversations(&self.plan.conversations)
             .map_err(|_| invalid())?;
         HomeSnapshotExportJobRequest::validate_image(&self.plan.image).map_err(|_| invalid())?;
-        if let Some(snapshot) = &self.progress.snapshot {
-            snapshot
-                .receipt
-                .validate_for(&self.plan.snapshot)
-                .map_err(|_| invalid())?;
-            if snapshot.ready {
-                self.export_request()?;
-            }
+        let snapshot = self.progress.snapshot.as_ref().map(|snapshot| {
+            (
+                snapshot
+                    .receipt
+                    .validate_for(&self.plan.snapshot)
+                    .map_err(|_| invalid()),
+                snapshot.ready,
+            )
+        });
+        if checked_background_snapshot(snapshot)? {
+            self.export_request()?;
         }
         if let Some(view) = &self.progress.view {
             view.receipt
@@ -262,15 +267,15 @@ impl SandboxBackgroundCheckpoint {
                 return Err(invalid());
             }
         }
-        if let Some(uploaded) = &self.progress.uploaded {
-            if !background_capture_upload(
-                self.progress
-                    .job
-                    .as_ref()
-                    .map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
-            ) {
-                return Err(invalid());
-            }
+        let uploaded = checked_background_upload(
+            self.progress.uploaded.as_ref(),
+            self.progress
+                .job
+                .as_ref()
+                .map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
+            invalid(),
+        )?;
+        if let Some(uploaded) = uploaded {
             uploaded
                 .validate_for(&self.export_request()?)
                 .map_err(|_| invalid())?;

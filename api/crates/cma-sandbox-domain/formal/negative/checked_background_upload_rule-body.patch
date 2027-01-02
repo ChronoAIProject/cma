@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers.rs
++++ b/src/retained_checkpoint_callers.rs
+@@ -74,1 +74,1 @@
+-    if uploaded.is_some() && !background_capture_upload(job_ready) {
++    if uploaded.is_some() && background_capture_upload(job_ready) {

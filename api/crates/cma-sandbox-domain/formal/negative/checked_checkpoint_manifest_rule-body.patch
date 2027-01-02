@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers.rs
++++ b/src/retained_checkpoint_callers.rs
+@@ -90,1 +90,1 @@
+-    if !checkpoint_manifest_matches(digest.as_str(), retained) {
++    if checkpoint_manifest_matches(digest.as_str(), retained) {
