@@ -23,8 +23,7 @@ verus! {
     }
 
     pub fn quarantine_compares_the_retained_session_before_the_requested_one(retained: u64, requested: u64) {
-        let relation = #[verus_spec(result: bool => ensures result == (*left < *right))]
-            |left: &u64, right: &u64| *left < *right;
+        let relation = |left: &u64, right: &u64| -> (less: bool) ensures less == (*left < *right), { *left < *right };
         let matched = quarantine_session_pair(&retained, &requested, relation);
         assert(matched == (retained < requested)); // checks quarantine_session_pair_rule with transaction_terminal_client::quarantine_compares_the_retained_session_before_the_requested_one in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
     }
