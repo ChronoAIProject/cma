@@ -217,7 +217,7 @@ struct BindingResponse {
     error: Option<String>,
 }
 
-// formal: core — Read only the selected renewal reply and observe a refusal before returning the renewal outcome. | access_offer::offer_step
+// formal: blocked — Read the selected reply under the deadline and observe a refusal before returning. | async, HTTP | Decided by access_offer::offer_step and access_offer::refusal_answer. | auth::refresh::exchange::handle_tests::contradictory_application_refusal_during_renewal_keeps_the_offer_and_handle
 async fn binding_response(
     auth: &AuthState,
     response: reqwest::Response,
@@ -327,7 +327,7 @@ fn multipart(headers: &reqwest::header::HeaderMap) -> bool {
                 .is_none_or(|value| value.trim().to_ascii_lowercase().starts_with("multipart/"))
         })
 }
-// formal: core — Bound both kinds of renewal reply before retaining the next chunk. | access_offer::offer_step
+// formal: blocked — Check the renewal headers and read each permitted chunk through the end of the reply. | async, HTTP | Decided by access_offer::offer_step. | auth::refresh::exchange::handle_tests::interrupted_response_with_a_complete_json_prefix_keeps_renewal_due
 async fn bounded_body(
     mut response: reqwest::Response,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, ExchangeError> {
