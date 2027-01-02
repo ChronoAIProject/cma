@@ -449,4 +449,5 @@ mod restart_agent;
 mod restart_custody;
 mod image_update;
 mod turn_claim;
+mod restart_dispatch;
 mod retained_revive;

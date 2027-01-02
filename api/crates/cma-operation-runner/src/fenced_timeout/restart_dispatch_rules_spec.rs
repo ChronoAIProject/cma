@@ -1,0 +1,36 @@
+verus! {
+
+pub open spec fn restart_dispatch_step_rule<Row, Pin>(
+    facts: &DispatchFacts<'_, Row, Pin>, step: DispatchStep<'_, Row, Pin>,
+) -> bool {
+    let held = facts.fence == Some(true);
+    let fenced = held && facts.owner_fenced;
+    let read = fenced && (facts.row matches Some(Some(_)));
+    let admitted = read && facts.runtime == Some(true);
+    let fresh = facts.stored is None;
+    let permitted = admitted && (!fresh || facts.credit == Some(true));
+    let candidate = permitted && facts.pin is Some;
+    let verified = candidate && facts.matches == Some(true);
+    &&& (step is CheckFence <==> facts.fence is None)
+    &&& (step is FenceOwner <==> held && !facts.owner_fenced)
+    &&& (step is ReadRow <==> fenced && facts.row is None)
+    &&& (step is CheckRuntime <==> read && facts.runtime is None)
+    &&& (step is CheckCredit <==> admitted && fresh && facts.credit is None)
+    &&& (step is CreditRestricted <==> admitted && fresh && facts.credit == Some(false))
+    &&& (step is Create <==> permitted && facts.pin is None && fresh)
+    &&& (step is Decode <==> permitted && facts.pin is None && !fresh)
+    &&& (step is CheckPin <==> candidate && facts.matches is None)
+    &&& (step is Write <==> verified && facts.written is None)
+    &&& (step is Pinned <==> verified && facts.written == Some(true))
+    &&& (step is Conflict <==> read && facts.runtime == Some(false)
+        || candidate && facts.matches == Some(false))
+    &&& (step is Unchanged <==> facts.fence == Some(false)
+        || fenced && facts.row == Some(None) || verified && facts.written == Some(false))
+    &&& (step matches DispatchStep::CheckRuntime(row) ==> facts.row == Some(Some(row)))
+    &&& (step matches DispatchStep::Decode(pin) ==> facts.stored == Some(pin))
+    &&& (step matches DispatchStep::CheckPin(pin) ==> facts.pin == Some(pin))
+    &&& (step matches DispatchStep::Write(pin) ==> facts.pin == Some(pin))
+    &&& (step matches DispatchStep::Pinned(pin) ==> facts.pin == Some(pin))
+}
+
+}
