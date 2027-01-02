@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -988,3 +988,3 @@
+                     && (attempts == 4 ==> delay == 32) && (attempts == 5 ==> delay == 64)
+-                    && (attempts == 6 ==> delay == 128) && (attempts >= 7 ==> delay == 256))
++                    && (attempts == 6 ==> delay == 128) && (attempts >= 7 ==> delay >= 128))
+         }

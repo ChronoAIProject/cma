@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2714,3 +2714,3 @@
+         AcquisitionReply::Granted => return AcquisitionStep::Owned,
+-        AcquisitionReply::TimedOut => return AcquisitionStep::Wait("ownership_timeout"),
++        AcquisitionReply::TimedOut => "ownership_timeout",
+         AcquisitionReply::Missing => "no_local_owner",

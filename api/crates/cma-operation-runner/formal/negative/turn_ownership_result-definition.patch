@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -850,3 +850,3 @@
+             let retry = stale && configured && continuation;
+-            (step is RetryOwned && retry) || (step is UseResult && !retry)
++            (step is RetryOwned && stale && configured) || (step is UseResult && !retry)
+         }

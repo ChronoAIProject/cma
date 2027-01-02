@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -889,3 +889,3 @@
+     let pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i);
+-    waiting <==> open && pending
++    waiting ==> open && pending
+ }
