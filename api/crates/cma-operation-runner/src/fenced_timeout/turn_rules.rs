@@ -227,3 +227,116 @@ pub fn turn_bind(proposed: ProposedBind<'_>) -> BindDecision {
     }
     BindDecision::Bind
 }
+
+/// A command claim, independent of the receiver's ownership token.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnClaim<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub holder: &'a str,
+    pub fence: u64,
+}
+
+/// Result of the attempted input, before the worker consults durable state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnAttempt<C> {
+    Finished,
+    Retry,
+    RetryAttachment,
+    Reject(C),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnSettlement<C> {
+    Corrupt,
+    Terminal,
+    Reconcile,
+    Superseded,
+    StaleClaim,
+    Wait,
+    RejectUnclaimed(C),
+    RejectClaimed(C),
+    TimeoutUnclaimed,
+    TimeoutClaimed,
+    Release,
+    ReleaseForAttachment,
+}
+
+/// Readback after an input attempt. An inline prediction has no persisted claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnReadback<'a> {
+    pub expected_key: &'a str,
+    pub key: &'a str,
+    pub expected_turn: Option<u64>,
+    pub turn: Option<u64>,
+    pub terminal: bool,
+    pub dispatch: Option<u64>,
+    pub claim: Option<TurnClaim<'a>>,
+    pub lease: Option<(TurnClaim<'a>, Option<u64>)>,
+    pub now: Option<u64>,
+    pub deadline: Option<u64>,
+    pub unchanged_record: bool,
+    pub queued: bool,
+}
+
+// Rule — A retained dispatch permits reconciliation only. A stale worker may never release a successor.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_settlement_result(read, attempt, step),
+))]
+pub fn turn_settlement<C: Copy>(
+    read: TurnReadback<'_>,
+    attempt: TurnAttempt<C>,
+) -> TurnSettlement<C> {
+    if read.expected_key != read.key || read.expected_turn != read.turn {
+        return TurnSettlement::Corrupt;
+    }
+    if read.terminal {
+        return TurnSettlement::Terminal;
+    }
+    if read.dispatch.is_some() {
+        return TurnSettlement::Reconcile;
+    }
+    let expired = matches!((read.now, read.deadline), (Some(now), Some(limit)) if now >= limit);
+    let Some(claim) = read.claim else {
+        if !read.unchanged_record {
+            return TurnSettlement::Superseded;
+        }
+        if expired {
+            return TurnSettlement::TimeoutUnclaimed;
+        }
+        return match attempt {
+            TurnAttempt::Reject(code) => TurnSettlement::RejectUnclaimed(code),
+            TurnAttempt::Finished => TurnSettlement::Corrupt,
+            TurnAttempt::Retry | TurnAttempt::RetryAttachment => TurnSettlement::Wait,
+        };
+    };
+    let Some((held, until)) = read.lease else {
+        return TurnSettlement::StaleClaim;
+    };
+    if claim.agent != held.agent
+        || claim.command != held.command
+        || claim.holder != held.holder
+        || claim.fence != held.fence
+    {
+        return TurnSettlement::StaleClaim;
+    }
+    if !matches!((read.now, until), (Some(now), Some(end)) if now < end) {
+        return if expired && read.queued {
+            TurnSettlement::TimeoutUnclaimed
+        } else {
+            TurnSettlement::StaleClaim
+        };
+    }
+    match attempt {
+        TurnAttempt::Finished => TurnSettlement::Corrupt,
+        TurnAttempt::Reject(code) => TurnSettlement::RejectClaimed(code),
+        TurnAttempt::Retry if expired => TurnSettlement::TimeoutClaimed,
+        TurnAttempt::RetryAttachment if expired => TurnSettlement::TimeoutClaimed,
+        TurnAttempt::Retry => TurnSettlement::Release,
+        TurnAttempt::RetryAttachment => TurnSettlement::ReleaseForAttachment,
+    }
+}

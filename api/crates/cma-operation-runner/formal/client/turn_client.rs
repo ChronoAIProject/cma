@@ -96,4 +96,31 @@ pub fn check_turn_bind(proposed: ProposedBind<'_>) {
     assert(exact); // checks turn_bind_result with turn_client::check_turn_bind in fenced_timeout::turn::bind_checks_generation_before_the_turn_and_never_starts_one
 }
 
+pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) {
+    let selected = turn_settlement(read, attempt);
+    let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 3 };
+    let observed = TurnReadback {
+        expected_key: "k", key: "k", expected_turn: Some(2), turn: Some(2), terminal: false,
+        dispatch: None, claim: Some(claim), lease: Some((claim, Some(105))), now: Some(105),
+        deadline: Some(105), unchanged_record: true, queued: true,
+    };
+    let timeout = turn_settlement(observed, TurnAttempt::<u64>::Retry);
+    let newer = TurnClaim { fence: 4, ..claim };
+    let takeover = turn_settlement(TurnReadback { lease: Some((newer, Some(106))), ..observed }, TurnAttempt::<u64>::Retry);
+    let lost = turn_settlement(TurnReadback { dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
+    let terminal = turn_settlement(TurnReadback { terminal: true, dispatch: Some(7), ..observed }, TurnAttempt::<u64>::Retry);
+    let mismatch = turn_settlement(TurnReadback { turn: Some(3), ..observed }, TurnAttempt::<u64>::Retry);
+    let ghost exact = (read.key@ == read.expected_key@ && read.turn == read.expected_turn
+        && read.dispatch is Some ==> (selected is Terminal <==> read.terminal)
+            && (selected is Reconcile <==> !read.terminal))
+        && (selected is Release || selected is ReleaseForAttachment ==> read.dispatch is None
+            && (read.claim matches Some(claim) && read.lease matches Some((held, Some(end)))
+            && claim.holder@ == held.holder@ && claim.fence == held.fence
+            && claim.agent@ == held.agent@ && claim.command@ == held.command@
+            && (read.now matches Some(now) && now < end)))
+        && timeout is TimeoutUnclaimed && takeover is StaleClaim && lost is Reconcile
+        && terminal is Terminal && mismatch is Corrupt;
+    assert(exact); // checks turn_settlement_result with turn_client::check_turn_settlement in fenced_timeout::turn::lost_reply_and_takeover_preserve_dispatch_and_custody
+}
+
 }
