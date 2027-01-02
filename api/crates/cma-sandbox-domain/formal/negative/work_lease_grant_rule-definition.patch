@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -35,3 +35,3 @@
+     !accepted <==> remaining_ns == 0
+-        || granted_ns as int > WORK_LEASE_SECONDS as int * 1_000_000_000
++        || granted_ns as int >= WORK_LEASE_SECONDS as int * 1_000_000_000
+ }

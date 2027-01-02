@@ -38,6 +38,7 @@ pub mod profiles;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;
+pub mod work_lease_authority;
 pub mod workspace_bootstrap;
 
 pub use access_services::validate_access_services;

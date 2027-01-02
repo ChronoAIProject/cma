@@ -1,0 +1,73 @@
+use cma_sandbox_domain::work_lease_authority::{
+    resolve_work_lease_read, work_deadline_is_live, work_lease_grant_accepted, work_parent_matches,
+    work_renewal_uses_request_window, WorkParentIdentity,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_work_lease_read(observed: Option<Result<Option<u64>, u8>>, timed_out: u8, missing: u8) {
+    let timeout = resolve_work_lease_read::<u64, u8>(None, 11, 13);
+    let failure = resolve_work_lease_read::<u64, u8>(Some(Err(19)), 11, 13);
+    let absent = resolve_work_lease_read::<u64, u8>(Some(Ok(None)), 11, 13);
+    let value = resolve_work_lease_read::<u64, u8>(Some(Ok(Some(37))), 11, 13);
+    assert(timeout == Err(11) && failure == Err(19) && absent == Err(13) && value == Ok(37)); // checks work_lease_read_rule with check_work_lease_read in work_lease_authority_cases::bounded_reads_preserve_timeout_error_absence_and_payload
+
+    let result = resolve_work_lease_read(observed, timed_out, missing);
+    assert(result matches Ok(value) ==> observed == Some(Ok(Some(value))));
+    assert(observed matches Some(Err(error)) ==> result == Err(error));
+    assert(observed is None ==> result == Err(timed_out));
+    assert(observed == Some(Ok(None)) ==> result == Err(missing));
+}
+
+pub fn check_work_parent_binding(
+    claimed: Option<WorkParentIdentity<'_>>,
+    parent: WorkParentIdentity<'_>,
+) {
+    proof! { reveal_strlit("sandbox"); reveal_strlit("other"); reveal_strlit("owner"); }
+    let exact = WorkParentIdentity { sandbox_id: "sandbox", owner: "owner" };
+    let changed_sandbox = WorkParentIdentity { sandbox_id: "other", owner: "owner" };
+    let changed_owner = WorkParentIdentity { sandbox_id: "sandbox", owner: "other" };
+    let accepted = work_parent_matches(Some(exact), exact);
+    let foreign_sandbox = work_parent_matches(Some(exact), changed_sandbox);
+    let foreign_owner = work_parent_matches(Some(exact), changed_owner);
+    let no_workspace = work_parent_matches(None, exact);
+    assert(accepted && !foreign_sandbox && !foreign_owner && !no_workspace); // checks work_parent_binding_rule with check_work_parent_binding in work_lease_authority_cases::only_the_original_workspace_parent_and_owner_bind
+
+    let bound = work_parent_matches(claimed, parent);
+    assert(bound ==> (claimed matches Some(identity)
+        && identity.sandbox_id@ == parent.sandbox_id@
+        && identity.owner@ == parent.owner@));
+}
+
+pub fn check_work_deadline_live(closed: bool, nanos: u128) {
+    let live = work_deadline_is_live(false, 1);
+    let at_deadline = work_deadline_is_live(false, 0);
+    let already_closed = work_deadline_is_live(true, 1);
+    assert(live && !at_deadline && !already_closed); // checks work_deadline_live_rule with check_work_deadline_live in work_lease_authority_cases::scope_closure_and_exact_expiry_each_refuse
+
+    let actual = work_deadline_is_live(closed, nanos);
+    assert(actual ==> !closed && nanos > 0);
+}
+
+pub fn check_work_lease_grant(granted: u128, remaining: u128) {
+    let at_maximum = work_lease_grant_accepted(15_000_000_000, 1);
+    let oversized = work_lease_grant_accepted(15_000_000_001, 1);
+    let expired = work_lease_grant_accepted(15_000_000_000, 0);
+    assert(at_maximum && !oversized && !expired); // checks work_lease_grant_rule with check_work_lease_grant in work_lease_authority_cases::original_request_deadline_and_exact_maximum_bound_grants
+
+    let accepted = work_lease_grant_accepted(granted, remaining);
+    assert(accepted ==> remaining > 0 && granted <= 15_000_000_000);
+}
+
+pub fn check_work_renewal_cutoff(remaining: u128) {
+    let short = work_renewal_uses_request_window(2_999_999_999);
+    let same = work_renewal_uses_request_window(3_000_000_000);
+    let long = work_renewal_uses_request_window(3_000_000_001);
+    assert(!short && !same && long); // checks work_renewal_cutoff_rule with check_work_renewal_cutoff in work_lease_authority_cases::renewal_cutoff_keeps_the_earlier_deadline_at_the_nanosecond
+
+    let request_window = work_renewal_uses_request_window(remaining);
+    assert(request_window <==> remaining > 3_000_000_000);
+}
+
+}

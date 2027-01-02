@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -73,3 +73,3 @@
+ pub fn work_lease_grant_accepted(granted_ns: u128, remaining_ns: u128) -> bool {
+-    granted_ns <= WORK_LEASE_SECONDS as u128 * NANOS_PER_SECOND && remaining_ns > 0
++    granted_ns < WORK_LEASE_SECONDS as u128 * NANOS_PER_SECOND && remaining_ns > 0
+ }

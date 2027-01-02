@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -11,3 +11,3 @@
+     match observed {
+-        None => resolved == Err(timed_out),
++        None => resolved.is_err(),
+         Some(Err(error)) => resolved == Err(error),

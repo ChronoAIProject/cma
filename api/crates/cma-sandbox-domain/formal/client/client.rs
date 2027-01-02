@@ -1,3 +1,4 @@
+mod work_lease_authority_client;
 mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;

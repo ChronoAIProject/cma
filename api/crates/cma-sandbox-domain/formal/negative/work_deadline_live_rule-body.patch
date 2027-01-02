@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -65,3 +65,3 @@
+ pub fn work_deadline_is_live(closed: bool, remaining_ns: u128) -> bool {
+-    !closed && remaining_ns > 0
++    !closed || remaining_ns > 0
+ }

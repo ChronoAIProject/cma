@@ -1,0 +1,66 @@
+use cma_sandbox_domain::work_lease_authority::{
+    resolve_work_lease_read, work_deadline_is_live, work_lease_grant_accepted, work_parent_matches,
+    work_renewal_uses_request_window, WorkParentIdentity,
+};
+
+#[test]
+fn bounded_reads_preserve_timeout_error_absence_and_payload() {
+    let observed = [
+        (None, Err("read timed out")),
+        (Some(Err("driver read failed")), Err("driver read failed")),
+        (Some(Ok(None)), Err("record missing")),
+        (Some(Ok(Some(37))), Ok(37)),
+    ];
+    for (input, expected) in observed {
+        assert_eq!(
+            resolve_work_lease_read(input, "read timed out", "record missing"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn only_the_original_workspace_parent_and_owner_bind() {
+    let claimed = WorkParentIdentity {
+        sandbox_id: "sbx_original",
+        owner: "owner",
+    };
+    assert!(work_parent_matches(Some(claimed), claimed));
+    assert!(!work_parent_matches(None, claimed));
+    assert!(!work_parent_matches(
+        Some(claimed),
+        WorkParentIdentity {
+            sandbox_id: "sbx_other",
+            ..claimed
+        },
+    ));
+    assert!(!work_parent_matches(
+        Some(claimed),
+        WorkParentIdentity {
+            owner: "other",
+            ..claimed
+        },
+    ));
+}
+
+#[test]
+fn scope_closure_and_exact_expiry_each_refuse() {
+    assert!(work_deadline_is_live(false, 1));
+    assert!(!work_deadline_is_live(false, 0));
+    assert!(!work_deadline_is_live(true, 1));
+    assert!(!work_deadline_is_live(true, 0));
+}
+
+#[test]
+fn original_request_deadline_and_exact_maximum_bound_grants() {
+    assert!(work_lease_grant_accepted(15_000_000_000, 1));
+    assert!(!work_lease_grant_accepted(15_000_000_001, 1));
+    assert!(!work_lease_grant_accepted(15_000_000_000, 0));
+}
+
+#[test]
+fn renewal_cutoff_keeps_the_earlier_deadline_at_the_nanosecond() {
+    assert!(!work_renewal_uses_request_window(2_999_999_999));
+    assert!(!work_renewal_uses_request_window(3_000_000_000));
+    assert!(work_renewal_uses_request_window(3_000_000_001));
+}

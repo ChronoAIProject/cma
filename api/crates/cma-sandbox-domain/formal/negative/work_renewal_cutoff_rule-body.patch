@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority.rs
++++ b/src/work_lease_authority.rs
+@@ -81,3 +81,3 @@
+ pub fn work_renewal_uses_request_window(current_remaining_ns: u128) -> bool {
+-    current_remaining_ns > WORK_RENEW_SECONDS as u128 * NANOS_PER_SECOND
++    current_remaining_ns >= WORK_RENEW_SECONDS as u128 * NANOS_PER_SECOND
+ }

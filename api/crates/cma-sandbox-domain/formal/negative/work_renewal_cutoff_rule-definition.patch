@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -40,3 +40,3 @@
+     !request_window <==> current_remaining_ns as int
+-        <= WORK_RENEW_SECONDS as int * 1_000_000_000
++        <= WORK_RENEW_SECONDS as int * 1_000_000_000 - 1
+ }
