@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -469,3 +469,3 @@
+             let done = terminal || delivered;
+-            (step is Retain && !done) || (step is ClearBoth && done && same_claim)
++            (step is Retain && !done) || (step is ClearBoth && done)
+                 || (step is ClearCommand && done && !same_claim)

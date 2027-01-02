@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -162,3 +162,3 @@
+         MissedStep::Changed => !read.unchanged,
+-        MissedStep::ReadRecovery => read.unchanged && prior_stop && read.recovery is None,
++        MissedStep::ReadRecovery => read.unchanged && prior_stop,
+         MissedStep::Retired => read.unchanged && prior_stop && (read.recovery is Some && read.recovery.unwrap()),

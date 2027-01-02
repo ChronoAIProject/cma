@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1245,3 +1245,3 @@
+         MemoryWork::Readback { dispatched, terminal } => {
+-            if !dispatched || terminal {
++            if !dispatched && terminal {
+                 MemoryWorkStep::Return

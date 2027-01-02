@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -578,3 +578,3 @@
+                 && left.delivery == right.delivery));
+-    equal <==> retained && publication
++    equal ==> retained
+ }

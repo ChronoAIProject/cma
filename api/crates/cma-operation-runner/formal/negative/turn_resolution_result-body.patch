@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1939,3 +1939,3 @@
+         ResolutionObservation::Failure { retained, fallback } => {
+-            ResolutionStep::Record(retained.unwrap_or(fallback))
++            ResolutionStep::Record(fallback)
+         }

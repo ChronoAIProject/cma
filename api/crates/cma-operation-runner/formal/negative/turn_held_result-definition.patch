@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -664,3 +664,3 @@
+         && held.holder@ == claim.holder@ && held.fence == claim.fence && at < end;
+-    allowed <==> attached && holder
++    allowed ==> attached
+ }

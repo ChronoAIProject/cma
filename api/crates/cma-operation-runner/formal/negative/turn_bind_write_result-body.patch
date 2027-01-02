@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1030,3 +1030,3 @@
+             if !operation.dispatch_fenced || fenced_at != appended_at
+-                || active != Some(operation.turn) || !first_log
++                || active != Some(operation.turn) || first_log
+             {

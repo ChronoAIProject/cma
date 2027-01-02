@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -392,3 +392,3 @@
+                 BindInputStep::Message => vacant && starts && !metadata,
+-                BindInputStep::MessageWithMetadata => vacant && starts && metadata,
++                BindInputStep::MessageWithMetadata => vacant && starts,
+                 _ => step is Conflict && (!idle
