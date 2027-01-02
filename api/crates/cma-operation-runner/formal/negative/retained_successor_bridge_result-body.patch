@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_caller_rules.rs
++++ b/src/fenced_timeout/revive_caller_rules.rs
+@@ -79,3 +79,3 @@
+         request,
+-        generation,
++        generation: 0,
+         reaches,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_caller_rules_spec.rs
++++ b/src/fenced_timeout/revive_caller_rules_spec.rs
+@@ -34,3 +34,3 @@
+-    &&& result.request == request
++    &&& request == request
+     &&& result.generation == generation
+     &&& result.reaches@ == reaches

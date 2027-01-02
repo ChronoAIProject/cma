@@ -79,6 +79,8 @@ mod restart_rollback_client;
 
 #[path = "revive_client.rs"]
 mod revive_client;
+mod revive_caller_client;
+mod revive_request_client;
 include!("routing_client.rs");
 
 verus! {

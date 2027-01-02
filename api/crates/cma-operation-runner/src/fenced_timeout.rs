@@ -33,6 +33,8 @@ pub mod create_home_store_rules;
 pub mod restart_rollback_rules;
 pub mod revive;
 pub mod revive_rules;
+pub mod revive_caller_rules;
+pub mod revive_request_rules;
 
 pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,

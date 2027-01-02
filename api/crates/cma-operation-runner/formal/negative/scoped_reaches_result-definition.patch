@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_caller_rules_spec.rs
++++ b/src/fenced_timeout/revive_caller_rules_spec.rs
+@@ -24,2 +24,1 @@
+     &&& texts_of(result@).len() == service_texts(services@).len()
+-    &&& texts_of(result@) == service_texts(services@)
