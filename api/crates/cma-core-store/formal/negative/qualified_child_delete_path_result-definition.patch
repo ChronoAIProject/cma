@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_child_finality/rules_spec.rs
++++ b/src/workspace_removal_child_finality/rules_spec.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    if cma_operation_runner::removal::settled_child_result(settlement, true) {
++    if cma_operation_runner::removal::settled_child_result(settlement, false) {
+         child_delete_path_rule(agent, worktree, operation_is_null, settled_marker, finality_marker, result)
