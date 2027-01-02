@@ -193,16 +193,18 @@ pub fn check_pause_suspend_transition(status: SandboxStatus, runtime: bool, home
 pub fn check_pause_lifecycle_route(numbered: bool, before: SandboxStatus, after: SandboxStatus, parked: bool) {
     let checked = pause_lifecycle_route(numbered, before, after, parked);
     let ghost result = checked;
-    assert((result.park_cohort <==> numbered && before is Active && after is Pausing)
+    let ghost exact = (result.park_cohort <==> numbered && before is Active && after is Pausing)
         && (result.publication is ConfirmPause <==> before is Pausing && after is Paused && (numbered || parked))
-        && (result.publication is ConfirmRevive <==> before is Reviving && after is Active && numbered)); // checks pause_lifecycle_route_result with pause_store_client::check_pause_lifecycle_route in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
+        && (result.publication is ConfirmRevive <==> before is Reviving && after is Active && numbered);
+    assert(exact); // checks pause_lifecycle_route_result with pause_store_client::check_pause_lifecycle_route in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
 pub fn check_pause_lifecycle_write<C>(checkpoint: Option<C>, stored: Option<u64>, expected: u64, proposed: u64) {
     let checked = pause_lifecycle_write(checkpoint, stored, expected, proposed);
     let ghost result = checked;
-    assert(result.checkpoint == checkpoint && (result.agent is Missing <==> stored is None)
-        && (result.agent is Write <==> stored == Some(expected) && expected < u64::MAX && proposed as int == expected as int + 1)); // checks pause_lifecycle_write_result with pause_store_client::check_pause_lifecycle_write in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
+    let ghost exact = result.checkpoint == checkpoint && (result.agent is Missing <==> stored is None)
+        && (result.agent is Write <==> stored == Some(expected) && expected < u64::MAX && proposed as int == expected as int + 1);
+    assert(exact); // checks pause_lifecycle_write_result with pause_store_client::check_pause_lifecycle_write in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
 pub fn check_pause_journal_route<E>(events: &[E], length: Option<usize>) {
