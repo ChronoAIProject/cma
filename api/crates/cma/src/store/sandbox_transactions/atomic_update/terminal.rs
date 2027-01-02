@@ -103,30 +103,39 @@ impl MongoSandboxStore {
     ) -> Result<(SandboxTerminalWrite, Option<i64>), ApplyError> {
         let next = publication.next;
         let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
-        if !super::valid_digest(publication.receipt_sha256)
-            || next.id != current.id
-            || next.owner != current.owner
-            || next.lifecycle.home != current.lifecycle.home
-            || next.revision != current.revision.checked_add(1).ok_or_else(conflict)?
-        {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_publication, image_terminal_parent, image_terminal_write, ImagePublication,
+            ImageTerminalLeg, ImageTerminalParent,
+        };
+        if !image_terminal_parent(
+            ImageTerminalParent {
+                sandbox: current.id.as_str(),
+                owner: current.owner.as_str(),
+                revision: current.revision,
+            },
+            ImageTerminalParent {
+                sandbox: next.id.as_str(),
+                owner: next.owner.as_str(),
+                revision: next.revision,
+            },
+            next.lifecycle.home == current.lifecycle.home,
+            cma_core_store::rules::lower_hex_64(publication.receipt_sha256.as_bytes()),
+        ) {
             return Err(conflict());
         }
-        let mut anchor_deadline = None;
-        let mut rollback_deadline = None;
-        use cma_operation_runner::fenced_timeout::image_update_rules::{
-            image_publication, ImagePublication,
-        };
         let plan = image_publication(publication.rollback.is_some(), next.status);
-        let generation = match plan {
+        let leg = match plan {
             Some(ImagePublication::Target) => {
                 let dispatch = require_dispatch(row, TARGET_DISPATCH, publication.dispatch)?;
                 require_active_runtime(next, &target.target_image, target.generation, &dispatch)?;
-                target.generation
+                ImageTerminalLeg::Target {
+                    generation: target.generation,
+                    image: &target.target_image,
+                }
             }
             Some(ImagePublication::Restored | ImagePublication::Paused) => {
                 let leg =
                     super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
-                rollback_deadline = Some(leg.deadline_at_ms);
                 if matches!(plan, Some(ImagePublication::Restored)) {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;
                     require_active_runtime(
@@ -135,25 +144,32 @@ impl MongoSandboxStore {
                         leg.generation,
                         &dispatch,
                     )?;
-                    anchor_deadline = Some(leg.deadline_at_ms);
-                } else if publication.dispatch.is_some()
-                    || next.runtime.is_some()
-                    || next.retained_runtime_binding().is_none_or(|runtime| {
-                        runtime.runtime_version != target.original.runtime_version
-                            || runtime.runtime_id != target.original.runtime_id
-                    })
-                {
-                    return Err(conflict());
+                    ImageTerminalLeg::Restored {
+                        generation: leg.generation,
+                        deadline: leg.deadline_at_ms,
+                        original: &target.original.runtime_version,
+                    }
+                } else {
+                    ImageTerminalLeg::Paused {
+                        generation: leg.generation,
+                        deadline: leg.deadline_at_ms,
+                        original: &target.original.runtime_version,
+                        runtime: &target.original.runtime_id,
+                        dispatch_present: publication.dispatch.is_some(),
+                        running: next.runtime.is_some(),
+                    }
                 }
-                leg.generation
             }
             None => return Err(conflict()),
         };
-        if next.lifecycle.runtime_generation_high_water != generation
-            || next.pending_followup_update().is_some()
-        {
-            return Err(conflict());
-        }
+        let terminal = image_terminal_write(
+            leg,
+            next.retained_runtime_binding().map(super::image_binding),
+            next.lifecycle.runtime_generation_high_water,
+            next.pending_followup_update().is_some(),
+        )
+        .ok_or_else(conflict)?;
+        let generation = terminal.generation;
         if let Some((_, cause)) = &publication.rollback {
             if !cause.applies_to(ctx) {
                 return Err(conflict());
@@ -170,7 +186,7 @@ impl MongoSandboxStore {
         let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
         fields.remove("pending_followup_update");
         let runtime = next.retained_runtime_binding().ok_or_else(conflict)?;
-        fields.insert("runtime_image", &runtime.runtime_version);
+        fields.insert("runtime_image", terminal.image);
         fields.insert(
             "runtime_generation",
             super::signed(generation, "image update terminal generation").map_err(corrupt)?,
@@ -181,13 +197,13 @@ impl MongoSandboxStore {
             "write_fence": super::signed(ctx.lease.op_fence, "image update write fence").map_err(corrupt)?,
             "target_image": &target.target_image,
             "original_image": &target.original.runtime_version,
-            "actual_image": &runtime.runtime_version,
+            "actual_image": terminal.image,
             "runtime_id": &runtime.runtime_id,
             "boot_id": &runtime.boot_id,
             "origin_fence": super::signed(ctx.lease.originating_fence(), "image update origin fence").map_err(corrupt)?,
             "generation": super::signed(generation, "image update terminal generation").map_err(corrupt)?,
             "target_deadline_at_ms": ctx.lease.deadline_at_ms,
-            "rollback_deadline_at_ms": rollback_deadline,
+            "rollback_deadline_at_ms": terminal.rollback_deadline,
             "rollback": publication.rollback.is_some(),
             "receipt_sha256": publication.receipt_sha256,
         };
@@ -230,7 +246,7 @@ impl MongoSandboxStore {
             None => phases.prepare_phase_c(ctx, mutation, publication.companions),
         }
         .map_err(ApplyError::Domain)?;
-        Ok((write, anchor_deadline))
+        Ok((write, terminal.anchor_deadline))
     }
 
     pub(super) async fn append_image_update_status(

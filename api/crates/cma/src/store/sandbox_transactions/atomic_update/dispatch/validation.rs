@@ -1,5 +1,5 @@
 use super::super::permits::ImageUpdateEffect;
-use super::super::{conflict, corrupt, valid_digest, ApplyError, ImageUpdateTarget};
+use super::super::{conflict, corrupt, ApplyError, ImageUpdateTarget};
 use super::{read_batch_dispatch, ImageUpdateBatchDispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use cma_operation_runner::fenced_timeout::image_update_rules::{dispatch_phase, RollbackFields};
@@ -60,7 +60,7 @@ fn validate_receiver(
         .ok_or_else(conflict)?
         .identity()
         .map_err(|error| corrupt(error.to_string()))?;
-    if !valid_digest(&dispatch.payload_sha256)
+    if !cma_core_store::rules::lower_hex_64(dispatch.payload_sha256.as_bytes())
         || dispatch.runtime_id != target.original.runtime_id
         || receiver.sandbox_id != ctx.resource_id()
         || receiver.generation != generation

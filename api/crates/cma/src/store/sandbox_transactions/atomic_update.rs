@@ -228,13 +228,6 @@ fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
-
 fn corrupt(message: String) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(message))
 }
