@@ -65,7 +65,12 @@ pub open spec fn work_chain_checks_available<T, E, Check: Fn(&Vec<T>, usize) -> 
 ) -> bool {
     match chain {
         None => chain is None,
-        Some(entries) => forall |i: usize| i < entries@.len() ==> #[trigger] check.requires((entries, i)),
+        Some(entries) => {
+            &&& (forall |i: usize| i < entries@.len() ==> #[trigger] check.requires((entries, i)))
+            &&& (forall |i: usize, one: Result<(), E>, other: Result<(), E>|
+                i < entries@.len() && #[trigger] check.ensures((entries, i), one)
+                    && #[trigger] check.ensures((entries, i), other) ==> one == other)
+        },
     }
 }
 

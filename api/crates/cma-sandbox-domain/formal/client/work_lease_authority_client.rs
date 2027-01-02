@@ -1,6 +1,7 @@
 use cma_sandbox_domain::work_lease_authority::{
     resolve_work_lease_lock, resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
-    work_chain_live_prefix, work_parent_matches, work_renewal_uses_request_window, WorkParentIdentity,
+    work_chain_checks_available, work_chain_result_rule, work_parent_matches, work_renewal_uses_request_window,
+    WorkParentIdentity,
 };
 use vstd::prelude::*;
 
@@ -107,6 +108,37 @@ pub fn check_work_chain_result() {
     assert(empty matches Ok(entries) && entries@.len() == 0);
     assert(accepted matches Ok(entries) && entries@ == seq![0u8]);
     assert((empty matches Ok(entries) && entries@.len() == 0) && (accepted matches Ok(entries) && entries@ == seq![0u8]) && refused == Err((1usize, 17u8))); // checks work_chain_result_rule with check_work_chain_result in work_lease_authority_cases::work_chain_defaults_to_empty_and_stops_on_the_first_failed_entry
+}
+
+
+spec fn work_chain_answer<T, E>(result: Result<Vec<T>, (usize, E)>) -> Result<Seq<T>, (usize, E)> {
+    match result {
+        Ok(entries) => Ok(entries@),
+        Err(failure) => Err(failure),
+    }
+}
+
+proof fn validate_work_chain_has_one_answer<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    input: Option<Vec<T>>, check: Check, one: Result<Vec<T>, (usize, E)>, other: Result<Vec<T>, (usize, E)>,
+)
+    requires
+        work_chain_checks_available(&input, check),
+        work_chain_result_rule(&input, check, one),
+        work_chain_result_rule(&input, check, other),
+    ensures
+        work_chain_answer(one) == work_chain_answer(other),
+{
+    match (&input, one, other) {
+        (None, Ok(first), Ok(second)) => { assert(first@ =~= second@); },
+        (Some(entries), Ok(_), Err((index, _))) | (Some(entries), Err((index, _)), Ok(_)) => {
+            assert(check.ensures((entries, index), Ok::<(), E>(())));
+        },
+        (Some(entries), Err((i, _)), Err((j, _))) => {
+            assert(i < j ==> check.ensures((entries, i), Ok::<(), E>(())));
+            assert(j < i ==> check.ensures((entries, j), Ok::<(), E>(())));
+        },
+        _ => {},
+    }
 }
 
 }
