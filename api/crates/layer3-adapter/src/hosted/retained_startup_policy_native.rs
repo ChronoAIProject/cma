@@ -19,7 +19,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
+    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange. | blocked | Provider reads and authenticated Runtime status bracket the two Pod bindings and member revisions checked by retained_pod_capture. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn capture_retained_runtime_pod(
         &self,
         handle: &RuntimeHandle,
