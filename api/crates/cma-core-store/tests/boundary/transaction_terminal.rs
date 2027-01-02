@@ -494,6 +494,38 @@ async fn ambiguous_cleanup_retires_the_epoch_before_releasing_admission() {
 }
 
 #[tokio::test]
+async fn unavailable_cleanup_runtime_retires_the_original_epoch() {
+    let (options, server) = super::played_server::options().await;
+    let capacity = Arc::new(QuarantineCapacity::with_limits(
+        1,
+        Duration::from_millis(250),
+        options,
+    ));
+    let slot = capacity.try_reserve().unwrap();
+    let epoch = capacity.checkout_client().unwrap();
+    let original = epoch.epoch();
+    let session = epoch.client().start_session().await.unwrap();
+    let (mut held, _) = QuarantinedSession::new(session, epoch, slot);
+    held.arm();
+
+    std::thread::spawn(move || {
+        assert!(tokio::runtime::Handle::try_current()
+            .unwrap_err()
+            .is_missing_context());
+        drop(held);
+    })
+    .join()
+    .unwrap();
+
+    assert!(take(&server).is_empty());
+    assert_eq!(capacity.epoch_rotations(), 1);
+    assert_eq!(capacity.available_slots(), 1);
+    assert_eq!(capacity.active_cleanup_tasks(), 0);
+    assert_eq!(capacity.current_epoch(), None);
+    assert_eq!(capacity.checkout_client().unwrap().epoch(), original + 1);
+}
+
+#[tokio::test]
 async fn dropping_an_armed_quarantine_ends_only_its_session() {
     let (client, server) = start().await;
     let capacity = Arc::new(QuarantineCapacity::with_fallback_client(client));

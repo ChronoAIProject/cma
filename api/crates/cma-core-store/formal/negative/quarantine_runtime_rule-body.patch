@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -240,1 +240,1 @@
+-        Some((held, Err(error))) => QuarantineRuntime::RetireWithoutKill(held, error),
++        Some((_, Err(_))) => QuarantineRuntime::NoCustody,

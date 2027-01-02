@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -157,1 +157,1 @@
+-        Some(Err(error)) => ReaperRuntime::DrainWithoutWorker(error),
++        Some(Err(_)) => ReaperRuntime::Idle,

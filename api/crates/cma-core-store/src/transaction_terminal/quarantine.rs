@@ -20,8 +20,8 @@ use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
 use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
 use super::terminal_rules::{
     ambiguous_session, kill_custody, quarantine_admission, quarantine_capacity, quarantine_cleanup,
-    quarantine_drop, quarantine_session_pair, scoped_quarantine, AmbiguousSession, KillCustody,
-    KillReply, QuarantineDrop,
+    quarantine_drop, quarantine_runtime, quarantine_session_pair, scoped_quarantine,
+    AmbiguousSession, KillCustody, KillReply, QuarantineDrop, QuarantineRuntime,
 };
 
 /// Default upper bound on concurrently active quarantined sessions and
@@ -342,25 +342,43 @@ impl QuarantinedSession {
         self.spawn_kill(Vec::new(), permit_id);
     }
 
-    // formal: core — Start one cleanup while session, epoch and slot are owned, and keep the identity only after an acknowledged kill. | tokio task and MongoDB driver | The task holds every part until the reply or deadline. kill_custody judges the reply. | transaction_terminal::terminal_rules::quarantine_cleanup
+    // formal: open — Start one cleanup with the original custody and retire on a failed runtime lookup or unconfirmed kill. | Tokio and MongoDB driver | quarantine_runtime carries the failed lookup explicitly and kill_custody judges a sent command's reply. | quarantine_runtime_rule
     fn spawn_kill(&mut self, permits: Vec<HeldPermit>, permit_id: Option<u64>) {
-        let Some((session, epoch, CleanupSlot { permit, capacity })) =
-            quarantine_cleanup(self.session.take(), self.epoch.take(), self.slot.take())
-        else {
-            return;
-        };
-        let lsid = session.id().clone();
-        let retained = RetainedSession::new(session, Arc::clone(&capacity.metrics));
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!(
-                capacity = capacity.capacity,
-                epoch = epoch.epoch(),
-                retained = capacity.retained_sessions(),
-                "quarantined transaction has no runtime to end its session; retiring isolated client"
-            );
-            finish_ambiguous_kill(&capacity, epoch, retained, permit, permits, None, None);
-            return;
-        };
+        let observed = quarantine_cleanup(self.session.take(), self.epoch.take(), self.slot.take())
+            .map(|(session, epoch, slot)| {
+                let lsid = session.id().clone();
+                let retained = RetainedSession::new(session, Arc::clone(&slot.capacity.metrics));
+                (
+                    (epoch, slot, lsid, retained),
+                    tokio::runtime::Handle::try_current(),
+                )
+            });
+        let ((epoch, CleanupSlot { permit, capacity }, lsid, retained), runtime) =
+            match quarantine_runtime(observed) {
+                QuarantineRuntime::NoCustody => return,
+                QuarantineRuntime::Kill(held, runtime) => (held, runtime),
+                QuarantineRuntime::RetireWithoutKill(
+                    (epoch, CleanupSlot { permit, capacity }, _, retained),
+                    error,
+                ) => {
+                    tracing::warn!(
+                        %error,
+                        capacity = capacity.capacity,
+                        epoch = epoch.epoch(),
+                        retained = capacity.retained_sessions(),
+                        "quarantined transaction has no runtime to end its session; retiring isolated client"
+                    );
+                    finish_ambiguous_kill(
+                        &capacity,
+                        epoch,
+                        retained,
+                        permit,
+                        permits,
+                        AmbiguousKill::NoRuntime,
+                    );
+                    return;
+                }
+            };
         let task_guard = CleanupTaskGuard::new(Arc::clone(&capacity.metrics));
         let cleanup = runtime.spawn(
             async move {
@@ -402,8 +420,10 @@ impl QuarantinedSession {
                         retained,
                         permit,
                         permits,
-                        Some(task_guard),
-                        error.as_ref(),
+                        AmbiguousKill::Sent {
+                            task_guard,
+                            error: error.as_ref(),
+                        },
                     ),
                 }
             }
@@ -413,6 +433,14 @@ impl QuarantinedSession {
     }
 }
 
+enum AmbiguousKill<'a> {
+    NoRuntime,
+    Sent {
+        task_guard: CleanupTaskGuard,
+        error: Option<&'a mongodb::error::Error>,
+    },
+}
+
 // formal: core — Keep the original session out of the active pool and retire its client epoch before releasing capacity and admissions. | MongoDB driver and Tokio owned semaphore permit | The body stashes the session that the rule returns, then retires the epoch. | transaction_terminal::terminal_rules::ambiguous_session
 fn finish_ambiguous_kill(
     capacity: &QuarantineCapacity,
@@ -420,8 +448,7 @@ fn finish_ambiguous_kill(
     mut retained: RetainedSession,
     permit: OwnedSemaphorePermit,
     permits: Vec<HeldPermit>,
-    task_guard: Option<CleanupTaskGuard>,
-    error: Option<&mongodb::error::Error>,
+    attempt: AmbiguousKill<'_>,
 ) {
     let retired_epoch = epoch.epoch();
     // Stash the ClientSession on the retiring epoch BEFORE detaching it so its
@@ -432,7 +459,17 @@ fn finish_ambiguous_kill(
     {
         epoch.stash_retired_session(session);
     }
-    let rotated = capacity.pool.retire_epoch(&epoch);
+    let runtime_unavailable = matches!(&attempt, AmbiguousKill::NoRuntime);
+    let (rotated, task_guard, error) = match attempt {
+        AmbiguousKill::NoRuntime => (
+            capacity.pool.retire_epoch_without_prebuild(&epoch),
+            None,
+            None,
+        ),
+        AmbiguousKill::Sent { task_guard, error } => {
+            (capacity.pool.retire_epoch(&epoch), Some(task_guard), error)
+        }
+    };
     drop(retained);
     drop(epoch);
     drop(permits);
@@ -440,7 +477,8 @@ fn finish_ambiguous_kill(
     drop(permit);
     tracing::warn!(
         error = error.map(tracing::field::display),
-        timed_out = error.is_none(),
+        runtime_unavailable,
+        timed_out = !runtime_unavailable && error.is_none(),
         retired_epoch,
         rotated,
         epoch_rotations = capacity.pool.rotations(),
