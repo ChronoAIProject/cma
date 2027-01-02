@@ -1,25 +1,45 @@
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use cma_operation_runner::fenced_timeout::create_workspace_prepared::{
+    PreparedDirectoryReceipt, PreparedDirectoryRequest, PreparedSetupRequest, PreparedSource,
+    PreparedStepIdentity,
+};
+use cma_operation_runner::fenced_timeout::create_workspace_runtime::{
+    workspace_effect_deadline, workspace_effect_duration, workspace_epoch_nanos,
+    workspace_mutation_target, WorkspaceMutationTarget,
+};
+use cma_operation_runner::workspace::Command;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, TypedFailure, Workspace};
+use layer2_core::sandbox::{Sandbox, TypedFailure, Workspace};
 use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 use layer3_adapter::{
     AdapterError, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
 };
 use std::time::{Duration, SystemTime};
 
+// formal: blocked — Sample the absolute effect budget through the standard clock after the Runner selects the admitted deadline. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
 pub(super) fn workspace_effect_budget(
     lease: &ActiveOpLease,
 ) -> Result<Duration, SandboxStoreError> {
-    if lease.phase != OpExecPhase::Executing {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let deadline_ms =
-        u64::try_from(lease.deadline_at_ms).map_err(|_| SandboxStoreError::Conflict)?;
+    workspace_effect_budget_at(lease, SystemTime::now)
+}
+
+// formal: blocked — Check platform clock representability and sample Unix-relative time; the Runner selects and computes the exact signed remaining budget. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
+fn workspace_effect_budget_at(
+    lease: &ActiveOpLease,
+    now: impl FnOnce() -> SystemTime,
+) -> Result<Duration, SandboxStoreError> {
+    let deadline_ms = workspace_effect_deadline(lease).ok_or(SandboxStoreError::Conflict)?;
     SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_millis(deadline_ms))
-        .ok_or(SandboxStoreError::Conflict)?
-        .duration_since(SystemTime::now())
-        .map_err(|_| SandboxStoreError::Conflict)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let sampled = now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .map_err(|error| error.duration().as_nanos());
+    let now_epoch_ns = workspace_epoch_nanos(sampled).ok_or(SandboxStoreError::Conflict)?;
+    let (seconds, nanos) =
+        workspace_effect_duration(deadline_ms, now_epoch_ns).ok_or(SandboxStoreError::Conflict)?;
+    Ok(Duration::new(seconds, nanos))
 }
 
 pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, SandboxStoreError> {
@@ -32,50 +52,42 @@ pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, 
         .ok_or(SandboxStoreError::Conflict)
 }
 
+// formal: blocked — Resolve the planned retained Home identity and render exact receiver coordinates for the mutation. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
 pub(super) fn workspace_mutation_provenance(
     workspace: &Workspace,
     parent: &Sandbox,
     originating_fence: u64,
 ) -> Result<MutationProvenance, SandboxStoreError> {
-    if parent.id != workspace.sandbox_id
-        || parent.owner != workspace.owner
-        || (parent.status != SandboxStatus::Active && !workspace.profile_bootstrap_is_ready(parent))
-        || !parent.credential.delivered
-        || parent.lifecycle.checkpoint_capture.is_some()
-        || parent.retirement_archive_pending()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let runtime = parent
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|generation| {
-            *generation != 0 && *generation == parent.lifecycle.runtime_generation_high_water
-        })
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot_id = runtime
-        .boot_id
-        .clone()
-        .filter(|boot| !boot.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let home_identity = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
+    let target = workspace_mutation_target(
+        workspace.workspace_parent_policy(parent),
+        parent.lifecycle.home.as_ref(),
+        originating_fence,
+    );
+    let WorkspaceMutationTarget::Target {
+        sandbox,
+        generation,
+        boot,
+        home,
+        originating_fence,
+    } = target
+    else {
+        return Err(match target {
+            WorkspaceMutationTarget::Conflict => SandboxStoreError::Conflict,
+            _ => SandboxStoreError::SandboxNotReady,
+        });
+    };
+    let home_identity = home
+        .attachment()
         .ok_or(SandboxStoreError::SandboxNotReady)?
         .identity()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(MutationProvenance {
         originating_fence,
         runtime: RuntimeIdentity {
-            sandbox_id: parent.id.to_string(),
+            sandbox_id: sandbox.to_owned(),
             generation,
             home_identity,
-            boot_id,
+            boot_id: boot.to_owned(),
         },
         workspace_id: None,
     })
@@ -85,45 +97,105 @@ pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-pub(super) fn valid_prepare_receipt(
+// formal: no decision — Project the immutable prepare request and observed receipt fields.
+pub(super) fn prepared_directory_facts<'a>(
+    request: &'a WorkspaceRequest,
+    receipt: &'a WorkspaceReceipt,
+) -> (PreparedDirectoryRequest<'a>, PreparedDirectoryReceipt<'a>) {
+    let source = match &request.source {
+        layer3_adapter::WorkspaceSource::RepositorySnapshot { reference, .. } => {
+            PreparedSource::Snapshot {
+                reference: reference.as_deref(),
+                connected: request.repository_connection_id.is_some(),
+            }
+        }
+        layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            PreparedSource::PublicSnapshot { commit }
+        }
+        _ => PreparedSource::Other,
+    };
+    (
+        PreparedDirectoryRequest {
+            identity: PreparedStepIdentity {
+                operation: &request.operation_id,
+                request_digest: &request.request_sha256,
+                workspace: &request.workspace_id,
+            },
+            name: &request.name,
+            source,
+        },
+        PreparedDirectoryReceipt {
+            identity: PreparedStepIdentity {
+                operation: &receipt.operation_id,
+                request_digest: &receipt.request_sha256,
+                workspace: &receipt.workspace_id,
+            },
+            name: &receipt.name,
+            path: &receipt.path,
+            resolved_commit: &receipt.resolved_commit,
+            source_commit: receipt.source_commit.as_deref(),
+        },
+    )
+}
+
+// formal: no decision — Project setup identity and command count and borrow every command receipt from the same observed list.
+pub(super) fn prepared_setup_facts<'a>(
+    request: &'a WorkspaceSetupRequest,
+    receipt: &'a SetupReceipt,
+) -> (
+    PreparedSetupRequest<'a>,
+    PreparedStepIdentity<'a>,
+    Vec<Command<'a>>,
+) {
+    let commands = receipt
+        .commands
+        .iter()
+        .map(|command| Command {
+            index: command.index,
+            exit_code: command.exit_code,
+            stdout_sha256: &command.stdout_sha256,
+            stderr_sha256: &command.stderr_sha256,
+        })
+        .collect();
+    (
+        PreparedSetupRequest {
+            identity: PreparedStepIdentity {
+                operation: &request.operation_id,
+                request_digest: &request.request_sha256,
+                workspace: &request.workspace_id,
+            },
+            command_count: request.commands.len(),
+        },
+        PreparedStepIdentity {
+            operation: &receipt.operation_id,
+            request_digest: &receipt.request_sha256,
+            workspace: &receipt.workspace_id,
+        },
+        commands,
+    )
+}
+
+#[cfg(test)]
+fn valid_prepare_receipt(
     request: &WorkspaceRequest,
     receipt: &WorkspaceReceipt,
-    expected_path: &str,
+    path: &str,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.name == request.name
-        && receipt.path == expected_path
-        && valid_commit(&receipt.resolved_commit)
-        && match &request.source {
-            layer3_adapter::WorkspaceSource::RepositorySnapshot { reference, .. } => {
-                receipt.source_commit.as_deref().is_some_and(valid_commit)
-                    && (request.repository_connection_id.is_none()
-                        || &receipt.source_commit == reference)
-            }
-            layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                receipt.source_commit.as_ref() == Some(commit)
-            }
-            _ => receipt.source_commit.is_none(),
-        }
+    let (request, receipt) = prepared_directory_facts(request, receipt);
+    cma_operation_runner::fenced_timeout::create_workspace_prepared::prepared_directory_receipt_matches(request, receipt, path)
 }
 
-pub(super) fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &SetupReceipt) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, command)| {
-            command.index == index as u32
-                && command.exit_code == 0
-                && valid_sha256(&command.stdout_sha256)
-                && valid_sha256(&command.stderr_sha256)
-        })
-}
-
-pub(super) fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+#[cfg(test)]
+fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &SetupReceipt) -> bool {
+    let (request, identity, commands) = prepared_setup_facts(request, receipt);
+    let receipt =
+        cma_operation_runner::fenced_timeout::create_workspace_prepared::PreparedSetupReceipt {
+            identity,
+            commands: &commands,
+        };
+    cma_operation_runner::fenced_timeout::create_workspace_prepared::prepared_setup_receipt_matches(
+        request, receipt,
+    )
 }
 
 #[derive(Debug)]
@@ -258,6 +330,45 @@ mod tests {
 
     fn sha() -> String {
         "a".repeat(64)
+    }
+
+    #[test]
+    fn workspace_effect_budget_accepts_equality_only_while_executing() {
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "workspace:sample:create".into(),
+            MajorOpKind::CreateWorkspace,
+            "member".into(),
+            1000,
+        )
+        .unwrap();
+        let deadline = SystemTime::UNIX_EPOCH + Duration::from_millis(lease.deadline_at_ms as u64);
+        assert_eq!(
+            workspace_effect_budget_at(&lease, || deadline).unwrap(),
+            Duration::ZERO
+        );
+        assert!(workspace_effect_budget_at(&lease, || deadline + Duration::from_nanos(1)).is_err());
+        assert_eq!(
+            workspace_effect_budget_at(&lease, || deadline - Duration::from_nanos(1)).unwrap(),
+            Duration::from_nanos(1)
+        );
+        assert_eq!(
+            workspace_effect_budget_at(&lease, || SystemTime::UNIX_EPOCH - Duration::from_nanos(1))
+                .unwrap(),
+            Duration::from_millis(lease.deadline_at_ms as u64) + Duration::from_nanos(1)
+        );
+        lease.phase = OpExecPhase::FencingRollback;
+        assert!(workspace_effect_budget_at(&lease, || panic!(
+            "rollback must not sample the clock"
+        ))
+        .is_err());
+        lease.phase = OpExecPhase::Executing;
+        lease.deadline_at_ms = -1;
+        assert!(workspace_effect_budget_at(&lease, || panic!(
+            "invalid deadline must not sample the clock"
+        ))
+        .is_err());
     }
 
     #[test]

@@ -241,6 +241,21 @@ impl Workspace {
         )
     }
 
+    // formal: no decision — Borrow the policy evidence for an ordinary Workspace attempt from the observed parent and child.
+    pub fn workspace_parent_policy<'a>(
+        &'a self,
+        parent: &'a Sandbox,
+    ) -> cma_operation_runner::fenced_timeout::create_workspace_runtime::WorkspaceParentPolicy<'a>
+    {
+        cma_operation_runner::fenced_timeout::create_workspace_runtime::WorkspaceParentPolicy {
+            parent: parent.workspace_bootstrap_parent(),
+            child: self.workspace_bootstrap_child(),
+            runtime: parent.workspace_bootstrap_runtime(),
+            capturing: parent.lifecycle.checkpoint_capture.is_some(),
+            archive_pending: parent.retirement_archive_pending(),
+        }
+    }
+
     // formal: no decision — Project the stored Workspace bootstrap fields.
     pub fn workspace_bootstrap_child(&self) -> BootstrapWorkspace<'_> {
         BootstrapWorkspace {

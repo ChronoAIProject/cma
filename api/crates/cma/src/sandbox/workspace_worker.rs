@@ -19,14 +19,16 @@ use layer3_adapter::{
     WorkspaceSource as RuntimeWorkspaceSource,
 };
 
+use cma_operation_runner::fenced_timeout::create_workspace_readiness::{
+    workspace_runtime_authority_read, workspace_runtime_parent_read, workspace_runtime_readiness,
+    WorkspaceRuntimeAuthorityRead, WorkspaceRuntimeParentRead, WorkspaceRuntimeReadiness,
+};
 use cma_operation_runner::fenced_timeout::create_workspace_rules::{
-    workspace_parent_authority_changed, workspace_parent_authority_fold, WorkspaceParentAuthority,
+    workspace_parent_authority_changed, WorkspaceParentAuthority,
 };
 use cma_operation_runner::workspace::parent::{WorkspaceParentWitness, WorkspaceRuntimeWitness};
 
-use self::support::{
-    claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
-};
+use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
 mod failure_settlement;
@@ -197,49 +199,57 @@ impl WorkspaceWorker {
         }
     }
 
+    // formal: blocked — Read the parent and current authority, then execute the proved parent-readiness disposition through the retained-runtime inspection port. | sandbox::worker_tests::workspace_retired_parent_tests::pre_retirement_claim_defers_and_fresh_post_retirement_claim_fails_terminally
     async fn runtime(
         &self,
         workspace: &Workspace,
     ) -> Result<(Sandbox, RuntimeHandle), WorkerFailure> {
-        let sandbox = self
-            .dependencies
-            .store
-            .get_sandbox(&workspace.sandbox_id)
-            .await
-            .map_err(|_| WorkerFailure::retryable("sandbox store unavailable"))?
-            .ok_or_else(|| WorkerFailure::retryable("sandbox runtime is not ready"))?;
-        let authorities = layer2_core::sandbox::store::WorkAuthority::current()
-            .map_err(|_| WorkerFailure::retryable("Workspace work authority expired"))?;
+        let sandbox = match workspace_runtime_parent_read(
+            self.dependencies
+                .store
+                .get_sandbox(&workspace.sandbox_id)
+                .await,
+        ) {
+            WorkspaceRuntimeParentRead::StoreUnavailable => {
+                return Err(WorkerFailure::retryable("sandbox store unavailable"))
+            }
+            WorkspaceRuntimeParentRead::Missing => {
+                return Err(WorkerFailure::retryable("sandbox runtime is not ready"))
+            }
+            WorkspaceRuntimeParentRead::Found(sandbox) => sandbox,
+        };
+        let authorities = match workspace_runtime_authority_read(
+            layer2_core::sandbox::store::WorkAuthority::current(),
+        ) {
+            WorkspaceRuntimeAuthorityRead::Expired => {
+                return Err(WorkerFailure::retryable("Workspace work authority expired"))
+            }
+            WorkspaceRuntimeAuthorityRead::Current(authorities) => authorities,
+        };
         let parents: Vec<_> = authorities
             .iter()
             .map(|authority| authority.parent().map(parent_authority))
             .collect();
-        if workspace_parent_authority_fold(&parents, parent_authority(&sandbox)) {
-            return Err(WorkerFailure::retryable(
-                "Workspace parent runtime authority changed",
-            ));
-        }
-        if sandbox.owner == workspace.owner
-            && workspace.status == WorkspaceStatus::Preparing
-            && sandbox.lifecycle.checkpoint_capture.is_none()
-            && !sandbox.retirement_archive_pending()
-            && matches!(
-                sandbox.status,
-                SandboxStatus::Retiring | SandboxStatus::Retired
-            )
-        {
-            return Err(WorkerFailure::terminal(
-                "workspace_parent_retired",
-                "parent sandbox is retiring or retired",
-            ));
-        }
-        if sandbox.owner != workspace.owner
-            || sandbox.lifecycle.checkpoint_capture.is_some()
-            || (sandbox.status != SandboxStatus::Active
-                && !workspace.profile_bootstrap_runtime_matches(&sandbox))
-            || !sandbox.credential.delivered
-        {
-            return Err(WorkerFailure::retryable("sandbox runtime is not ready"));
+        match workspace_runtime_readiness(
+            &parents,
+            parent_authority(&sandbox),
+            workspace.workspace_parent_policy(&sandbox),
+        ) {
+            WorkspaceRuntimeReadiness::ParentChanged => {
+                return Err(WorkerFailure::retryable(
+                    "Workspace parent runtime authority changed",
+                ))
+            }
+            WorkspaceRuntimeReadiness::ParentRetired => {
+                return Err(WorkerFailure::terminal(
+                    "workspace_parent_retired",
+                    "parent sandbox is retiring or retired",
+                ));
+            }
+            WorkspaceRuntimeReadiness::NotReady => {
+                return Err(WorkerFailure::retryable("sandbox runtime is not ready"));
+            }
+            WorkspaceRuntimeReadiness::Inspect => {}
         }
         let inspection_started = std::time::Instant::now();
         let attached = super::runtime_attachment::adopt_bound_runtime(

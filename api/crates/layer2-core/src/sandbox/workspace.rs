@@ -216,14 +216,13 @@ impl Workspace {
         self.work.claim(holder, now, expires_at)
     }
 
+    // formal: core — Apply the exact hexadecimal commit normalization and install the resulting ASCII bytes. | create_workspace_setup::resolved_commit_normalizes_only_valid_hex
     pub fn record_resolved_commit(&mut self, commit: String) -> Result<(), SandboxModelError> {
-        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(SandboxModelError::invalid_value(
-                "workspace.resolved_commit",
-            ));
-        }
-        self.resolved_commit = Some(commit.to_ascii_lowercase());
+        let invalid = || SandboxModelError::invalid_value("workspace.resolved_commit");
+        let resolved = cma_operation_runner::fenced_timeout::create_workspace_setup::workspace_resolved_commit(&commit)
+            .ok_or_else(invalid)?;
+        let resolved = String::from_utf8(resolved).map_err(|_| invalid())?;
+        self.resolved_commit = Some(resolved);
         Ok(())
     }
 
