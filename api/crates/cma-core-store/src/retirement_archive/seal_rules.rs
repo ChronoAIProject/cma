@@ -79,7 +79,7 @@ pub fn historical_archive_seal(observed: HistoricalArchiveSeal<'_>) -> bool {
             status,
             revision,
             expected,
-        } => status == SandboxStatus::Retiring && revision == expected,
+        } => matches!(status, SandboxStatus::Retiring) && revision == expected,
         HistoricalArchiveSeal::Intent {
             digest,
             expected_digest,
@@ -104,8 +104,8 @@ pub fn archive_original_fence<E>(
     current: u64,
     slot: Result<bool, E>,
 ) -> Option<u64> {
-    if kind == MajorOpKind::RetireSandbox
-        && phase == OpExecPhase::Executing
+    if matches!(kind, MajorOpKind::RetireSandbox)
+        && matches!(phase, OpExecPhase::Executing)
         && current > 0
         && matches!(slot, Ok(true))
     {
