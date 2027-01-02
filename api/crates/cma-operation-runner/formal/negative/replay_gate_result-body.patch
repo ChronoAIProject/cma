@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/revive_replay_rules.rs
++++ b/src/fenced_timeout/revive_replay_rules.rs
+@@ -139,8 +139,8 @@
+                 let outcome = replay_scope_outcome::<Delay, Wake>(Ok(equal));
+                 #[cfg(verus_keep_ghost)]
+                 ::vstd::prelude::proof! {
+                     assert(stored_compared_relation::<Delay, Wake>(Ok(Some(permit)), presented, Ok(equal)));
+                     assert(replay_scope_gate_relation::<Delay, Wake>(presented, Ok(Some(permit)), outcome));
+                 }
+-                ReplayGate::Early(outcome)
++                ReplayGate::Authorized(permit)
+             }

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_replay_rules.rs
++++ b/src/fenced_timeout/revive_replay_rules.rs
+@@ -78,1 +78,1 @@
+-        Ok(None) => Ok(false),
++        Ok(None) => Ok(true),

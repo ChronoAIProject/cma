@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_replay_rules.rs
++++ b/src/fenced_timeout/revive_replay_rules.rs
+@@ -159,4 +159,4 @@
+     PlacedReplay {
+         scope,
+-        outcome: replay_scope_outcome(placement_flag(placement)),
++        outcome: Ok(false),
+     }

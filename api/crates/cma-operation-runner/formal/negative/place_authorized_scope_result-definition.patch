@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_replay_rules_spec.rs
++++ b/src/fenced_timeout/revive_replay_rules_spec.rs
+@@ -114,3 +114,2 @@
+     &&& replay_permit_equal_spec(&carried, &scope)
+-    &&& placement_authorizes(placement, outcome)
+ }

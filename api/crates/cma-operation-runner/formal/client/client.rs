@@ -940,3 +940,6 @@ mod restart_store_client;
 
 #[path = "create_credential_dispatch_client.rs"]
 mod create_credential_dispatch_client;
+
+#[path = "revive_replay_client.rs"]
+mod revive_replay_client;

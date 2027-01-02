@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_replay_rules_spec.rs
++++ b/src/fenced_timeout/revive_replay_rules_spec.rs
+@@ -20,2 +20,1 @@
+     &&& ((stored.controller_uid@ != ""@ || presented.controller_uid@ != ""@) ==> result == replay_permit_equal_spec(stored, presented))
+-    &&& ((stored.controller_uid@ == ""@ && presented.controller_uid@ == ""@) ==> result == replay_permit_equal_spec(stored, presented))

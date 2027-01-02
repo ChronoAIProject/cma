@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1103,4 +1103,4 @@
+     match (scope, last_grant) {
+-        (Some(scope), _) => scope,
+-        (None, Some(grant)) => grant,
++        (_, Some(grant)) => grant,
++        (Some(scope), None) => scope,
+         (None, None) => 0,

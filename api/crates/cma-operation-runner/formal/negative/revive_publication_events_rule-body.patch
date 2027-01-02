@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -870,2 +870,3 @@
++    let _ = events.pop();
+     events
+ }

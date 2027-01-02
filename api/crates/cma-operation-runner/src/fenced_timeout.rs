@@ -434,3 +434,5 @@ pub mod create_workspace_memory_terminal;
 pub mod create_workspace_memory_creation;
 
 pub mod restart_store_rules;
+
+pub mod revive_replay_rules;
