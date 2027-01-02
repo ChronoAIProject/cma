@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::*;
 
 mod driver;
+mod timeout_observation;
 
 #[test]
 fn start_agent_deadline_reserves_inline_rollback() {

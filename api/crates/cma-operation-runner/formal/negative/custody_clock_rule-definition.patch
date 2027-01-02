@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/timeout_observation_rules_spec.rs
++++ b/src/fenced_timeout/timeout_observation_rules_spec.rs
+@@ -12,4 +12,4 @@
+ ) -> bool {
+-    &&& (result is LookAgain <==> now is Err)
+-    &&& (result is Expired <==> now matches Ok(sample) && sample >= deadline)
++    &&& (result is LookAgain ==> now is Err)
++    &&& ((now matches Ok(sample) && sample >= deadline) ==> result is Expired)
+     &&& (result matches CustodyClock::Wait(ms) ==> now matches Ok(sample) && sample < deadline

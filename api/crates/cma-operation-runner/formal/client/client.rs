@@ -817,6 +817,7 @@ include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");
 #[path = "driver_rules_client.rs"]
 mod driver_rules_client;
+mod timeout_observation_rules_client;
 
 #[path = "workspace_parent_client.rs"]
 mod workspace_parent_client;

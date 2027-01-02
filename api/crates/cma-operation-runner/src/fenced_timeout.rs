@@ -5,6 +5,7 @@ pub mod delete_agent_rules;
 pub mod delete_settlement_rules;
 mod driver;
 pub mod driver_rules;
+pub mod timeout_observation_rules;
 pub mod startup_rollback_rules;
 pub use driver_rules::{RollbackObservation, TimeoutCustodyRefresh};
 pub mod pause;
