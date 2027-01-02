@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -180,3 +180,3 @@
+         None => CreateReplayStart::Superseded,
+-        Some(fence) if fence == requested => CreateReplayStart::ReadReceipt,
++        Some(_) => CreateReplayStart::ReadReceipt,
+         Some(_) => CreateReplayStart::StaleFence,

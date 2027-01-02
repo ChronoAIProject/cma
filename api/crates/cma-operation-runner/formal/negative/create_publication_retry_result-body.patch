@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -155,3 +155,3 @@
+             if i64::MIN < deadline_ms
+-                && (i128::from(now_ms) + i128::from(delay_ms)) < i128::from(deadline_ms) =>
++                && (i128::from(now_ms) + i128::from(delay_ms)) <= i128::from(deadline_ms) =>
+         {

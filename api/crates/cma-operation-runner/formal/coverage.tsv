@@ -54,9 +54,24 @@ fenced_timeout::create_prepared_rules::settle_prepared_reread	fenced_timeout/cre
 fenced_timeout::create_terminal_store_rules::create_forward_revision	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures create_forward_revision_result(operation, parent, phase, status, generation, revision, result),
 ))]"	proved	Contract: create_forward_revision_result	create_forward_revision_result	check_create_forward_revision	create_forward_revision_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::forward_revision_is_checked_under_the_original_parent	deciding
+fenced_timeout::create_terminal_store_rules::create_publication_retry	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures create_publication_retry_result(attempt, limit, deadline_ms, observation, step),
+))]"	proved	Contract: create_publication_retry_result	create_publication_retry_result	check_create_publication_retry	create_publication_retry_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::contention_retry_stops_at_the_original_deadline	deciding
+fenced_timeout::create_terminal_store_rules::create_publication_timestamp	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures create_publication_timestamp_result(proposed, observed, result),
+))]"	proved	Contract: create_publication_timestamp_result	create_publication_timestamp_result	check_create_publication_timestamp	create_publication_timestamp_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::publication_time_comes_from_the_original_terminal	deciding
+fenced_timeout::create_terminal_store_rules::create_replay_outcome	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures create_replay_outcome_result(expected, read, result),
+))]"	proved	Contract: create_replay_outcome_result	create_replay_outcome_result	check_create_replay_outcome	create_replay_outcome_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::terminal_readback_binds_the_second_read_and_retains_an_unsettled_session	deciding
+fenced_timeout::create_terminal_store_rules::create_replay_start	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures create_replay_start_result(requested, observed, step),
+))]"	proved	Contract: create_replay_start_result	create_replay_start_result	check_create_replay_start	create_replay_start_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::terminal_readback_refuses_another_writer_before_receipt_lookup	deciding
 fenced_timeout::create_terminal_store_rules::create_reservation_recovery	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures create_reservation_recovery_result(current, earlier, running, result),
 ))]"	proved	Contract: create_reservation_recovery_result	create_reservation_recovery_result	check_create_reservation_recovery	create_reservation_recovery_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::reservation_recovery_requires_current_or_older_custody_and_the_original_operation	deciding
+fenced_timeout::create_terminal_store_rules::create_rollback_startup	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures create_rollback_startup_result(sandbox, parent, status, kind, startup, result),
+))]"	proved	Contract: create_rollback_startup_result	create_rollback_startup_result	check_create_rollback_startup	create_rollback_startup_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::rollback_requires_the_original_prepared_startup_witness	deciding
 fenced_timeout::create_terminal_store_rules::create_slot_release_origin	fenced_timeout/create_terminal_store_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures create_slot_release_origin_result(resource, kind, phase, operation, admitted_fence, current_fence, result),
 ))]"	proved	Contract: create_slot_release_origin_result	create_slot_release_origin_result	check_create_slot_release_origin	create_slot_release_origin_result	proof	cma-operation-runner	fenced_timeout::create_terminal_store::rollback_releases_only_the_original_create_slot	deciding

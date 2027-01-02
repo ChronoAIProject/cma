@@ -1,6 +1,8 @@
 use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
-    create_forward_revision, create_reservation_recovery, create_slot_release_origin,
-    CreatePublicationAttempt,
+    create_forward_revision, create_publication_retry, create_publication_timestamp,
+    create_replay_outcome, create_replay_start, create_reservation_recovery, create_rollback_startup,
+    create_slot_release_origin, CreatePublicationAttempt, CreateReplayCustody, CreateReplayRead,
+    CreateRetryObservation,
 };
 use cma_operation_runner::fenced_timeout::OperationResource;
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
@@ -53,6 +55,54 @@ pub fn check_create_slot_release_origin(
     let invalid = create_slot_release_origin(&OperationResource::Sandbox, MajorOpKind::ClaimPreparedSandbox, OpExecPhase::FencingRollback, "create", 19, 18);
     let executing = create_slot_release_origin(&OperationResource::Sandbox, MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing, "create", 17, 18);
     assert((result matches Some(identity) ==> identity.0@ == operation@ && identity.1 == admitted && admitted <= current) && (original matches Some(identity) && identity.0@ == "create"@ && identity.1 == 17) && invalid is None && executing is None); // checks create_slot_release_origin_result with check_create_slot_release_origin in fenced_timeout::create_terminal_store::rollback_releases_only_the_original_create_slot
+}
+
+pub fn check_create_publication_retry(attempt: usize, limit: usize, deadline: i64, now_ms: i64) {
+    let wake = create_publication_retry(attempt, limit, deadline, CreateRetryObservation::AfterSleep { now_ms });
+    let before = create_publication_retry(2, 3, 31_000, CreateRetryObservation::BeforeSleep { now_ms: 30_979, delay_ms: 20 });
+    let equal = create_publication_retry(2, 3, 31_000, CreateRetryObservation::BeforeSleep { now_ms: 30_980, delay_ms: 20 });
+    let equal_wake = create_publication_retry(2, 3, 31_000, CreateRetryObservation::AfterSleep { now_ms: 31_000 });
+    let last = create_publication_retry(3, 3, 31_000, CreateRetryObservation::BeforeDelay);
+    assert((wake is Retry <==> (attempt < limit && now_ms < deadline)) && before is Sleep && equal is Stop && equal_wake is Stop && last is Stop); // checks create_publication_retry_result with check_create_publication_retry in fenced_timeout::create_terminal_store::contention_retry_stops_at_the_original_deadline
+}
+
+pub fn check_create_replay_start(requested: i64, observed: Option<i64>) {
+    let selected = create_replay_start(requested, observed);
+    let missing = create_replay_start(18, None);
+    let next_writer = create_replay_start(18, Some(19));
+    let exact = create_replay_start(18, Some(18));
+    assert((selected is ReadReceipt <==> observed == Some(requested)) && missing is Superseded && next_writer is StaleFence && exact is ReadReceipt); // checks create_replay_start_result with check_create_replay_start in fenced_timeout::create_terminal_store::terminal_readback_refuses_another_writer_before_receipt_lookup
+}
+
+pub fn check_create_replay_outcome(
+    expected: CreateReplayCustody<'_>, lease: CreateReplayCustody<'_>, terminal_fence: Option<i64>,
+) {
+    let ghost agrees = lease.operation@ == expected.operation@ && lease.kind as u8 == expected.kind as u8
+        && lease.owner@ == expected.owner@ && lease.fence == expected.fence && lease.phase as u8 == expected.phase as u8
+        && (terminal_fence matches Some(fence) && fence as int == expected.fence as int);
+    let selected = create_replay_outcome(expected, CreateReplayRead::Match { lease, terminal_fence });
+    let observed = CreateReplayCustody { operation: "create", kind: MajorOpKind::ClaimPreparedSandbox, owner: "writer", fence: 18, phase: OpExecPhase::Executing };
+    let replay = create_replay_outcome(observed, CreateReplayRead::Match { lease: observed, terminal_fence: Some(18) });
+    let wrong_fence = create_replay_outcome(observed, CreateReplayRead::Match { lease: observed, terminal_fence: Some(17) });
+    let held = create_replay_outcome(observed, CreateReplayRead::Miss { terminal_fence: None, holds_reservation: true });
+    let superseded = create_replay_outcome(observed, CreateReplayRead::Miss { terminal_fence: Some(18), holds_reservation: true });
+    assert((selected is Replayed <==> agrees) && replay is Replayed && wrong_fence is Corrupt && held is Withheld && superseded is Superseded); // checks create_replay_outcome_result with check_create_replay_outcome in fenced_timeout::create_terminal_store::terminal_readback_binds_the_second_read_and_retains_an_unsettled_session
+}
+
+pub fn check_create_publication_timestamp(observed: Option<Result<&str, u8>>) {
+    let selected = create_publication_timestamp("proposed", observed);
+    let replay = create_publication_timestamp::<u8>("proposed", Some(Ok("original")));
+    let missing = create_publication_timestamp::<u8>("proposed", None);
+    let corrupt = create_publication_timestamp("proposed", Some(Err(31u8)));
+    assert((observed matches Some(saved) ==> selected == saved) && replay == Ok("original") && missing == Ok("proposed") && corrupt == Err(31u8)); // checks create_publication_timestamp_result with check_create_publication_timestamp in fenced_timeout::create_terminal_store::publication_time_comes_from_the_original_terminal
+}
+
+pub fn check_create_rollback_startup(startup: Option<u64>) {
+    let prepared = create_rollback_startup("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ClaimPreparedSandbox, startup);
+    let accepted = create_rollback_startup("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ClaimPreparedSandbox, Some(73u64));
+    let missing = create_rollback_startup::<u64>("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ClaimPreparedSandbox, None);
+    let foreign = create_rollback_startup("parent", "parent", SandboxStatus::Provisioning, MajorOpKind::ProvisionSandbox, Some(73u64));
+    assert((prepared is Some <==> startup is Some) && accepted == Some(Some(73u64)) && missing is None && foreign is None); // checks create_rollback_startup_result with check_create_rollback_startup in fenced_timeout::create_terminal_store::rollback_requires_the_original_prepared_startup_witness
 }
 
 }

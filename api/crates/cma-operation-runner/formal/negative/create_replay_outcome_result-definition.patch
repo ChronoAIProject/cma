@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -82,3 +82,3 @@
+         && !(terminal_fence matches Some(fence) && fence as int == expected.fence as int);
+-    &&& (result is Replayed <==> exact)
++    &&& (result is Replayed ==> exact)
+     &&& (result is Corrupt <==> (read is Match && !exact))

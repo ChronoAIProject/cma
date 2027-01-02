@@ -47,4 +47,58 @@ pub open spec fn create_slot_release_origin_result(
     &&& (result matches Some(origin) ==> origin.0@ == operation@ && origin.1 == admitted_fence)
 }
 
+pub open spec fn create_publication_retry_result(
+    attempt: usize, limit: usize, deadline: i64,
+    observation: CreateRetryObservation, step: CreateRetryStep,
+) -> bool {
+    let sleep_open = observation matches CreateRetryObservation::BeforeSleep { now_ms, delay_ms }
+        && (i64::MIN as int) < deadline
+        && (now_ms as int + delay_ms as int) < deadline;
+    let ready = observation matches CreateRetryObservation::AfterSleep { now_ms } && now_ms < deadline;
+    &&& (step is ReadDelay <==> (attempt < limit && observation is BeforeDelay))
+    &&& (step is Sleep <==> (attempt < limit && sleep_open))
+    &&& (step is Retry <==> (attempt < limit && ready))
+}
+
+pub open spec fn create_replay_start_result(
+    requested: i64, observed: Option<i64>, step: CreateReplayStart,
+) -> bool {
+    (step is Superseded <==> observed is None)
+        && (step is ReadReceipt <==> observed == Some(requested))
+}
+
+pub open spec fn create_replay_lease_identity(lease: CreateReplayCustody) -> (Seq<char>, u8, Seq<char>, u64, u8) {
+    (lease.operation@, lease.kind as u8, lease.owner@, lease.fence, lease.phase as u8)
+}
+
+pub open spec fn create_replay_outcome_result(
+    expected: CreateReplayCustody, read: CreateReplayRead, result: CreateReplayOutcome,
+) -> bool {
+    let exact = read matches CreateReplayRead::Match { lease, terminal_fence }
+        && create_replay_lease_identity(lease) == create_replay_lease_identity(expected)
+        && (terminal_fence matches Some(fence) && fence as int == expected.fence as int);
+    let owed = read matches CreateReplayRead::Miss { terminal_fence, holds_reservation }
+        && holds_reservation
+        && !(terminal_fence matches Some(fence) && fence as int == expected.fence as int);
+    &&& (result is Replayed <==> exact)
+    &&& (result is Corrupt <==> (read is Match && !exact))
+    &&& (result is Withheld <==> owed)
+}
+
+pub open spec fn create_publication_timestamp_result<E>(
+    proposed: &str, observed: Option<Result<&str, E>>, result: Result<&str, E>,
+) -> bool {
+    &&& (observed is None ==> result == Ok(proposed))
+    &&& (observed matches Some(saved) ==> result == saved)
+}
+
+pub open spec fn create_rollback_startup_result<T>(
+    sandbox: &str, parent: &str, status: SandboxStatus, kind: MajorOpKind, startup: Option<T>,
+    result: Option<Option<T>>,
+) -> bool {
+    &&& (result is Some <==> (sandbox@ == parent@ && status is Provisioning
+        && ((kind is ClaimPreparedSandbox) <==> startup is Some)))
+    &&& (result matches Some(selected) ==> selected == startup)
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -58,3 +58,3 @@
+     &&& (step is ReadDelay <==> (attempt < limit && observation is BeforeDelay))
+-    &&& (step is Sleep <==> (attempt < limit && sleep_open))
++    &&& (step is Sleep ==> (attempt < limit && sleep_open))
+     &&& (step is Retry <==> (attempt < limit && ready))
