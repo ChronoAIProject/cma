@@ -1,0 +1,32 @@
+verus! {
+
+pub open spec fn key_step_rule(
+    enabled: bool, status: Option<u16>, renewed: bool, result: KeyStep,
+) -> bool {
+    let rejected = enabled && status == Some(401u16);
+    &&& result is Renew <==> rejected && !renewed
+    &&& result is Wait <==> status is None || (rejected && renewed)
+    &&& result is Existing <==> status is Some && !rejected
+}
+
+pub open spec fn press_step_rule(
+    person: bool, session: bool, enabled: bool, working: bool, renewable: bool, attempted: bool, result: PressStep,
+) -> bool {
+    let allowed = person && session && enabled;
+    let recheck = renewable && !attempted;
+    &&& result is Refuse <==> !person || !session
+    &&& result is Unavailable <==> person && session && !enabled
+    &&& result is Renew <==> allowed && recheck
+    &&& result is Fetch <==> allowed && !recheck && !working
+    &&& result is Wake <==> allowed && !recheck && working
+}
+
+pub open spec fn access_end_rule(
+    waiting: bool, missing: bool, deadline: bool, result: AccessEnd,
+) -> bool {
+    &&& result is MissingService <==> missing
+    &&& result is TimedOut <==> waiting && !missing && deadline
+    &&& result is Ordinary <==> !missing && (!waiting || !deadline)
+}
+
+}

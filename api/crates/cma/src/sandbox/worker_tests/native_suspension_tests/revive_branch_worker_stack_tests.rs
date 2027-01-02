@@ -77,6 +77,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::oneshot;
 
+#[path = "revive_access_tests.rs"]
+mod revive_access_tests;
+
 const FIXTURE_STACK: usize = 64 * 1024 * 1024;
 const COMPLETED: &str = "Sandbox operation dispatch completed";
 const DISPATCH: &str = "Sandbox operation dispatch";

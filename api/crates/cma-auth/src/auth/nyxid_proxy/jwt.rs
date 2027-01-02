@@ -135,6 +135,17 @@ impl Verifier {
         Ok(Self { config, cache })
     }
 
+    // formal: no decision — Reject a missing session before key discovery. Only verified claims can grant access.
+    pub(in crate::auth) async fn verify_session(&self, raw: &str) -> Result<VerifiedIdentity, VerifyError> {
+        let token = Token::parse(raw)?;
+        let claims: Claims = serde_json::from_slice(&token.body)
+            .map_err(|_| VerifyError::Rejected("token_claims"))?;
+        if claims.owner_session.is_none() {
+            return Err(VerifyError::Rejected("session_required"));
+        }
+        self.verify(raw).await
+    }
+
     pub async fn verify(&self, raw: &str) -> Result<VerifiedIdentity, VerifyError> {
         let token = Token::parse(raw)?;
         let keys = self.keys_for(&token.kid).await?;

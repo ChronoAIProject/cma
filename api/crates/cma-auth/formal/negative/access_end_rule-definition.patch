@@ -1,0 +1,8 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -26,3 +26,4 @@
+ ) -> bool {
+-    &&& result is MissingService <==> missing
++    let result = if waiting && !missing && deadline { AccessEnd::TimedOut } else { result };
++    &&& (result is MissingService) <==> missing
+     &&& result is TimedOut <==> waiting && !missing && deadline

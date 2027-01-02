@@ -49,7 +49,7 @@ pub fn inventory_policy_projection() -> Document {
 
 /// Project only the fields read by `OwnerSandboxSummaryView`, `personal_summary`,
 /// `SandboxColorService`, and the personal release fence. Rows in `Rotating`,
-/// parked image-update rollbacks (where `retirement_admissible` runs full
+/// committed Revive access refusals, parked image-update rollbacks (where `retirement_admissible` runs full
 /// `Sandbox::validate()`), or historical checkpoint captures retain the full
 /// root document.
 // formal: no decision — Encode the literal MongoDB projection and full-root fallback.
@@ -70,6 +70,11 @@ fn needs_full_root() -> Document {
     doc! {
         "$or": [
             { "$eq": ["$status", "rotating"] },
+            { "$and": [
+                { "$eq": ["$status", "paused"] },
+                { "$eq": ["$op_lease.op_kind", "revive_sandbox"] },
+                { "$in": ["$op_key_access.state", ["waiting","missing"]] },
+            ] },
             { "$and": [
                 { "$eq": ["$op_lease.op_kind", "update_sandbox_image"] },
                 { "$eq": ["$op_lease.phase", "fencing_rollback"] },

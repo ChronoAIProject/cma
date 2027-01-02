@@ -1,6 +1,7 @@
 //! Provider requests that use a person's proof-bound access.
 pub(super) mod cache;
 mod fetch;
+pub(super) mod press;
 mod problem;
 pub(super) mod proof;
 mod publish;

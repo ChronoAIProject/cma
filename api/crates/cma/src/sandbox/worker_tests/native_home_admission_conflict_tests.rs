@@ -187,6 +187,16 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_create_rollback_settles_early_agent_and_first_command_atomically() {
+    rollback_early_agent(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn access_gap_create_deadline_releases_the_only_place_and_a_new_creation_works() {
+    rollback_early_agent(true).await;
+}
+
+async fn rollback_early_agent(access_timeout:bool) {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, FencedTimeoutGuard, Outcome, PhaseBError,
     };
@@ -227,10 +237,26 @@ async fn cold_create_rollback_settles_early_agent_and_first_command_atomically()
     let phases = store.sandbox_phases("provisioning");
     let clock = || mongodb::bson::DateTime::now().timestamp_millis();
     let guard = FencedTimeoutGuard::new(&phases, &clock);
+    let mut ctx=fixture.context.clone();
+    if access_timeout {
+        use crate::sandbox::credential::{CredentialError, SandboxCredentialCustody};
+        let parent=fixture.read().await;
+        let (controller,_)=fixture.credentials.personal(fixture.custody.clone()).await;
+        let error=controller.issue_for_create(&fixture.custody,&parent,&ctx,std::time::SystemTime::now()).await.unwrap_err();
+        assert_eq!(error,CredentialError::WaitingForAccess);
+        assert!(matches!(crate::sandbox::worker::create_issuance_refusal(store,&ctx,error).await,PhaseBError::RetryAfter(_)));
+        assert!(fixture.custody.issuance(&parent).await.unwrap().is_none());
+        assert!(fixture.credentials.mint_requests().is_empty());
+        assert_eq!(fixture.credentials.read_counts(),(0,0));
+        let deadline=phases.server_time_ms().await.unwrap()-1;
+        let changed=fixture.mongo.rows.update_one(doc!{"_id":ctx.resource_id()},doc!{"$set":{"op_lease.deadline_at_ms":deadline}}).await.unwrap();
+        assert_eq!(changed.modified_count,1);
+        ctx.lease.deadline_at_ms=deadline;
+    }
     let result = guard
         .run(
-            &fixture.context,
-            async { Err(PhaseBError::Fatal) },
+            &ctx,
+            async { assert!(!access_timeout); Err(PhaseBError::Fatal) },
             async |fenced| {
                 let proof = worker
                     .fence_create_allocation(store, fenced)
@@ -323,7 +349,7 @@ async fn cold_create_rollback_settles_early_agent_and_first_command_atomically()
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(
         failed.failure.as_ref().unwrap().class,
-        "agent_parent_failed"
+        if access_timeout { "sandbox_create_access_timeout" } else { "agent_parent_failed" }
     );
     assert!(failed.operation_lease().is_none());
     assert!(failed.has_no_runtime_effects());
@@ -349,6 +375,30 @@ async fn cold_create_rollback_settles_early_agent_and_first_command_atomically()
     assert_eq!(terminal.revision, before.revision + 1);
     assert_eq!(terminal.receipt, first);
     assert!(terminal.work.dispatch.is_none());
+    if access_timeout {
+        use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
+        use crate::sandbox::credential::SandboxCredentialCustody;
+        let parent=fixture.read().await;
+        let failure=parent.failure.as_ref().unwrap();
+        assert_eq!(failure.class,"sandbox_create_access_timeout");
+        assert_eq!(failure.detail,"Your permission for CMA did not arrive in time. Nothing was created. You can start again.");
+        assert_eq!(reopened.get_workspace(&agent.workspace_id).await.unwrap().unwrap().failed.as_ref(),Some(failure));
+        assert!(parent.lifecycle.owner_slot_released);
+        assert!(parent.runtime.is_none() && parent.lifecycle.home.is_none());
+        assert!(parent.credential.current.is_none() && parent.credential.pending.is_none());
+        assert!(fixture.custody.issuance(&parent).await.unwrap().is_none());
+        assert!(fixture.credentials.mint_requests().is_empty());
+        let fresh=Harness::new(Vec::new(),0,Duration::ZERO).await.create().await;
+        let id=fresh.id.clone();
+        assert_eq!(fresh.owner,parent.owner);
+        assert_ne!(id,parent.id);
+        let name=SandboxAdmissionName::Allocate(fresh.name.clone());
+        store.admit_sandbox(SandboxAdmission::new(fresh,name,1,layer2_core::now_rfc3339()).unwrap()).await.unwrap();
+        let next=store.get_sandbox(&id).await.unwrap().unwrap();
+        let operation=store.read_admitted_sandbox_operation(&id,layer2_core::sandbox_shard_id(id.as_str())).await.unwrap().unwrap();
+        fixture.credentials.controller.issue_for_create(&fixture.custody,&next,&operation,std::time::SystemTime::now()).await.unwrap();
+        assert_eq!(fixture.credentials.mint_requests().len(),1);
+    }
     fixture.mongo.drop_database().await;
 }
 
@@ -399,4 +449,48 @@ async fn native_home_receipt_conflict_preserves_successor_lease_and_retirement()
         assert!(pools.disk.lock().unwrap().is_none());
         assert!(!pools.calls.lock().unwrap().contains(&"adopt"));
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint() {
+    use axum::http::StatusCode;
+    use cma_auth::{DurableSubjectTokens,SecretValue};
+    use crate::sandbox::credential::{CredentialError, SandboxCredentialCustody};
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use std::time::SystemTime;
+
+    let fixture=ColdFixture::open(vec![],None).await;
+    let parent=fixture.read().await;
+    let ctx=&fixture.context;
+    let store=&fixture.mongo.store;
+    let provider=&fixture.credentials;
+    let (credentials,auth)=provider.personal(fixture.custody.clone()).await;
+    let sign_in=||auth.store_sign_in(parent.owner.clone(),DurableSubjectTokens{
+        access_token:SecretValue::new("owner-token".into()),
+        refresh_token:Some(SecretValue::new("renew-sign-in".into())),
+        expires_at:SystemTime::now()+Duration::from_secs(3600),
+    },layer2_core::Authorization::none(),Default::default());
+    let issue=||credentials.issue_for_create(&fixture.custody,&parent,ctx,SystemTime::now());
+    sign_in().await.unwrap();
+    provider.refuse_read(Some(StatusCode::FORBIDDEN));
+    assert!(matches!(issue().await,Err(CredentialError::Security(_))));
+    assert_eq!(provider.read_counts(),(1,0));
+    provider.refuse_read(Some(StatusCode::UNAUTHORIZED));
+    for _ in 0..2 {
+        let error=issue().await.unwrap_err();
+        assert_eq!(error,CredentialError::WaitingForAccess);
+        assert!(matches!(crate::sandbox::worker::create_issuance_refusal(store,ctx,error).await,PhaseBError::RetryAfter(_)));
+        assert_eq!(provider.read_counts(),(2,1));
+        assert!(fixture.custody.issuance(&parent).await.unwrap().is_none());
+        assert!(provider.mint_requests().is_empty());
+    }
+    provider.refuse_read(None);
+    sign_in().await.unwrap();
+    let first=issue().await.unwrap();
+    assert!(!store.note_key_access(ctx,None).await.unwrap());
+    let replay=issue().await.unwrap();
+    assert_eq!(first.authority,replay.authority);
+    assert_eq!(provider.mint_requests().len(),1);
+    fixture.mongo.drop_database().await;
 }

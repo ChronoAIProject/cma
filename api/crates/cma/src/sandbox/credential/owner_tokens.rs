@@ -181,6 +181,10 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
     }
 
     async fn token_for_sandbox(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
+        self.preparation_authority(sandbox).await.map(|(token,_)| token)
+    }
+
+    async fn preparation_authority(&self, sandbox: &Sandbox) -> Result<(Option<SecretValue>,Option<&AuthState>),String> {
         let authority = self
             .store
             .credential_scope_authorization(sandbox)
@@ -190,10 +194,10 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
             authority.filter(|value| value.authority_id.starts_with("owner-api:"))
         {
             return self.auth.retained_owner_service_authority(&sandbox.owner, &authority).await
-                .map(|(_, token)| Some(token))
+                .map(|(_, token)| (Some(token), None))
                 .map_err(|_| "owner_service_authority_required: renew consent with a current owner access token".into());
         }
-        self.token_for(&sandbox.owner).await
+        Ok((self.token_for(&sandbox.owner).await?,Some(self.auth.as_ref())))
     }
 }
 

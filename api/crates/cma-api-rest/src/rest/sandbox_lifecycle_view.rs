@@ -197,6 +197,12 @@ pub struct SandboxLifecycleResultView {
     pub actions: Vec<layer2_core::sandbox::SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent_url: Option<String>,
 }
 
 impl From<layer2_core::sandbox::SandboxLifecycleResult> for SandboxLifecycleResultView {
@@ -211,6 +217,9 @@ impl From<layer2_core::sandbox::SandboxLifecycleResult> for SandboxLifecycleResu
             owner_slot_released: value.owner_slot_released,
             actions: value.actions,
             retry_after_seconds: value.retry_after_seconds,
+            detail:value.detail,
+            services:value.services,
+            consent_url:value.consent_url,
         }
     }
 }

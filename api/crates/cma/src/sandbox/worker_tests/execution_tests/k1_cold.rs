@@ -14,7 +14,7 @@ pub(in crate::sandbox::worker_tests) struct ColdFixture {
     pub(in crate::sandbox::worker_tests) harness: Harness,
     pub(in crate::sandbox::worker_tests) context: OperationContext,
     pub(in crate::sandbox::worker_tests) custody: Arc<MongoSandboxCredentialStore>,
-    credentials: RoutedCredentialProvider,
+    pub(in crate::sandbox::worker_tests) credentials: RoutedCredentialProvider,
 }
 
 impl ColdFixture {

@@ -46,6 +46,8 @@ fn preparation_diagnostic_uses_the_proven_startup_outcome_and_public_failure_tex
         Some("agent_startup_deadline: The admitted Agent startup deadline elapsed.")
     );
 
+    agent.failure.as_mut().unwrap().class = "sandbox_create_access_timeout".into();
+    assert_eq!(preparation_diagnostic(&agent,&entry,operation_ms).as_deref(), Some(layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT));
     agent.failure.as_mut().unwrap().class = "private category fixture".into();
     assert_eq!(preparation_diagnostic(&agent, &entry, operation_ms), None);
 }

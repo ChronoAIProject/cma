@@ -366,6 +366,7 @@ fn lifecycle_fields_have_both_sparse_and_populated_byte_cases() {
         pending_followup_update: None,
         op_lease: None,
         committed_revive_failure: None,
+            revive_consent: None,
         owner_slot_released: false,
         rollback_image: None,
         settled_rollback_update: false,
@@ -431,6 +432,7 @@ fn lifecycle_fields_have_both_sparse_and_populated_byte_cases() {
     );
     // This receipt and flag are derived on reads and never serialized.
     value.committed_revive_failure = Some((2, "runtime_unavailable"));
+    value.revive_consent = Some((vec!["model".into()],None));
     value.settled_rollback_update = true;
     assert_bytes(
         "derived metadata",
@@ -445,6 +447,7 @@ fn lifecycle_fields_have_both_sparse_and_populated_byte_cases() {
         .unwrap()
         .insert("step", doc! {"kind":"run_lifecycle_operation"});
     value.committed_revive_failure = None;
+    value.revive_consent = None;
     value.settled_rollback_update = false;
     assert_eq!(
         mongodb::bson::deserialize_from_document::<SandboxLifecycleMetadata>(from_bytes(&expected))

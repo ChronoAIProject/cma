@@ -128,6 +128,11 @@ impl AccessCall {
         }
     }
 
+    // formal: no decision — Only submissions can repair retained authority before admission.
+    pub(in crate::auth) fn submission(&self) -> bool {
+        matches!(self.route, Some(Operation::Create | Operation::Message))
+    }
+
     // formal: core — Resolve the verified bearer and its stored owner without changing the direct caller's permissions. | person_access::access_step
     pub(in crate::auth) async fn bearer(
         &mut self,
@@ -167,6 +172,23 @@ impl AccessCall {
             {
                 self.refusal = Some(middleware::identity_failure());
                 return Ok(());
+            }
+        }
+        if let Some(owner) = row.as_mut().filter(|owner| {
+            owner.subject == *verified && request.subject == *verified
+                && self.submission() && auth.access_refusals.get().is_none()
+                && owner.renewal() == crate::person_access::Renewal::SignIn
+        }) {
+            // The direct caller has already established its own authority.
+            // No retained evidence can grant it another permission.
+            if crate::auth::refresh::due(owner) {
+                crate::auth::refresh::refresh_if_needed(auth,owner).await?;
+            } else if let Ok((_,Some(status))) = crate::auth::cookie_authorization::verify_status(
+                auth, verified, owner, crate::auth::cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT
+            ).await {
+                if crate::access_gap::key_step(true,Some(status),false) == crate::access_gap::KeyStep::Renew {
+                    crate::auth::refresh::renew_current(auth,owner,true).await?;
+                }
             }
         }
         self.observe(row.as_ref());

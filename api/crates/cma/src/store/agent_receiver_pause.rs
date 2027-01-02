@@ -244,6 +244,13 @@ pub(super) fn committed_revive_failure(
         "effect_refused" => "runtime_unavailable",
         _ => return None,
     };
+    use cma_auth::access_gap::AccessEnd;
+    let deadline = row.get_str("op_rollback_cause").ok()? == "deadline";
+    let code = match super::work_schema::key_access::outcome(lease,row,deadline) {
+        AccessEnd::TimedOut => "sandbox_revive_access_timeout",
+        AccessEnd::MissingService => "service_not_allowed",
+        AccessEnd::Ordinary => code,
+    };
     Some((lease.op_fence, code))
 }
 

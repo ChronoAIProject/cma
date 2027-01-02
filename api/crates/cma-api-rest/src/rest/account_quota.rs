@@ -66,6 +66,7 @@ pub trait AccountQuotaReader: Send + Sync {
 pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
     Router::new()
         .route("/api/v1/account/quota", get(read))
+        .route("/api/v1/nyxid-access", axum::routing::post(nyxid_access))
         .with_state(reader)
         .layer(axum::middleware::map_response(private_no_store))
 }
@@ -107,6 +108,29 @@ async fn private_no_store(mut response: Response) -> Response {
     response
 }
 
+/// Request-local receipt from the signed session reconciliation.
+#[derive(Clone, Copy)]
+pub struct AccessReady;
+
+/// Renew or obtain the signed person's access and wake waiting work. Send no body.
+/// Repeats require a fresh signed NyxID identity with an owner session.
+#[utoipa::path(post, path = "/api/v1/nyxid-access", tag = "account",
+    responses((status = 204, description = "Personal access is available."),
+        (status = 400, body = super::ProblemDocument),
+        (status = 401, body = super::ProblemDocument),
+        (status = 403, body = super::ProblemDocument),
+        (status = 409, body = super::ProblemDocument),
+        (status = 503, body = super::ProblemDocument)))]
+// formal: no decision — Render only the confirmation supplied by the signed session middleware.
+async fn nyxid_access(ready: Option<axum::Extension<AccessReady>>) -> Response {
+    if ready.is_some() {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let status = StatusCode::UNAUTHORIZED;
+    super::problem_response(status, super::problem_document(status, "nyxid-session-required",
+        "A signed personal NyxID session is required.", "nyxid_session_required"))
+}
+
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(read))]
+#[openapi(paths(read, nyxid_access))]
 pub(super) struct AccountQuotaApi;

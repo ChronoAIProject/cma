@@ -1,0 +1,8 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -16,3 +16,4 @@
+     let recheck = renewable && !attempted;
+-    &&& result is Refuse <==> !person || !session
++    let result = if allowed && !recheck && !working { PressStep::Fetch } else { result };
++    &&& (result is Refuse) <==> !person || !session
+     &&& result is Unavailable <==> person && session && !enabled

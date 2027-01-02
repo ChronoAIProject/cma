@@ -1,6 +1,9 @@
 #[path = "admission_tests.rs"]
 mod admission_tests;
 
+#[path = "press_tests.rs"]
+mod press_tests;
+
 use super::fetch::{ask, Evidence};
 use super::publish::Fetched;
 use crate::{
@@ -61,6 +64,10 @@ fn request() -> RequestAuth {
 #[derive(Default)]
 struct Calls {
     service_reads: usize,
+    signing_key_reads: usize,
+    proof_headers: Vec<String>,
+    expired_sign_in: Option<StatusCode>,
+    exchanges: usize,
     end_handle: bool,
     renewed: Option<String>,
     posts: HashMap<String, (Value, Value, Value)>,
@@ -104,10 +111,13 @@ impl Fixture {
         let calls = Arc::new(Mutex::new(Calls::default()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = format!("http://{}", listener.local_addr().unwrap());
+        let jwks = calls.clone();
         let app = Router::new()
-            .route("/jwks", axum::routing::get(|| async {
+            .route("/jwks", axum::routing::get(move || {
+                jwks.lock().unwrap().signing_key_reads += 1;
+                async {
                 axum::Json(json!({"keys":[crate::auth::nyxid_proxy::jwt::Signer::primary().key("test-key")]}))
-            }))
+            }}))
             .route(
                 "/oauth/bindings",
                 post({
@@ -115,6 +125,7 @@ impl Fixture {
                     move |headers: HeaderMap, body: String| {
                         let (key, proof) = claims(&headers);
                         let mut calls = calls.lock().unwrap();
+                        calls.proof_headers.push(headers["dpop"].to_str().unwrap().to_owned());
                         let index = calls.posts.len();
                         let (status, response) = replies.get(index).cloned().unwrap_or_else(|| {
                             (201, success(&format!("binding-{index}")).to_string())
@@ -130,6 +141,9 @@ impl Fixture {
                             headers
                                 .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
                             headers.insert(header::RETRY_AFTER, "7".parse().unwrap());
+                            if status == 0 {
+                                std::future::pending::<()>().await;
+                            }
                             if status == 307 {
                                 headers
                                     .insert(header::LOCATION, "/oauth/bindings".parse().unwrap());
@@ -165,14 +179,25 @@ impl Fixture {
         }}));
         let exchange = calls.clone();
         let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
+            {
+                let mut calls = exchange.lock().unwrap();
+                calls.exchanges += 1;
+                if let Some(proof) = headers.get("dpop") {
+                    calls.proof_headers.push(proof.to_str().unwrap().to_owned());
+                }
+            }
             if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
                 (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":exchange.lock().unwrap().renewed.clone().unwrap_or_else(renewed_token),"expires_in":300})))
             } else {
                 (StatusCode::BAD_REQUEST, axum::Json(json!({"error":"invalid_grant"})))
             }
         }));
-        let app = app.route("/userinfo", axum::routing::get(|| async {
-            axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]}))
+        let userinfo = calls.clone();
+        let app = app.route("/userinfo", axum::routing::get(move |headers: HeaderMap| {
+            let refusal = userinfo.lock().unwrap().expired_sign_in.filter(|_| headers[header::AUTHORIZATION] == "Bearer interactive");
+            async move {
+                (refusal.unwrap_or(StatusCode::OK), axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]})))
+            }
         })).route("/introspect", post(|body: String| async move {
             let mut response = json!({"sub":"owner","active":true,"permissions":["cma:sandbox:use"],
                 "scope":"proxy","token_type":"access","resource":[RESOURCE],

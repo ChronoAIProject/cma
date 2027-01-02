@@ -72,6 +72,7 @@ impl Sandbox {
     pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
         if self.lifecycle.op_lease != lease {
             self.lifecycle.committed_revive_failure = None;
+            self.lifecycle.revive_consent = None;
         }
         self.lifecycle.op_lease = lease;
     }

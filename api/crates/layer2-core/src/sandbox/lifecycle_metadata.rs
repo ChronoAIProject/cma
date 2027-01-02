@@ -63,6 +63,9 @@ pub struct SandboxLifecycleMetadata {
     /// Read-only failure of the retained Revive at its terminal write fence.
     #[serde(skip)]
     pub committed_revive_failure: Option<(u64, &'static str)>,
+    /// Missing service slugs and the consent link of this committed Revive only.
+    #[serde(skip)]
+    pub revive_consent: Option<(Vec<String>,Option<String>)>,
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,
@@ -126,6 +129,7 @@ impl Default for SandboxLifecycleMetadata {
             rollback_image: None,
             settled_rollback_update: false,
             committed_revive_failure: None,
+            revive_consent: None,
             runtime_image_origin: None,
             trigger_machine_image: None,
             retained_startup_policy: None,

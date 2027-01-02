@@ -60,6 +60,9 @@ async fn attach_subject_inner(
     next: Next,
     renewal: &mut Option<crate::SubjectAuthState>,
 ) -> Response {
+    if super::person_access::press::matches(&request) {
+        return super::person_access::press::attach(auth, request, next, renewal).await;
+    }
     let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
     let lookup = route == Some(auth.http_projection.routes().control_receipt);
     if lookup
@@ -126,12 +129,10 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
+    let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
     let browser_command = post_auth::is_response_command_route(
         request.method(),
-        request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(|path| path.as_str()),
+        route,
     );
     let capture_relay = ambient_routes::capture_relay(&request);
     // Submissions and reads share issuer capacity. Interrupt, stop and queue
@@ -141,26 +142,14 @@ async fn attach_subject_inner(
     } else if !lookup
         && !capture_relay
         && !browser_command
-        && request
-            .extensions()
-            .get::<MatchedPath>()
-            .is_some_and(|path| {
-                super::polling::eligible(
-                    request.method().as_str(),
-                    path.as_str(),
-                    request.uri().query(),
-                )
-            })
+        && route.is_some_and(|path| super::polling::eligible(request.method().as_str(),path,request.uri().query()))
     {
         BearerUse::Poll
     } else if matches!(request.method().as_str(), "GET" | "HEAD") && !lookup {
         BearerUse::Read
-    } else if request
-        .extensions()
-        .get::<MatchedPath>()
-        .is_some_and(|path| {
+    } else if route.is_some_and(|path| {
             matches!(
-                (request.method().as_str(), path.as_str()),
+                (request.method().as_str(), path),
                 (
                     "POST",
                     "/api/v2/responses"

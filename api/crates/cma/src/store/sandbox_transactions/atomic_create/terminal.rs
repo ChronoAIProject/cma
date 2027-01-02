@@ -113,6 +113,10 @@ impl MongoSandboxStore {
         failed.runtime = None;
         settle_create_work(&mut failed, at);
         let (class, detail) = match cause {
+            RollbackCause::Deadline if self.create_access_timeout(ctx).await? => (
+                "sandbox_create_access_timeout",
+                layer2_core::sandbox::SandboxLifecycleResult::CREATE_ACCESS_TIMEOUT,
+            ),
             RollbackCause::Deadline => (
                 "sandbox_create_timeout",
                 "Sandbox creation did not complete",

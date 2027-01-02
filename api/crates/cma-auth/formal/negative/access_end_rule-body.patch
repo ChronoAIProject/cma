@@ -1,0 +1,7 @@
+--- a/src/access_gap.rs
++++ b/src/access_gap.rs
+@@ -78,3 +78,3 @@
+     } else if waiting && deadline {
+-        AccessEnd::TimedOut
++        AccessEnd::Ordinary
+     } else {

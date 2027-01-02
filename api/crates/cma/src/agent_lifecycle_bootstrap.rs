@@ -37,7 +37,7 @@ impl InlineAgentLifecycle {
             SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
         ) {
             return Err(AgentLifecycleProvisioningError::Conflict(
-                "Sandbox provisioning failed".into(),
+                super::progress::readiness::parent_failure(&sandbox).into(),
             ));
         }
         let cold_create = sandbox.status == SandboxStatus::Provisioning

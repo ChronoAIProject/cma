@@ -1,0 +1,7 @@
+--- a/src/access_gap.rs
++++ b/src/access_gap.rs
+@@ -22,3 +22,3 @@
+         Some(401) if enabled && !renewed => KeyStep::Renew,
+-        Some(401) if enabled => KeyStep::Wait,
++        Some(401) if enabled => KeyStep::Existing,
+         _ => KeyStep::Existing,

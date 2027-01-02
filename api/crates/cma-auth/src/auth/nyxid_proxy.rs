@@ -265,8 +265,23 @@ impl AuthState {
             }
             refresh::refresh_if_needed(self, owner).await?;
         }
+        let mut checked = None;
         if let Some(call) = access {
             let request = assertion_only();
+            if let Some(row) = current.as_mut().filter(|owner| call.submission()
+                && self.access_refusals.get().is_none()
+                && (identity.has_owner_session || identity.has_owner_turn || !identity.person)
+                && owner.renewal() != crate::person_access::Renewal::Absent
+                && owner.usable_tokens(std::time::SystemTime::now()).is_some())
+            {
+                let (verified,status) = cookie_authorization::verify_status(self,&subject,row,
+                    cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT).await?;
+                if crate::access_gap::key_step(true,status,false) == crate::access_gap::KeyStep::Renew {
+                    refresh::renew_current(self,row,true).await?;
+                } else {
+                    checked = Some(verified);
+                }
+            }
             if let Some(published) = call
                 .proxy(
                     self,
@@ -290,13 +305,16 @@ impl AuthState {
         };
         let owner_incarnation = owner.incarnation.clone();
         let mut request = if personal_inventory || approving {
-            let retained = cookie_authorization::verify_with_timeout(
-                self,
-                &subject,
-                owner,
-                cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
-            )
-            .await?;
+            let retained = match checked {
+                Some(verified) => verified,
+                None => cookie_authorization::verify_with_timeout(
+                    self,
+                    &subject,
+                    owner,
+                    cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
+                )
+                .await?,
+            };
             match retained {
                 Some(request) if request.delegated_credential.is_some() => request,
                 _ => {
@@ -305,6 +323,8 @@ impl AuthState {
                     return Ok(Some(assertion_only()));
                 }
             }
+        } else if let Some(verified)=checked {
+            verified.ok_or_else(||StoreError::Unavailable("cookie authorization could not be verified".into()))?
         } else {
             cookie_authorization::request_for_cookie(self, &subject, owner).await?
         };

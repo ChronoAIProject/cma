@@ -2,6 +2,36 @@
   "version": 1,
   "cases": [
     {
+      "id": "nyxid-access-ready",
+      "operation": "POST /api/v1/nyxid-access",
+      "scenario": "account_quota_access_ready",
+      "request": {"method": "POST", "path": "/api/v1/nyxid-access", "headers": {}},
+      "response": {
+        "status": 204,
+        "headers": {"cache-control": "private, no-store"},
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "nyxid-access-unsigned",
+      "operation": "POST /api/v1/nyxid-access",
+      "scenario": "account_quota_anonymous",
+      "request": {"method": "POST", "path": "/api/v1/nyxid-access", "headers": {}},
+      "response": {
+        "status": 401,
+        "headers": {"cache-control": "private, no-store", "content-type": "application/problem+json"},
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/nyxid-session-required",
+          "title": "nyxid session required",
+          "status": 401,
+          "detail": "A signed personal NyxID session is required.",
+          "code": "nyxid_session_required"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
       "id": "account-quota-personal",
       "operation": "GET /api/v1/account/quota",
       "scenario": "account_quota_owner",

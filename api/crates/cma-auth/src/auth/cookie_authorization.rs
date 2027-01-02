@@ -136,25 +136,37 @@ pub async fn verify_with_timeout(
     state: SubjectAuthState,
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
+    verify_status(auth, owner, &state, timeout).await.map(|(request, _)|request)
+}
+
+// formal: no decision — Preserve the provider refusal beside the ordinary custody and lifetime checks.
+pub(super) async fn verify_status(
+    auth: &AuthState,
+    owner: &SubjectId,
+    state: &SubjectAuthState,
+    timeout: Duration,
+) -> Result<(Option<RequestAuth>,Option<u16>), StoreError> {
+    let mut status = None;
     let mut receipt = None;
-    let request = request_for_browser_cookie_with_receipt(
+    let request = verify_cookie(
         auth,
         owner,
-        &state,
+        state,
         VerificationBudget::Relative(timeout),
         BearerUse::Request,
         &mut receipt,
+        &mut status,
     )
     .await
     .map_err(CustodyError::into_store)?;
     if request.is_none() || receipt.is_some() {
-        require_current_custody(auth, &state).await?;
+        require_current_custody(auth, state).await?;
     }
     if let Some(receipt) = receipt {
         check_evidence_lifetime(auth, &receipt.evidence).map_err(CustodyError::into_store)?;
         super::identity_lifetime::retain(&receipt.evidence);
     }
-    Ok(request)
+    Ok((request,status))
 }
 
 pub(super) async fn request_for_browser_cookie_with_receipt(
@@ -164,6 +176,19 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     budget: VerificationBudget,
     usage: BearerUse,
     receipt: &mut Option<BrowserVerification>,
+) -> Result<Option<RequestAuth>, CustodyError> {
+    verify_cookie(auth, owner, state, budget, usage, receipt, &mut None).await
+}
+
+// formal: no decision — Return the HTTP status only for a definite credential refusal.
+async fn verify_cookie(
+    auth: &AuthState,
+    owner: &SubjectId,
+    state: &SubjectAuthState,
+    budget: VerificationBudget,
+    usage: BearerUse,
+    receipt: &mut Option<BrowserVerification>,
+    status: &mut Option<u16>,
 ) -> Result<Option<RequestAuth>, CustodyError> {
     if &state.subject != owner {
         return Err(unavailable().into());
@@ -227,7 +252,10 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
         }
         Ok(verified) => verified,
         Err(failure) => match failure.error {
-            ProviderVerificationError::Rejected(_) => return Ok(None),
+            ProviderVerificationError::Rejected(refusal) => {
+                *status = refusal.status;
+                return Ok(None);
+            }
             error @ (ProviderVerificationError::RateLimited(_)
             | ProviderVerificationError::Transient(_)
             | ProviderVerificationError::Incomplete { .. }) => {

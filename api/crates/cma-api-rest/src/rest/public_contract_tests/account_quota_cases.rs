@@ -55,6 +55,10 @@ pub(super) fn scenario(name: &str) -> Option<Scenario> {
         "mismatched" => (Some("other"), Some("owner")),
         "nonhuman" => (Some("owner"), None),
         "anonymous" => (None, None),
+        "access_ready" => {
+            router = router.layer(Extension(crate::rest::account_quota::AccessReady));
+            (None, None)
+        }
         "binding" => {
             router = router.layer(Extension(crate::AuthMethod::BindingKey {
                 binding_id: "binding-fixture".into(),

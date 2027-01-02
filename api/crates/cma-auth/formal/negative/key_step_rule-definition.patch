@@ -1,0 +1,8 @@
+--- a/src/access_gap_spec.rs
++++ b/src/access_gap_spec.rs
+@@ -6,3 +6,4 @@
+     let rejected = enabled && status == Some(401u16);
+-    &&& result is Renew <==> rejected && !renewed
++    let result = if rejected && renewed { KeyStep::Wait } else { result };
++    &&& (result is Renew) <==> rejected && !renewed
+     &&& result is Wait <==> status is None || (rejected && renewed)

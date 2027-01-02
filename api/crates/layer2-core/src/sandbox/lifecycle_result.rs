@@ -154,9 +154,17 @@ pub struct SandboxLifecycleResult {
     pub actions: Vec<SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent_url: Option<String>,
 }
 
 impl SandboxLifecycleResult {
+    pub const CREATE_ACCESS_TIMEOUT: &'static str = "Your permission for CMA did not arrive in time. Nothing was created. You can start again.";
+
     /// `retirement_admitted_at` is the atomic Retiring event, not updated_at,
     /// retry scheduling, a worker lease or the observer's first local sighting.
     pub fn observe(
@@ -222,6 +230,15 @@ impl SandboxLifecycleResult {
                 }
                 let mut result = Self::from_lease(lease, admission, now, true)?;
                 result.code = Some(code);
+                if code=="service_not_allowed" {
+                    if let Some((services,link)) = &sandbox.lifecycle.revive_consent {
+                        result.detail = Some(format!("You have not allowed CMA to use these services: {}. Allow them and try Revive again.", services.join(", ")));
+                        result.services=Some(services.clone());
+                        result.consent_url=link.clone();
+                    }
+                } else if code=="sandbox_revive_access_timeout" {
+                    result.detail=Some("Your permission for CMA did not arrive in time. Your Sandbox is still paused. You can try Revive again.".into());
+                }
                 Some(result)
             } else if sandbox.status == SandboxStatus::Provisioning {
                 Self::from_admission(
@@ -242,6 +259,10 @@ impl SandboxLifecycleResult {
             }
             result
         };
+        if sandbox.status==SandboxStatus::Failed && sandbox.failure.as_ref().is_some_and(|failure|failure.class=="sandbox_create_access_timeout") {
+            result.code=Some("sandbox_create_access_timeout");
+            result.detail=Some(Self::CREATE_ACCESS_TIMEOUT.into());
+        }
         if owner_can_retire
             && retirement_admissible(sandbox)
             && !matches!(
@@ -264,6 +285,7 @@ impl SandboxLifecycleResult {
             continuing: false,
             owner_slot_released: None,
             actions: vec![SandboxLifecycleAction::Observe],
+            detail: None, services: None, consent_url: None,
             retry_after_seconds: None,
         }
     }
@@ -315,6 +337,7 @@ impl SandboxLifecycleResult {
             continuing: !failed,
             owner_slot_released: None,
             actions: vec![SandboxLifecycleAction::Observe],
+            detail: None, services: None, consent_url: None,
             retry_after_seconds: (!failed).then_some(5),
         })
     }

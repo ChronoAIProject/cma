@@ -80,6 +80,36 @@ fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver()
         assert!(!result.continuing);
         assert_eq!(result.retry_after_seconds, None);
     }
+    row.insert("op_rollback_cause","deadline");
+    let mut step=doc!{"op_id":"revive","origin":"1","state":"waiting"};
+    row.insert("op_key_access",&step);
+    let timeout=observed(&parent,&row).unwrap();
+    assert_eq!(timeout.code,Some("sandbox_revive_access_timeout"));
+    assert!(timeout.detail.unwrap().contains("still paused"));
+    for (field,value) in [("op_id","other"),("origin","2"),("state","reserved")] {
+        let mut stale = step.clone();
+        stale.insert(field,value);
+        row.insert("op_key_access",stale);
+        assert_eq!(observed(&parent,&row).unwrap().code,Some("sandbox_revive_timeout"));
+    }
+    let link="https://issuer.example.test/oauth-consent?app=client&service=model";
+    step.extend(doc!{"state":"missing","services":["model"],"consent_url":link});
+    row.insert("op_key_access",&step);
+    for cause in ["effect_refused","deadline"] {
+        row.insert("op_rollback_cause",cause);
+        let refusal=observed(&parent,&row).unwrap();
+        assert_eq!(refusal.code,Some("service_not_allowed"));
+        assert_eq!(refusal.services.unwrap(),["model"]);
+        assert_eq!(refusal.consent_url.as_deref(),Some(link));
+        assert!(refusal.detail.unwrap().contains("model"));
+    }
+    for invalid in ["http://issuer.example.test/oauth-consent?app=client&service=model",
+                    "https://person@issuer.example.test/oauth-consent?app=client&service=model",
+                    "https://issuer.example.test/oauth-consent?app=client&service=other"] {
+        step.insert("consent_url",invalid);
+        row.insert("op_key_access",&step);
+        assert!(observed(&parent,&row).unwrap().consent_url.is_none());
+    }
     for field in [
         "op_terminal_result",
         "op_revive_rollback_sha256",

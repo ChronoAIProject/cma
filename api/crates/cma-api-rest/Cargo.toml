@@ -65,6 +65,7 @@ text = "Project resource operations and shared Agent Manager request handling th
 check = "exports"
 text = "Project the creation service list and pre-admission service requirements for personal access."
 items = [
+    "rest::account_quota::AccessReady",
     "rest::account_quota::AccountQuota::sandbox_creation_services",
     "rest::personal_services",
     "rest::personal_services::CreationServices",
