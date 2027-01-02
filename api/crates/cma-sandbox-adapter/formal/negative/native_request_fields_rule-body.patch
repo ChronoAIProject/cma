@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -31,3 +31,3 @@
+ ) {
+-    fields.push(Number(header.runtime_generation));
++    fields.push(Number(header.generation));
+     fields.push(Text(header.name));

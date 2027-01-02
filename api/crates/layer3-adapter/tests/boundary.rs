@@ -2,6 +2,9 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/retained_native_identity.rs"]
+mod retained_native_identity;
+
 #[path = "boundary/prompt_permission.rs"]
 mod prompt_permission;
 #[path = "boundary/sandbox_contract_compatibility.rs"]

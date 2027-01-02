@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -50,3 +50,3 @@
+             RetainedPort::Number(number) => Signed(number),
+-            RetainedPort::Name(name) => Text(name),
++            RetainedPort::Name(_) => Signed(0),
+         });

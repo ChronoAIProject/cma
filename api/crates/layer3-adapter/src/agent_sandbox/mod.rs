@@ -67,6 +67,7 @@ pub use connection::{
     RemoteKubernetesConfig,
 };
 pub(crate) use model::{handle, parse_handle, ready};
+pub use cma_sandbox_contract::native_authority::ClaimField;
 pub use model::{native_member_identity, AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{initialize_metrics, NativeFsGroupChangePolicy, NativePoolPodPolicy};
@@ -86,7 +87,10 @@ pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
-pub use pool::{NativePoolCleanup, NativePoolMember};
+pub use pool::{
+    retained_native_claim_fields, retained_native_claim_matches, retained_native_cleanup_matches,
+    retained_native_request_fields, retained_native_request_matches, NativePoolCleanup, NativePoolMember,
+};
 pub use pool::{NativePoolConfiguration, NativePoolControl};
 pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};

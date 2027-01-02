@@ -1,0 +1,8 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -103,2 +103,5 @@
+     }
++    if !secrets.is_empty() {
++        fields.push(Absent);
++    }
+ }
