@@ -1062,7 +1062,15 @@ pub fn turn_bind_write(evidence: BindEvidence<'_>) -> BindWrite {
 #[derive(Clone, Copy)]
 pub enum DriveObservation<A> {
     Start { remaining: u128 },
-    Poll { renewal_ended: bool, completed: Option<A> },
+    Poll { renewal_ended: bool, attempt: DriveAttempt<A> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DriveAttempt<A> {
+    Unobserved,
+    TimedOut,
+    Completed(A),
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1087,13 +1095,13 @@ pub fn turn_drive<A: Copy>(observed: DriveObservation<A>) -> DriveStep<A> {
                 DriveStep::Execute
             }
         }
-        DriveObservation::Poll { renewal_ended, completed } => {
+        DriveObservation::Poll { renewal_ended, attempt } => {
             if renewal_ended {
                 return DriveStep::Retry;
             }
-            match completed {
-                Some(attempt) => DriveStep::Settle(attempt),
-                None => DriveStep::Retry,
+            match attempt {
+                DriveAttempt::Completed(attempt) => DriveStep::Settle(attempt),
+                DriveAttempt::TimedOut | DriveAttempt::Unobserved => DriveStep::Retry,
             }
         }
     }

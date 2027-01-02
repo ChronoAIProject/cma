@@ -1092,13 +1092,15 @@ fn drive_stops_at_cutoff_and_prioritizes_renewal_loss() {
     use DriveStep::*;
     assert_eq!(turn_drive::<u64>(Start { remaining: 0 }), Abort);
     assert_eq!(turn_drive::<u64>(Start { remaining: 1 }), Execute);
-    for (renewal_ended, completed, expected) in [
-        (true, Some(7), Retry),
-        (true, None, Retry),
-        (false, None, Retry),
-        (false, Some(7), Settle(7)),
+    for (renewal_ended, attempt, expected) in [
+        (true, DriveAttempt::Completed(7), Retry),
+        (true, DriveAttempt::Unobserved, Retry),
+        (true, DriveAttempt::TimedOut, Retry),
+        (false, DriveAttempt::Unobserved, Retry),
+        (false, DriveAttempt::TimedOut, Retry),
+        (false, DriveAttempt::Completed(7), Settle(7)),
     ] {
-        assert_eq!(turn_drive(Poll { renewal_ended, completed }), expected);
+        assert_eq!(turn_drive(Poll { renewal_ended, attempt }), expected);
     }
 }
 

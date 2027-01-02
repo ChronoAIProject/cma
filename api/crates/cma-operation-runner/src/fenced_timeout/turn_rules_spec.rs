@@ -370,10 +370,10 @@ pub open spec fn turn_drive_result<A>(observed: DriveObservation<A>, step: Drive
     match step {
         DriveStep::Abort => observed matches DriveObservation::Start { remaining } && remaining == 0,
         DriveStep::Execute => observed matches DriveObservation::Start { remaining } && remaining > 0,
-        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, completed }
-            && (renewal_ended || completed is None),
-        DriveStep::Settle(attempt) => observed matches DriveObservation::Poll { renewal_ended, completed }
-            && !renewal_ended && completed == Some(attempt),
+        DriveStep::Retry => observed matches DriveObservation::Poll { renewal_ended, attempt }
+            && (renewal_ended || attempt is TimedOut || attempt is Unobserved),
+        DriveStep::Settle(value) => observed matches DriveObservation::Poll { renewal_ended, attempt }
+            && !renewal_ended && attempt == DriveAttempt::Completed(value),
     }
 }
 

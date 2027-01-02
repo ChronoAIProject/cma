@@ -368,6 +368,62 @@ impl AgentCommandExecution for ScriptedHarness {
 }
 
 #[tokio::test(start_paused = true)]
+async fn elapsed_runtime_attempt_requires_fresh_readback_before_settlement() {
+    use std::future::Future as _;
+
+    let origin = Instant::now();
+    for published in [false, true] {
+        let start = Instant::now();
+        let harness = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, None);
+        let worker = AgentCommandWorker::new(harness.clone(), harness.clone(), "worker".into()).unwrap();
+        let id = harness.command_id();
+        let mut run = Box::pin(worker.run_one(&id));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(matches!(run.as_mut().poll(&mut context), std::task::Poll::Pending));
+        for _ in 0..4 {
+            tokio::time::advance(RENEW_INTERVAL).await;
+            assert!(matches!(run.as_mut().poll(&mut context), std::task::Poll::Pending));
+        }
+
+        let retained = {
+            let mut state = harness.state.lock().unwrap();
+            if published {
+                let current = &mut state.command;
+                current.status = AgentResponseStatus::InProgress;
+                current.work.dispatch = Some(CommandDispatch {
+                    claim: current.work.lease.as_ref().unwrap().claim.clone(),
+                    operation_sequence: 1,
+                    turn_sequence: 1,
+                    runtime_generation: 1,
+                    fenced_at: now_rfc3339(),
+                    delivery: AgentOperationDelivery::DispatchFenced,
+                });
+                current.revision += 1;
+                current.validate().unwrap();
+            } else {
+                state.read_unavailable = true;
+            }
+            state.command.clone()
+        };
+        tokio::time::advance(ATTEMPT_BOUND - (Instant::now() - start)).await;
+        let result = run.await;
+        if published {
+            assert_eq!(result, Ok(Duration::ZERO));
+        } else {
+            assert_eq!(result, Err(CommandLedgerError::Unavailable));
+        }
+        let state = harness.state.lock().unwrap();
+        assert_eq!(state.renew_starts.len(), 4);
+        assert_eq!((state.started, state.completed), (1, false));
+        assert_eq!(state.releases, 0);
+        assert_eq!(state.reconciles, usize::from(published));
+        assert_eq!(state.command, retained);
+        assert_eq!(*harness.dropped_at.lock().unwrap(), Some(start + ATTEMPT_BOUND));
+    }
+    assert_eq!(Instant::now() - origin, 2 * ATTEMPT_BOUND);
+}
+
+#[tokio::test(start_paused = true)]
 async fn stale_continuation_reconciles_again_only_with_owner_custody() {
     use crate::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,

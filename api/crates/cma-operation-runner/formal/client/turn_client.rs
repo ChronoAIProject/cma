@@ -420,13 +420,20 @@ pub fn check_turn_drive(observed: DriveObservation<u64>) {
     let step = turn_drive(observed);
     let exhausted = turn_drive(DriveObservation::<u64>::Start { remaining: 0 });
     let live = turn_drive(DriveObservation::<u64>::Start { remaining: 1 });
-    let tied = turn_drive(DriveObservation::Poll { renewal_ended: true, completed: Some(7u64) });
-    let timeout = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: false, completed: None });
-    let result = turn_drive(DriveObservation::Poll { renewal_ended: false, completed: Some(7u64) });
-    let ghost exact = (step matches DriveStep::Settle(value) ==> (observed matches DriveObservation::Poll {
-        renewal_ended, completed,
-    } && !renewal_ended && completed == Some(value))) && exhausted is Abort && live is Execute
-        && tied is Retry && timeout is Retry && (result matches DriveStep::Settle(value) && value == 7);
+    let tied = turn_drive(DriveObservation::Poll { renewal_ended: true, attempt: DriveAttempt::Completed(7u64) });
+    let renewal = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: true, attempt: DriveAttempt::Unobserved });
+    let timeout = turn_drive(DriveObservation::<u64>::Poll { renewal_ended: false, attempt: DriveAttempt::TimedOut });
+    let result = turn_drive(DriveObservation::Poll { renewal_ended: false, attempt: DriveAttempt::Completed(7u64) });
+    let ghost relation = match observed {
+        DriveObservation::Start { remaining } =>
+            (step is Abort && remaining == 0) || (step is Execute && remaining > 0),
+        DriveObservation::Poll { renewal_ended, attempt } =>
+            (step is Retry && (renewal_ended || !(attempt is Completed)))
+                || (attempt matches DriveAttempt::Completed(value) && !renewal_ended
+                    && step == DriveStep::Settle(value)),
+    };
+    let ghost exact = relation && exhausted is Abort && live is Execute && tied is Retry
+        && renewal is Retry && timeout is Retry && result == DriveStep::Settle(7);
     assert(exact); // checks turn_drive_result with turn_client::check_turn_drive in fenced_timeout::turn::drive_stops_at_cutoff_and_prioritizes_renewal_loss
 }
 

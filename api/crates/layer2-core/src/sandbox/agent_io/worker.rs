@@ -7,7 +7,7 @@ use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_attachment, turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_preparation, turn_settlement,
-    AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
+    AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveAttempt, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
     InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
     PreparationCheck, PreparationStep, TurnReadback, TurnSettlement,
     turn_worker, WorkerCheck, WorkerReadiness, WorkerStep,
@@ -789,8 +789,17 @@ impl AgentCommandWorker {
         ));
         let observed = tokio::select! {
             biased;
-            () = renew => DriveObservation::Poll { renewal_ended: true, completed: None },
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => DriveObservation::Poll { renewal_ended: false, completed: result.ok() },
+            () = renew => DriveObservation::Poll {
+                renewal_ended: true,
+                attempt: DriveAttempt::Unobserved,
+            },
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute_with_authority(command, authority)) => {
+                let attempt = match result {
+                    Ok(attempt) => DriveAttempt::Completed(attempt),
+                    Err(_) => DriveAttempt::TimedOut,
+                };
+                DriveObservation::Poll { renewal_ended: false, attempt }
+            },
         };
         match turn_drive(observed) {
             DriveStep::Settle(attempt) => attempt,
