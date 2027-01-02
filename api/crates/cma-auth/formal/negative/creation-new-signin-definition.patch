@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -293,1 +293,1 @@
+-            Some(Ok(Some(()))) => Err(Unavailable),
++            Some(Ok(Some(()))) => Ok(StandingAction::CheckExpiry),

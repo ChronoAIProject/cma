@@ -4,6 +4,10 @@ pub mod owner_refusal;
 pub mod service_connection;
 
 use cma_types::SubjectId;
+use crate::{
+    owner_grant_fence::OwnerGrantCredential,
+    rules::{browser_expiry_is_live, is_agent_key},
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -327,4 +331,298 @@ pub fn signed_person_reads_quota(
     path: &str,
 ) -> bool {
     verified_proxy && person && !bound && method == "GET" && path == "/api/v1/account/quota"
+}
+
+// Creation receipt authority is read in order. A missing observation requests
+// the next read, and a refusal stops the sequence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookupRefusal {
+    Unauthorized,
+    Forbidden,
+    Unavailable,
+}
+
+use LookupRefusal::{Forbidden, Unauthorized, Unavailable};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum StatementResult<'a> {
+    Rejected,
+    Unavailable,
+    Verified {
+        subject: &'a SubjectId,
+        person: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct Login<'a> {
+    pub subject: &'a SubjectId,
+    pub remaining: Option<u128>,
+}
+
+/// The outer option distinguishes a read still to be made from a missing row.
+pub type Read<T> = Option<Result<Option<T>, ()>>;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct Reader<'a> {
+    pub proof_required: bool,
+    pub resource_header: bool,
+    /// No header, an invalid header, or the exact parsed assertion.
+    pub statement: Option<Option<&'a str>>,
+    pub verifier: bool,
+    pub bearer: Option<&'a str>,
+    pub trusted: bool,
+    pub cookie: Option<&'a str>,
+    pub identity: Option<StatementResult<'a>>,
+    pub key: Read<(&'a SubjectId, Option<&'a str>)>,
+    pub login: Read<Login<'a>>,
+    pub owner: Read<&'a SubjectId>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReaderAction<'a> {
+    VerifyStatement(&'a str),
+    ResolveKey,
+    ReadLogin(&'a str),
+    ReadOwner(&'a SubjectId),
+    ReadyStatement,
+    ReadyKey,
+    ReadyBrowser,
+}
+
+// Rule — Reject unsafe proxy ingress first, then use only the selected credential and its own read results.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_reader_rule(reader, result)))]
+pub fn creation_reader_decision<'a>(
+    reader: &Reader<'a>,
+) -> Result<ReaderAction<'a>, LookupRefusal> {
+    if reader.proof_required && (reader.statement.is_some() || reader.resource_header) {
+        return Err(Unauthorized);
+    }
+    if let Some(statement) = reader.statement {
+        let Some(token) = statement else {
+            return Err(Unauthorized);
+        };
+        if !reader.verifier {
+            return Err(Unauthorized);
+        }
+        return match reader.identity {
+            None => Ok(ReaderAction::VerifyStatement(token)),
+            Some(StatementResult::Rejected) => Err(Unauthorized),
+            Some(StatementResult::Unavailable) => Err(Unavailable),
+            Some(StatementResult::Verified { subject, person }) => match reader.owner {
+                None => Ok(ReaderAction::ReadOwner(subject)),
+                Some(Err(())) => Err(Unavailable),
+                Some(Ok(Some(owner))) if matches_lookup_subject(subject, owner) => {
+                    Ok(ReaderAction::ReadyStatement)
+                }
+                Some(Ok(None)) if person => Ok(ReaderAction::ReadyStatement),
+                Some(Ok(_)) => Err(Forbidden),
+            },
+        };
+    }
+    if let Some(token) = reader.bearer {
+        if !is_agent_key(token) {
+            return Err(Forbidden);
+        }
+        return match reader.key {
+            None => Ok(ReaderAction::ResolveKey),
+            Some(Err(())) => Err(Unavailable),
+            Some(Ok(None)) => Err(Unauthorized),
+            Some(Ok(Some((_, None)))) => Err(Forbidden),
+            Some(Ok(Some((subject, Some(_))))) => match reader.owner {
+                None => Ok(ReaderAction::ReadOwner(subject)),
+                Some(Err(())) => Err(Unavailable),
+                Some(Ok(Some(owner))) if matches_lookup_subject(subject, owner) => {
+                    Ok(ReaderAction::ReadyKey)
+                }
+                Some(Ok(_)) => Err(Forbidden),
+            },
+        };
+    }
+    if reader.trusted {
+        return Err(Unauthorized);
+    }
+    let Some(cookie) = reader.cookie else {
+        return Err(Unauthorized);
+    };
+    let login = match reader.login {
+        None => return Ok(ReaderAction::ReadLogin(cookie)),
+        Some(Err(())) => return Err(Unavailable),
+        Some(Ok(None)) => return Err(Unauthorized),
+        Some(Ok(Some(login))) => login,
+    };
+    if !browser_expiry_is_live(login.remaining) {
+        return Err(Unauthorized);
+    }
+    match reader.owner {
+        None => Ok(ReaderAction::ReadOwner(login.subject)),
+        Some(Err(())) => Err(Unavailable),
+        Some(Ok(None)) => Err(Unauthorized),
+        Some(Ok(Some(owner))) if matches_lookup_subject(login.subject, owner) => {
+            Ok(ReaderAction::ReadyBrowser)
+        }
+        Some(Ok(Some(_))) => Err(Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OwnerGrant {
+    pub personal: bool,
+    pub sandbox: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnerAction {
+    VerifyProvider,
+    Ready,
+}
+
+// Rule — Require usable retained tokens before verification and narrow the verified owner's permission to the request ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_stored_owner_rule(tokens, provider, ceiling, result)))]
+pub fn creation_stored_owner(
+    tokens: Option<&OwnerGrantCredential<'_>>,
+    provider: Read<OwnerGrant>,
+    ceiling: Option<bool>,
+) -> Result<OwnerAction, LookupRefusal> {
+    let Some(tokens) = tokens else {
+        return Err(Unavailable);
+    };
+    if !browser_expiry_is_live(tokens.remaining_nanos) {
+        return Err(Unavailable);
+    }
+    if !cma_types::nonblank(tokens.access_token) {
+        return Err(Unavailable);
+    }
+    let grant = match provider {
+        None => return Ok(OwnerAction::VerifyProvider),
+        Some(Err(())) => return Err(Unavailable),
+        Some(Ok(None)) => return Err(Forbidden),
+        Some(Ok(Some(grant))) => grant,
+    };
+    if !grant.personal {
+        return Err(Forbidden);
+    }
+    if !grant.sandbox {
+        return Err(Forbidden);
+    }
+    if ceiling == Some(false) {
+        return Err(Forbidden);
+    }
+    Ok(OwnerAction::Ready)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SessionLogin<'a> {
+    pub expected_id: &'a [u8; 32],
+    pub actual_id: &'a [u8; 32],
+    pub expected_subject: &'a SubjectId,
+    pub login: Login<'a>,
+    pub has_current_owner: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct Standing<'a> {
+    pub initial: Option<Option<u128>>,
+    pub ceiling: Option<bool>,
+    pub has_owner: bool,
+    pub has_session: bool,
+    pub owner_check: Option<Result<(), LookupRefusal>>,
+    pub standing: Option<Result<bool, ()>>,
+    pub session: Read<SessionLogin<'a>>,
+    pub custody: Option<Result<(), ()>>,
+    pub statement_owner: Read<()>,
+    pub final_expiry: Option<Option<Option<u128>>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StandingAction {
+    VerifyOwner,
+    ReadStanding,
+    ReadSession,
+    CheckSessionCustody,
+    CheckOwnerCustody,
+    RecheckStatement,
+    CheckExpiry,
+    Ready,
+}
+
+// Rule — Check initial authority, owner, standing, custody or continued absence, then the credential's final expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_standing_rule(input, result)))]
+pub fn creation_standing(input: &Standing<'_>) -> Result<StandingAction, LookupRefusal> {
+    if !optional_expiry_live(input.initial) {
+        return Err(Forbidden);
+    }
+    if input.ceiling == Some(false) {
+        return Err(Forbidden);
+    }
+    if input.has_owner {
+        match input.owner_check {
+            None => return Ok(StandingAction::VerifyOwner),
+            Some(Err(error)) => return Err(error),
+            Some(Ok(())) => {}
+        }
+    }
+    match input.standing {
+        None => return Ok(StandingAction::ReadStanding),
+        Some(Err(())) => return Err(Unavailable),
+        Some(Ok(true)) => return Err(Forbidden),
+        Some(Ok(false)) => {}
+    }
+    if input.has_owner {
+        if input.has_session {
+            let session = match input.session {
+                None => return Ok(StandingAction::ReadSession),
+                Some(Err(())) => return Err(Unavailable),
+                Some(Ok(None)) => return Err(Forbidden),
+                Some(Ok(Some(session))) => session,
+            };
+            if !crate::custody_rules::custody_identity_matches(
+                session.actual_id,
+                session.expected_id,
+            ) {
+                return Err(Forbidden);
+            }
+            if !matches_lookup_subject(session.expected_subject, session.login.subject) {
+                return Err(Forbidden);
+            }
+            if !browser_expiry_is_live(session.login.remaining) {
+                return Err(Forbidden);
+            }
+            if !session.has_current_owner {
+                return Err(Unavailable);
+            }
+            if input.custody.is_none() {
+                return Ok(StandingAction::CheckSessionCustody);
+            }
+            if input.custody == Some(Err(())) {
+                return Err(Unavailable);
+            }
+        } else if input.custody.is_none() {
+            return Ok(StandingAction::CheckOwnerCustody);
+        } else if input.custody == Some(Err(())) {
+            return Err(Unavailable);
+        }
+    } else {
+        match input.statement_owner {
+            None => return Ok(StandingAction::RecheckStatement),
+            Some(Err(())) => return Err(Unavailable),
+            Some(Ok(Some(()))) => return Err(Unavailable),
+            Some(Ok(None)) => {}
+        }
+    }
+    match input.final_expiry {
+        None => Ok(StandingAction::CheckExpiry),
+        Some(remaining) if optional_expiry_live(remaining) => Ok(StandingAction::Ready),
+        Some(_) => Err(Forbidden),
+    }
 }

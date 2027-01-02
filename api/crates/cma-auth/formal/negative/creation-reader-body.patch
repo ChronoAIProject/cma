@@ -1,0 +1,5 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -403,1 +403,1 @@
+-    if reader.proof_required && (reader.statement.is_some() || reader.resource_header) {
++    if reader.proof_required && reader.resource_header {

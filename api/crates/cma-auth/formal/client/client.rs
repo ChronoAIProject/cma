@@ -1,3 +1,4 @@
+mod creation_lookup_client;
 #[path = "owner_grant_fence_client.rs"]
 mod owner_grant_fence_client;
 
