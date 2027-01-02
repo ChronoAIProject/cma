@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
 @@ -423,3 +423,3 @@
-     if source matches Some((stored, image)) && admissible && stored@ == handle@ {
--        result == Some(image)
-+        result is None || result == Some(image)
-     } else {
+     match source {
+-        Some((stored, image)) if admissible && stored@ == handle@ => result == Some(image),
++        Some((stored, image)) if admissible && stored@ == handle@ => result is None || result == Some(image),
+         _ => result is None,

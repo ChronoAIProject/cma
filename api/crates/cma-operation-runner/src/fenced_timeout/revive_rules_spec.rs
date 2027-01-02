@@ -420,10 +420,9 @@ pub open spec fn revive_active_source_rule(
 ) -> bool {
     let admissible = status is Reviving && generations.0 == generations.1
         && at is Some && !pending_credential;
-    if source matches Some((stored, image)) && admissible && stored@ == handle@ {
-        result == Some(image)
-    } else {
-        result is None
+    match source {
+        Some((stored, image)) if admissible && stored@ == handle@ => result == Some(image),
+        _ => result is None,
     }
 }
 
