@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use cma_operation_runner::removal::{
     removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
 };
+use cma_types::content_digest::order::sort_entries;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, Workspace, Worktree};
 use mongodb::{
@@ -77,8 +78,13 @@ impl RemovalChildren {
 
     // formal: blocked — List every child ID in ascending order. | Rust slice sort and BTreeMap keys | The Worktree map already has that order. | workspace_removal_children::the_victim_lists_are_sorted_and_complete
     fn victim_ids(&self) -> (Vec<&str>, Vec<&str>) {
-        let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
-        agents.sort_unstable();
+        let mut agents: Vec<_> = self
+            .agents
+            .iter()
+            .map(|agent| (agent.id.as_str(), ()))
+            .collect();
+        sort_entries(&mut agents);
+        let agents = agents.into_iter().map(|(id, ())| id).collect();
         let worktrees = self
             .worktrees
             .keys()
