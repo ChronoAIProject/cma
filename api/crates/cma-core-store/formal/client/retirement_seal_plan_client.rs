@@ -17,6 +17,8 @@ verus! {
         assert(started matches Some(plan) && plan.child_count == 4 && plan.events@.len() == 5 && (plan.events@[4] matches RetirementSealEvent::Started(from) && from is Paused)); // checks retirement_seal_events_rule as retirement_seal_events with retirement_seal_plan_client::check_retirement_seal_events in retirement_seal_plan::retirement_seal_preserves_original_event_order_and_write_route
         let plan = started.unwrap();
         assert(seal_agent_event(plan.events@[0], 19) && seal_agent_event(plan.events@[1], 11));
+        assert(seal_workspace_event(plan.events@[agents@.len() as int + 0], workspaces@[0]));
+        assert(seal_workspace_event(plan.events@[agents@.len() as int + 1], workspaces@[1]));
         assert(seal_workspace_event(plan.events@[2], 37) && seal_workspace_event(plan.events@[3], 29));
         let replayed = retirement_seal_events(&agents, &workspaces, SandboxStatus::Retiring);
         assert(replayed matches Some(plan) && plan.child_count == 4 && plan.events@.len() == 4);
