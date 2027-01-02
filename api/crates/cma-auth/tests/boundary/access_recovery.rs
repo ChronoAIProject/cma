@@ -288,3 +288,38 @@ fn only_the_next_in_scope_row_can_request_source_validation() {
     assert_eq!(step(&last), Named);
     assert_eq!(step(&last[..2]), ReadRevocations);
 }
+
+#[test]
+fn issuance_seal_checks_every_byte_and_only_parses_the_suffix() {
+    use cma_auth::retirement_custody::{issuance_digest, issuance_mint_id};
+    for n in [0, 63, 64, 65] {
+        let value = vec![b'0'; n];
+        assert_eq!(issuance_digest(&value), n == 64);
+        assert_eq!(issuance_mint_id(&value, |_| panic!("no prefix")), n == 64);
+    }
+    for index in 0..64 {
+        for byte in u8::MIN..=u8::MAX {
+            let mut bytes = [b'0'; 64];
+            bytes[index] = byte;
+            let ok = byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase();
+            assert_eq!(issuance_digest(&bytes), ok);
+            assert_eq!(issuance_mint_id(&bytes, |_| panic!("no prefix")), ok);
+        }
+    }
+    for suffix in [b"".as_slice(), b"id", b"mint_id", b"\xff"] {
+        let value = [b"mint_".as_slice(), suffix].concat();
+        for observed in [false, true] {
+            let mut called = false;
+            let accepted = issuance_mint_id(&value, |input| {
+                called = true;
+                assert_eq!(input, suffix);
+                observed
+            });
+            assert!(called);
+            assert_eq!(accepted, observed);
+        }
+    }
+    for wrong in [b"Mint_id".as_slice(), b"mint-id", b"mint", b" mint_id"] {
+        assert!(!issuance_mint_id(wrong, |_| panic!("wrong prefix")));
+    }
+}

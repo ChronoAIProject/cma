@@ -1712,6 +1712,8 @@ items = [
     "retirement_custody::Row::id",
     "retirement_custody::Row::owner",
     "retirement_custody::Row::sandbox",
+    "retirement_custody::issuance_digest",
+    "retirement_custody::issuance_mint_id",
     "retirement_custody::custody",
     "access_gap::KeyAction",
     "access_gap::KeyAction::CheckScope",

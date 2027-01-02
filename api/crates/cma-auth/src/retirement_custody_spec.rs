@@ -69,4 +69,25 @@ pub open spec fn custody_rule(id: &str, local: Local<'_>, inventory: Option<Inve
     }
 }
 
+
+pub open spec fn issuance_digit(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn issuance_digest_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result == (bytes.len() == 64
+        && forall |i: int| 0 <= i < bytes.len() ==> issuance_digit(#[trigger] bytes[i]))
+}
+
+#[verifier::prophetic]
+pub open spec fn issuance_mint_rule<'a, F: FnOnce(&'a [u8]) -> bool>(
+    bytes: Seq<u8>, parse: F, result: bool,
+) -> bool {
+    if seq![109u8, 105u8, 110u8, 116u8, 95u8].is_prefix_of(bytes) {
+        exists |suffix: &'a [u8]| #[trigger] parse.ensures((suffix,), result) && suffix@ == bytes.skip(5)
+    } else {
+        issuance_digest_rule(bytes, result)
+    }
+}
+
 }

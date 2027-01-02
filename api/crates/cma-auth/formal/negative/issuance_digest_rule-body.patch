@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -124,3 +124,3 @@
+         #[cfg_attr(verus_keep_ghost, verus_spec(ok: bool => ensures ok == issuance_digit(*byte)))]
+-        |byte| byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f'),
++        |byte| byte.is_ascii_digit() || matches!(*byte, b'a'..=b'g'),
+     )

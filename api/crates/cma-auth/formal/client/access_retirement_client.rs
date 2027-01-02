@@ -1,6 +1,6 @@
 use cma_auth::access_retirement::*;
 use cma_auth::person_access::StoredAccess;
-use cma_auth::retirement_custody::{custody, Custody, Inventory, Local, Material, Row};
+use cma_auth::retirement_custody::{custody, issuance_digest, issuance_mint_id, Custody, Inventory, Local, Material, Row};
 use vstd::prelude::*;
 
 verus! {
@@ -140,6 +140,22 @@ pub fn check_retirement(scope: Scope<'_>, id: &str, claim: bool, ended: bool, st
     let after = retirement(Observation::AfterDelete { claim, ended });
     assert((after is Settle) == (claim && ended));
     assert(!claim ==> after is LostClaim); // checks retirement_rule with access_retirement_client::check_retirement in access_retirement::claim_loss_wins_before_and_after_delete
+}
+
+pub fn check_seal(bytes: &[u8], uuid: bool, i: usize) {
+    let digest = issuance_digest(bytes);
+    let ghost hex = bytes@.len() == 64 && forall |i: int| 0 <= i < bytes@.len() ==> {
+        let b = #[trigger] bytes@[i];
+        48 <= b <= 57 || 97 <= b <= 102
+    };
+    assert(digest == hex); // checks issuance_digest_rule with access_retirement_client::check_seal in access_recovery::issuance_seal_checks_every_byte_and_only_parses_the_suffix
+    let parse = |suffix: &[u8]| -> (ok: bool)
+        ensures ok == (uuid && i < suffix@.len() && suffix@[i as int] == 65)
+    { uuid && i < suffix.len() && suffix[i] == b'A' };
+    let mint = issuance_mint_id(bytes, parse);
+    let ghost prefix = seq![109u8,105u8,110u8,116u8,95u8].is_prefix_of(bytes@);
+    let ghost parsed = uuid && i + 5 < bytes@.len() && bytes@[i + 5] == 65;
+    assert(mint == (if prefix { parsed } else { hex })); // checks issuance_mint_rule with access_retirement_client::check_seal in access_recovery::issuance_seal_checks_every_byte_and_only_parses_the_suffix
 }
 
 }

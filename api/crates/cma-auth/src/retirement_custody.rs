@@ -116,3 +116,26 @@ pub fn custody(id: &str, local: Local<'_>, inventory: Option<Inventory<'_>>) -> 
     }
     Missing
 }
+
+// Rule — An issuance digest has exactly 64 bytes, each a decimal digit or a lowercase letter a through f.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_digest_rule(bytes@, result)))]
+pub fn issuance_digest(bytes: &[u8]) -> bool {
+    bytes.len() == 64 && bytes.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(ok: bool => ensures ok == issuance_digit(*byte)))]
+        |byte| byte.is_ascii_digit() || matches!(*byte, b'a'..=b'f'),
+    )
+}
+
+// Rule — Accept a mint_ prefix with a UUID suffix or a complete issuance digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |suffix: &'a [u8]| #[trigger] parse.requires((suffix,)),
+    ensures issuance_mint_rule(bytes@, parse, result),
+))]
+pub fn issuance_mint_id<'a>(bytes: &'a [u8], parse: impl FnOnce(&'a [u8]) -> bool) -> bool {
+    let prefix = [b'm', b'i', b'n', b't', b'_'];
+    if bytes.starts_with(&prefix) {
+        parse(&bytes[5..])
+    } else {
+        issuance_digest(bytes)
+    }
+}

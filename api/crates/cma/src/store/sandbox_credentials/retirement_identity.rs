@@ -3,18 +3,16 @@ use crate::store::outbox_debts::WriterError;
 use layer2_core::sandbox::SandboxCredentialSource;
 use layer3_adapter::GithubCredentialRoute;
 
+// formal: blocked — Check the stored issuance digest. | cross-crate call | cma-auth proves retirement_custody::issuance_digest. CMA passes the original bytes. | store::sandbox_credentials::tests::issuance_identity_keeps_the_uuid_and_digest_formats
 pub(in crate::store) fn valid_issuance_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    cma_auth::retirement_custody::issuance_digest(value.as_bytes())
 }
 
+// formal: blocked — Check the stored mint identity. | cross-crate call | cma-auth proves retirement_custody::issuance_mint_id. CMA passes the original bytes and parses a UUID only on the requested suffix. | store::sandbox_credentials::tests::issuance_identity_keeps_the_uuid_and_digest_formats
 pub(in crate::store) fn valid_issuance_mint_id(value: &str) -> bool {
-    value
-        .strip_prefix("mint_")
-        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
-        || valid_issuance_digest(value)
+    cma_auth::retirement_custody::issuance_mint_id(value.as_bytes(), |id| {
+        uuid::Uuid::try_parse_ascii(id).is_ok()
+    })
 }
 
 pub(super) fn invalid_retired_custody() -> WriterError {

@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn issuance_digest_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() == 64
++    result ==> (bytes.len() == 64
+         && forall |i: int| 0 <= i < bytes.len() ==> issuance_digit(#[trigger] bytes[i]))
