@@ -1,7 +1,7 @@
 --- a/src/access_request_spec.rs
 +++ b/src/access_request_spec.rs
-@@ -109,3 +109,3 @@
-             let valid = !unverified && !resource && token && verifier;
+@@ -117,3 +117,3 @@
+             let valid = !proof_required && identity && !resource;
 -            &&& result is Deny <==> !valid
 +            &&& result is Deny ==> !valid
-             &&& result is Unavailable <==> valid && (!provider || off)
+             &&& result is ReadCredential <==> valid

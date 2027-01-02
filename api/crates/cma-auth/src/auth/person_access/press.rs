@@ -26,7 +26,7 @@ use crate::{
         http_projection::IdentityMarker, middleware::identity_failure, nyxid_proxy::jwt, refresh,
         AuthState, RequestAuth,
     },
-    person_access::{AccountState, Renewal},
+    person_access::AccountState,
     SubjectAuthState,
 };
 
@@ -97,7 +97,18 @@ fn checked<T, E>(auth: &AuthState, answer: Result<Option<T>, E>) -> Result<T, Re
     }
 }
 
-// formal: blocked — Check the session and standing, forward the same validated row to renewal, then recheck standing after the mark before requesting a binding. | async, HTTP and MongoDB | Decided by access_request::press_action. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+// formal: no decision — Read lifetime and text separately without retaining the credential.
+fn token_fields(row: &SubjectAuthState) -> Option<(bool, bool)> {
+    let now = SystemTime::now();
+    row.tokens.as_ref().map(|token| {
+        (
+            token.expires_at > now,
+            !token.access_token.expose().trim().is_empty(),
+        )
+    })
+}
+
+// formal: blocked — Check headers and mode before the offer, forward the row checked by SubjectAuthState::validate to renewal and recheck standing after the mark. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle wakes only for a live token. See request_order_tests::only_the_complete_published_handle_queues_renewal. | async, HTTP and MongoDB | Decided by access_request::press_action, access_offer::offer_step, person_access::complete_row, fencing::SubjectFencing::validate, person_access::renewal and access_gap::press_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
 async fn reconcile(
     auth: &Arc<AuthState>,
     headers: &axum::http::HeaderMap,
@@ -111,20 +122,30 @@ async fn reconcile(
             "A signed personal NyxID session is required.",
         )
     };
+    let headers_step = press_action(Event::Headers {
+        proof_required: auth.proxy_require_request_proof,
+        identity: headers.contains_key(jwt::HEADER),
+        resource: headers.contains_key(crate::auth::resource_request::HEADER),
+    });
+    if headers_step != Action::ReadCredential {
+        return Err(denied());
+    }
     let token = jwt::identity_token(headers).ok().flatten();
     let verifier = auth.identity_proxy.as_ref();
-    let action = press_action(Event::Headers {
-        unverified: auth.rejects_unverified_proxy_headers(headers),
-        resource: headers.contains_key(crate::auth::resource_request::HEADER),
+    let action = press_action(Event::Credential {
         token: token.is_some(),
         verifier: verifier.is_some(),
-        provider: auth.requires_credential(),
-        off: auth.access_offer.off(),
     });
-    let (token, verifier, seconds) = match (action, token, verifier) {
-        (Action::EmptyBody(seconds), Some(token), Some(verifier)) => (token, verifier, seconds),
+    let (token, verifier) = match (action, token, verifier) {
+        (Action::CheckProvider, Some(token), Some(verifier)) => (token, verifier),
         (Action::Deny, _, _) => return Err(denied()),
         _ => return Err(identity_failure()),
+    };
+    if press_action(Event::Provider(auth.requires_credential())) != Action::ReadOffer {
+        return Err(identity_failure());
+    }
+    let Action::EmptyBody(seconds) = press_action(Event::Off(auth.access_offer.off())) else {
+        return Err(identity_failure());
     };
     let size = tokio::time::timeout(Duration::from_secs(seconds), to_bytes(body, 0))
         .await
@@ -159,8 +180,9 @@ async fn reconcile(
     let row = read.as_ref().ok().and_then(Option::as_ref);
     let action = press_action(Event::Row {
         failed: read.is_err(),
-        same_owner: row.is_none_or(|r| r.subject == owner),
-        valid: row.is_none_or(|r| r.validate().is_ok()),
+        owner: owner.as_str(),
+        subject: row.map(|r| r.subject.as_str()),
+        valid: row.is_some_and(|r| r.validate().is_ok()),
     });
     let mut current = match (action, read) {
         (Action::Check, Ok(row)) => row,
@@ -171,8 +193,8 @@ async fn reconcile(
         let row = current.as_ref();
         match press_action(Event::Access {
             off: auth.access_offer.off(),
-            working: row.is_some_and(|r| r.usable_tokens(SystemTime::now()).is_some()),
-            renewable: row.is_some_and(|r| r.renewal() != Renewal::Absent),
+            token: row.and_then(token_fields),
+            renewal: row.map(SubjectAuthState::renewal),
             attempted,
         }) {
             Action::Renew => {
@@ -254,7 +276,7 @@ async fn reconcile(
         .await
         .map_err(|_| identity_failure())?;
     match press_action(Event::Published {
-        usable: row.usable_tokens(SystemTime::now()).is_some(),
+        token: token_fields(&row),
         same_handle: row.access_handle.as_ref() == Some(&offered),
     }) {
         Action::QueueRenewal => *renewal = Some(row),

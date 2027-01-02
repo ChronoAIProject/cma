@@ -36,7 +36,8 @@ pub enum RequestEvent<'a> {
     },
     Observe(Option<Operation>, Option<Renewal>),
     Attach {
-        owner_matches: bool,
+        owner: Option<&'a str>,
+        resolved: &'a str,
     },
     Verified(Verification),
     Enter {
@@ -47,21 +48,19 @@ pub enum RequestEvent<'a> {
         token: bool,
         agent_key: bool,
         agent_origin: bool,
-        personal: bool,
+        personal: Option<bool>,
     },
     Owner {
         operation: Operation,
         read_failed: bool,
-        verified_owner: bool,
-        request_owner: bool,
-        renewal: Renewal,
+        verified: &'a str,
+        requested: &'a str,
+        row_subject: Option<&'a str>,
+        renewal: Option<Renewal>,
     },
-    Refreshed {
-        failed: bool,
-        offered: bool,
-    },
+    Refreshed(bool),
     Proxy {
-        working: bool,
+        stored: StoredAccess,
         person: bool,
         session: bool,
         turn: bool,
@@ -73,12 +72,15 @@ pub enum RequestEvent<'a> {
         operation: Operation,
         caller: Caller,
         stored: StoredAccess,
-        same_person: bool,
+        verified: &'a str,
+        requested: &'a str,
+        row_subject: Option<&'a str>,
         has_id: bool,
     },
     Waiting(Option<bool>),
     Mark(Operation, AccountState),
-    Standing(Operation, AccountState, bool),
+    Standing(Operation, AccountState),
+    Offered(bool),
     Reply(Operation, FetchAnswer),
     Published {
         operation: Operation,
@@ -86,6 +88,7 @@ pub enum RequestEvent<'a> {
         same_handle: bool,
     },
     Guidance {
+        operation: Operation,
         winner: bool,
         link: bool,
     },
@@ -104,7 +107,9 @@ pub enum RequestStep {
     RetryVerification,
     Unavailable,
     CheckKey,
+    CheckPersonal,
     Refresh,
+    ReadOffer,
     CheckWaiting,
     ReadMark,
     CheckStanding,
@@ -119,7 +124,7 @@ pub enum RequestStep {
     RetryAfter(u64),
 }
 
-// Rule — Take the offered route only for verified callers. Require waiting evidence, a mark and open standing in order. A current winner precedes guidance.
+// Rule — Take the offered route only for verified callers. Require waiting evidence, a mark and open standing in order. Only a submission can adopt a current winner before guidance.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures request_step_rule(event, result)
 ))]
@@ -157,14 +162,15 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
         | Refused { response: true, .. }
         | Refused { guidance: true, .. }
         | Observe(Some(Operation::Create), Some(Renewal::Handle))
-        | Attach {
-            owner_matches: true,
-        }
         | Verified(Verification::Active)
         | Enter {
             offered: true,
             route: Some(_),
         } => Proceed,
+        Attach {
+            owner: Some(owner),
+            resolved,
+        } if owner == resolved => Proceed,
         Verified(Verification::Retryable) => RetryVerification,
         Verified(Verification::Unavailable) => Unavailable,
         Bearer {
@@ -179,7 +185,12 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
         } => As(Caller::Agent),
         Bearer {
             token: true,
-            personal: true,
+            personal: None,
+            ..
+        } => CheckPersonal,
+        Bearer {
+            token: true,
+            personal: Some(true),
             ..
         } => As(Caller::Person),
         Owner {
@@ -191,19 +202,24 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
             read_failed: true, ..
         } => Propagate,
         Owner {
-            operation: Operation::WaitingRead,
+            operation,
+            verified,
+            requested,
+            row_subject: Some(owner),
+            renewal: Some(Renewal::Handle),
             ..
-        } => Proceed,
-        Owner {
-            verified_owner: true,
-            request_owner: true,
-            renewal: Renewal::Handle,
+        } if !matches!(operation, Operation::WaitingRead)
+            && owner == verified
+            && requested == verified =>
+        {
+            Refresh
+        }
+        Owner { .. } | Refreshed(true) => ReadOffer,
+        Refreshed(false) => Unavailable,
+        Proxy {
+            stored: StoredAccess::Working,
             ..
-        } => Refresh,
-        Owner { .. } => Proceed,
-        Refreshed { failed: true, .. } => Unavailable,
-        Refreshed { offered: true, .. } => Proceed,
-        Proxy { working: true, .. } => Skip,
+        } => Skip,
         Proxy {
             person: true,
             session: false,
@@ -222,9 +238,17 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
             operation,
             caller,
             stored,
-            same_person,
+            verified,
+            requested,
+            row_subject,
             has_id,
-        } => match access_step(stored, caller, operation, same_person, AccountState::Open) {
+        } => match access_step(
+            stored,
+            caller,
+            operation,
+            verified == requested && !matches!(row_subject, Some(owner) if owner != requested),
+            AccountState::Open,
+        ) {
             AccessStep::Fetch if matches!(operation, Operation::WaitingRead) => {
                 if has_id {
                     CheckWaiting
@@ -236,12 +260,13 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
             _ => Skip,
         },
         Waiting(Some(true)) => ReadMark,
-        Mark(_, AccountState::Closed) | Standing(_, AccountState::Closed, _) => Closed,
+        Mark(_, AccountState::Closed) | Standing(_, AccountState::Closed) => Closed,
         Mark(Operation::WaitingRead, AccountState::Unread)
-        | Standing(Operation::WaitingRead, AccountState::Unread, _) => Skip,
-        Mark(_, AccountState::Unread) | Standing(_, AccountState::Unread, _) => StandingFailure,
+        | Standing(Operation::WaitingRead, AccountState::Unread) => Skip,
+        Mark(_, AccountState::Unread) | Standing(_, AccountState::Unread) => StandingFailure,
         Mark(_, AccountState::Open) => CheckStanding,
-        Standing(_, AccountState::Open, true) => Fetch,
+        Standing(_, AccountState::Open) => ReadOffer,
+        Offered(true) => Fetch,
         Reply(operation, answer) => After(after_fetch(operation, answer)),
         Published {
             operation,
@@ -256,6 +281,10 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
             ..
         } => Skip,
         Published { .. } => Unavailable,
+        Guidance {
+            operation: Operation::WaitingRead,
+            ..
+        } => Skip,
         Guidance { winner: true, .. } => UseWinner,
         Guidance { link: true, .. } => NameServices,
         Guidance { .. } => Refuse,
@@ -267,15 +296,18 @@ pub fn request_step(event: RequestEvent<'_>) -> RequestStep {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PressEvent {
+pub enum PressEvent<'a> {
     Headers {
-        unverified: bool,
+        proof_required: bool,
+        identity: bool,
         resource: bool,
+    },
+    Credential {
         token: bool,
         verifier: bool,
-        provider: bool,
-        off: bool,
     },
+    Provider(bool),
+    Off(bool),
     Body(Option<usize>),
     Session(bool),
     Identity {
@@ -287,13 +319,14 @@ pub enum PressEvent {
     Standing(AccountState),
     Row {
         failed: bool,
-        same_owner: bool,
+        owner: &'a str,
+        subject: Option<&'a str>,
         valid: bool,
     },
     Access {
         off: bool,
-        working: bool,
-        renewable: bool,
+        token: Option<(bool, bool)>,
+        renewal: Option<Renewal>,
         attempted: bool,
     },
     Live(bool),
@@ -304,7 +337,7 @@ pub enum PressEvent {
         retry: Option<u64>,
     },
     Published {
-        usable: bool,
+        token: Option<(bool, bool)>,
         same_handle: bool,
     },
     Dispatch(bool),
@@ -315,6 +348,9 @@ pub enum PressEvent {
 pub enum PressAction {
     Deny,
     Unavailable,
+    ReadCredential,
+    CheckProvider,
+    ReadOffer,
     EmptyBody(u64),
     InvalidBody,
     Verify,
@@ -337,26 +373,29 @@ pub enum PressAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures press_action_rule(event, result)
 ))]
-pub fn press_action(event: PressEvent) -> PressAction {
+pub fn press_action(event: PressEvent<'_>) -> PressAction {
     use PressAction::*;
     use PressEvent::*;
     match event {
         Headers {
-            unverified,
+            proof_required,
+            identity,
             resource,
-            token,
-            verifier,
-            provider,
-            off,
         } => {
-            if unverified || resource || !token || !verifier {
+            if proof_required || !identity || resource {
                 Deny
-            } else if !provider || off {
-                Unavailable
             } else {
-                EmptyBody(2)
+                ReadCredential
             }
         }
+        Credential {
+            token: true,
+            verifier: true,
+        } => CheckProvider,
+        Credential { .. } => Deny,
+        Provider(true) => ReadOffer,
+        Provider(false) | Off(true) => Unavailable,
+        Off(false) => EmptyBody(2),
         Body(Some(0)) | Session(true) => Verify,
         Body(_) => InvalidBody,
         Session(false) => Deny,
@@ -375,16 +414,29 @@ pub fn press_action(event: PressEvent) -> PressAction {
         Standing(AccountState::Unread) => Unavailable,
         Row {
             failed: false,
-            same_owner: true,
-            valid: true,
+            subject: None,
+            ..
         } => Check,
+        Row {
+            failed: false,
+            owner,
+            subject: Some(subject),
+            valid: true,
+        } if owner == subject => Check,
         Row { .. } => Unavailable,
         Access {
             off,
-            working,
-            renewable,
+            token,
+            renewal,
             attempted,
-        } => match press_step(true, true, !off, working, renewable, attempted) {
+        } => match press_step(
+            true,
+            true,
+            !off,
+            matches!(token, Some((true, true))),
+            matches!(renewal, Some(Renewal::Handle | Renewal::SignIn)),
+            attempted,
+        ) {
             PressStep::Renew => Renew,
             PressStep::Wake if attempted => Wake,
             PressStep::Wake => VerifyLive,
@@ -409,11 +461,15 @@ pub fn press_action(event: PressEvent) -> PressAction {
             ..
         } => Retry(seconds),
         Reply { .. } => Retry(3),
-        Published { usable: false, .. } => Unavailable,
         Published {
-            same_handle: true, ..
+            token: Some((true, true)),
+            same_handle: true,
         } => QueueRenewal,
-        Published { .. } => Wake,
+        Published {
+            token: Some((true, true)),
+            ..
+        } => Wake,
+        Published { .. } => Unavailable,
         Dispatch(true) => Attach,
         Dispatch(false) => ReturnRefusal,
     }

@@ -12,6 +12,8 @@ use crate::{
 
 #[derive(Default)]
 pub(in crate::auth) struct Cache {
+    #[cfg(test)]
+    pub(super) samples: std::sync::atomic::AtomicUsize,
     last: Mutex<Option<(OfferState, Instant)>>,
     worker: OnceLock<JoinHandle<()>>,
 }
@@ -24,6 +26,9 @@ impl Cache {
 
     // formal: no decision — Capture the monotonic age with nanosecond resolution.
     fn read(&self) -> (OfferState, u128) {
+        #[cfg(test)]
+        self.samples
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.last
             .lock()
             .ok()

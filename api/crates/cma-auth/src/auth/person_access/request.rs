@@ -16,7 +16,7 @@ use super::{
 use crate::{
     access_request::{request_step, RequestEvent as Event, RequestStep as Step},
     auth::{account_standing, agent_keys, bearer, middleware, AuthState, RequestAuth},
-    person_access::{AccountState, AfterFetch, Caller, Operation, Renewal, StoredAccess},
+    person_access::{AccountState, AfterFetch, Caller, Operation},
     SubjectAuthState,
 };
 
@@ -65,7 +65,7 @@ impl AccessCall {
         Some(problem::consent(operation, action, link, &required))
     }
 
-    // formal: core — Retain a handle owner only for creation. | access_request::request_step
+    // formal: core — Retain the owner of a person_access::renewal handle only for creation. | access_request::request_step
     fn observe(&mut self, row: Option<&SubjectAuthState>) {
         let action = request_step(Event::Observe(
             self.route,
@@ -83,8 +83,11 @@ impl AccessCall {
         request: &mut Request,
         resolved: &RequestAuth,
     ) {
-        let owner_matches = self.handle_owner.as_ref() == Some(&resolved.subject);
-        if request_step(Event::Attach { owner_matches }) == Step::Proceed {
+        let action = request_step(Event::Attach {
+            owner: self.handle_owner.as_ref().map(SubjectId::as_str),
+            resolved: resolved.subject.as_str(),
+        });
+        if action == Step::Proceed {
             auth.http_projection.attach(
                 request.extensions_mut(),
                 crate::auth::http_projection::IdentityMarker::HandleOwner(resolved.subject.clone()),
@@ -92,7 +95,7 @@ impl AccessCall {
         }
     }
 
-    // formal: core — Capture the route with the offer known at admission. | access_request::request_step
+    // formal: core — Capture the route with the access_offer::offer_step result at admission. | access_request::request_step
     pub(in crate::auth) fn for_server(auth: &AuthState, request: &Request) -> Self {
         Self::capture(request, auth.key_access_offered())
     }
@@ -130,7 +133,7 @@ impl AccessCall {
         request_step(Event::Submission(self.route)) == Step::Proceed
     }
 
-    // formal: blocked — Check the offer, forward the observed owner row to renewal only on Refresh, then recheck the offer before acquisition. | async, MongoDB and HTTP | Decided by access_request::request_step. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
+    // formal: blocked — Read bearer::permits_personal_authority only after the agent checks, forward the owner row to renewal on Refresh and recheck the offer only after success. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step, rules::is_agent_key, credential_claims::JwtClaims::permits_personal and person_access::renewal. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
     pub(in crate::auth) async fn bearer(
         &mut self,
         auth: &AuthState,
@@ -145,12 +148,22 @@ impl AccessCall {
             return Ok(());
         };
         let token = request.delegated_credential.as_deref();
-        let action = request_step(Event::Bearer {
-            token: token.is_some(),
-            agent_key: token.is_some_and(agent_keys::is_agent_key),
-            agent_origin: matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. }),
-            personal: token.is_some_and(bearer::permits_personal_authority),
-        });
+        let agent_key = token.is_some_and(agent_keys::is_agent_key);
+        let agent_origin = matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. });
+        let classify = |personal| {
+            request_step(Event::Bearer {
+                token: token.is_some(),
+                agent_key,
+                agent_origin,
+                personal,
+            })
+        };
+        let action = match (classify(None), token) {
+            (Step::CheckPersonal, Some(token)) => {
+                classify(Some(bearer::permits_personal_authority(token)))
+            }
+            (action, _) => action,
+        };
         let (Step::As(caller), Some(token)) = (action, token) else {
             return Ok(());
         };
@@ -159,30 +172,34 @@ impl AccessCall {
         let action = request_step(Event::Owner {
             operation,
             read_failed: read.is_err(),
-            verified_owner: owner.is_some_and(|row| row.subject == *verified),
-            request_owner: request.subject == *verified,
-            renewal: owner.map_or(Renewal::Absent, SubjectAuthState::renewal),
+            verified: verified.as_str(),
+            requested: request.subject.as_str(),
+            row_subject: owner.map(|row| row.subject.as_str()),
+            renewal: owner.map(SubjectAuthState::renewal),
         });
         if action == Step::Skip {
             return Ok(());
         }
         let mut row = read?;
-        let failed = match (action, row.as_mut()) {
-            (Step::Refresh, Some(owner)) => crate::auth::refresh::refresh_if_needed(auth, owner)
-                .await
-                .is_err(),
-            _ => false,
+        let next = match (action, row.as_mut()) {
+            (Step::Refresh, Some(owner)) => request_step(Event::Refreshed(
+                crate::auth::refresh::refresh_if_needed(auth, owner)
+                    .await
+                    .is_ok(),
+            )),
+            (Step::ReadOffer, _) => Step::ReadOffer,
+            _ => Step::Unavailable,
         };
-        match request_step(Event::Refreshed {
-            failed,
+        if next != Step::ReadOffer {
+            self.refusal = Some(middleware::identity_failure());
+            return Ok(());
+        }
+        if request_step(Event::Enter {
             offered: auth.key_access_offered(),
-        }) {
-            Step::Proceed => {}
-            Step::Unavailable => {
-                self.refusal = Some(middleware::identity_failure());
-                return Ok(());
-            }
-            _ => return Ok(()),
+            route: self.route,
+        }) != Step::Proceed
+        {
+            return Ok(());
         }
         self.observe(row.as_ref());
         self.acquire(
@@ -197,7 +214,7 @@ impl AccessCall {
         Ok(())
     }
 
-    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
+    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
     pub(in crate::auth) async fn proxy(
         &mut self,
         auth: &AuthState,
@@ -216,7 +233,7 @@ impl AccessCall {
         }
         self.observe(current);
         let mut action = request_step(Event::Proxy {
-            working: stored(current) == StoredAccess::Working,
+            stored: stored(current),
             person: identity.person,
             session: identity.has_owner_session,
             turn: identity.has_owner_turn,
@@ -245,7 +262,7 @@ impl AccessCall {
             .await)
     }
 
-    // formal: blocked — Check any waiting receipt, take the mark and confirm standing before requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
+    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
     pub(super) async fn acquire(
         &mut self,
         auth: &AuthState,
@@ -257,13 +274,13 @@ impl AccessCall {
     ) -> Option<SubjectAuthState> {
         let operation = self.route?;
         let subject = &request.subject;
-        let same_person =
-            verified == subject.as_str() && current.is_none_or(|row| row.subject == *subject);
         let mut action = request_step(Event::Begin {
             operation,
             caller,
             stored: stored(current),
-            same_person,
+            verified,
+            requested: subject.as_str(),
+            row_subject: current.map(|row| row.subject.as_str()),
             has_id: self.waiting.is_some(),
         });
         if action == Step::CheckWaiting {
@@ -291,11 +308,10 @@ impl AccessCall {
                 Ok(None) => AccountState::Closed,
                 Err(_) => AccountState::Unread,
             };
-            action = request_step(Event::Standing(
-                operation,
-                standing,
-                auth.key_access_offered(),
-            ));
+            action = request_step(Event::Standing(operation, standing));
+            if action == Step::ReadOffer {
+                action = request_step(Event::Offered(auth.key_access_offered()));
+            }
         }
         match action {
             Step::Closed => {
@@ -350,10 +366,12 @@ impl AccessCall {
             AfterFetch::NeedPerson | AfterFetch::AskConsent => {
                 let winner = auth.current_access(subject).await.ok();
                 let step = request_step(Event::Guidance {
+                    operation,
                     winner: winner.is_some(),
                     link: reply.consent_url.is_some(),
                 });
                 match step {
+                    Step::Skip => None,
                     Step::UseWinner => {
                         self.observe(winner.as_ref());
                         return winner;

@@ -1,6 +1,6 @@
 --- a/src/access_request_spec.rs
 +++ b/src/access_request_spec.rs
-@@ -56,3 +56,3 @@
+@@ -62,3 +62,3 @@
              &&& result == RequestStep::As(Caller::Away) <==> !working && person && !session && !turn
 -            &&& result is CheckKey <==> agent && forwarded
 +            &&& result is CheckKey ==> agent && forwarded
