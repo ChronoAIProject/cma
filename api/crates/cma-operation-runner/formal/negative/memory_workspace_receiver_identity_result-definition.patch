@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_target_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_target_spec.rs
+@@ -24,3 +24,3 @@
+     &&& (result matches Ok(target) ==> (target.runtime@,target.generation,target.boot@) == (receiver.runtime@,receiver.generation,receiver.boot@)
+-        && receiver.home == Some(Ok(target.home)))
++        )
+ }

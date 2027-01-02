@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::create_workspace_runtime::*;
-use cma_sandbox_domain::{lease::{ActiveOpLease, lease_facts}, profiles::WorkspaceProfileRef, status::{SandboxStatus, WorkspaceStatus}, workspace_bootstrap::{BootstrapParent, BootstrapRuntime, BootstrapWorkspace}};
+use cma_sandbox_domain::{lease::{ActiveOpLease, lease_facts}, profiles::WorkspaceProfileRef, status::{SandboxStatus, WorkspaceStatus}, workspace_bootstrap::{BootstrapParent, BootstrapRuntime, BootstrapWorkspace, BootstrapUse, workspace_bootstrap_rule}};
 use vstd::prelude::*;
 
 verus! {
@@ -22,9 +22,20 @@ pub fn check_workspace_runtime_inspection(profiles: &[WorkspaceProfileRef])
     let profile = &profiles[0];
     let bootstrap = WorkspaceParentPolicy { parent: BootstrapParent { status: SandboxStatus::Provisioning, profiles, ..parent }, child: BootstrapWorkspace { profile_slot: Some(0), profile_id: profile.id.as_str(), profile_revision: profile.revision, ..child }, ..policy };
     let provisioning = workspace_runtime_inspection(bootstrap);
-    let settled_bootstrap = workspace_runtime_inspection(WorkspaceParentPolicy { child: BootstrapWorkspace { status: WorkspaceStatus::Ready, has_work_lease: false, ..bootstrap.child }, ..bootstrap });
-    proof { reveal_strlit("owner"); reveal_strlit("other"); reveal_strlit("boot"); }
-    assert(active is Inspect && archive is Inspect && retired is ParentRetired && capture is NotReady && wrong_owner is NotReady && retired_archive is NotReady && retiring is ParentRetired && retired_ready is NotReady && provisioning is Inspect && settled_bootstrap is Inspect); // checks workspace_runtime_inspection_result with create_workspace_runtime_client::check_workspace_runtime_inspection in create_workspace_runtime::workspace_runtime_inspection_keeps_retirement_priority_and_archive_behavior
+    let settled = WorkspaceParentPolicy { child: BootstrapWorkspace { status: WorkspaceStatus::Ready, has_work_lease: false, ..bootstrap.child }, ..bootstrap };
+    let settled_bootstrap = workspace_runtime_inspection(settled);
+    proof {
+        reveal_strlit("owner"); reveal_strlit("other"); reveal_strlit("boot");
+        assert(workspace_bootstrap_rule(bootstrap.parent,bootstrap.child,bootstrap.runtime,BootstrapUse::Inspect,true));
+        assert(workspace_bootstrap_rule(settled.parent,settled.child,settled.runtime,BootstrapUse::Inspect,true));
+    }
+    assert((active is Inspect) && (archive is Inspect) && (provisioning is Inspect) && (settled_bootstrap is Inspect)); // checks workspace_runtime_inspection_result with create_workspace_runtime_client::check_workspace_runtime_inspection in create_workspace_runtime::workspace_runtime_inspection_keeps_retirement_priority_and_archive_behavior
+    assert(retired is ParentRetired);
+    assert(capture is NotReady);
+    assert(wrong_owner is NotReady);
+    assert(retired_archive is NotReady);
+    assert(retiring is ParentRetired);
+    assert(retired_ready is NotReady);
 }
 
 pub fn check_workspace_effect_parent_status(profiles: &[WorkspaceProfileRef])
@@ -43,8 +54,13 @@ pub fn check_workspace_effect_parent_status(profiles: &[WorkspaceProfileRef])
     let provisioning = workspace_effect_parent_status(bootstrap);
     let wrong_slot = workspace_effect_parent_status(WorkspaceParentPolicy { child: BootstrapWorkspace { profile_slot: None, ..bootstrap.child }, ..bootstrap });
     let paused = workspace_effect_parent_status(WorkspaceParentPolicy { parent: BootstrapParent { status: SandboxStatus::Paused, ..parent }, ..policy });
-    proof { reveal_strlit("boot"); }
-    assert(accepted == Some(SandboxStatus::Active) && archive is None && capture is None && uncredentialed is None && provisioning == Some(SandboxStatus::Provisioning) && wrong_slot is None && paused is None); // checks workspace_effect_parent_status_result with create_workspace_runtime_client::check_workspace_effect_parent_status in create_workspace_runtime::workspace_effect_parent_status_requires_current_delivered_authority
+    proof { reveal_strlit("boot"); assert(workspace_bootstrap_rule(bootstrap.parent,bootstrap.child,bootstrap.runtime,BootstrapUse::Prepare,true)); }
+    assert((accepted == Some(SandboxStatus::Active)) && (provisioning == Some(SandboxStatus::Provisioning))); // checks workspace_effect_parent_status_result with create_workspace_runtime_client::check_workspace_effect_parent_status in create_workspace_runtime::workspace_effect_parent_status_requires_current_delivered_authority
+    assert(archive is None);
+    assert(capture is None);
+    assert(uncredentialed is None);
+    assert(wrong_slot is None);
+    assert(paused is None);
 }
 
 pub fn check_workspace_mutation_target(profiles: &[WorkspaceProfileRef])
@@ -66,8 +82,17 @@ pub fn check_workspace_mutation_target(profiles: &[WorkspaceProfileRef])
     let bootstrap = WorkspaceParentPolicy { parent: BootstrapParent { status: SandboxStatus::Provisioning, profiles, ..parent }, child: BootstrapWorkspace { profile_slot: Some(0), profile_id: profile.id.as_str(), profile_revision: profile.revision, ..child }, ..policy };
     let provisioning = workspace_mutation_target(bootstrap, Some(11u64), 3);
     let invalid_bootstrap = workspace_mutation_target(WorkspaceParentPolicy { child: BootstrapWorkspace { profile_slot: None, ..bootstrap.child }, ..bootstrap }, Some(11u64), 3);
-    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); reveal_strlit("boot"); reveal_strlit(""); }
-    assert((good matches WorkspaceMutationTarget::Target { sandbox, generation: 7, boot, home: 11, originating_fence: 3 } && sandbox@ == "sandbox"@ && boot@ == "boot"@) && foreign is Conflict && missing is NotReady && missing_home is NotReady && zero_generation is NotReady && wrong_generation is NotReady && empty_boot is NotReady && released_home is NotReady && provisioning is Target && invalid_bootstrap is Conflict); // checks workspace_mutation_target_result with create_workspace_runtime_client::check_workspace_mutation_target in create_workspace_runtime::workspace_mutation_target_preserves_exact_receiver_and_refusal_order
+    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); reveal_strlit("boot"); reveal_strlit(""); assert(workspace_bootstrap_rule(bootstrap.parent,bootstrap.child,bootstrap.runtime,BootstrapUse::Prepare,true)); }
+    assert(good matches WorkspaceMutationTarget::Target { sandbox, generation: 7, boot, home: 11, originating_fence: 3 } && sandbox@ == "sandbox"@ && boot@ == "boot"@); // checks workspace_mutation_target_result with create_workspace_runtime_client::check_workspace_mutation_target in create_workspace_runtime::workspace_mutation_target_preserves_exact_receiver_and_refusal_order
+    assert(foreign is Conflict);
+    assert(missing is NotReady);
+    assert(missing_home is NotReady);
+    assert(zero_generation is NotReady);
+    assert(wrong_generation is NotReady);
+    assert(empty_boot is NotReady);
+    assert(released_home is NotReady);
+    assert(provisioning is Target);
+    assert(invalid_bootstrap is Conflict);
 }
 
 pub fn check_workspace_effect_deadline(lease: &ActiveOpLease) {
@@ -82,7 +107,7 @@ pub fn check_workspace_epoch_nanos() {
     let before = workspace_epoch_nanos(Err(1));
     let floor = workspace_epoch_nanos(Err(i128::MAX as u128 + 1));
     let over = workspace_epoch_nanos(Ok(i128::MAX as u128 + 1));
-    assert(zero == Some(0) && before == Some(-1) && floor == Some(i128::MIN) && over is None); // checks workspace_epoch_nanos_result with create_workspace_runtime_client::check_workspace_epoch_nanos in create_workspace_runtime::workspace_epoch_sample_retains_before_epoch_and_bounds
+    assert(zero == Some(0i128) && before == Some(-1i128) && floor == Some(i128::MIN) && over is None); // checks workspace_epoch_nanos_result with create_workspace_runtime_client::check_workspace_epoch_nanos in create_workspace_runtime::workspace_epoch_sample_retains_before_epoch_and_bounds
 }
 
 pub fn check_workspace_effect_duration() {
@@ -91,7 +116,7 @@ pub fn check_workspace_effect_duration() {
     let expired = workspace_effect_duration(1,1_000_001);
     let cross_epoch = workspace_effect_duration(0,-1);
     let too_far = workspace_effect_duration(0,i128::MIN);
-    assert(equality == Some((0,0)) && before == Some((0,1)) && expired is None && cross_epoch == Some((0,1)) && too_far is None); // checks workspace_effect_duration_result with create_workspace_runtime_client::check_workspace_effect_duration in create_workspace_runtime::workspace_budget_preserves_deadline_equality_and_nanoseconds
+    assert(equality == Some((0u64,0u32)) && before == Some((0u64,1u32)) && expired is None && cross_epoch == Some((0u64,1u32)) && too_far is None); // checks workspace_effect_duration_result with create_workspace_runtime_client::check_workspace_effect_duration in create_workspace_runtime::workspace_budget_preserves_deadline_equality_and_nanoseconds
 }
 
 }

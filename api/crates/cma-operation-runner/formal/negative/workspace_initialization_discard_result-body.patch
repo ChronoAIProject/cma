@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation.rs
+@@ -148,3 +148,3 @@
+     match evidence {
+-        Some(proof) => WorkspaceInitializationDiscard::Publish(proof),
++        Some(_) => WorkspaceInitializationDiscard::Retry(error),
+         None => WorkspaceInitializationDiscard::Retry(error),

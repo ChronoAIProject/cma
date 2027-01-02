@@ -330,3 +330,12 @@ mod workspace_removal_terminal;
 mod create_workspace_terminal_frame;
 mod create_workspace_write_frame;
 mod workspace_memory_renewal;
+
+mod create_workspace_memory_target;
+mod create_workspace_process;
+mod create_workspace_prepared_admission;
+mod create_workspace_target_continuation;
+mod create_workspace_claim_creation;
+mod create_workspace_claim_entry;
+mod create_workspace_memory_terminal;
+mod create_workspace_memory_creation;

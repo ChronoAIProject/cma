@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/create_workspace_provenance.rs
 +++ b/src/fenced_timeout/create_workspace_provenance.rs
-@@ -43,3 +43,3 @@
-             let identity = home.ok_or(WorkspaceProvenanceError::NotReady)?;
--            let home_identity = identity.map_err(WorkspaceProvenanceError::Corrupt)?;
-+            let home_identity = identity.map_err(|_| WorkspaceProvenanceError::NotReady)?;
-             Ok(WorkspaceProvenance {
+@@ -45,3 +45,3 @@
+                 Ok(identity) => identity,
+-                Err(error) => return Err(WorkspaceProvenanceError::Corrupt(error)),
++                Err(_) => return Err(WorkspaceProvenanceError::NotReady),
+             };

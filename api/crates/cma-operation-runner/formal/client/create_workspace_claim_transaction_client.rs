@@ -11,7 +11,14 @@ pub fn check_workspace_claim_finish() {
     let absent_orphan = workspace_claim_finish::<u64,Option<u64>,u64>(Ok(WorkspaceClaimStage::ParentMissing(None)));
     let declined = workspace_claim_finish::<u64,u64,u64>(Ok(WorkspaceClaimStage::Declined));
     let error = workspace_claim_finish::<u64,u64,u64>(Err(89));
-    assert((claim matches WorkspaceClaimFinish::Commit(61)) && (orphan matches WorkspaceClaimFinish::AbortOrphan(27)) && (absent_orphan matches WorkspaceClaimFinish::AbortOrphan(None)) && (declined matches WorkspaceClaimFinish::Abort(Ok(()))) && (error matches WorkspaceClaimFinish::Abort(Err(89)))); // checks workspace_claim_finish_result with create_workspace_claim_transaction_client::check_workspace_claim_finish in create_workspace_claim_transaction::claim_finish_distinguishes_commit_orphan_and_abort
+    proof {
+        match &error { WorkspaceClaimFinish::Abort(Ok(unit)) => { assert(*unit == ()); }, _ => {} }
+        match &declined { WorkspaceClaimFinish::Abort(Ok(unit)) => { assert(*unit == ()); }, _ => {} }
+    }
+    assert(claim matches WorkspaceClaimFinish::Commit(61));
+    assert((orphan matches WorkspaceClaimFinish::AbortOrphan(27)) && (absent_orphan matches WorkspaceClaimFinish::AbortOrphan(None))); // checks workspace_claim_finish_result with create_workspace_claim_transaction_client::check_workspace_claim_finish in create_workspace_claim_transaction::claim_finish_distinguishes_commit_orphan_and_abort
+    assert(declined matches WorkspaceClaimFinish::Abort(Ok(())));
+    assert(error matches WorkspaceClaimFinish::Abort(Err(89)));
 }
 
 pub fn check_workspace_numbered_claim(applied_work: StagedWork<u64>, missed_work: StagedWork<u64>, domain_work: StagedWork<u64>, transient_work: StagedWork<u64>, permanent_work: StagedWork<u64>) {

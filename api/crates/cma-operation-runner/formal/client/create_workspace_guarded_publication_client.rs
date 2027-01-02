@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::create_workspace_guarded_publication::*;
-use cma_sandbox_domain::{lease::{ActiveOpLease, lease_facts}, runtime_binding::RuntimeBinding, status::{SandboxStatus, WorkspaceStatus}};
+use cma_sandbox_domain::{lease::{ActiveOpLease, lease_facts}, runtime_binding::{RuntimeBinding,exact_runtime_binding_fields}, status::{SandboxStatus, WorkspaceStatus}};
 use vstd::prelude::*;
 
 verus! {
@@ -19,7 +19,16 @@ pub fn check_workspace_locked_publication_parent(before: &RuntimeBinding, after:
     proof { reveal_strlit("owner"); reveal_strlit("other"); }
     let ghost b = match &before.boot_id { Some(boot) => Some(boot@), None => None };
     let ghost a = match &after.boot_id { Some(boot) => Some(boot@), None => None };
-    assert(exact && !home_changed && !capture && !archive && !wrong_owner && !wrong_status && !wrong_key && !wrong_high_water && (runtime <==> (b, before.runtime_id@, before.runtime_version@, before.provision_generation, before.bound_at@) == (a, after.runtime_id@, after.runtime_version@, after.provision_generation, after.bound_at@))); // checks workspace_locked_publication_parent_result with create_workspace_guarded_publication_client::check_workspace_locked_publication_parent in create_workspace_guarded_publication::locked_parent_checks_every_authority_coordinate
+    assert((exact) && (runtime <==> exact_runtime_binding_fields(before) == exact_runtime_binding_fields(after))); // checks workspace_locked_publication_parent_result with create_workspace_guarded_publication_client::check_workspace_locked_publication_parent in create_workspace_guarded_publication::locked_parent_checks_every_authority_coordinate
+    assert(!home_changed);
+    assert(!capture);
+    assert(!archive);
+    assert(!wrong_owner);
+    assert(!wrong_status);
+    assert(!wrong_key);
+    assert(!wrong_high_water);
+    assert(exact_runtime_binding_fields(before) == (b, before.runtime_id@, before.runtime_version@, before.provision_generation, before.bound_at@));
+    assert(exact_runtime_binding_fields(after) == (a, after.runtime_id@, after.runtime_version@, after.provision_generation, after.bound_at@));
 }
 
 pub fn check_workspace_rollback_fence(lease: &ActiveOpLease, removal: &ActiveOpLease, rollback: &ActiveOpLease)

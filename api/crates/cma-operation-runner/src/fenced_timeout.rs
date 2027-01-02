@@ -421,3 +421,12 @@ pub mod provision_pending_recovery_rules;
 pub mod provision_cold_entry_rules;
 
 pub mod provision_pre_post_rules;
+
+pub mod create_workspace_memory_target;
+pub mod create_workspace_process;
+pub mod create_workspace_prepared_admission;
+pub mod create_workspace_target_continuation;
+pub mod create_workspace_claim_creation;
+pub mod create_workspace_claim_entry;
+pub mod create_workspace_memory_terminal;
+pub mod create_workspace_memory_creation;

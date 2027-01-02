@@ -14,10 +14,12 @@ pub fn check_memory_claim_lookup() {
 }
 
 pub fn check_memory_workspace_expiry_read() {
-    let missing = memory_workspace_expiry_read(MemoryWorkspaceContent::MissingWork, |_: u64, _: u64| -> (answer: bool) ensures answer == true, { true });
+    let missing = memory_workspace_expiry_read(MemoryWorkspaceContent::MissingWork, |_: u64, _: u64| -> (answer: bool) requires false, ensures answer == true, { true });
     let wrong = memory_workspace_expiry_read(MemoryWorkspaceContent::Compare { expiry: MemoryWorkspaceExpiry { stamp: "expiry", holder: "holder" }, current: 7u64, claimed: 9u64 }, |current: u64, claimed: u64| -> (answer: bool) ensures answer == (current == claimed), { current == claimed });
     let exact = memory_workspace_expiry_read(MemoryWorkspaceContent::Compare { expiry: MemoryWorkspaceExpiry { stamp: "expiry", holder: "holder" }, current: 7u64, claimed: 7u64 }, |current: u64, claimed: u64| -> (answer: bool) ensures answer == (current == claimed), { current == claimed });
-    assert(missing is None && wrong is None && (exact matches Some(read) && read.stamp@ == "expiry"@ && read.holder@ == "holder"@)); // checks memory_workspace_expiry_read_result with create_workspace_memory_custody_client::check_memory_workspace_expiry_read in create_workspace_memory_custody::memory_expiry_is_requested_only_after_exact_content
+    assert(missing is None);
+    assert(wrong is None);
+    assert(exact matches Some(read) && read.stamp@ == "expiry"@ && read.holder@ == "holder"@); // checks memory_workspace_expiry_read_result with create_workspace_memory_custody_client::check_memory_workspace_expiry_read in create_workspace_memory_custody::memory_expiry_is_requested_only_after_exact_content
 }
 
 pub fn check_memory_workspace_live(lease: &ActiveOpLease)

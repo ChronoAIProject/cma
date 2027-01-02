@@ -41,7 +41,10 @@ pub fn workspace_provenance<'a, I, E>(
             originating_fence,
         } => {
             let identity = home.ok_or(WorkspaceProvenanceError::NotReady)?;
-            let home_identity = identity.map_err(WorkspaceProvenanceError::Corrupt)?;
+            let home_identity = match identity {
+                Ok(identity) => identity,
+                Err(error) => return Err(WorkspaceProvenanceError::Corrupt(error)),
+            };
             Ok(WorkspaceProvenance {
                 sandbox,
                 generation,
