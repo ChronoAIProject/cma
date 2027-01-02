@@ -160,28 +160,52 @@ pub struct CreditInterruptSnapshot<'a> {
     pub active_turn: Option<u64>,
 }
 
-// Rule — A credit Interrupt authorizes one Agent birth, conversation generation and active turn under the original payer and Sandbox.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_target_rule(target, observed, accepted)))]
+// Rule — Only an Interrupt for the original payer, Sandbox, Agent birth, conversation generation and active turn may proceed.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_target_rule(payer, sandbox, action, observed, accepted)))]
 pub fn credit_interrupt_target_matches(
-    target: CreditInterruptCoordinates<'_>,
+    payer: &str,
+    sandbox: &str,
+    action: &CreditStopAction,
     observed: CreditInterruptSnapshot<'_>,
 ) -> bool {
-    target.generation > 0
-        && target.turn > 0
-        && observed.payer == target.payer
-        && observed.sandbox == target.sandbox
-        && observed.agent == target.agent
-        && observed.created_at == target.created_at
-        && observed.generation == Some(target.generation)
-        && observed.active_turn == Some(target.turn)
+    let CreditStopAction::Interrupt {
+        agent,
+        agent_created_at,
+        agent_runtime_generation,
+        turn,
+    } = action
+    else {
+        return false;
+    };
+    *agent_runtime_generation > 0
+        && *turn > 0
+        && observed.payer == payer
+        && observed.sandbox == sandbox
+        && observed.agent == agent.0.as_str()
+        && observed.created_at == agent_created_at.as_str()
+        && observed.generation == Some(*agent_runtime_generation)
+        && observed.active_turn == Some(*turn)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub enum CreditInterruptRejection {
-    AuthorityRevoked,
     QueueTimeout,
-    Other,
+    SandboxReviveTimeout,
+    AuthorityRevoked,
+    AuthorityUnavailable,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    AgentUnavailable,
+    TargetTurnChanged,
+    RuntimeUnavailable,
+    RuntimeLost,
+    ExecutionFailed,
+    OwnerBudgetExhausted,
+    TurnBudgetExhausted,
+    BudgetUnavailable,
+    PlatformBudgetExhausted,
+    SessionCapacityUnavailable,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

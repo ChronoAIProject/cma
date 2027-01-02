@@ -111,53 +111,188 @@ fn credit_dispatch_marker_requires_exactly_one_write() {
 fn credit_interrupt_retries_only_an_undispatched_refusal() {
     use cma_sandbox_domain::owner_pause::{
         credit_interrupt_retryable,
+        CreditInterruptRejection::{self, AuthorityRevoked, QueueTimeout},
         CreditInterruptStatus::{Failed, Queued},
-        CreditInterruptRejection::{AuthorityRevoked, Other, QueueTimeout},
     };
 
     for code in [AuthorityRevoked, QueueTimeout] {
-        assert!(credit_interrupt_retryable(Failed, Some(code), true, true, true, true, true));
-        assert!(!credit_interrupt_retryable(Queued, Some(code), true, true, true, true, true));
-        assert!(!credit_interrupt_retryable(Failed, Some(code), false, true, true, true, true));
-        assert!(!credit_interrupt_retryable(Failed, Some(code), true, false, true, true, true));
-        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, false, true, true));
-        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, true, false, true));
-        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, true, true, false));
+        assert!(credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            true,
+            true,
+            true,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Queued,
+            Some(code),
+            true,
+            true,
+            true,
+            true,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            false,
+            true,
+            true,
+            true,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            false,
+            true,
+            true,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            true,
+            false,
+            true,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            true,
+            true,
+            false,
+            true
+        ));
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            true,
+            true,
+            true,
+            false
+        ));
     }
-    assert!(!credit_interrupt_retryable(Failed, Some(Other), true, true, true, true, true));
-    assert!(!credit_interrupt_retryable(Failed, None, true, true, true, true, true));
+    for code in [
+        CreditInterruptRejection::SandboxReviveTimeout,
+        CreditInterruptRejection::AuthorityUnavailable,
+        CreditInterruptRejection::CredentialSetupRequired,
+        CreditInterruptRejection::ConnectionsRequired,
+        CreditInterruptRejection::AgentUnavailable,
+        CreditInterruptRejection::TargetTurnChanged,
+        CreditInterruptRejection::RuntimeUnavailable,
+        CreditInterruptRejection::RuntimeLost,
+        CreditInterruptRejection::ExecutionFailed,
+        CreditInterruptRejection::OwnerBudgetExhausted,
+        CreditInterruptRejection::TurnBudgetExhausted,
+        CreditInterruptRejection::BudgetUnavailable,
+        CreditInterruptRejection::PlatformBudgetExhausted,
+        CreditInterruptRejection::SessionCapacityUnavailable,
+    ] {
+        assert!(!credit_interrupt_retryable(
+            Failed,
+            Some(code),
+            true,
+            true,
+            true,
+            true,
+            true
+        ));
+    }
+    assert!(!credit_interrupt_retryable(
+        Failed, None, true, true, true, true, true
+    ));
 }
 
 #[test]
 fn credit_interrupt_matches_exact_agent_generation_and_turn() {
     use cma_sandbox_domain::owner_pause::{
-        credit_interrupt_target_matches, CreditInterruptCoordinates, CreditInterruptSnapshot,
+        credit_interrupt_target_matches, CreditInterruptSnapshot, CreditStopAction,
     };
+    use cma_types::AgentId;
 
-    let target = CreditInterruptCoordinates {
-        payer: "payer", sandbox: "sandbox", agent: "agent", created_at: "birth",
-        generation: 12, turn: 36,
+    let target = CreditStopAction::Interrupt {
+        agent: AgentId("agent".into()),
+        agent_created_at: "birth".into(),
+        agent_runtime_generation: 12,
+        turn: 36,
     };
     let observed = CreditInterruptSnapshot {
-        payer: target.payer, sandbox: target.sandbox, agent: target.agent,
-        created_at: target.created_at, generation: Some(12), active_turn: Some(36),
+        payer: "payer",
+        sandbox: "sandbox",
+        agent: "agent",
+        created_at: "birth",
+        generation: Some(12),
+        active_turn: Some(36),
     };
-    assert!(credit_interrupt_target_matches(target, observed));
-    for changed in [
-        CreditInterruptSnapshot { payer: "other", ..observed },
-        CreditInterruptSnapshot { sandbox: "other", ..observed },
-        CreditInterruptSnapshot { agent: "other", ..observed },
-        CreditInterruptSnapshot { created_at: "later", ..observed },
-        CreditInterruptSnapshot { generation: Some(13), ..observed },
-        CreditInterruptSnapshot { active_turn: Some(37), ..observed },
-        CreditInterruptSnapshot { active_turn: None, ..observed },
-    ] {
-        assert!(!credit_interrupt_target_matches(target, changed));
-    }
-    assert!(!credit_interrupt_target_matches(
-        CreditInterruptCoordinates { generation: 0, turn: 0, ..target },
-        CreditInterruptSnapshot { generation: Some(0), active_turn: Some(0), ..observed },
+    assert!(credit_interrupt_target_matches(
+        "payer", "sandbox", &target, observed
     ));
+    assert!(!credit_interrupt_target_matches(
+        "payer",
+        "sandbox",
+        &CreditStopAction::Pause,
+        observed
+    ));
+    for changed in [
+        CreditInterruptSnapshot {
+            payer: "other",
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            sandbox: "other",
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            agent: "other",
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            created_at: "later",
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            generation: Some(13),
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            active_turn: Some(37),
+            ..observed
+        },
+        CreditInterruptSnapshot {
+            active_turn: None,
+            ..observed
+        },
+    ] {
+        assert!(!credit_interrupt_target_matches(
+            "payer", "sandbox", &target, changed
+        ));
+    }
+    for (generation, turn) in [(0, 36), (12, 0)] {
+        let zero = CreditStopAction::Interrupt {
+            agent: AgentId("agent".into()),
+            agent_created_at: "birth".into(),
+            agent_runtime_generation: generation,
+            turn,
+        };
+        assert!(!credit_interrupt_target_matches(
+            "payer",
+            "sandbox",
+            &zero,
+            CreditInterruptSnapshot {
+                generation: Some(generation),
+                active_turn: Some(turn),
+                ..observed
+            },
+        ));
+    }
 }
 
 #[test]

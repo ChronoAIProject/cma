@@ -34,7 +34,7 @@ use cma_sandbox_domain::owner_pause::episode_receipts::{
 use cma_sandbox_domain::owner_pause::{
     credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
-    CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
+    CreditDrainState, CreditDrainStep, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
     CreditPauseSnapshot, CreditInterruptStatus, CreditStopAction, CreditStopTarget, OwnerPauseCause,
 };
 use cma_sandbox_domain::owner_pause::source_terminal::{
@@ -427,18 +427,19 @@ fn check_credit_pause_target() {
 }
 
 fn check_credit_interrupt_target(
-    target: CreditInterruptCoordinates<'_>,
+    payer: &str, sandbox: &str, action: &CreditStopAction,
     observed: CreditInterruptSnapshot<'_>,
 ) {
-    let accepted = credit_interrupt_target_matches(target, observed);
-    let ghost expected = target.payer@ == observed.payer@
-        && target.sandbox@ == observed.sandbox@
-        && target.agent@ == observed.agent@
-        && target.created_at@ == observed.created_at@
-        && observed.generation == Some(target.generation)
-        && observed.active_turn == Some(target.turn)
-        && target.generation > 0 && target.turn > 0;
-    assert(accepted == expected); // checks credit_interrupt_target_rule with owner_pause_client::check_credit_interrupt_target in owner_pause::credit_interrupt_matches_exact_agent_generation_and_turn
+    let accepted = credit_interrupt_target_matches(payer, sandbox, action, observed);
+    let pause = credit_interrupt_target_matches(payer, sandbox, &CreditStopAction::Pause, observed);
+    let ghost expected = action matches CreditStopAction::Interrupt {
+        agent, agent_created_at, agent_runtime_generation, turn,
+    } && payer@ == observed.payer@ && sandbox@ == observed.sandbox@
+        && agent.0@ == observed.agent@ && agent_created_at@ == observed.created_at@
+        && observed.generation == Some(*agent_runtime_generation)
+        && observed.active_turn == Some(*turn)
+        && *agent_runtime_generation > 0 && *turn > 0;
+    assert(accepted == expected && !pause); // checks credit_interrupt_target_rule with owner_pause_client::check_credit_interrupt_target in owner_pause::credit_interrupt_matches_exact_agent_generation_and_turn
 }
 
 fn check_credit_interrupt_retry(
