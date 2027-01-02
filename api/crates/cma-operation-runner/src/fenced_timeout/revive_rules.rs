@@ -145,6 +145,47 @@ pub fn revive_reopened_slot<'a, S>(
     None
 }
 
+// Rule — Select the exact reopened receipt for every matching Agent in original Agent order.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures revive_reopened_roster_rule(agents@, receipts@, selected@),
+))]
+pub fn revive_reopened_roster<'a, S>(
+    agents: &[&str],
+    receipts: &[(&str, Option<&'a S>)],
+) -> Vec<(usize, &'a S)> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents@.len(),
+        revive_reopened_roster_prefix(agents@, receipts@, index as int, selected@),
+        forall|i: int| 0 <= i < selected@.len() ==> (#[trigger] selected@[i]).0 < index,
+        decreases agents@.len() - index,
+    ))]
+    while index < agents.len() {
+        let slot = revive_reopened_slot(receipts, agents[index]);
+        #[cfg(verus_keep_ghost)]
+        proof_decl! { let ghost prior = selected@; }
+        if let Some(slot) = slot {
+            selected.push((index, slot));
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if slot is Some {
+                assert(selected@.last().0 == index);
+                assert(selected@.drop_last() == prior);
+            }
+            if !prior.is_empty() {
+                assert(prior.last() == prior[prior.len() - 1]);
+            }
+            assert(revive_reopened_roster_prefix(
+                agents@, receipts@, index as int + 1, selected@,
+            ));
+        }
+        index += 1;
+    }
+    selected
+}
+
 /// Rule — A changed Agent has an attachment exactly when it is Ready.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures revive_attachment_presence_rule(status, present, accepted)

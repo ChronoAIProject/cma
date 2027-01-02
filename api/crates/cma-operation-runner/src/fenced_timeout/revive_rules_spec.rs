@@ -393,4 +393,32 @@ pub open spec fn revive_reopened_slot_rule<S>(
     ||| selected is None && (forall|i: int| 0 <= i < receipts.len() ==> (#[trigger] receipts[i]).0@ != requested@)
 }
 
+pub open spec fn revive_reopened_roster_prefix<S>(
+    agents: Seq<&str>, receipts: Seq<(&str, Option<&S>)>, end: int,
+    selected: Seq<(usize, &S)>,
+) -> bool
+    recommends 0 <= end <= agents.len()
+    decreases end,
+{
+    if end <= 0 {
+        selected.is_empty()
+    } else {
+        let index = end - 1;
+        if !selected.is_empty() && selected.last().0 == index {
+            revive_reopened_slot_rule(receipts, agents[index], Some(selected.last().1))
+                && revive_reopened_roster_prefix(agents, receipts, index, selected.drop_last())
+        } else {
+            revive_reopened_slot_rule(receipts, agents[index], None)
+                && revive_reopened_roster_prefix(agents, receipts, index, selected)
+        }
+    }
+}
+
+pub open spec fn revive_reopened_roster_rule<S>(
+    agents: Seq<&str>, receipts: Seq<(&str, Option<&S>)>, selected: Seq<(usize, &S)>,
+) -> bool {
+    &&& revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected)
+    &&& forall|i: int| 0 <= i < selected.len() ==> (#[trigger] selected[i]).0 < agents.len()
+}
+
 }

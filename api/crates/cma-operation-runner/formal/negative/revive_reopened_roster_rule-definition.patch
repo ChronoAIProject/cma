@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -419,3 +419,3 @@
+ ) -> bool {
+-    &&& revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected)
++    &&& (revive_reopened_roster_prefix(agents, receipts, agents.len() as int, selected) || selected.is_empty())
+     &&& forall|i: int| 0 <= i < selected.len() ==> (#[trigger] selected[i]).0 < agents.len()

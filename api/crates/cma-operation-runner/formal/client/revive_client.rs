@@ -25,6 +25,24 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_attachment_preserves_the_whole_agent_order(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_reopened_roster, revive_reopened_roster_prefix,
+    };
+
+    proof! {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("c");
+    }
+    let attached = revive_reopened_roster(
+        &["b", "c", "a", "b"],
+        &[("a", Some(first)), ("c", None), ("c", Some(second)), ("b", Some(second))],
+    );
+    reveal_with_fuel(revive_reopened_roster_prefix, 5);
+    assert(attached@ =~= seq![(0usize, second), (2usize, first), (3usize, second)]); // checks revive_reopened_roster_rule with revive_client::revive_attachment_preserves_the_whole_agent_order in fenced_timeout::retained_revive::revive_attachment_keeps_all_reopened_agents_in_the_original_order
+}
+
 pub fn revive_attachment_uses_the_first_receipt(first: &u64, second: &u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
 

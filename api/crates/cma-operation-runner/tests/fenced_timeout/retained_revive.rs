@@ -76,6 +76,23 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
 }
 
 #[test]
+fn revive_attachment_keeps_all_reopened_agents_in_the_original_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster;
+
+    let receipts = [
+        ("a", Some(&10)),
+        ("c", None),
+        ("c", Some(&20)),
+        ("b", Some(&20)),
+    ];
+    assert_eq!(
+        revive_reopened_roster(&["b", "c", "a", "b"], &receipts),
+        [(0, &20), (2, &10), (3, &20)]
+    );
+    assert!(revive_reopened_roster(&["c", "missing"], &receipts).is_empty());
+}
+
+#[test]
 fn revive_attachment_refuses_a_fault_on_the_first_matching_agent() {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
 

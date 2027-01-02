@@ -1622,6 +1622,7 @@ items = [
     "fenced_timeout::revive_rules::revive_attachment_matches",
     "fenced_timeout::revive_rules::revive_roster_index",
     "fenced_timeout::revive_rules::revive_reopened_slot",
+    "fenced_timeout::revive_rules::revive_reopened_roster",
     "fenced_timeout::revive_rules::revive_attachment_presence_matches",
     "fenced_timeout::revive_rules::ReviveAttachment",
     "fenced_timeout::revive_rules::ReviveAttachment::boot",

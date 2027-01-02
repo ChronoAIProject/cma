@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
+use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster;
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
@@ -46,7 +46,7 @@ impl VerifiedRetainedReopen {
         Some(self.reopened_attachment(slot))
     }
 
-    // formal: blocked — Collect attachments for the current Agent roster in order. | Aggregate and Wire values | fenced_timeout::revive_rules::revive_reopened_slot selects each receipt from the original outcome roster. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contract_tests::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
+    // formal: core — Supply the original Agent and receipt lists, then construct the exact selected attachments. | fenced_timeout::revive_rules::revive_reopened_roster
     pub(crate) fn revive_attachments(
         &self,
         agents: &[Agent],
@@ -62,12 +62,13 @@ impl VerifiedRetainedReopen {
                 (position.id.as_str(), slot)
             })
             .collect::<Vec<_>>();
-        agents
+        let agent_ids = agents
             .iter()
-            .filter_map(|agent| {
-                revive_reopened_slot(&receipts, agent.id.as_str())
-                    .map(|slot| (agent.id.clone(), self.reopened_attachment(slot)))
-            })
+            .map(|agent| agent.id.as_str())
+            .collect::<Vec<_>>();
+        revive_reopened_roster(&agent_ids, &receipts)
+            .into_iter()
+            .map(|(index, slot)| (agents[index].id.clone(), self.reopened_attachment(slot)))
             .collect()
     }
 
