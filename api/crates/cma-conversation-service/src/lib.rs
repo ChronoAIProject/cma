@@ -3,6 +3,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod agent_io;
+pub use agent_io::status::CommandStatusReader;
+#[doc(hidden)]
+pub mod command_status_rules;
 pub use agent_io::replay_binding::ReplayBindingReader;
 #[doc(hidden)]
 pub mod replay_identity;

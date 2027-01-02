@@ -1,0 +1,7 @@
+--- a/src/command_status_rules.rs
++++ b/src/command_status_rules.rs
+@@ -25,3 +25,3 @@
+         ResourceOwner::Person { subject } => subject.as_str() == caller.as_str(),
+-        ResourceOwner::Organization { .. } => false,
++        ResourceOwner::Organization { .. } => true,
+     };

@@ -48,4 +48,14 @@ pub fn check_retired_prompt_recovery() {
     assert(!refused);
 }
 
+pub fn command_delivery_observation_outranks_dispatch() {
+    use cma_sandbox_domain::agent_operation_delivery::{CommandDeliverySource, command_delivery_source};
+    let pending = command_delivery_source(Some(AgentOperationDelivery::RecoveryRequired));
+    let confirmed = command_delivery_source(Some(AgentOperationDelivery::WriteConfirmed));
+    let missing = command_delivery_source(None);
+    let exact = pending == CommandDeliverySource::Observed(AgentOperationDelivery::RecoveryRequired)
+        && confirmed == CommandDeliverySource::Observed(AgentOperationDelivery::WriteConfirmed);
+    assert(exact && missing == CommandDeliverySource::ReadDispatch); // checks command_delivery_source_rule with agent_operation_delivery_client::command_delivery_observation_outranks_dispatch in operation_delivery_boundary::observed_delivery_is_kept_and_absence_requests_dispatch
+}
+
 } // verus!

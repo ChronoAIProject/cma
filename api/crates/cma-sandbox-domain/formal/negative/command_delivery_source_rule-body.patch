@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery.rs
++++ b/src/agent_operation_delivery.rs
+@@ -152,5 +152,5 @@
+ pub fn command_delivery_source(observed: Option<AgentOperationDelivery>) -> CommandDeliverySource {
+     match observed {
+-        Some(delivery) => CommandDeliverySource::Observed(delivery),
++        Some(_) => CommandDeliverySource::Observed(AgentOperationDelivery::WriteConfirmed),
+         None => CommandDeliverySource::ReadDispatch,
+     }

@@ -83,3 +83,18 @@ fn retired_prompt_checks_exact_detail_and_time() {
     }));
     assert!(valid_retired_prompt_recovery(evidence()));
 }
+
+#[test]
+fn observed_delivery_is_kept_and_absence_requests_dispatch() {
+    use cma_sandbox_domain::agent_operation_delivery::{AgentOperationDelivery, CommandDeliverySource, command_delivery_source};
+
+    assert_eq!(
+        command_delivery_source(Some(AgentOperationDelivery::RecoveryRequired)),
+        CommandDeliverySource::Observed(AgentOperationDelivery::RecoveryRequired),
+    );
+    assert_eq!(
+        command_delivery_source(Some(AgentOperationDelivery::WriteConfirmed)),
+        CommandDeliverySource::Observed(AgentOperationDelivery::WriteConfirmed),
+    );
+    assert_eq!(command_delivery_source(None), CommandDeliverySource::ReadDispatch);
+}

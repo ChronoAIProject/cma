@@ -1,0 +1,7 @@
+--- a/src/command_status_rules_spec.rs
++++ b/src/command_status_rules_spec.rs
+@@ -37,3 +37,3 @@
+             CommandReadFailure::Absent | CommandReadFailure::Forbidden => false,
+-            CommandReadFailure::Membership => label@ == "membership"@,
++            CommandReadFailure::Membership => true,
+             CommandReadFailure::OtherAccess => label@ == "resource_access"@,

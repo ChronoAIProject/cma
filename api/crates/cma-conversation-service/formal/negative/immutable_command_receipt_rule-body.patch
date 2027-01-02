@@ -1,0 +1,7 @@
+--- a/src/command_status_rules.rs
++++ b/src/command_status_rules.rs
+@@ -49,3 +49,3 @@
+         && original.key == current.key
+-        && original.turn == current.turn
++        && original.turn == original.turn
+ }

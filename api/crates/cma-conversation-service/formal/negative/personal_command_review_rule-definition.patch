@@ -1,0 +1,7 @@
+--- a/src/command_status_rules_spec.rs
++++ b/src/command_status_rules_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    visible <==> review && (owner matches ResourceOwner::Person { subject } && subject.0@ == caller.0@)
++    visible ==> review && (owner matches ResourceOwner::Person { subject } && subject.0@ == caller.0@)
+ }

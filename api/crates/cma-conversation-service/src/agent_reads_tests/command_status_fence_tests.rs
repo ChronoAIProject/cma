@@ -245,7 +245,7 @@ async fn revoked_policy_overrides_buffered_status_and_dependency_errors() {
         let reads = AgentCommandService::new(buffered, access, authority);
         let work = tokio::spawn(async move {
             if projection {
-                reads
+                crate::CommandStatusReader::new(&reads)
                     .command_projection(
                         &context("reader"),
                         Some("selected-credential"),
@@ -254,7 +254,7 @@ async fn revoked_policy_overrides_buffered_status_and_dependency_errors() {
                     .await
                     .map(|value| value.status)
             } else {
-                reads
+                crate::CommandStatusReader::new(&reads)
                     .command_status(
                         &context("reader"),
                         Some("selected-credential"),
@@ -304,7 +304,7 @@ async fn held_membership_expiry_cancels_buffered_status_instead_of_renewing_it()
         let reads = AgentCommandService::new(buffered, access, authority);
         let work = tokio::spawn(async move {
             if projection {
-                reads
+                crate::CommandStatusReader::new(&reads)
                     .command_projection(
                         &context("reader"),
                         Some("selected-credential"),
@@ -313,7 +313,7 @@ async fn held_membership_expiry_cancels_buffered_status_instead_of_renewing_it()
                     .await
                     .map(|value| value.status)
             } else {
-                reads
+                crate::CommandStatusReader::new(&reads)
                     .command_status(
                         &context("reader"),
                         Some("selected-credential"),

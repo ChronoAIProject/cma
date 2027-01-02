@@ -23,14 +23,12 @@ pub(super) async fn authorize(
     let credential = auth.credential.as_ref().map(|value| value.value());
     let value = match policy {
         ReadPolicy::Concealed => {
-            state
-                .commands
+            cma_conversation_service::CommandStatusReader::new(&state.commands)
                 .response_read_status(&auth.context, credential, id, opening)
                 .await
         }
         ReadPolicy::RetainedOutput => {
-            state
-                .commands
+            cma_conversation_service::CommandStatusReader::new(&state.commands)
                 .response_status(&auth.context, credential, id)
                 .await
         }

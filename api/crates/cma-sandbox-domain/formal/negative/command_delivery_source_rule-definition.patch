@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery_spec.rs
++++ b/src/agent_operation_delivery_spec.rs
+@@ -56,5 +56,5 @@
+ ) -> bool {
+     match source {
+-        CommandDeliverySource::Observed(delivery) => observed == Some(delivery),
++        CommandDeliverySource::Observed(_) => observed is Some,
+         CommandDeliverySource::ReadDispatch => observed is None,
+     }

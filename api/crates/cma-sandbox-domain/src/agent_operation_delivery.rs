@@ -139,3 +139,19 @@ pub fn valid_retired_prompt_recovery(evidence: RetiredPromptEvidence<'_>) -> boo
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandDeliverySource {
+    Observed(AgentOperationDelivery),
+    ReadDispatch,
+}
+
+// Rule — Use the recorded observation when it exists. Consult dispatch only if no delivery was observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures command_delivery_source_rule(observed, source)))]
+pub fn command_delivery_source(observed: Option<AgentOperationDelivery>) -> CommandDeliverySource {
+    match observed {
+        Some(delivery) => CommandDeliverySource::Observed(delivery),
+        None => CommandDeliverySource::ReadDispatch,
+    }
+}

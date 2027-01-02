@@ -163,14 +163,14 @@ async fn admission_assigns_attribution_and_retries_preserve_receipt_after_agent_
         ))
     ));
     assert_eq!(
-        service
+        crate::CommandStatusReader::new(&service)
             .response_status(&owner, None, a.receipt.response_id.as_ref().unwrap())
             .await
             .unwrap(),
         a
     );
     assert_eq!(
-        service
+        crate::CommandStatusReader::new(&service)
             .command_status(&owner, None, &a.receipt.command_id)
             .await
             .unwrap(),

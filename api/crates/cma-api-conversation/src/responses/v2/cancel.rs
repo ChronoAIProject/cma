@@ -25,8 +25,7 @@ pub(super) async fn refuse(
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    if let Err(failure) = state
-        .commands
+    if let Err(failure) = cma_conversation_service::CommandStatusReader::new(&state.commands)
         .response_status(
             &auth.context,
             auth.credential

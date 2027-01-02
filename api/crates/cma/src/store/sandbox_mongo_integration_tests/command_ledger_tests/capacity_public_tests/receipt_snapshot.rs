@@ -67,7 +67,7 @@ async fn personal_receipt_refresh_reads_command_and_authority_in_one_snapshot() 
             .await
             .unwrap(),
     );
-    let receipt = commands
+    let receipt = cma_conversation_service::CommandStatusReader::new(&commands)
         .command_status(context, None, &command.receipt.envelope.command_id)
         .await
         .unwrap()

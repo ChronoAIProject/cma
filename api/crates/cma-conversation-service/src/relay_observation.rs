@@ -321,7 +321,7 @@ pub async fn route<H: ObservationHost>(relay: &H, request: Request, next: Next) 
         if let Err(error) = H::validate_response_read_query(request.uri(), request.headers()) {
             return *error;
         }
-        match commands
+        match crate::CommandStatusReader::new(&commands)
             .response_read_status(context, credential, &id, opening)
             .await
         {

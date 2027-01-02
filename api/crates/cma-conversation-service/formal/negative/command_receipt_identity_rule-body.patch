@@ -1,0 +1,7 @@
+--- a/src/command_status_rules.rs
++++ b/src/command_status_rules.rs
+@@ -13,3 +13,3 @@
+     match observed {
+-        Some(value) => value == expected,
++        Some(value) => value != expected,
+         None => false,

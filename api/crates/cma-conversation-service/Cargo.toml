@@ -3800,3 +3800,31 @@ items = [
     "replay_identity::replay_time",
     "replay_identity::replay_window_identity",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read command and response status under current resource authority without exposing the retained private record."
+items = [
+    "CommandStatusReader",
+    "CommandStatusReader::command_projection",
+    "CommandStatusReader::command_status",
+    "CommandStatusReader::new",
+    "CommandStatusReader::response_read_status",
+    "CommandStatusReader::response_status",
+    "command_status_rules",
+    "command_status_rules::CommandReadFailure",
+    "command_status_rules::CommandReadFailure::Absent",
+    "command_status_rules::CommandReadFailure::Forbidden",
+    "command_status_rules::CommandReadFailure::Membership",
+    "command_status_rules::CommandReadFailure::OtherAccess",
+    "command_status_rules::CommandReadFailure::OtherCommand",
+    "command_status_rules::ImmutableCommandReceipt",
+    "command_status_rules::ImmutableCommandReceipt::key",
+    "command_status_rules::ImmutableCommandReceipt::record",
+    "command_status_rules::ImmutableCommandReceipt::turn",
+    "command_status_rules::command_receipt_identity",
+    "command_status_rules::command_status_owner",
+    "command_status_rules::concealed_command_read_stage",
+    "command_status_rules::immutable_command_receipt",
+    "command_status_rules::personal_command_review",
+]

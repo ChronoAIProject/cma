@@ -19,7 +19,7 @@ impl AgentAccessWorker {
             return Ok(());
         }
         let status = if let Some(id) = &record.progress.notification_command_id {
-            self.commands
+            cma_conversation_service::CommandStatusReader::new(&self.commands)
                 .command_status(context, Some(credential), id)
                 .await
                 .map_err(command_error)?

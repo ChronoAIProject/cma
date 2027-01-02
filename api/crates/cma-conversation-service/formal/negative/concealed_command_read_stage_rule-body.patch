@@ -1,0 +1,7 @@
+--- a/src/command_status_rules.rs
++++ b/src/command_status_rules.rs
+@@ -68,3 +68,3 @@
+         CommandReadFailure::Absent | CommandReadFailure::Forbidden => None,
+-        CommandReadFailure::Membership => Some("membership"),
++        CommandReadFailure::Membership => Some("command_read"),
+         CommandReadFailure::OtherAccess => Some("resource_access"),

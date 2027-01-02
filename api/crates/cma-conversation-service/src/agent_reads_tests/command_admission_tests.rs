@@ -227,7 +227,7 @@ async fn status_uses_current_resource_authority_and_does_not_require_old_executi
     *authority.answer.lock().unwrap() = Err(CommandAuthorizationError::Revoked);
     let reader = context("reader");
     assert_eq!(
-        service
+        crate::CommandStatusReader::new(&service)
             .response_status(
                 &reader,
                 Some("selected-credential"),
@@ -240,7 +240,7 @@ async fn status_uses_current_resource_authority_and_does_not_require_old_executi
     assert!(!format!("{receipt:?}").contains("private input"));
     assert_eq!(authority.calls.load(Ordering::SeqCst), 1);
     *authority.membership.lock().unwrap() = Err(MembershipError::NotMember);
-    assert!(service
+    assert!(crate::CommandStatusReader::new(&service)
         .command_status(
             &reader,
             Some("selected-credential"),
@@ -250,7 +250,7 @@ async fn status_uses_current_resource_authority_and_does_not_require_old_executi
         .is_err());
     *authority.membership.lock().unwrap() = Ok(OrganizationRole::Viewer);
     share(&store, Some(grant)).await;
-    assert!(service
+    assert!(crate::CommandStatusReader::new(&service)
         .command_status(
             &reader,
             Some("selected-credential"),
@@ -259,7 +259,7 @@ async fn status_uses_current_resource_authority_and_does_not_require_old_executi
         .await
         .is_err());
     assert_eq!(
-        service
+        crate::CommandStatusReader::new(&service)
             .command_status(&context("owner"), None, &receipt.receipt.command_id)
             .await
             .unwrap(),

@@ -64,7 +64,8 @@ mod reservation_policy;
 mod response_read;
 mod revival_authority;
 mod service;
-mod status;
+mod status_effects;
+mod status_view;
 pub use command_review::{CommandReview, MAX_COMMAND_REVIEW_PAGE};
 mod targeted_control;
 pub(in crate::sandbox) mod trigger;
@@ -142,7 +143,8 @@ pub use queued_cancellation::{
 pub use reservation_policy::validate_command_reservation_policy;
 pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResponseReadError};
 pub use revival_authority::CommandRevivalAuthorization;
-pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
+pub use status_effects::CommandStatusEffects;
+pub use status_view::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{
     steerable, AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
     ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,

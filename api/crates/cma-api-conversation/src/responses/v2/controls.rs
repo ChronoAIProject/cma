@@ -180,8 +180,7 @@ pub(super) async fn status(
     if query.is_err() {
         return query_error();
     }
-    match state
-        .commands
+    match cma_conversation_service::CommandStatusReader::new(&state.commands)
         .command_status(
             &auth.context,
             auth.credential

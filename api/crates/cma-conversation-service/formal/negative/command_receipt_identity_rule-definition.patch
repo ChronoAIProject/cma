@@ -1,0 +1,7 @@
+--- a/src/command_status_rules_spec.rs
++++ b/src/command_status_rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    current <==> (observed matches Some(value) && value@ == expected@)
++    current ==> (observed matches Some(value) && value@ == expected@)
+ }

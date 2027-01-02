@@ -3327,3 +3327,6 @@ mod external_event_diagnostic_policy;
 
 #[path = "boundary/replay_identity.rs"]
 mod replay_identity;
+
+#[path = "boundary/command_status_rules.rs"]
+mod command_status_rules;

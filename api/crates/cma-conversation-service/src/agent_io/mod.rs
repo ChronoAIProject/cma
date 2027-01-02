@@ -7,3 +7,4 @@ pub(crate) mod external_event_read;
 mod external_event_binding_tests;
 pub(crate) mod retained_input;
 pub(crate) mod replay_binding;
+pub(crate) mod status;

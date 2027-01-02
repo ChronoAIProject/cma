@@ -1,0 +1,7 @@
+--- a/src/command_status_rules.rs
++++ b/src/command_status_rules.rs
+@@ -83,3 +83,3 @@
+             expected.as_str() == current.as_str(),
+-        _ => false,
++        _ => true,
+     }

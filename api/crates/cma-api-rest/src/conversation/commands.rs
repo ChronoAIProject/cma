@@ -134,7 +134,7 @@ pub async fn admit_and_wait(
     let receipt = admitted.receipt;
     let observe = async {
         loop {
-            let view = service
+            let view = cma_conversation_service::CommandStatusReader::new(&service)
                 .command_projection(
                     &resource.context,
                     Some(credential.value()),

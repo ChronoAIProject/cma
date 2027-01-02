@@ -1,0 +1,7 @@
+--- a/src/command_status_rules_spec.rs
++++ b/src/command_status_rules_spec.rs
+@@ -54,3 +54,3 @@
+             expected.0@ == current.0@,
+-        _ => false,
++        _ => same,
+     }

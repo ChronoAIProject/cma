@@ -50,4 +50,14 @@ pub open spec fn retired_prompt_recovery_rule(
     }
 }
 
+pub open spec fn command_delivery_source_rule(
+    observed: Option<AgentOperationDelivery>,
+    source: CommandDeliverySource,
+) -> bool {
+    match source {
+        CommandDeliverySource::Observed(delivery) => observed == Some(delivery),
+        CommandDeliverySource::ReadDispatch => observed is None,
+    }
+}
+
 } // verus!
