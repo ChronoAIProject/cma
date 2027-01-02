@@ -288,7 +288,7 @@ async fn reconcile_record(
         Err(EvidenceError::Apply(error)) => return Err(error),
     };
     if cancel.is_some() {
-        if let Some(cutoff) = evidence.verified_missed_interrupt(&command, &agent) {
+        if let Some(cutoff) = evidence.verified_missed_interrupt(&command, &agent)? {
             if let Some(settled) =
                 targeted_control::recover_missed_interrupt(store, &agent, cutoff, &command, session)
                     .await?

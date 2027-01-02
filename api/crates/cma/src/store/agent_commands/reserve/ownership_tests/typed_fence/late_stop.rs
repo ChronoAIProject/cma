@@ -297,6 +297,7 @@ async fn assert_ordered_proof(
         }
         evidence
             .verified_missed_interrupt(pending, &agent)
+            .unwrap()
             .is_some()
     };
     assert!(proven(&logs));

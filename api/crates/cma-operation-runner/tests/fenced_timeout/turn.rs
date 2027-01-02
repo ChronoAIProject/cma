@@ -2360,7 +2360,8 @@ fn verified_evidence_keeps_the_original_fold_and_refusal() {
     assert_eq!(end(EndedDispatch, Ok(InProgress)), Verified("terminal row"));
     assert_eq!(end(MissedWrite, Ok(InProgress)), None);
     assert_eq!(end(EndedDispatch, Ok(Completed)), None);
-    assert_eq!(end(MissedWrite, Err(3)), None);
+    assert_eq!(end(MissedWrite, Err(3)), Refused(3));
+    assert_eq!(end(EndedDispatch, Err(5)), Refused(5));
     let pending = |choice| turn_evidence_custody::<_, u8>(EvidenceCustody::Pending { fold: "fold", choice });
     assert_eq!(pending(Ok(VerificationStep::Retain)), Retain);
     assert_eq!(pending(Ok(VerificationStep::Apply)), Apply("fold"));

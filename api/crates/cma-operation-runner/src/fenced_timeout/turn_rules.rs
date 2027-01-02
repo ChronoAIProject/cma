@@ -4241,7 +4241,8 @@ pub fn turn_evidence_custody<T, E>(input: EvidenceCustody<T, E>) -> EvidenceCust
             match (observed, kind) {
                 (Ok(FinishStatus::Completed), InterruptObservation::MissedWrite)
                 | (Ok(FinishStatus::InProgress), InterruptObservation::EndedDispatch) => Verified(source),
-                _ => None,
+                (Err(original), _) => Refused(original),
+                (Ok(_), _) => None,
             }
         }
         EvidenceCustody::Pending { fold, choice } => match choice {

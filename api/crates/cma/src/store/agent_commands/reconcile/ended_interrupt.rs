@@ -112,7 +112,7 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
             _ => CommandLedgerError::Corrupt.into(),
         })?;
     let terminal = evidence
-        .verified_ended_interrupt(&command, agent, &layer2_core::now_rfc3339())
+        .verified_ended_interrupt(&command, agent, &layer2_core::now_rfc3339())?
         .ok_or(Conflict)?;
     if let Some((binding, _)) =
         targeted_control::checked_cancel(store, &row, &command, Some(&mut *session)).await?

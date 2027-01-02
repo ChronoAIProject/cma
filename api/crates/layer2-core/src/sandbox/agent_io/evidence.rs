@@ -414,13 +414,15 @@ impl CommandEvidence {
     }
     /// A normal end after this exact write can close a scoped Stop as failed.
     /// Never infer it from a write that arrived after the turn had ended.
-    // formal: open — Require the exact completion before releasing the original Interrupt. The staged verified-status call still depends on full ledger validation. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
+    // formal: open — Require the exact completion before releasing the original Interrupt. Forward any verification error unchanged. Full ledger validation remains separate. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn verified_missed_interrupt(
         &self,
         command: &AdmittedAgentCommand,
         agent: &Agent,
-    ) -> Option<&AgentLogEntry> {
-        let end = self.missed_interrupt.as_deref()?;
+    ) -> Result<Option<&AgentLogEntry>, CommandLedgerError> {
+        let Some(end) = self.missed_interrupt.as_deref() else {
+            return Ok(None);
+        };
         let evidence = InterruptEvidence::Missed {
             completed: matches!(end.kind, AgentLogKind::TurnCompleted { .. }),
             delivery: ledger_delivery(self.delivery),
@@ -432,7 +434,7 @@ impl CommandEvidence {
             allowed: turn_interrupt_evidence(evidence),
         };
         let EvidenceCustodyPlan::Verified(source) = turn_evidence_custody(selected) else {
-            return None;
+            return Ok(None);
         };
         let checked = EvidenceCustody::End {
             source,
@@ -440,24 +442,31 @@ impl CommandEvidence {
             kind: InterruptObservation::MissedWrite,
         };
         match turn_evidence_custody(checked) {
-            EvidenceCustodyPlan::Verified(original) => Some(original),
-            _ => None,
+            EvidenceCustodyPlan::Verified(original) => Ok(Some(original)),
+            EvidenceCustodyPlan::Refused(original) => Err(original),
+            _ => Ok(None),
         }
     }
 
     /// The ordered writer rechecks the active turn before invoking a Stop.
     /// Once that turn ends, an expired dispatch cannot authorize a new write.
     /// A previously started write remains uncertain even after retirement.
-    // formal: open — Require exact dispatch and lease expiry before using the original status. Full ledger validation and wall-clock parsing remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
+    // formal: open — Require exact dispatch and lease expiry before using the original status. Forward any verification error unchanged. Ledger validation and clock parsing remain separate. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn verified_ended_interrupt(
         &self,
         command: &AdmittedAgentCommand,
         agent: &Agent,
         now: &str,
-    ) -> Option<&AgentLogEntry> {
-        let end = self.missed_interrupt.as_deref()?;
-        let operation = agent.conversation.operation.as_ref()?;
-        let lease = command.work.lease.as_ref()?;
+    ) -> Result<Option<&AgentLogEntry>, CommandLedgerError> {
+        let Some(end) = self.missed_interrupt.as_deref() else {
+            return Ok(None);
+        };
+        let Some(operation) = agent.conversation.operation.as_ref() else {
+            return Ok(None);
+        };
+        let Some(lease) = command.work.lease.as_ref() else {
+            return Ok(None);
+        };
         let evidence = InterruptEvidence::Ended {
             interrupt: operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt,
             operation: DispatchStamp {
@@ -487,7 +496,7 @@ impl CommandEvidence {
             allowed: turn_interrupt_evidence(evidence),
         };
         let EvidenceCustodyPlan::Verified(source) = turn_evidence_custody(selected) else {
-            return None;
+            return Ok(None);
         };
         let checked = EvidenceCustody::End {
             source,
@@ -495,8 +504,9 @@ impl CommandEvidence {
             kind: InterruptObservation::EndedDispatch,
         };
         match turn_evidence_custody(checked) {
-            EvidenceCustodyPlan::Verified(original) => Some(original),
-            _ => None,
+            EvidenceCustodyPlan::Verified(original) => Ok(Some(original)),
+            EvidenceCustodyPlan::Refused(original) => Err(original),
+            _ => Ok(None),
         }
     }
 

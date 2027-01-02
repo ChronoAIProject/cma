@@ -2268,6 +2268,9 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
     let unavailable = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
         source: 23, observed: Err(33), kind: InterruptObservation::MissedWrite,
     });
+    let ended_error = turn_evidence_custody::<u64, u16>(EvidenceCustody::End {
+        source: 23, observed: Err(35), kind: InterruptObservation::EndedDispatch,
+    });
     let remain = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Retain) });
     let apply = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Ok(VerificationStep::Apply) });
     let error = turn_evidence_custody::<u64, u16>(EvidenceCustody::Pending { fold: 29, choice: Err(33) });
@@ -2284,7 +2287,10 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
         EvidenceCustody::End { source, observed, kind } => {
             let exact = (kind is MissedWrite && observed == Ok(FinishStatus::Completed))
                 || (kind is EndedDispatch && observed == Ok(FinishStatus::InProgress));
-            (plan == Verified(source) <==> exact) && (plan is None <==> !exact)
+            match observed {
+                Ok(_) => (plan == Verified(source) <==> exact) && (plan is None <==> !exact),
+                Err(original) => plan == Refused(original),
+            }
         }
         EvidenceCustody::Pending { fold, choice } => match choice {
             Ok(VerificationStep::Retain) => plan is Retain,
@@ -2294,7 +2300,8 @@ pub fn check_turn_evidence_custody(input: EvidenceCustody<u64, u16>) {
     };
     let ghost witness = relation && prefix == (Prefix { original: 7, cursor: 3 }) && invalid is Invalid
         && valid == Verified(13) && corrupt is Corrupt && qualified == Verified(17) && rejected is None
-        && missed == Verified(19) && ended == Verified(23) && different is None && unavailable is None
+        && missed == Verified(19) && ended == Verified(23) && different is None
+        && unavailable == Refused(33) && ended_error == Refused(35)
         && remain is Retain && apply == Apply(29) && error == Refused(33);
     assert(witness); // checks turn_evidence_custody_result with turn_client::check_turn_evidence_custody in fenced_timeout::turn::verified_evidence_keeps_the_original_fold_and_refusal
 }

@@ -96,17 +96,27 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
         }
         assert!(evidence
             .verified_ended_interrupt(&pending, &ready, &crate::now_rfc3339())
+            .unwrap()
             .is_none());
         assert!(evidence
             .verified_ended_interrupt(&pending, &ready, expiry)
+            .unwrap()
             .is_some());
         assert!(evidence
             .verified_missed_interrupt(&pending, &ready)
+            .unwrap()
             .is_none());
+        let mut unreadable = ready.clone();
+        unreadable.conversation.last_seq += 1;
+        assert_eq!(
+            evidence.verified_ended_interrupt(&pending, &unreadable, expiry),
+            Err(CommandLedgerError::Corrupt),
+        );
         let mut unleased = pending.clone();
         unleased.work.lease = None;
         assert!(evidence
             .verified_ended_interrupt(&unleased, &ready, expiry)
+            .unwrap()
             .is_none());
         let mut confirmed = pending.clone();
         confirmed.work.observation = Some(CommandObservation {
@@ -115,21 +125,25 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
         });
         assert!(evidence
             .verified_ended_interrupt(&confirmed, &ready, expiry)
+            .unwrap()
             .is_none());
         let mut different = ready.clone();
         different.conversation.operation.as_mut().unwrap().sequence += 1;
         assert!(evidence
             .verified_ended_interrupt(&pending, &different, expiry)
+            .unwrap()
             .is_none());
         let mut different = ready.clone();
         different.conversation.runtime_generation = Some(4);
         assert!(evidence
             .verified_ended_interrupt(&pending, &different, expiry)
+            .unwrap()
             .is_none());
         let mut newer = ready.clone();
         newer.conversation.active_turn = Some(newer.conversation.last_seq + 1);
         assert!(evidence
             .verified_ended_interrupt(&pending, &newer, expiry)
+            .unwrap()
             .is_none());
         let proposal = AgentConversationMutation::ended_interrupt(&ready, expiry.clone()).unwrap();
         assert!(proposal.retires_ended_interrupt());

@@ -1475,7 +1475,9 @@ pub open spec fn turn_evidence_custody_result<T, E>(input: &EvidenceCustody<T, E
         EvidenceCustody::End { source, observed, kind } => {
             let exact = (kind is MissedWrite && observed == &Ok(FinishStatus::Completed))
                 || (kind is EndedDispatch && observed == &Ok(FinishStatus::InProgress));
-            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || (plan is None && !exact)
+            (plan == EvidenceCustodyPlan::Verified(*source) && exact)
+                || (observed is Ok && plan is None && !exact)
+                || (observed matches Err(original) && plan == EvidenceCustodyPlan::Refused(*original))
         }
         EvidenceCustody::Pending { fold, choice } =>
             (choice == &Ok(VerificationStep::Retain) && plan is Retain)

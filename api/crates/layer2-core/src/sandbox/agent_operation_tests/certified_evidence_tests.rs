@@ -230,7 +230,7 @@ async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_
     };
     let proof = fold(&case.log);
     assert_eq!(
-        proof.verified_missed_interrupt(&case.command, &case.agent),
+        proof.verified_missed_interrupt(&case.command, &case.agent).unwrap(),
         case.log.last()
     );
     let mut pending = case.command.clone();
@@ -246,6 +246,10 @@ async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_
     let mut wrong = case.agent.clone();
     wrong.conversation.last_seq += 1;
     assert_eq!(
+        proof.verified_missed_interrupt(&case.command, &wrong),
+        Err(CommandLedgerError::Corrupt),
+    );
+    assert_eq!(
         fold(&case.log).apply_pending_interrupt(&mut pending, &mut lane, &wrong),
         Err(CommandLedgerError::Corrupt),
     );
@@ -253,11 +257,11 @@ async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_
     assert_eq!(lane, before);
     let mut active = case.agent.clone();
     active.conversation.active_turn = Some(4);
-    assert!(proof.verified_missed_interrupt(&case.command, &active).is_none());
+    assert!(proof.verified_missed_interrupt(&case.command, &active).unwrap().is_none());
     let mut late = case.log.clone();
     late[6].kind = case.log[7].kind.clone();
     late[7].kind = case.log[6].kind.clone();
-    assert!(fold(&late).verified_missed_interrupt(&case.command, &case.agent).is_none());
+    assert!(fold(&late).verified_missed_interrupt(&case.command, &case.agent).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -305,6 +309,7 @@ async fn interrupted_writer_recovery_matches_certified_and_full_history_in_both_
         for proof in [full, sparse] {
             let terminal = proof
                 .verified_ended_interrupt(&case.command, &case.agent, after)
+                .unwrap()
                 .unwrap();
             assert_eq!(
                 terminal.kind,
@@ -312,6 +317,7 @@ async fn interrupted_writer_recovery_matches_certified_and_full_history_in_both_
             );
             assert!(proof
                 .verified_missed_interrupt(&case.command, &case.agent)
+                .unwrap()
                 .is_none());
         }
     }
