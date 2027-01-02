@@ -427,12 +427,22 @@ pub open spec fn revive_active_source_rule(
 }
 
 pub open spec fn revive_credential_publication_rule<A>(
-    current: Option<&str>, renewed: Option<(&str, A)>, result: ReviveCredentialPublication<A>,
+    current: Option<&str>, renewed: Option<(&str, A)>, queued_keys: Seq<&str>,
+    result: ReviveCredentialPublication<A>,
 ) -> bool {
     match renewed {
         None => result is Keep,
         Some((new, _)) if (current matches Some(previous) && previous@ == new@) => result is Refuse,
-        Some((_, authority)) => result == (ReviveCredentialPublication::Install { authority, revoke: current }),
+        Some((_, expected)) => result matches ReviveCredentialPublication::Install { authority, revoke }
+            && authority == expected
+            && match current {
+                None => revoke is None,
+                Some(previous) => {
+                    let already_queued = exists|index: int| 0 <= index < queued_keys.len()
+                        && (#[trigger] queued_keys[index])@ == previous@;
+                    if already_queued { revoke is None } else { revoke == Some(previous) }
+                },
+            },
     }
 }
 

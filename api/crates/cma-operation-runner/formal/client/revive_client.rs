@@ -41,12 +41,14 @@ pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
     };
 
     proof! { reveal_strlit("a"); reveal_strlit("b"); }
-    let kept = revive_credential_publication::<u64>(Some("a"), None);
-    let same = revive_credential_publication(Some("a"), Some(("a", authority)));
-    let changed = revive_credential_publication(Some("a"), Some(("b", authority)));
-    let empty = revive_credential_publication(None, Some(("b", authority)));
+    let kept = revive_credential_publication::<u64>(Some("a"), None, &["a"]);
+    let same = revive_credential_publication(Some("a"), Some(("a", authority)), &[]);
+    let changed = revive_credential_publication(Some("a"), Some(("b", authority)), &[]);
+    let queued = revive_credential_publication(Some("a"), Some(("b", authority)), &["b", "a"]);
+    let empty = revive_credential_publication(None, Some(("b", authority)), &[]);
     let ghost exact = kept is Keep && same is Refuse
         && changed == (ReviveCredentialPublication::Install { authority, revoke: Some("a") })
+        && queued == (ReviveCredentialPublication::Install { authority, revoke: None })
         && empty == (ReviveCredentialPublication::Install { authority, revoke: None });
     assert(exact); // checks revive_credential_publication_rule with revive_client::revive_publication_installs_exact_renewed_authority in fenced_timeout::retained_revive::revive_active_publication_preserves_credential_revoke_evidence
 }

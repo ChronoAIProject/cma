@@ -816,13 +816,14 @@ pub enum ReviveCredentialPublication<'a, A> {
     Install { authority: A, revoke: Option<&'a str> },
 }
 
-// Rule — An exact credential renewal may install a new key and queue the different prior key for revocation.
+// Rule — Install the exact renewal and append the prior key only if it is not already queued.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures revive_credential_publication_rule(current, renewed, result),
+    ensures revive_credential_publication_rule(current, renewed, queued_keys@, result),
 ))]
 pub fn revive_credential_publication<'a, A>(
     current: Option<&'a str>,
     renewed: Option<(&str, A)>,
+    queued_keys: &[&str],
 ) -> ReviveCredentialPublication<'a, A> {
     let Some((renewed, authority)) = renewed else {
         return ReviveCredentialPublication::Keep;
@@ -830,7 +831,11 @@ pub fn revive_credential_publication<'a, A>(
     if matches!(current, Some(current) if current == renewed) {
         return ReviveCredentialPublication::Refuse;
     }
-    ReviveCredentialPublication::Install { authority, revoke: current }
+    let revoke = match current {
+        Some(key) if revive_roster_index(queued_keys, key).is_none() => Some(key),
+        _ => None,
+    };
+    ReviveCredentialPublication::Install { authority, revoke }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

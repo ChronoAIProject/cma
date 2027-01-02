@@ -118,14 +118,18 @@ fn revive_active_publication_preserves_credential_revoke_evidence() {
         revive_credential_publication, ReviveCredentialPublication::{Install, Keep, Refuse},
     };
     let renewed = "the exact renewed authority";
-    assert_eq!(revive_credential_publication::<&str>(Some("old"), None), Keep);
-    assert_eq!(revive_credential_publication(Some("same"), Some(("same", renewed))), Refuse);
+    assert_eq!(revive_credential_publication::<&str>(Some("old"), None, &["old"]), Keep);
+    assert_eq!(revive_credential_publication(Some("same"), Some(("same", renewed)), &[]), Refuse);
     assert_eq!(
-        revive_credential_publication(Some("old"), Some(("new", renewed))),
+        revive_credential_publication(Some("old"), Some(("new", renewed)), &["unrelated"]),
         Install { authority: renewed, revoke: Some("old") }
     );
     assert_eq!(
-        revive_credential_publication(None, Some(("new", renewed))),
+        revive_credential_publication(Some("old"), Some(("new", renewed)), &["unrelated", "old"]),
+        Install { authority: renewed, revoke: None }
+    );
+    assert_eq!(
+        revive_credential_publication(None, Some(("new", renewed)), &[]),
         Install { authority: renewed, revoke: None }
     );
 }

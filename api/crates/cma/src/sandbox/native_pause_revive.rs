@@ -445,7 +445,7 @@ impl VerifiedReviveBatch {
         at: &str,
     ) -> Result<SandboxLifecycleMutation, SandboxStoreError> {
         use layer2_core::sandbox::store::{SandboxLifecycleAgentScope, SandboxMutationGuard};
-        use layer2_core::sandbox::{RuntimeBinding, SandboxEventKind};
+        use layer2_core::sandbox::{RuntimeBinding, SandboxEventKind, SandboxRevokeDebt};
         use cma_operation_runner::fenced_timeout::revive_rules::{
             revive_active_source, revive_credential_publication, revive_publication_events,
             ReviveCredentialPublication, RevivePublicationEvent,
@@ -481,15 +481,25 @@ impl VerifiedReviveBatch {
         };
         let mut next = current.clone();
         next.lifecycle.interruption = None;
+        let queued_keys = current
+            .credential
+            .revoke_debt
+            .iter()
+            .map(|debt| debt.provider_key_id.as_str())
+            .collect::<Vec<_>>();
         let renewed_generation = match revive_credential_publication(
             current.credential.current.as_ref().map(|authority| authority.provider_key_id.as_str()),
             self.renewed_credential.as_ref().map(|authority| (authority.provider_key_id.as_str(), authority)),
+            &queued_keys,
         ) {
             ReviveCredentialPublication::Keep => None,
             ReviveCredentialPublication::Refuse => return Err(SandboxStoreError::Conflict),
             ReviveCredentialPublication::Install { authority, revoke } => {
                 if let Some(previous) = revoke {
-                    next.credential.queue_revoke(previous.to_owned(), at.to_owned());
+                    next.credential.revoke_debt.push(SandboxRevokeDebt {
+                        provider_key_id: previous.to_owned(),
+                        queued_at: at.to_owned(),
+                    });
                 }
                 next.credential.key_generation = authority.generation;
                 next.credential.current = Some(authority.clone());
