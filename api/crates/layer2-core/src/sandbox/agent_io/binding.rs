@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, BindDecision, ObservedOperation, ProposedBind,
+    turn_bind, turn_bind_gate, BindDecision, BindGate, BindGateStep, ObservedOperation, ProposedBind,
 };
 
 use crate::sandbox::store::AgentConversationMutation;
@@ -23,12 +23,19 @@ pub fn bind_command_dispatch(
     now: &str,
 ) -> Result<CommandDispatch, CommandLedgerError> {
     let envelope = &command.receipt.envelope;
-    if (envelope.authorization.authority_id.starts_with("binding:")
-        || envelope.has_guild_launch_authority())
-        && mutation.execution_fence.is_none()
-    {
-        InterruptBindReject::Authorization.record();
-        return Err(CommandLedgerError::Conflict);
+    let gate = BindGate::Claim {
+        needs_execution: envelope.authorization.authority_id.starts_with("binding:")
+            || envelope.has_guild_launch_authority(),
+        execution: mutation.execution_fence.is_some(),
+        claimed: mutation.command_claim.is_some(),
+    };
+    match turn_bind_gate(gate) {
+        BindGateStep::Authorization => {
+            InterruptBindReject::Authorization.record();
+            return Err(CommandLedgerError::Conflict);
+        }
+        BindGateStep::ValidateClaim => {}
+        _ => return Err(CommandLedgerError::Invalid),
     }
     let claim = mutation
         .command_claim
@@ -36,50 +43,76 @@ pub fn bind_command_dispatch(
         .ok_or(CommandLedgerError::Invalid)?;
     lane.require_claim(claim, now)?;
     command.require_claim(claim, now)?;
-    if lane.lease != command.work.lease || command.receipt.agent_order > lane.last_order {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    if let Some(fence) = &mutation.execution_fence {
-        fence
-            .require_envelope(&command.receipt.envelope)
-            .inspect_err(|_| InterruptBindReject::Authorization.record())
-            .map_err(|_| CommandLedgerError::Conflict)?;
-    } else if let Some(fence) = &mutation.trigger_execution_fence {
-        fence
-            .require_dispatch(command)
-            .map_err(|_| CommandLedgerError::Conflict)?;
-        if !super::is_bound_trigger_first(command, current) {
-            return Err(CommandLedgerError::Conflict);
+    let gate = BindGate::Lane {
+        same_lease: lane.lease == command.work.lease,
+        order: command.receipt.agent_order,
+        last_order: lane.last_order,
+        execution: mutation.execution_fence.is_some(),
+        trigger: mutation.trigger_execution_fence.is_some(),
+    };
+    match turn_bind_gate(gate) {
+        BindGateStep::Execution => {
+            let fence = mutation
+                .execution_fence
+                .as_ref()
+                .ok_or(CommandLedgerError::Conflict)?;
+            fence
+                .require_envelope(envelope)
+                .inspect_err(|_| InterruptBindReject::Authorization.record())
+                .map_err(|_| CommandLedgerError::Conflict)?;
         }
-    } else if command.receipt.envelope.is_first_message()
-        || matches!(
-            command.receipt.envelope.actor,
-            super::AgentActor::Channel { .. }
-        )
-        || command.receipt.envelope.source.kind == super::AgentSourceKind::Channel
-        || command.receipt.envelope.owner
-            != (AgentOwner::Person {
-                subject: current.owner.clone(),
-            })
-    {
-        return Err(CommandLedgerError::Conflict);
+        BindGateStep::Trigger => {
+            let fence = mutation
+                .trigger_execution_fence
+                .as_ref()
+                .ok_or(CommandLedgerError::Conflict)?;
+            fence
+                .require_dispatch(command)
+                .map_err(|_| CommandLedgerError::Conflict)?;
+            if !super::is_bound_trigger_first(command, current) {
+                return Err(CommandLedgerError::Conflict);
+            }
+        }
+        BindGateStep::Personal => {
+            let personal = BindGate::Personal {
+                first: envelope.is_first_message(),
+                channel_actor: matches!(envelope.actor, super::AgentActor::Channel { .. }),
+                channel_source: envelope.source.kind == super::AgentSourceKind::Channel,
+                owner_matches: envelope.owner
+                    == (AgentOwner::Person {
+                        subject: current.owner.clone(),
+                    }),
+            };
+            if turn_bind_gate(personal) != BindGateStep::Personal {
+                return Err(CommandLedgerError::Conflict);
+            }
+        }
+        _ => return Err(CommandLedgerError::Corrupt),
     }
-    if mutation.admission_guard.is_none()
-        || command.predates_owner_restart(current)
-        || current.status == AgentStatus::Restarting
-        || command.status != AgentResponseStatus::Queued
-        || command.work.dispatch.is_some()
-        || InterruptBindReject::QueueExpired.when(command.queue_expired(now))
-        || mutation.agent.id != current.id
-        || command.receipt.envelope.agent_id != current.id
-        || current.requested_stop_reason.is_some()
-        || current
+    let gate = BindGate::Queue {
+        guarded: mutation.admission_guard.is_some(),
+        before_restart: command.predates_owner_restart(current),
+        restarting: current.status == AgentStatus::Restarting,
+        queued: command.status == AgentResponseStatus::Queued,
+        dispatched: command.work.dispatch.is_some(),
+        expired: command.queue_expired(now),
+        agent: current.id.as_str(),
+        proposed: mutation.agent.id.as_str(),
+        command: envelope.agent_id.as_str(),
+        stopping: current.requested_stop_reason.is_some(),
+        blocked: current
             .conversation
             .operation
             .as_ref()
-            .is_some_and(|op| op.blocks_dispatch())
-    {
-        return Err(CommandLedgerError::Conflict);
+            .is_some_and(|op| op.blocks_dispatch()),
+    };
+    match turn_bind_gate(gate) {
+        BindGateStep::InspectOperation => {}
+        BindGateStep::Expired => {
+            InterruptBindReject::QueueExpired.record();
+            return Err(CommandLedgerError::Conflict);
+        }
+        _ => return Err(CommandLedgerError::Conflict),
     }
     let operation = mutation
         .agent
