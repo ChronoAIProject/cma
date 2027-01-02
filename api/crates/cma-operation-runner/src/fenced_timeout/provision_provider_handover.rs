@@ -9,7 +9,7 @@ include!("provision_provider_handover_spec.rs");
 
 /// The exact provider and Store values reached by one rollback stage.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ProviderHandover<'a, Home, Cleanup, Startup, Error> {
+pub enum ProviderHandover<'a, Home, Journal, Cleanup, Startup, Error> {
     Begin {
         kind: MajorOpKind,
         detached: Option<Cleanup>,
@@ -17,6 +17,7 @@ pub enum ProviderHandover<'a, Home, Cleanup, Startup, Error> {
     },
     NativeHome(Option<&'a Home>),
     Journaled(Result<bool, Error>),
+    JournalOpened(Result<Journal, Error>),
     Claim(Result<Option<Option<Cleanup>>, Error>),
     Prepared {
         confirmed: Cleanup,
@@ -41,10 +42,11 @@ pub enum CleanupComparison<'a, Cleanup> {
 /// The next read or the exact result of the handover.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum ProviderHandoverAction<Cleanup, Startup, Error> {
+pub enum ProviderHandoverAction<Journal, Cleanup, Startup, Error> {
     CheckNativeHome,
     ReadJournal,
-    ReadClaim,
+    OpenClaim,
+    ReadClaim(Journal),
     ReadPrepared(Cleanup),
     CompareJournal(Option<Cleanup>),
     ReadStartup(Option<Cleanup>),
@@ -59,10 +61,10 @@ pub enum ProviderHandoverAction<Cleanup, Startup, Error> {
     requires provider_handover_answers(observed, compare),
     ensures provision_provider_handover_result(observed, compare, action),
 ))]
-pub fn provision_provider_handover<Home, Cleanup, Startup, Error>(
-    observed: ProviderHandover<'_, Home, Cleanup, Startup, Error>,
+pub fn provision_provider_handover<Home, Journal, Cleanup, Startup, Error>(
+    observed: ProviderHandover<'_, Home, Journal, Cleanup, Startup, Error>,
     compare: impl FnOnce(CleanupComparison<'_, Cleanup>) -> bool,
-) -> ProviderHandoverAction<Cleanup, Startup, Error> {
+) -> ProviderHandoverAction<Journal, Cleanup, Startup, Error> {
     use ProviderHandover as Observation;
     use ProviderHandoverAction as Action;
 
@@ -88,7 +90,8 @@ pub fn provision_provider_handover<Home, Cleanup, Startup, Error>(
         | Observation::NativeHome(None)
         | Observation::Journaled(Ok(false))
         | Observation::Claim(Ok(None | Some(None))) => Action::CompareJournal(None),
-        Observation::Journaled(Ok(true)) => Action::ReadClaim,
+        Observation::Journaled(Ok(true)) => Action::OpenClaim,
+        Observation::JournalOpened(Ok(journal)) => Action::ReadClaim(journal),
         Observation::Claim(Ok(Some(Some(cleanup)))) => Action::CompareJournal(Some(cleanup)),
         Observation::Prepared {
             confirmed,
@@ -127,6 +130,7 @@ pub fn provision_provider_handover<Home, Cleanup, Startup, Error>(
         }
         Observation::Startup(cleanup, Ok(startup)) => Action::Captured(cleanup, Some(startup)),
         Observation::Journaled(Err(error))
+        | Observation::JournalOpened(Err(error))
         | Observation::Claim(Err(error))
         | Observation::Prepared {
             recorded: Err(error),

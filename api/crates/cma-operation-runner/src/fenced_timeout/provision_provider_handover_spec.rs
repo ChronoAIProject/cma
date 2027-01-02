@@ -22,8 +22,8 @@ pub open spec fn prepared_cleanup_question<'a, C>(
 }
 
 #[verifier::prophetic]
-pub open spec fn provider_handover_answers<H, C, S, E, F: FnOnce(CleanupComparison<'_, C>) -> bool>(
-    observed: ProviderHandover<'_, H, C, S, E>, compare: F,
+pub open spec fn provider_handover_answers<H, J, C, S, E, F: FnOnce(CleanupComparison<'_, C>) -> bool>(
+    observed: ProviderHandover<'_, H, J, C, S, E>, compare: F,
 ) -> bool {
     &&& (observed matches ProviderHandover::Prepared { confirmed, recorded: Ok((engine, Some(Some(recorded)))) }
         ==> cleanup_comparison_answer(compare, prepared_cleanup_question(engine, &confirmed, &recorded)))
@@ -33,9 +33,9 @@ pub open spec fn provider_handover_answers<H, C, S, E, F: FnOnce(CleanupComparis
         )))
 }
 
-pub open spec fn provider_handover_completion<C, S, E>(
+pub open spec fn provider_handover_completion<J, C, S, E>(
     kind: MajorOpKind, cleanup: Option<C>,
-) -> ProviderHandoverAction<C, S, E> {
+) -> ProviderHandoverAction<J, C, S, E> {
     if kind is ClaimPreparedSandbox {
         ProviderHandoverAction::ReadStartup(cleanup)
     } else {
@@ -44,8 +44,8 @@ pub open spec fn provider_handover_completion<C, S, E>(
 }
 
 #[verifier::prophetic]
-pub open spec fn provision_provider_handover_result<H, C, S, E, F: FnOnce(CleanupComparison<'_, C>) -> bool>(
-    observed: ProviderHandover<'_, H, C, S, E>, compare: F, action: ProviderHandoverAction<C, S, E>,
+pub open spec fn provision_provider_handover_result<H, J, C, S, E, F: FnOnce(CleanupComparison<'_, C>) -> bool>(
+    observed: ProviderHandover<'_, H, J, C, S, E>, compare: F, action: ProviderHandoverAction<J, C, S, E>,
 ) -> bool {
     use ProviderHandover as Observation;
     use ProviderHandoverAction as Action;
@@ -64,7 +64,8 @@ pub open spec fn provision_provider_handover_result<H, C, S, E, F: FnOnce(Cleanu
         Observation::NativeHome(present) =>
             action == if present is Some { Action::ReadJournal } else { Action::CompareJournal(None) },
         Observation::Journaled(Ok(journaled)) =>
-            action == if journaled { Action::ReadClaim } else { Action::CompareJournal(None) },
+            action == if journaled { Action::OpenClaim } else { Action::CompareJournal(None) },
+        Observation::JournalOpened(Ok(journal)) => action == Action::ReadClaim(journal),
         Observation::Claim(Ok(row)) =>
             action == Action::CompareJournal(match row { Some(cleanup) => cleanup, None => None }),
         Observation::Prepared { confirmed, recorded: Ok((engine, stored)) } =>
@@ -90,7 +91,7 @@ pub open spec fn provision_provider_handover_result<H, C, S, E, F: FnOnce(Cleanu
             }
         },
         Observation::Startup(cleanup, Ok(startup)) => action == Action::Captured(cleanup, Some(startup)),
-        Observation::Journaled(Err(error)) | Observation::Claim(Err(error))
+        Observation::Journaled(Err(error)) | Observation::JournalOpened(Err(error)) | Observation::Claim(Err(error))
         | Observation::Prepared { recorded: Err(error), .. } | Observation::Startup(_, Err(error)) =>
             action == Action::Refuse(error),
     }

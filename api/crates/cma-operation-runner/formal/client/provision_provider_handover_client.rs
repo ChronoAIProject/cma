@@ -30,47 +30,55 @@ fn compare_checkpoint(input: CleanupComparison<'_, u64>) -> (equal: bool)
 pub fn check_provider_handover(original: u64, foreign: u64, startup: u32, error: u8)
     requires original != foreign, original < u64::MAX,
 {
-    let detached = provision_provider_handover::<u16, u64, u32, u8>(
+    let detached = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Begin { kind: MajorOpKind::ProvisionSandbox, detached: Some(original), prepared: Some(foreign) },
         compare_checkpoint,
     );
-    let cold = provision_provider_handover::<u16, u64, u32, u8>(
+    let cold = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Begin { kind: MajorOpKind::ProvisionSandbox, detached: None, prepared: None },
         compare_checkpoint,
     );
-    let missing = provision_provider_handover::<u16, u64, u32, u8>(
+    let missing = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Begin { kind: MajorOpKind::ClaimPreparedSandbox, detached: None, prepared: None },
         compare_checkpoint,
     );
-    let mismatch = provision_provider_handover::<u16, u64, u32, u8>(
+    let mismatch = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Prepared { confirmed: original, recorded: Ok((true, Some(Some(foreign)))) },
         compare_checkpoint,
     );
-    let retained = provision_provider_handover::<u16, u64, u32, u8>(
+    let retained = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Prepared { confirmed: original, recorded: Ok((true, Some(Some(original)))) },
         compare_checkpoint,
     );
-    let legacy = provision_provider_handover::<u16, u64, u32, u8>(
+    let legacy = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Prepared { confirmed: original, recorded: Ok((false, Some(Some(original + 1)))) },
         compare_checkpoint,
     );
-    let blocked = provision_provider_handover::<u16, u64, u32, u8>(
+    let blocked = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Checkpoint { kind: MajorOpKind::ClaimPreparedSandbox, journal: Some(Some(&foreign)), cleanup: Some(original) },
         compare_checkpoint,
     );
-    let absent = provision_provider_handover::<u16, u64, u32, u8>(
+    let absent = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Checkpoint { kind: MajorOpKind::ProvisionSandbox, journal: Some(None), cleanup: None },
         compare_checkpoint,
     );
-    let complete = provision_provider_handover::<u16, u64, u32, u8>(
+    let complete = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Startup(Some(original), Ok(startup)),
         compare_checkpoint,
     );
-    let fault = provision_provider_handover::<u16, u64, u32, u8>(
+    let fault = provision_provider_handover::<u16, u32, u64, u32, u8>(
         Observation::Startup(Some(original), Err(error)),
         compare_checkpoint,
     );
-    assert(detached == Action::CompareJournal(Some(original)) && cold is CheckNativeHome && missing is Conflict && mismatch is Pending && retained == Action::CompareJournal(Some(original)) && legacy == Action::CompareJournal(Some(original)) && blocked is Pending && absent == Action::Captured(None, None) && complete == Action::Captured(Some(original), Some(startup)) && fault == Action::Refuse(error)); // checks provision_provider_handover_result with provision_provider_handover_client::check_provider_handover in provider_handover::retains_the_original_cleanup_and_read_order
+    let journal = provision_provider_handover::<u16, u32, u64, u32, u8>(
+        Observation::JournalOpened(Ok(startup)),
+        compare_checkpoint,
+    );
+    let journal_fault = provision_provider_handover::<u16, u32, u64, u32, u8>(
+        Observation::JournalOpened(Err(error)),
+        compare_checkpoint,
+    );
+    assert(detached == Action::CompareJournal(Some(original)) && cold is CheckNativeHome && missing is Conflict && mismatch is Pending && retained == Action::CompareJournal(Some(original)) && legacy == Action::CompareJournal(Some(original)) && blocked is Pending && absent == Action::Captured(None, None) && complete == Action::Captured(Some(original), Some(startup)) && fault == Action::Refuse(error) && journal == Action::ReadClaim(startup) && journal_fault == Action::Refuse(error)); // checks provision_provider_handover_result with provision_provider_handover_client::check_provider_handover in provider_handover::retains_the_original_cleanup_and_read_order
 }
 
 }

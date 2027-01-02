@@ -10,8 +10,8 @@ enum StoreFailure {
     StaleCustody,
 }
 
-type Observed<'a> = Observation<'a, u32, u64, u16, StoreFailure>;
-type Step = Action<u64, u16, StoreFailure>;
+type Observed<'a> = Observation<'a, u32, u32, u64, u16, StoreFailure>;
+type Step = Action<u32, u64, u16, StoreFailure>;
 
 #[test]
 fn retains_the_original_cleanup_and_read_order() {
@@ -48,7 +48,15 @@ fn retains_the_original_cleanup_and_read_order() {
         route(Observation::Journaled(Ok(false))),
         Action::CompareJournal(None)
     );
-    assert_eq!(route(Observation::Journaled(Ok(true))), Action::ReadClaim);
+    assert_eq!(route(Observation::Journaled(Ok(true))), Action::OpenClaim);
+    assert_eq!(
+        route(Observation::JournalOpened(Ok(77))),
+        Action::ReadClaim(77)
+    );
+    assert_eq!(
+        route(Observation::JournalOpened(Err(StoreFailure::StaleCustody))),
+        Action::Refuse(StoreFailure::StaleCustody),
+    );
     assert_eq!(
         route(Observation::Journaled(Err(StoreFailure::StaleCustody))),
         Action::Refuse(StoreFailure::StaleCustody),
@@ -98,7 +106,7 @@ fn retains_the_original_cleanup_and_read_order() {
             (30, Action::CompareJournal(Some(30))),
             (31, Action::Pending),
         ] {
-            let actual = provision_provider_handover::<u32, u64, u16, StoreFailure>(
+            let actual = provision_provider_handover::<u32, u32, u64, u16, StoreFailure>(
                 Observation::Prepared {
                     confirmed: 30,
                     recorded: Ok((engine, Some(Some(recorded)))),
@@ -138,7 +146,7 @@ fn retains_the_original_cleanup_and_read_order() {
         (ProvisionSandbox, None, Some(22), Action::Pending),
     ] {
         assert_eq!(
-            provision_provider_handover::<u32, u64, u16, StoreFailure>(
+            provision_provider_handover::<u32, u32, u64, u16, StoreFailure>(
                 Observation::Checkpoint {
                     kind,
                     journal: Some(proved),
