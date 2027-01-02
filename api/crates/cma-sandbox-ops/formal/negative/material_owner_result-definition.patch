@@ -1,7 +1,5 @@
 --- a/src/credential_replay_spec.rs
 +++ b/src/credential_replay_spec.rs
-@@ -10,2 +10,2 @@
--    if !exact {
+@@ -11,1 +11,1 @@
 -        result is Refuse
-+    if !exact {
 +        result is Refuse || result is ReadSource

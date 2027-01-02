@@ -1,6 +1,7 @@
 use cma_sandbox_ops::credential_replay::{
-    MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations, ReplayAuthority, ReplayGrant,
-    ReplayIntent, ReplayMaterialAction, ReplayObservations, material_owner, replay_material,
+    material_owner, replay_material, IssuanceIdentity, MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations,
+    MaterialSource, ReplayAuthority, ReplayGrant, ReplayIntent, ReplayMaterialAction,
+    ReplayObservations,
 };
 
 #[test]
@@ -16,7 +17,7 @@ fn material_owner_checks_identifiers_before_source_material_and_connection() {
     };
     let unread = MaterialOwnerObservations::default();
     let source = MaterialOwnerObservations {
-        source: Some(true),
+        source: Some((MaterialSource::Managed, MaterialSource::Managed)),
         ..unread
     };
     let material = MaterialOwnerObservations {
@@ -37,7 +38,12 @@ fn material_owner_checks_identifiers_before_source_material_and_connection() {
     assert_eq!(material_owner(&expected, &expected, all), Accept);
     for observed in [
         MaterialOwnerObservations {
-            source: Some(false),
+            source: Some((
+                MaterialSource::Managed,
+                MaterialSource::Provided {
+                    key_sha256: "shared",
+                },
+            )),
             ..all
         },
         MaterialOwnerObservations {
@@ -62,19 +68,25 @@ fn replay_material_reads_only_after_exact_custody_and_issuance() {
         issued_at: "issued",
         grant_fingerprint: "expected",
     });
+    let prepared = IssuanceIdentity::Prepared {
+        provider_identity: String::new(),
+        request_digest: String::new(),
+    };
     let intent = ReplayIntent {
-        prepared: true,
+        identity: &prepared,
         originating_fence: 7,
         generation: 5,
         created_at: "issued",
     };
+    let clock_read: Result<u64, ()> = Ok(11);
     let unread = ReplayObservations {
         clock_seconds: None,
+        originating_fence: Some(7),
         expiry_seconds: None,
         grant_fingerprint: None,
     };
     let now = ReplayObservations {
-        clock_seconds: Some(Some(11)),
+        clock_seconds: Some(&clock_read),
         ..unread
     };
     let expired = ReplayObservations {
@@ -90,15 +102,47 @@ fn replay_material_reads_only_after_exact_custody_and_issuance() {
         ..live
     };
     for (grant, observation, expected) in [
-        (ReplayGrant::Existing, unread, ReturnOwned),
-        (ReplayGrant::Create(7), unread, ReadClock),
-        (ReplayGrant::Create(7), now, ReadExpiry),
-        (ReplayGrant::Create(7), expired, Uncertain),
-        (ReplayGrant::Revive(7), live, ReadFingerprint),
-        (ReplayGrant::Revive(7), read(Some("other")), Uncertain),
-        (ReplayGrant::Revive(7), read(None), Uncertain),
-        (ReplayGrant::Revive(7), read(Some("expected")), ReturnOwned),
-        (ReplayGrant::Revive(8), live, Uncertain),
+        (None, unread, ReturnOwned),
+        (Some(ReplayGrant::Active(())), unread, ReturnOwned),
+        (
+            Some(ReplayGrant::Revive(7)),
+            ReplayObservations {
+                originating_fence: None,
+                ..now
+            },
+            ReplayMaterialAction::ReadOrigin(7),
+        ),
+        (Some(ReplayGrant::<u64, ()>::Create(7)), unread, ReadClock),
+        (Some(ReplayGrant::<u64, ()>::Create(7)), now, ReadExpiry),
+        (Some(ReplayGrant::<u64, ()>::Create(7)), expired, Uncertain),
+        (
+            Some(ReplayGrant::<u64, ()>::Revive(7)),
+            live,
+            ReadFingerprint,
+        ),
+        (
+            Some(ReplayGrant::<u64, ()>::Revive(7)),
+            read(Some("other")),
+            Uncertain,
+        ),
+        (
+            Some(ReplayGrant::<u64, ()>::Revive(7)),
+            read(None),
+            Uncertain,
+        ),
+        (
+            Some(ReplayGrant::<u64, ()>::Revive(7)),
+            read(Some("expected")),
+            ReturnOwned,
+        ),
+        (
+            Some(ReplayGrant::<u64, ()>::Revive(8)),
+            ReplayObservations {
+                originating_fence: Some(8),
+                ..live
+            },
+            Uncertain,
+        ),
     ] {
         assert_eq!(
             replay_material(authority, grant, intent, observation),
@@ -106,7 +150,12 @@ fn replay_material_reads_only_after_exact_custody_and_issuance() {
         );
     }
     assert_eq!(
-        replay_material(None, ReplayGrant::Create(7), intent, unread),
+        replay_material(
+            None,
+            Some(ReplayGrant::<u64, ()>::Create(7)),
+            intent,
+            unread
+        ),
         ReturnOwned
     );
 }

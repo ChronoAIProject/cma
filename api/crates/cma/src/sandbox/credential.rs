@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use cma_sandbox_ops::credential_replay::{
-    material_owner, MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations,
+    material_owner, MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations, MaterialSource,
 };
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
 use layer2_core::{rfc3339_at, SandboxId, SubjectId};
@@ -312,7 +312,10 @@ fn owned_material(
                 ));
             }
             MaterialOwnerAction::ReadSource => {
-                observed.source = Some(material.source == sandbox.credential.source);
+                observed.source = Some((
+                    material_source(&material.source),
+                    material_source(&sandbox.credential.source),
+                ));
             }
             MaterialOwnerAction::ReadMaterial => observed.material = Some(material.matches_source()),
             MaterialOwnerAction::ReadConnection => {
@@ -320,6 +323,28 @@ fn owned_material(
             }
             MaterialOwnerAction::Accept => return Ok(material),
         }
+    }
+}
+
+// formal: blocked — Borrow the exact stored credential source fields for the Ops custody check. | cross-crate credential source representation | material_owner compares the supplied source variant and fields after exact owner and Sandbox identity. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
+fn material_source(source: &layer2_core::sandbox::SandboxCredentialSource) -> MaterialSource<'_> {
+    use layer2_core::sandbox::{RepositoryCredentialRequirement, SandboxCredentialSource};
+    match source {
+        SandboxCredentialSource::Managed => MaterialSource::Managed,
+        SandboxCredentialSource::ManagedConnection { initial } => MaterialSource::ManagedConnection {
+            service: initial.selection.service.as_str(),
+            connection: &initial.selection.connection_id,
+            repository: &initial.repository,
+            public_write: matches!(
+                initial.requirement,
+                RepositoryCredentialRequirement::PublicRepositoryWrite
+            ),
+        },
+        SandboxCredentialSource::Binding { binding_id, tool_endpoint } => MaterialSource::Binding {
+            id: binding_id,
+            tool_endpoint: tool_endpoint.as_deref(),
+        },
+        SandboxCredentialSource::Provided { key_sha256 } => MaterialSource::Provided { key_sha256 },
     }
 }
 

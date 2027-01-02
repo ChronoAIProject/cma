@@ -46,12 +46,8 @@ pub(crate) struct CredentialMaintenanceGrant {
     pub(crate) lease_until_ms: i64,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CredentialIssuanceFence<'a> {
-    Create(&'a OperationContext),
-    Revive(&'a OperationContext),
-    Active(&'a CredentialMaintenanceGrant),
-}
+pub(crate) type CredentialIssuanceFence<'a> =
+    cma_sandbox_ops::credential_replay::ReplayGrant<&'a OperationContext, &'a CredentialMaintenanceGrant>;
 
 pub(super) struct ManagedMaintenance {
     credentials: Arc<ManagedSandboxCredentials>,

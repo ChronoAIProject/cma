@@ -22,9 +22,28 @@ pub enum MaterialOwnerAction {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MaterialSource<'a> {
+    Managed,
+    ManagedConnection {
+        service: &'a str,
+        connection: &'a str,
+        repository: &'a str,
+        public_write: bool,
+    },
+    Binding {
+        id: &'a str,
+        tool_endpoint: Option<&'a str>,
+    },
+    Provided {
+        key_sha256: &'a str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Default)]
-pub struct MaterialOwnerObservations {
-    pub source: Option<bool>,
+pub struct MaterialOwnerObservations<'a> {
+    pub source: Option<(MaterialSource<'a>, MaterialSource<'a>)>,
     pub material: Option<bool>,
     pub connection: Option<bool>,
 }
@@ -36,17 +55,61 @@ pub struct MaterialOwnerObservations {
 pub fn material_owner(
     actual: &MaterialOwner<'_>,
     expected: &MaterialOwner<'_>,
-    observed: MaterialOwnerObservations,
+    observed: MaterialOwnerObservations<'_>,
 ) -> MaterialOwnerAction {
     use MaterialOwnerAction::{Accept, ReadConnection, ReadMaterial, ReadSource, Refuse};
 
     if actual.owner != expected.owner || actual.sandbox != expected.sandbox {
         return Refuse;
     }
-    match observed.source {
-        None => return ReadSource,
-        Some(false) => return Refuse,
-        Some(true) => {}
+    let Some((actual_source, expected_source)) = observed.source else {
+        return ReadSource;
+    };
+    let same_source = match (actual_source, expected_source) {
+        (MaterialSource::Managed, MaterialSource::Managed) => true,
+        (
+            MaterialSource::ManagedConnection {
+                service,
+                connection,
+                repository,
+                public_write,
+            },
+            MaterialSource::ManagedConnection {
+                service: expected_service,
+                connection: expected_connection,
+                repository: expected_repository,
+                public_write: expected_public_write,
+            },
+        ) => {
+            service == expected_service
+                && connection == expected_connection
+                && repository == expected_repository
+                && public_write == expected_public_write
+        }
+        (
+            MaterialSource::Binding { id, tool_endpoint },
+            MaterialSource::Binding {
+                id: expected_id,
+                tool_endpoint: expected_endpoint,
+            },
+        ) => {
+            id == expected_id
+                && match (tool_endpoint, expected_endpoint) {
+                    (Some(actual), Some(expected)) => actual == expected,
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        (
+            MaterialSource::Provided { key_sha256 },
+            MaterialSource::Provided {
+                key_sha256: expected_key_sha256,
+            },
+        ) => key_sha256 == expected_key_sha256,
+        _ => false,
+    };
+    if !same_source {
+        return Refuse;
     }
     match observed.material {
         None => return ReadMaterial,
@@ -69,9 +132,26 @@ pub struct ReplayAuthority<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum IssuanceIdentity {
+    Prepared {
+        provider_identity: String,
+        request_digest: String,
+    },
+    /// An old worker may have dispatched without recording a request. Preserve
+    /// that uncertainty rather than inventing a digest or a no-send proof.
+    LegacyUnobserved,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReplayIntent<'a> {
-    pub prepared: bool,
+    pub identity: &'a IssuanceIdentity,
     pub originating_fence: u64,
     pub generation: u64,
     pub created_at: &'a str,
@@ -79,26 +159,28 @@ pub struct ReplayIntent<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub enum ReplayGrant {
-    Existing,
-    Create(u64),
-    Revive(u64),
+pub enum ReplayGrant<Operation, Maintenance> {
+    Create(Operation),
+    Revive(Operation),
+    Active(Maintenance),
 }
 
 /// An outer absence requests the read. An inner absence records a failed read.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct ReplayObservations<'a> {
-    pub clock_seconds: Option<Option<u64>>,
+pub struct ReplayObservations<'a, ClockError> {
+    pub clock_seconds: Option<&'a Result<u64, ClockError>>,
+    pub originating_fence: Option<u64>,
     pub expiry_seconds: Option<Option<u64>>,
     pub grant_fingerprint: Option<Option<&'a str>>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReplayMaterialAction {
+pub enum ReplayMaterialAction<Operation> {
     ReturnOwned,
     ReadClock,
+    ReadOrigin(Operation),
     ReadExpiry,
     ReadFingerprint,
     Uncertain,
@@ -108,26 +190,33 @@ pub enum ReplayMaterialAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures replay_material_result(authority, grant, intent, observations, result),
 ))]
-pub fn replay_material(
+pub fn replay_material<Operation, Maintenance, ClockError>(
     authority: Option<ReplayAuthority<'_>>,
-    grant: ReplayGrant,
+    grant: Option<ReplayGrant<Operation, Maintenance>>,
     intent: ReplayIntent<'_>,
-    observations: ReplayObservations<'_>,
-) -> ReplayMaterialAction {
-    use ReplayMaterialAction::{ReadClock, ReadExpiry, ReadFingerprint, ReturnOwned, Uncertain};
+    observations: ReplayObservations<'_, ClockError>,
+) -> ReplayMaterialAction<Operation> {
+    use ReplayMaterialAction::{
+        ReadClock, ReadExpiry, ReadFingerprint, ReadOrigin, ReturnOwned, Uncertain,
+    };
 
-    let (Some(authority), ReplayGrant::Create(origin) | ReplayGrant::Revive(origin)) =
+    let (Some(authority), Some(ReplayGrant::Create(operation) | ReplayGrant::Revive(operation))) =
         (authority, grant)
     else {
         return ReturnOwned;
     };
     let now = match observations.clock_seconds {
         None => return ReadClock,
-        Some(None) => return Uncertain,
-        Some(Some(now)) => now,
+        Some(Err(_)) => return Uncertain,
+        Some(Ok(now)) => *now,
     };
-    if !intent.prepared
-        || intent.originating_fence != origin
+    if !matches!(intent.identity, IssuanceIdentity::Prepared { .. }) {
+        return Uncertain;
+    }
+    let Some(origin) = observations.originating_fence else {
+        return ReadOrigin(operation);
+    };
+    if intent.originating_fence != origin
         || authority.generation != intent.generation
         || authority.issued_at != intent.created_at
     {

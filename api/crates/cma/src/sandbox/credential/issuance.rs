@@ -21,17 +21,7 @@ pub(crate) enum IssuanceState {
     Accepted,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum IssuanceIdentity {
-    Prepared {
-        provider_identity: String,
-        request_digest: String,
-    },
-    /// An old worker may have dispatched without recording a request. Preserve
-    /// that uncertainty rather than inventing a digest or a no-send proof.
-    LegacyUnobserved,
-}
+pub(crate) use cma_sandbox_ops::credential_replay::IssuanceIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -186,7 +176,7 @@ impl ManagedSandboxCredentials {
         grant: IssuanceGrant<'_>,
         prepare_by: Option<tokio::time::Instant>,
     ) -> Result<CredentialMaterial, CredentialError> {
-        let (keys, holder, fence, custody) = match &grant {
+        let (keys, holder, fence, custody, replay_grant) = match &grant {
             #[cfg(test)]
             IssuanceGrant::Legacy { holder, fence } => (
                 sandbox
@@ -205,6 +195,7 @@ impl ManagedSandboxCredentials {
                 *holder,
                 *fence,
                 self.custody.as_ref(),
+                None,
             ),
             IssuanceGrant::Admitted { custody, fence } => {
                 let (keys, member, origin) = match fence {
@@ -227,6 +218,7 @@ impl ManagedSandboxCredentials {
                     member,
                     origin,
                     *custody as &dyn SandboxCredentialCustody,
+                    Some(*fence),
                 )
             }
         };
@@ -261,12 +253,7 @@ impl ManagedSandboxCredentials {
                     .await
                     .map_err(custody_error)?
                     .ok_or(CredentialError::Uncertain)?;
-                let fence = match &grant {
-                    IssuanceGrant::Admitted { fence, .. } => Some(*fence),
-                    #[cfg(test)]
-                    IssuanceGrant::Legacy { .. } => None,
-                };
-                return fingerprint::replay_material(material, sandbox, fence, intent, now);
+                return fingerprint::replay_material(material, sandbox, replay_grant, intent, now);
             }
             if intent.generation > sandbox.credential.key_generation {
                 // A request/generation change cannot skip an accepted result
