@@ -17,6 +17,8 @@ mod sandbox_lifecycle_validation;
 mod sandbox_runtime_validation;
 #[path = "boundary/sandbox_service_validation.rs"]
 mod sandbox_service_validation;
+#[path = "boundary/sandbox_validation_order.rs"]
+mod sandbox_validation_order;
 #[path = "boundary/sandbox_validation.rs"]
 mod sandbox_validation;
 

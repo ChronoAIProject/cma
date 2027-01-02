@@ -26,6 +26,23 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Run Sandbox validation stages in their original first-refusal order."
+items = [
+    "sandbox_validation_order",
+    "sandbox_validation_order::SandboxValidationStage",
+    "sandbox_validation_order::SandboxValidationStage::Header",
+    "sandbox_validation_order::SandboxValidationStage::RetirementRecovery",
+    "sandbox_validation_order::SandboxValidationStage::CredentialAndWork",
+    "sandbox_validation_order::SandboxValidationStage::ServiceAccess",
+    "sandbox_validation_order::SandboxValidationStage::Lifecycle",
+    "sandbox_validation_order::SandboxValidationStage::RuntimeGeneration",
+    "sandbox_validation_order::SandboxValidationStage::CheckpointCapture",
+    "sandbox_validation_order::SandboxValidationStage::Tail",
+    "sandbox_validation_order::sandbox_validation_order",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify original provisioning execution bounds and the retained Home receipt."
 items = [
     "bootstrap_inputs",

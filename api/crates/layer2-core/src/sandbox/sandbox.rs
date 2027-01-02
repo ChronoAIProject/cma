@@ -4,6 +4,9 @@ use cma_sandbox_domain::sandbox_operation::operation_owns_work;
 use cma_sandbox_domain::sandbox_validation::{
     sandbox_tail, SandboxHeaderRefusal, SandboxTailRefusal,
 };
+use cma_sandbox_domain::sandbox_validation_order::{
+    sandbox_validation_order, SandboxValidationStage,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -120,12 +123,22 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: open — The exact header and tail surround the existing ordered retained-state validation.
+    // formal: open — Run the original ordered Sandbox validators through the aggregate rule.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        use cma_sandbox_domain::sandbox_credential_validation::{
-            sandbox_credential_work, sandbox_retirement_recovery,
-        };
+        use SandboxValidationStage::*;
+        sandbox_validation_order(|stage| match stage {
+            Header => self.validate_header(),
+            RetirementRecovery => self.validate_retirement_recovery(),
+            CredentialAndWork => self.validate_credential_and_work(),
+            ServiceAccess => self.validate_service_access(),
+            Lifecycle => self.lifecycle.validate(self),
+            RuntimeGeneration => self.validate_runtime_generation(),
+            CheckpointCapture => self.validate_checkpoint_capture(),
+            Tail => self.validate_tail(),
+        })
+    }
 
+    fn validate_header(&self) -> Result<(), SandboxModelError> {
         sandbox_entry_header(
             self.work.execution.map(|execution| {
                 (
@@ -149,7 +162,12 @@ impl Sandbox {
                 SandboxEntryRefusal::Header(SandboxHeaderRefusal::Revision) => "sandbox.revision",
                 SandboxEntryRefusal::Header(SandboxHeaderRefusal::Failure) => "sandbox.failure",
             })
-        })?;
+        })
+    }
+
+    fn validate_retirement_recovery(&self) -> Result<(), SandboxModelError> {
+        use cma_sandbox_domain::sandbox_credential_validation::sandbox_retirement_recovery;
+
         let recovery = self.work.retirement_credential_recovery.as_ref();
         if !sandbox_retirement_recovery(
             self.status,
@@ -161,6 +179,12 @@ impl Sandbox {
                 "sandbox.work.retirement_credential_recovery",
             ));
         }
+        Ok(())
+    }
+
+    fn validate_credential_and_work(&self) -> Result<(), SandboxModelError> {
+        use cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work;
+
         if !self.credential.validate()
             || !sandbox_credential_work(
                 self.work.next_fence,
@@ -171,10 +195,10 @@ impl Sandbox {
                 "sandbox.credential_or_work",
             ));
         }
-        self.validate_service_access()?;
-        self.lifecycle.validate(self)?;
-        self.validate_runtime_generation()?;
-        self.validate_checkpoint_capture()?;
+        Ok(())
+    }
+
+    fn validate_tail(&self) -> Result<(), SandboxModelError> {
         sandbox_tail(
             self.status,
             self.runtime.as_ref(),
