@@ -78,7 +78,11 @@ pub fn active_removal_child_action(
     if !removal_child_belongs(workspace, child) {
         return Conflict;
     }
-    let parent = AdmissionState::new(SandboxStatus::Active);
+    let parent = AdmissionState {
+        sandbox: SandboxStatus::Active,
+        in_flight_update_target: None,
+        has_working_agent: false,
+    };
     match status {
         AgentStatus::Paused => Stop,
         AgentStatus::Stopped | AgentStatus::Failed => {
