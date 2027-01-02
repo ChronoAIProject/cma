@@ -834,4 +834,25 @@ pub open spec fn turn_reconcile_hint_result(
     (step is Current && current) || (step is Streaming && streaming)
         || (step is Read && !current && !streaming)
 }
+
+pub open spec fn turn_ownership_result(check: OwnershipCheck, step: OwnershipStep) -> bool {
+    match check {
+        OwnershipCheck::Scope { configured, needs_agent } =>
+            (step is Acquire && configured && needs_agent)
+                || (step is Ledger && (!configured || !needs_agent)),
+        OwnershipCheck::Prompt { owned, message, can_start } => {
+            let prompt = owned && message;
+            (step is CheckPrompt && prompt && can_start is None)
+                || (step is Cooldown && prompt && (can_start matches Some(open) && !open))
+                || (step is Ready && (!prompt || (can_start matches Some(open) && open)))
+        }
+        OwnershipCheck::Reconcile { stale, configured, continuation } => {
+            let retry = stale && configured && continuation;
+            (step is RetryOwned && retry) || (step is UseResult && !retry)
+        }
+        OwnershipCheck::Readback { missing, terminal } =>
+            (step is Stop && (missing || terminal)) || (step is Pace && !missing && !terminal),
+        OwnershipCheck::Refusal { available } => (step is Write && available) || (step is Wait && !available),
+    }
+}
 }

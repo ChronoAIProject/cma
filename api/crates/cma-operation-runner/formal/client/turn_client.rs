@@ -1213,4 +1213,31 @@ pub fn check_turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) {
         && leased is Read && failure is Read && terminal is Read && waiting is Read;
     assert(exact); // checks turn_reconcile_hint_result with turn_client::check_turn_reconcile_hint in fenced_timeout::turn::reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix
 }
+
+pub fn check_turn_ownership(check: OwnershipCheck) {
+    let step = turn_ownership(check);
+    let ledger = turn_ownership(OwnershipCheck::Scope { configured: false, needs_agent: true });
+    let personal = turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: false });
+    let owner = turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: true });
+    let prompt = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: None });
+    let busy = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: Some(false) });
+    let ready = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: Some(true) });
+    let control = turn_ownership(OwnershipCheck::Prompt { owned: true, message: false, can_start: None });
+    let plain = turn_ownership(OwnershipCheck::Prompt { owned: false, message: true, can_start: None });
+    let retry = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: true, continuation: true });
+    let other = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: true, continuation: false });
+    let absent = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: false, continuation: true });
+    let current = turn_ownership(OwnershipCheck::Reconcile { stale: false, configured: true, continuation: true });
+    let missing = turn_ownership(OwnershipCheck::Readback { missing: true, terminal: false });
+    let terminal = turn_ownership(OwnershipCheck::Readback { missing: false, terminal: true });
+    let retained = turn_ownership(OwnershipCheck::Readback { missing: false, terminal: false });
+    let write = turn_ownership(OwnershipCheck::Refusal { available: true });
+    let wait = turn_ownership(OwnershipCheck::Refusal { available: false });
+    let ghost exact = (step is RetryOwned ==> (check matches OwnershipCheck::Reconcile { stale, configured, continuation }
+        && stale && configured && continuation)) && ledger is Ledger && personal is Ledger && owner is Acquire
+        && prompt is CheckPrompt && busy is Cooldown && ready is Ready && control is Ready && plain is Ready
+        && retry is RetryOwned && other is UseResult && absent is UseResult && current is UseResult
+        && missing is Stop && terminal is Stop && retained is Pace && write is Write && wait is Wait;
+    assert(exact); // checks turn_ownership_result with turn_client::check_turn_ownership in fenced_timeout::turn::ownership_retries_only_a_stale_continuation_and_paces_live_work
+}
 }

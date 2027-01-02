@@ -1709,3 +1709,27 @@ fn reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix() {
     assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, generation: None, ..row })), Read);
     assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, agent: "b", ..row })), Read);
 }
+
+#[test]
+fn ownership_retries_only_a_stale_continuation_and_paces_live_work() {
+    use OwnershipStep::*;
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: false }), Ledger);
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: false, needs_agent: true }), Ledger);
+    assert_eq!(turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: true }), Acquire);
+    let prompt = |owned, message, can_start| turn_ownership(OwnershipCheck::Prompt { owned, message, can_start });
+    assert_eq!(prompt(true, true, None), CheckPrompt);
+    assert_eq!(prompt(true, true, Some(false)), Cooldown);
+    assert_eq!(prompt(true, true, Some(true)), Ready);
+    assert_eq!(prompt(true, false, None), Ready);
+    assert_eq!(prompt(false, true, None), Ready);
+    let retry = |stale, configured, continuation| turn_ownership(OwnershipCheck::Reconcile { stale, configured, continuation });
+    assert_eq!(retry(true, true, true), RetryOwned);
+    assert_eq!(retry(true, false, true), UseResult);
+    assert_eq!(retry(true, true, false), UseResult);
+    assert_eq!(retry(false, true, true), UseResult);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: true, terminal: false }), Stop);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: false, terminal: true }), Stop);
+    assert_eq!(turn_ownership(OwnershipCheck::Readback { missing: false, terminal: false }), Pace);
+    assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: true }), Write);
+    assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: false }), Wait);
+}

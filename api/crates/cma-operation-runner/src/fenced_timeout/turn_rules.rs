@@ -2621,3 +2621,59 @@ pub fn turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) -> ReconcileHint
         Read
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum OwnershipCheck {
+    Scope { configured: bool, needs_agent: bool },
+    Prompt { owned: bool, message: bool, can_start: Option<bool> },
+    Reconcile { stale: bool, configured: bool, continuation: bool },
+    Readback { missing: bool, terminal: bool },
+    Refusal { available: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipStep {
+    Ledger,
+    Acquire,
+    CheckPrompt,
+    Ready,
+    Cooldown,
+    RetryOwned,
+    UseResult,
+    Stop,
+    Pace,
+    Write,
+    Wait,
+}
+
+// Rule — Acquire only the required owner, then preserve the original recovery and refusal paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_ownership_result(check, step),
+))]
+pub fn turn_ownership(check: OwnershipCheck) -> OwnershipStep {
+    use OwnershipStep::*;
+    match check {
+        OwnershipCheck::Scope { configured, needs_agent } => {
+            if configured && needs_agent { Acquire } else { Ledger }
+        }
+        OwnershipCheck::Prompt { owned, message, can_start } => {
+            if !owned || !message {
+                return Ready;
+            }
+            match can_start {
+                None => CheckPrompt,
+                Some(false) => Cooldown,
+                Some(true) => Ready,
+            }
+        }
+        OwnershipCheck::Reconcile { stale, configured, continuation } => {
+            if stale && configured && continuation { RetryOwned } else { UseResult }
+        }
+        OwnershipCheck::Readback { missing, terminal } => {
+            if missing || terminal { Stop } else { Pace }
+        }
+        OwnershipCheck::Refusal { available } => if available { Write } else { Wait },
+    }
+}
