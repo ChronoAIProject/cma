@@ -61,7 +61,7 @@ pub(super) async fn refresh(
 ) -> Result<(), StoreError> {
     // Keep the handle and let the normal token expiry govern this read.
     let handle = state.renewal() == crate::person_access::Renewal::Handle;
-    if handle && (auth.access_offer.off() || (!first && !auth.key_access_offered())) {
+    if handle && auth.access_offer.off() {
         return Ok(());
     }
     if let Some(tokens) = state.tokens.as_ref().filter(|_| !first) {

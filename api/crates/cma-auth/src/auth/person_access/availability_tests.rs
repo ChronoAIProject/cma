@@ -256,37 +256,30 @@ async fn an_expired_handle_is_preserved_across_a_provider_refusal() {
 }
 
 #[tokio::test]
-async fn an_unconfirmed_or_expired_offer_preserves_a_due_handle_until_the_key_question() {
-    let f = Fixture::configured(vec![], true).await;
-    f.auth
-        .publish_access(&request(), None, f.fetch().await)
-        .await
-        .unwrap();
-    let row = expire(&f).await;
-    tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(601)).await;
-    tokio::time::resume();
-    assert!(!f.auth.key_access_offered() && !f.auth.key_access_off());
-    ordinary(&routes(&f), CREATE, true, 9).await;
-    assert!(f
-        .auth
-        .delegated_credential_for(&row.subject)
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(f.calls.lock().unwrap().exchanges, 0);
-    assert_eq!(f.auth.probe_key_access().await, BindingOffer::Offered);
-    assert!(f
-        .auth
-        .delegated_credential_for(&row.subject)
-        .await
-        .unwrap()
-        .is_some());
-    let calls = f.calls.lock().unwrap();
-    assert_eq!(
-        (calls.probes, calls.posts.len(), calls.exchanges),
-        (1, 1, 1)
-    );
+async fn a_due_handle_renews_without_a_binding_request_unless_the_application_is_off() {
+    for off in [false, true] {
+        let f = Fixture::configured(vec![], true).await;
+        f.auth
+            .publish_access(&request(), None, f.fetch().await)
+            .await
+            .unwrap();
+        let row = expire(&f).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(601)).await;
+        tokio::time::resume();
+        assert!(!f.auth.key_access_offered() && !f.auth.key_access_off());
+        if off {
+            f.auth.access_offer.observe(FetchAnswer::NotOffered);
+        }
+        let before = f.calls.lock().unwrap().posts.len();
+        ordinary(&routes(&f), CREATE, true, 9).await;
+        let token = f.auth.delegated_credential_for(&row.subject).await.unwrap();
+        assert_eq!(token.is_some(), !off);
+        let calls = f.calls.lock().unwrap();
+        assert_eq!(calls.probes, 0);
+        assert_eq!(calls.posts.len(), before);
+        assert_eq!(calls.exchanges, usize::from(!off));
+    }
 }
 
 #[tokio::test]
