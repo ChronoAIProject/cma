@@ -1,0 +1,7 @@
+--- a/src/create_rollback/stored_document_custody_spec.rs
++++ b/src/create_rollback/stored_document_custody_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    matched <==> (retained matches Some(actual) && same.ensures((expected, actual), true))
++    matched ==> (retained matches Some(actual) && same.ensures((expected, actual), true))
+ }

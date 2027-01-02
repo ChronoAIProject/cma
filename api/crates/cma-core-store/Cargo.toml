@@ -2689,6 +2689,7 @@ text = "Qualify persisted Agent and Worktree finality for Workspace removal."
 items = [
     "workspace_removal_child_finality",
     "workspace_removal_child_finality::qualified_child_delete",
+    "workspace_removal_child_finality::qualified_child_delete_checked",
     "workspace_removal_child_finality::rules",
     "workspace_removal_child_finality::rules::ChildDeletePath",
     "workspace_removal_child_finality::rules::ChildDeletePath::Refuse",
@@ -9781,4 +9782,12 @@ check = "exports"
 text = "Preserve the exact decode error from a retained Agent recovery tail."
 items = [
     "agent_log_storage::recovery::rules::recovery_tail_read",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact retained Create custody document with its original equality and absence rules."
+items = [
+    "create_rollback::stored_document_custody",
+    "create_rollback::stored_document_custody::stored_document_matches",
 ]

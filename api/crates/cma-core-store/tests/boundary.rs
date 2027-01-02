@@ -1694,3 +1694,6 @@ mod restart_observation_rules;
 mod lifecycle_renewal_rules;
 #[path = "boundary/purge_confirmation.rs"]
 mod purge_confirmation;
+
+#[path = "boundary/stored_document_custody.rs"]
+mod stored_document_custody;

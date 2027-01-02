@@ -1205,3 +1205,4 @@ mod workspace_repository_failure_rules_client;
 mod tool_open_helpers_client;
 mod retained_provider_source_client;
 mod purge_confirmation_client;
+mod stored_document_custody_client;
