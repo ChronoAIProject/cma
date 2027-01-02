@@ -8478,3 +8478,23 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify and recover the exact detached Home of an adopted pool Claim."
+items = [
+    "retirement_detached_publication",
+    "retirement_detached_publication::DetachedPublication",
+    "retirement_detached_publication::DetachedPublication::VerifyPublished",
+    "retirement_detached_publication::DetachedPublication::VerifyPublished::0",
+    "retirement_detached_publication::DetachedPublication::CheckPrimary",
+    "retirement_detached_publication::DetachedPublication::CheckPrimary::0",
+    "retirement_detached_publication::DetachedPublication::Publish",
+    "retirement_detached_publication::detached_claim",
+    "retirement_detached_publication::detached_allocation",
+    "retirement_detached_publication::detached_published_candidate",
+    "retirement_detached_publication::detached_published_fold",
+    "retirement_detached_publication::detached_publication_route",
+    "retirement_detached_publication::detached_published_replay",
+    "retirement_detached_publication::detached_primary_compatible",
+]

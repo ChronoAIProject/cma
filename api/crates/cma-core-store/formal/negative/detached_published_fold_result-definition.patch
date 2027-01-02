@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -32,3 +32,3 @@
+     match validation {
+-        Err(error) => *retained == Err(*error),
++        Err(error) => *retained == Err(*error) || *retained == Err(*duplicate),
+         Ok(()) if previous.is_some() => *retained == Err(*duplicate),

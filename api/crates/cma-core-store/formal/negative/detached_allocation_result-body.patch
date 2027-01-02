@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -20,3 +20,3 @@
+ pub fn detached_allocation<E>(observed: Result<&str, E>, expected: &str) -> bool {
+-    matches!(observed, Ok(allocation) if allocation == expected)
++    matches!(observed, Ok(_))
+ }

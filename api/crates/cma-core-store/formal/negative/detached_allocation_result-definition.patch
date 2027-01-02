@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    matches <==> (observed matches Ok(allocation) && allocation@ == expected@)
++    matches ==> (observed matches Ok(allocation) && allocation@ == expected@)
+ }

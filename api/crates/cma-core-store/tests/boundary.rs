@@ -56,6 +56,8 @@ mod sandbox_records;
 
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
+#[path = "boundary/retirement_detached_publication.rs"]
+mod retirement_detached_publication;
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;
 

@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -101,3 +101,3 @@
+ pub fn detached_primary_compatible<R>(request: bool, receipt: Option<R>) -> bool {
+-    request && receipt.is_none()
++    request
+ }

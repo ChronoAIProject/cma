@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -33,3 +33,3 @@
+     match receipt {
+-        Some((receipt, Some(name))) if name == claim => Some((home, receipt)),
++        Some((receipt, Some(_))) => Some((home, receipt)),
+         _ => None,

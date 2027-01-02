@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -64,3 +64,3 @@
+         match receipt {
+-            Some(receipt) => same.ensures((*receipt,), replay),
++            Some(receipt) => same.ensures((*receipt,), replay) || same.ensures((*receipt,), !replay),
+             None => !replay,
