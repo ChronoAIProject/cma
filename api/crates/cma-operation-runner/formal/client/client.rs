@@ -818,5 +818,8 @@ mod start_agent_rules_client;
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
 
+#[path = "remove_workspace_child_control_client.rs"]
+mod remove_workspace_child_control_client;
+
 #[path = "original_open_client.rs"]
 mod original_open_client;

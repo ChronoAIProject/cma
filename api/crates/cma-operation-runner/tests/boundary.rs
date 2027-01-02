@@ -305,5 +305,7 @@ mod startup_rollback_rules;
 
 mod start_agent_rules;
 
+mod remove_workspace_child_control;
+
 #[path = "boundary/original_open.rs"]
 mod original_open;
