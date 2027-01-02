@@ -478,7 +478,7 @@ impl PublicationFault {
                 let mut known_abort = self.known_abort.lock().unwrap();
                 let same_database = event.db == self.database.get().unwrap().name();
                 if same_database
-                    && command.get_bool("startTransaction") == Ok(true)
+                    && matches!(command.get_bool("startTransaction"), Ok(true))
                     && command.get_str("find").ok() == Some("agents")
                     && command.get_document("filter").is_ok_and(|filter| {
                         filter.get("_id") == self.before.get().unwrap().get("_id")
