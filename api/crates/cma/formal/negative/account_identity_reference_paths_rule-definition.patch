@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules_spec.rs
++++ b/src/store/account_erasure/reference_hold_rules_spec.rs
+@@ -120,3 +120,3 @@
+ ) -> bool {
+-    paths =~= identity_paths_for_collection(collection)
++    paths =~= identity_paths_for_collection(collection) || paths.len() == 0
+ }

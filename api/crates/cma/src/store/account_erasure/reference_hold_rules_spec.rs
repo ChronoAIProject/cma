@@ -37,4 +37,98 @@ pub open spec fn account_reference_gate_rollout_rule(
     !enabled <==> (!was_enabled || (owners == 0 && agents == 0 && zero_rollout))
 }
 
+pub open spec fn identity_paths_for_collection(collection: &str) -> Seq<&'static str> {
+    if collection@ == "resource_policies"@ {
+        seq!["record.organization_evidence.admitted_by.subject"]
+    } else if collection@ == "provider_bindings"@ {
+        seq!["record.manager"]
+    } else if collection@ == "agent_creation_provenance"@ {
+        seq![
+            "record.created_by.subject",
+            "record.creation_origin.launching_actor.subject",
+        ]
+    } else if collection@ == "agent_commands"@ {
+        seq!["record.receipt.envelope.actor.subject"]
+    } else if collection@ == "command_authorization_audits"@ {
+        seq![
+            "record.actor.subject",
+            "record.resources.actor.subject",
+            "record.resources.observations.basis.subject",
+        ]
+    } else if collection@ == "resource_shares"@ {
+        seq![
+            "record.issuer_actor.subject",
+            "record.link.accepted_subjects",
+            "record.link.audience.subjects",
+            "accepted_subjects",
+        ]
+    } else if collection@ == "resource_share_commands"@ {
+        seq![
+            "record.actor.subject",
+            "record.share.issuer_actor.subject",
+            "record.share.link.accepted_subjects",
+            "record.share.link.audience.subjects",
+        ]
+    } else if collection@ == "sandbox_controls"@ {
+        seq![
+            "record.envelope.actor.subject",
+            "record.admission_audit.actor.subject",
+            "record.execution_audit.actor.subject",
+            "record.admission_audit.observations.basis.subject",
+            "record.execution_audit.observations.basis.subject",
+        ]
+    } else if collection@ == "agent_artifacts"@ {
+        seq![
+            "record.authorization.actor.subject",
+            "record.authorization.observations.basis.subject",
+        ]
+    } else if collection@ == "bots"@ {
+        seq![
+            "bot.ownership.created_by.subject",
+            "bot.ownership.credential_subject",
+        ]
+    } else if collection@ == "activity"@ {
+        seq![
+            "record.actor",
+            "record.detail.subject",
+        ]
+    } else if collection@ == "agent_lifecycle_operations"@ {
+        seq![
+            "input.actor.subject",
+            "owner",
+        ]
+    } else if collection@ == "agent_channel_usage"@ {
+        seq![
+            "record.state.creation.created_by.subject",
+            "record.state.creation.creation_origin.launching_actor.subject",
+        ]
+    } else if collection@ == "channel_usage_events"@ {
+        seq![
+            "record.actor.subject",
+            "record.before.creation.created_by.subject",
+            "record.before.creation.creation_origin.launching_actor.subject",
+            "record.after.creation.created_by.subject",
+            "record.after.creation.creation_origin.launching_actor.subject",
+        ]
+    } else {
+        Seq::empty()
+    }
+}
+
+pub open spec fn account_identity_reference_paths_rule(
+    collection: &str, paths: Seq<&'static str>,
+) -> bool {
+    paths =~= identity_paths_for_collection(collection)
+}
+
+pub open spec fn exact_slot_prefix(holder: Seq<u8>, prefix: Seq<u8>) -> bool {
+    &&& prefix.len() <= holder.len()
+    &&& forall|i: int| 0 <= i < prefix.len() ==> holder[i] == #[trigger] prefix[i]
+}
+
+pub open spec fn account_slot_scope_rule(holder: Seq<u8>, prefixes: Seq<Vec<u8>>, found: bool) -> bool {
+    found <==> exists|i: int| 0 <= i < prefixes.len()
+        && exact_slot_prefix(holder, (#[trigger] prefixes[i])@)
+}
+
 }

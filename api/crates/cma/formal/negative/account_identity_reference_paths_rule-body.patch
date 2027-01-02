@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/reference_hold_rules.rs
++++ b/src/store/account_erasure/reference_hold_rules.rs
+@@ -106,3 +106,2 @@
+             "record.resources.actor.subject",
+-            "record.resources.observations.basis.subject",
+         ]

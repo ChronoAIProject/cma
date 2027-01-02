@@ -83,3 +83,117 @@ pub fn gate_rollout_enabled(
 ) -> bool {
     was_enabled && (owners != 0 || agents != 0 || !zero_rollout)
 }
+
+/// Visit only the stored identity fields in the declared order.
+#[cfg_attr(verus_keep_ghost, verus_spec(paths =>
+    ensures account_identity_reference_paths_rule(collection, paths@),
+))]
+pub fn identity_reference_paths(collection: &str) -> &'static [&'static str] {
+    if collection == "resource_policies" {
+        &["record.organization_evidence.admitted_by.subject"]
+    } else if collection == "provider_bindings" {
+        &["record.manager"]
+    } else if collection == "agent_creation_provenance" {
+        &[
+            "record.created_by.subject",
+            "record.creation_origin.launching_actor.subject",
+        ]
+    } else if collection == "agent_commands" {
+        &["record.receipt.envelope.actor.subject"]
+    } else if collection == "command_authorization_audits" {
+        &[
+            "record.actor.subject",
+            "record.resources.actor.subject",
+            "record.resources.observations.basis.subject",
+        ]
+    } else if collection == "resource_shares" {
+        &[
+            "record.issuer_actor.subject",
+            "record.link.accepted_subjects",
+            "record.link.audience.subjects",
+            "accepted_subjects",
+        ]
+    } else if collection == "resource_share_commands" {
+        &[
+            "record.actor.subject",
+            "record.share.issuer_actor.subject",
+            "record.share.link.accepted_subjects",
+            "record.share.link.audience.subjects",
+        ]
+    } else if collection == "sandbox_controls" {
+        &[
+            "record.envelope.actor.subject",
+            "record.admission_audit.actor.subject",
+            "record.execution_audit.actor.subject",
+            "record.admission_audit.observations.basis.subject",
+            "record.execution_audit.observations.basis.subject",
+        ]
+    } else if collection == "agent_artifacts" {
+        &[
+            "record.authorization.actor.subject",
+            "record.authorization.observations.basis.subject",
+        ]
+    } else if collection == "bots" {
+        &[
+            "bot.ownership.created_by.subject",
+            "bot.ownership.credential_subject",
+        ]
+    } else if collection == "activity" {
+        &[
+            "record.actor",
+            "record.detail.subject",
+        ]
+    } else if collection == "agent_lifecycle_operations" {
+        &[
+            "input.actor.subject",
+            "owner",
+        ]
+    } else if collection == "agent_channel_usage" {
+        &[
+            "record.state.creation.created_by.subject",
+            "record.state.creation.creation_origin.launching_actor.subject",
+        ]
+    } else if collection == "channel_usage_events" {
+        &[
+            "record.actor.subject",
+            "record.before.creation.created_by.subject",
+            "record.before.creation.creation_origin.launching_actor.subject",
+            "record.after.creation.created_by.subject",
+            "record.after.creation.creation_origin.launching_actor.subject",
+        ]
+    } else {
+        &[]
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    ensures account_slot_scope_rule(holder@, prefixes@, found),
+))]
+pub fn slot_matches(holder: &[u8], prefixes: &[Vec<u8>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefixes.len(),
+            forall|i: int| 0 <= i < index ==>
+                !exact_slot_prefix(holder@, (#[trigger] prefixes@[i])@),
+        decreases prefixes.len() - index,
+    ))]
+    while index < prefixes.len() {
+        let prefix = prefixes[index].as_slice();
+        if prefix.len() <= holder.len() {
+            let mut byte = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant byte <= prefix.len() <= holder.len(),
+                    forall|i: int| 0 <= i < byte ==> holder@[i] == #[trigger] prefix@[i],
+                decreases prefix.len() - byte,
+            ))]
+            while byte < prefix.len() && holder[byte] == prefix[byte] {
+                byte += 1;
+            }
+            if byte == prefix.len() {
+                return true;
+            }
+        }
+        index += 1;
+    }
+    false
+}

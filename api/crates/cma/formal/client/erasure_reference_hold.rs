@@ -43,4 +43,31 @@ fn gate_rollout_needs_one_remaining_authority() {
     assert(!empty && owners && agents && rollout && !disabled); // checks account_reference_gate_rollout_rule with gate_rollout_needs_one_remaining_authority in store::account_erasure::references::gates::tests::every_scoped_slot_must_expire_before_the_gate_can_change
 }
 
+fn all_retained_identity_paths_have_the_original_order() {
+    let paths = identity_reference_paths("command_authorization_audits");
+    let unknown = identity_reference_paths("command_authorization_audits_extra");
+    assert(paths@.len() == 3 && paths@[0]@ == "record.actor.subject"@
+        && paths@[1]@ == "record.resources.actor.subject"@
+        && paths@[2]@ == "record.resources.observations.basis.subject"@
+        && unknown@.len() == 0); // checks account_identity_reference_paths_rule with all_retained_identity_paths_have_the_original_order in store::account_erasure::identity_refs::tests::retained_identity_holds_the_first_exact_cohort_subject
+}
+
+fn a_match_needs_the_entire_agent_prefix_in_any_position() {
+    let prefixes: &[Vec<u8>] = &[vec![b'1', b':', b'a', b':'], vec![b'1', b':', b'b', b':']];
+    let holder: &[u8] = b"1:b:incarnation";
+    let similar: &[u8] = b"1:bXincarnation";
+    let short: &[u8] = b"1:b";
+    let selected = slot_matches(holder, prefixes);
+    let foreign = slot_matches(similar, prefixes);
+    let incomplete = slot_matches(short, prefixes);
+    proof! {
+        assert(exact_slot_prefix(holder@, prefixes@[1]@));
+        assert(!exact_slot_prefix(similar@, prefixes@[0]@));
+        assert(!exact_slot_prefix(similar@, prefixes@[1]@));
+        assert(!exact_slot_prefix(short@, prefixes@[0]@));
+        assert(!exact_slot_prefix(short@, prefixes@[1]@));
+    }
+    assert(selected && !foreign && !incomplete); // checks account_slot_scope_rule with a_match_needs_the_entire_agent_prefix_in_any_position in store::account_erasure::references::gates::tests::the_slot_holder_starts_with_an_entire_cohort_agent
+}
+
 }

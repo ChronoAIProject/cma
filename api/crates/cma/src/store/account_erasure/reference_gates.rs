@@ -1,5 +1,7 @@
 //! Preserve rollout and lease authority while removing personal cohort references.
-use super::super::reference_hold_rules::{gate_rollout_enabled, gate_slots, GateSlot, GateSlots};
+use super::super::reference_hold_rules::{
+    gate_rollout_enabled, gate_slots, slot_matches, GateSlot, GateSlots,
+};
 use super::super::residue_rules::observed_any;
 use super::{array_mentions, outcome, Error, Redaction};
 use crate::store::{
@@ -13,10 +15,12 @@ use mongodb::{
 use std::collections::BTreeSet;
 
 const COLLECTION: &str = "agent_log_gates";
-fn slot_matches(holder: &str, agents: &BTreeSet<String>) -> bool {
+// formal: no decision — Render the leading Agent field of the stored publication identity.
+fn slot_prefixes(agents: &BTreeSet<String>) -> Vec<Vec<u8>> {
     agents
         .iter()
-        .any(|agent| holder.starts_with(&format!("{}:{agent}:", agent.len())))
+        .map(|agent| format!("{}:{agent}:", agent.len()).into_bytes())
+        .collect()
 }
 
 // formal: core — Wait for every scoped live slot and preserve all outside-cohort rollout authority. | MongoDB writer gate | Use the complete selected expiry list, retaining the existing server-clock and full slot CAS. | store::account_erasure::reference_hold_rules::gate_slots
@@ -28,6 +32,7 @@ pub(super) async fn redact(
     now: &str,
 ) -> Result<Redaction, Error> {
     let policy = row.get_document("policy").ok();
+    let prefixes = slot_prefixes(agents);
     let matches = observed_any(&[
         array_mentions(policy.and_then(|p| p.get_array("owners").ok()), subjects),
         array_mentions(policy.and_then(|p| p.get_array("agents").ok()), agents),
@@ -36,7 +41,7 @@ pub(super) async fn redact(
                 value
                     .as_document()
                     .and_then(|s| s.get_str("holder").ok())
-                    .is_some_and(|holder| slot_matches(holder, agents))
+                    .is_some_and(|holder| slot_matches(holder.as_bytes(), &prefixes))
             })
         }),
     ]);
@@ -55,7 +60,7 @@ pub(super) async fn redact(
         .slots
         .iter()
         .map(|slot| GateSlot {
-            scoped: slot_matches(&slot.holder, agents),
+            scoped: slot_matches(slot.holder.as_bytes(), &prefixes),
             expires_at: slot.expires_at.timestamp_millis(),
         })
         .collect();
@@ -73,7 +78,7 @@ pub(super) async fn redact(
         next.policy.basis_points == 0,
     );
     next.slots
-        .retain(|slot| !slot_matches(&slot.holder, agents));
+        .retain(|slot| !slot_matches(slot.holder.as_bytes(), &prefixes));
     next.revision = gate.revision.checked_add(1).ok_or_else(invalid)?;
     let replacement = bson::serialize_to_document(&next).map_err(|_| invalid())?;
     GateRecord::read(name, replacement.clone()).map_err(|_| invalid())?;
@@ -123,5 +128,14 @@ mod tests {
         assert!(gate_rollout_enabled(true, 1, 0, true));
         assert!(gate_rollout_enabled(true, 0, 0, false));
         assert!(!gate_rollout_enabled(false, 0, 0, false));
+    }
+
+    #[test]
+    fn the_slot_holder_starts_with_an_entire_cohort_agent() {
+        let prefixes = slot_prefixes(&BTreeSet::from(["foreign".into(), "é".into()]));
+        assert!(slot_matches("2:é:incarnation:3:key".as_bytes(), &prefixes));
+        assert!(!slot_matches("1:é:incarnation:3:key".as_bytes(), &prefixes));
+        assert!(!slot_matches("2:éXincarnation:3:key".as_bytes(), &prefixes));
+        assert!(!slot_matches("2:é".as_bytes(), &prefixes));
     }
 }
