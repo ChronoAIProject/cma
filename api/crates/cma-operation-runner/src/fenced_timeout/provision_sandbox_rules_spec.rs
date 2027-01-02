@@ -70,14 +70,14 @@ pub open spec fn provision_rollback_dispatch_result<Detached, Guard>(
 }
 
 pub open spec fn provision_home_inventory_match(
-    target: (&str, &str), rows: Seq<(&str, &str)>, index: int,
+    target: ProvisionHomeRequest<'_>, rows: Seq<ProvisionHomeRequest<'_>>, index: int,
 ) -> bool {
     0 <= index < rows.len()
-        && (rows[index].0@, rows[index].1@) == (target.0@, target.1@)
+        && (rows[index].sandbox@, rows[index].volume@) == (target.sandbox@, target.volume@)
 }
 
 pub open spec fn provision_home_inventory_result(
-    target: (&str, &str), rows: &[(&str, &str)], selected: ProvisionHomeSelection,
+    target: ProvisionHomeRequest<'_>, rows: &[ProvisionHomeRequest<'_>], selected: ProvisionHomeSelection,
 ) -> bool {
     match selected {
         ProvisionHomeSelection::Missing => forall|index: int|
@@ -91,6 +91,30 @@ pub open spec fn provision_home_inventory_result(
     }
 }
 
+
+pub open spec fn provision_home_request_equal(
+    left: ProvisionHomeRequest<'_>, right: ProvisionHomeRequest<'_>,
+) -> bool {
+    let left_scope = match left.scope { Some(scope) => Some(scope@), None => None };
+    let right_scope = match right.scope { Some(scope) => Some(scope@), None => None };
+    (left.sandbox@, left.volume@, left.mode, left.storage_class@, left.capacity_gib,
+        left.template_name@, left.template_generation@, left_scope)
+        == (right.sandbox@, right.volume@, right.mode, right.storage_class@, right.capacity_gib,
+            right.template_name@, right.template_generation@, right_scope)
+}
+
+pub open spec fn provision_home_readback_result(
+    target: ProvisionHomeRequest<'_>, rows: &[ProvisionHomeRequest<'_>], action: ProvisionHomeReadback,
+) -> bool {
+    match action {
+        ProvisionHomeReadback::Missing => provision_home_inventory_result(target, rows, ProvisionHomeSelection::Missing),
+        ProvisionHomeReadback::Conflict => provision_home_inventory_result(target, rows, ProvisionHomeSelection::Duplicate)
+            || exists|index: usize| #[trigger] provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index))
+                && !provision_home_request_equal(target, rows@[index as int]),
+        ProvisionHomeReadback::Validate(index) => provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index))
+            && provision_home_request_equal(target, rows@[index as int]),
+    }
+}
 
 pub open spec fn provision_forward_action_result<P, W, R, Q, M, B, E>(
     observed: ProvisionForwardObservation<P, W, R, Q, M, B, E>,

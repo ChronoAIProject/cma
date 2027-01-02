@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_bootstrap_entry, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_rollback_dispatch, provision_rollback_entry,
-    provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeSelection,
+    provision_bootstrap_entry, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_home_readback, provision_rollback_dispatch, provision_rollback_entry,
+    provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode, ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
     ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
 };
@@ -101,21 +101,25 @@ pub fn check_provision_rollback_dispatch(detached: u64, guard: u64, present: boo
     assert(proved is RecheckPlacement && (refused matches Action::Finish(false)));
 }
 
-pub fn check_provision_home_inventory(target: (&str, &str), rows: &[(&str, &str)]) {
+pub fn check_provision_home_inventory(target: ProvisionHomeRequest<'_>, rows: &[ProvisionHomeRequest<'_>]) {
     let selected = provision_home_inventory(target, rows);
     let ghost exact = match selected {
         ProvisionHomeSelection::Unique(i) => i < rows@.len()
-            && rows@[i as int].0@ == target.0@ && rows@[i as int].1@ == target.1@,
-        _ => true,
+            && rows@[i as int].sandbox@ == target.sandbox@ && rows@[i as int].volume@ == target.volume@,
+        _ => !matches!(selected, ProvisionHomeSelection::Unique(_)),
     };
-    assert(exact); // checks provision_home_inventory_result with provision_sandbox_client::check_provision_home_inventory in fenced_timeout::provision_sandbox::provision_home_inventory_requires_one_exact_row
+    assert(exact && (rows@.len() == 0 ==> !(selected is Duplicate))); // checks provision_home_inventory_result with provision_sandbox_client::check_provision_home_inventory in fenced_timeout::provision_sandbox::provision_home_inventory_requires_one_exact_row
     proof {
         reveal_strlit("s"); reveal_strlit("v"); reveal_strlit("x");
     }
-    let target = ("s", "v");
-    let nonmatching = ("s", "x");
+    let target = ProvisionHomeRequest {
+        sandbox: "s", volume: "v", mode: ProvisionHomeMode::LegacySnapshot,
+        storage_class: "s", capacity_gib: 16, template_name: "v",
+        template_generation: "v", scope: None,
+    };
+    let nonmatching = ProvisionHomeRequest { volume: "x", ..target };
     let unique_rows = [nonmatching, target];
-    let missing_rows = [("x", "x")];
+    let missing_rows = [nonmatching];
     let duplicate_rows = [target, target];
     let unique_rows = unique_rows.as_slice();
     let missing_rows = missing_rows.as_slice();
@@ -124,7 +128,7 @@ pub fn check_provision_home_inventory(target: (&str, &str), rows: &[(&str, &str)
     let missing = provision_home_inventory(target, missing_rows);
     let duplicate = provision_home_inventory(target, duplicate_rows);
     assert(unique_rows@ =~= seq![nonmatching, target]);
-    assert(missing_rows@ =~= seq![("x", "x")]);
+    assert(missing_rows@ =~= seq![nonmatching]);
     assert(duplicate_rows@ =~= seq![target, target]);
     assert(provision_home_inventory_match(target, unique_rows@, 1));
     assert(provision_home_inventory_match(target, duplicate_rows@, 0));
@@ -134,6 +138,36 @@ pub fn check_provision_home_inventory(target: (&str, &str), rows: &[(&str, &str)
     assert(duplicate is Duplicate);
 }
 
+pub fn check_provision_home_readback(target: ProvisionHomeRequest<'_>, rows: &[ProvisionHomeRequest<'_>]) {
+    let qualified = provision_home_readback(target, rows);
+    let ghost capacity_preserved = match qualified {
+        ProvisionHomeReadback::Validate(index) =>
+            index < rows@.len() && rows@[index as int].capacity_gib == target.capacity_gib,
+        _ => !matches!(qualified, ProvisionHomeReadback::Validate(_)),
+    };
+    assert(capacity_preserved); // checks provision_home_readback_result with provision_sandbox_client::check_provision_home_readback in fenced_timeout::provision_sandbox::provision_home_readback_requires_the_complete_request
+    proof {
+        reveal_strlit("sandbox"); reveal_strlit("volume"); reveal_strlit("scope");
+    }
+    let target = ProvisionHomeRequest {
+        sandbox: "sandbox", volume: "volume", mode: ProvisionHomeMode::LegacySnapshot,
+        storage_class: "scope", capacity_gib: 16, template_name: "scope",
+        template_generation: "scope", scope: Some("scope"),
+    };
+    let changed = ProvisionHomeRequest { capacity_gib: 17, ..target };
+    let same_rows = [target];
+    let changed_rows = [changed];
+    let same_rows = same_rows.as_slice();
+    let changed_rows = changed_rows.as_slice();
+    let same = provision_home_readback(target, same_rows);
+    let different = provision_home_readback(target, changed_rows);
+    assert(same_rows@ =~= seq![target]);
+    assert(changed_rows@ =~= seq![changed]);
+    assert(provision_home_inventory_match(target, same_rows@, 0));
+    assert(provision_home_inventory_match(target, changed_rows@, 0));
+    assert(same matches ProvisionHomeReadback::Validate(0));
+    assert(different is Conflict);
+}
 
 pub fn check_provision_forward_action(parent: u64, workspace: u64, roster: u64, plan: u64, error: u64) {
     use ProvisionForwardAction as Forward;

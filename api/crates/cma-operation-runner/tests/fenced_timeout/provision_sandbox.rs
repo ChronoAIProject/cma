@@ -7,8 +7,9 @@ use cma_operation_runner::fenced_timeout::{
         ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
-        provision_bootstrap_entry, provision_home_inventory, ProvisionBootstrapAuthority,
-        ProvisionCredentialSource, ProvisionHomeSelection,
+        provision_bootstrap_entry, provision_home_inventory, provision_home_readback,
+        ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeMode,
+        ProvisionHomeReadback, ProvisionHomeRequest, ProvisionHomeSelection,
     },
     PhaseBAction, PhaseBError,
 };
@@ -664,21 +665,94 @@ async fn provision_rollback_requires_a_fresh_positive_provider_result() {
     expect_rollback(&steps, Ok(true)).await;
 }
 
+const ADMITTED_HOME: ProvisionHomeRequest<'_> = ProvisionHomeRequest {
+    sandbox: "sandbox",
+    volume: "volume",
+    mode: ProvisionHomeMode::LegacySnapshot,
+    storage_class: "storage-class",
+    capacity_gib: 16,
+    template_name: "template",
+    template_generation: "template-generation",
+    scope: Some("scope"),
+};
+
 #[test]
 fn provision_home_inventory_requires_one_exact_row() {
     use ProvisionHomeSelection::{Duplicate, Missing, Unique};
-    let target = ("sandbox", "volume");
+    let target = ADMITTED_HOME;
+    let old_volume = ProvisionHomeRequest {
+        volume: "old",
+        ..target
+    };
+    let foreign_sandbox = ProvisionHomeRequest {
+        sandbox: "foreign",
+        ..target
+    };
     assert_eq!(provision_home_inventory(target, &[]), Missing);
     assert_eq!(
-        provision_home_inventory(target, &[("sandbox", "old"), ("other", "volume")]),
-        Missing,
+        provision_home_inventory(target, &[old_volume, foreign_sandbox]),
+        Missing
     );
     assert_eq!(
-        provision_home_inventory(target, &[("other", "volume"), target, ("sandbox", "old")]),
-        Unique(1),
+        provision_home_inventory(target, &[foreign_sandbox, target, old_volume]),
+        Unique(1)
     );
     assert_eq!(
-        provision_home_inventory(target, &[target, ("sandbox", "old"), target]),
-        Duplicate,
+        provision_home_inventory(target, &[target, old_volume, target]),
+        Duplicate
     );
+}
+
+#[test]
+fn provision_home_readback_requires_the_complete_request() {
+    use ProvisionHomeReadback::{Conflict, Missing, Validate};
+    let target = ADMITTED_HOME;
+    let foreign = ProvisionHomeRequest {
+        sandbox: "foreign",
+        ..target
+    };
+    assert_eq!(provision_home_readback(target, &[foreign]), Missing);
+    assert_eq!(
+        provision_home_readback(target, &[foreign, target]),
+        Validate(1)
+    );
+    assert_eq!(
+        provision_home_readback(target, &[target, foreign, target]),
+        Conflict
+    );
+    for different in [
+        ProvisionHomeRequest {
+            mode: ProvisionHomeMode::NativeVctEmptyV1,
+            ..target
+        },
+        ProvisionHomeRequest {
+            storage_class: "another-class",
+            ..target
+        },
+        ProvisionHomeRequest {
+            capacity_gib: 17,
+            ..target
+        },
+        ProvisionHomeRequest {
+            template_name: "another-template",
+            ..target
+        },
+        ProvisionHomeRequest {
+            template_generation: "replacement",
+            ..target
+        },
+        ProvisionHomeRequest {
+            scope: None,
+            ..target
+        },
+        ProvisionHomeRequest {
+            scope: Some("another-scope"),
+            ..target
+        },
+    ] {
+        assert_eq!(
+            provision_home_readback(target, &[foreign, different]),
+            Conflict
+        );
+    }
 }

@@ -1,7 +1,12 @@
 --- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
 +++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
-@@ -72,3 +72,3 @@
-             !#[trigger] provision_home_inventory_match(target, rows@, index),
--        ProvisionHomeSelection::Unique(index) => provision_home_inventory_match(target, rows@, index as int)
-+        ProvisionHomeSelection::Unique(index) => index < rows@.len() && rows@[index as int].1@ == target.1@
-             && forall|other: int| #[trigger] provision_home_inventory_match(target, rows@, other)
+@@ -87,5 +87,6 @@
+                 ==> other == index as int,
+-        ProvisionHomeSelection::Duplicate => exists|first: int, second: int| first < second
+-            && provision_home_inventory_match(target, rows@, first)
+-            && provision_home_inventory_match(target, rows@, second),
++        ProvisionHomeSelection::Duplicate => rows@.len() == 0
++            || (exists|first: int, second: int| first < second
++                && provision_home_inventory_match(target, rows@, first)
++                && provision_home_inventory_match(target, rows@, second)),
+     }

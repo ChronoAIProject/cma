@@ -137,6 +137,29 @@ pub fn provision_rollback_dispatch<Detached, Guard>(
     }
 }
 
+/// The three Home policy layouts persisted at admission or readback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProvisionHomeMode {
+    LegacySnapshot,
+    NativeVctEmptyV1,
+    NativeVctFullHomeV2,
+}
+
+/// The complete immutable request of one Home from admission or inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProvisionHomeRequest<'a> {
+    pub sandbox: &'a str,
+    pub volume: &'a str,
+    pub mode: ProvisionHomeMode,
+    pub storage_class: &'a str,
+    pub capacity_gib: u32,
+    pub template_name: &'a str,
+    pub template_generation: &'a str,
+    pub scope: Option<&'a str>,
+}
+
 /// Exact occurrence count of an admitted Home in a provider inventory.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
@@ -149,8 +172,8 @@ pub enum ProvisionHomeSelection {
 /// Rule — Select the sole inventory row with the original Sandbox and volume IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures provision_home_inventory_result(target, rows, selected)))]
 pub fn provision_home_inventory(
-    target: (&str, &str),
-    rows: &[(&str, &str)],
+    target: ProvisionHomeRequest<'_>,
+    rows: &[ProvisionHomeRequest<'_>],
 ) -> ProvisionHomeSelection {
     let mut selected: Option<usize> = None;
     let mut index = 0;
@@ -163,8 +186,8 @@ pub fn provision_home_inventory(
         decreases rows.len() - index,
     ))]
     while index < rows.len() {
-        let (sandbox, volume) = rows[index];
-        if target.0 == sandbox && target.1 == volume {
+        let row = rows[index];
+        if target.sandbox == row.sandbox && target.volume == row.volume {
             if let Some(_first) = selected {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
@@ -184,6 +207,65 @@ pub fn provision_home_inventory(
     match selected {
         Some(index) => ProvisionHomeSelection::Unique(index),
         None => ProvisionHomeSelection::Missing,
+    }
+}
+
+/// Check the exact identified Home, or handle absence or conflicting inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionHomeReadback {
+    Missing,
+    Conflict,
+    Validate(usize),
+}
+
+/// Rule — Only a unique row with the full original request can supply a Home receipt for validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_readback_result(target, rows, action)))]
+pub fn provision_home_readback(
+    target: ProvisionHomeRequest<'_>,
+    rows: &[ProvisionHomeRequest<'_>],
+) -> ProvisionHomeReadback {
+    let index = match provision_home_inventory(target, rows) {
+        ProvisionHomeSelection::Missing => return ProvisionHomeReadback::Missing,
+        ProvisionHomeSelection::Duplicate => return ProvisionHomeReadback::Conflict,
+        ProvisionHomeSelection::Unique(index) => index,
+    };
+    let current = rows[index];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index)));
+        assert(provision_home_inventory_match(target, rows@, index as int));
+    }
+    let same_scope = match (target.scope, current.scope) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    };
+    let same_mode = matches!(
+        (target.mode, current.mode),
+        (ProvisionHomeMode::LegacySnapshot, ProvisionHomeMode::LegacySnapshot)
+            | (ProvisionHomeMode::NativeVctEmptyV1, ProvisionHomeMode::NativeVctEmptyV1)
+            | (ProvisionHomeMode::NativeVctFullHomeV2, ProvisionHomeMode::NativeVctFullHomeV2)
+    );
+    if same_mode
+        && target.storage_class == current.storage_class
+        && target.capacity_gib == current.capacity_gib
+        && target.template_name == current.template_name
+        && target.template_generation == current.template_generation
+        && same_scope
+    {
+        ProvisionHomeReadback::Validate(index)
+    } else {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(!provision_home_request_equal(target, rows@[index as int]));
+            assert(exists|i: usize| #[trigger] provision_home_inventory_result(
+                target, rows, ProvisionHomeSelection::Unique(i))
+                && !provision_home_request_equal(target, rows@[i as int])) by {
+                assert(provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index)));
+            };
+        }
+        ProvisionHomeReadback::Conflict
     }
 }
 

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -114,3 +114,4 @@
+         ProvisionHomeReadback::Validate(index) => provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index))
+-            && provision_home_request_equal(target, rows@[index as int]),
++            && (provision_home_request_equal(target, rows@[index as int])
++                || (target.sandbox@, target.volume@) == (rows@[index as int].sandbox@, rows@[index as int].volume@)),
+     }
