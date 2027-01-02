@@ -5,13 +5,8 @@
 -    accepted <==> {
 +    accepted || !({
          &&& pause_matches_lease && pause_precedes_revive
-@@ -282,5 +282,5 @@
+@@ -282,3 +282,3 @@
          &&& same_workspace_runtime_rule(pinned, paused, true)
 -    }
--}
--
--}
 +    })
-+}
-+
-+}
+ }
