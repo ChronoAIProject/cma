@@ -142,3 +142,39 @@ instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
 check = "person"
 text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
 instead = ["cma-am-mongo-primitives", "cma"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate guarded lifecycle update observations and classify write replies."
+items = [
+    "guarded_mutation_rules",
+    "guarded_mutation_rules::LifecycleFenceInvalid",
+    "guarded_mutation_rules::LifecycleFenceInvalid::Envelope",
+    "guarded_mutation_rules::LifecycleFenceInvalid::Field",
+    "guarded_mutation_rules::LifecycleFenceInvalid::Negative",
+    "guarded_mutation_rules::LifecycleLeaseObservation",
+    "guarded_mutation_rules::LifecycleLeaseObservation::Document",
+    "guarded_mutation_rules::LifecycleLeaseObservation::Document::0",
+    "guarded_mutation_rules::LifecycleLeaseObservation::InvalidEnvelope",
+    "guarded_mutation_rules::LifecycleLeaseObservation::Vacant",
+    "guarded_mutation_rules::LifecycleUpdateOperator",
+    "guarded_mutation_rules::LifecycleUpdateOperator::InvalidDocument",
+    "guarded_mutation_rules::LifecycleUpdateOperator::InvalidOperator",
+    "guarded_mutation_rules::LifecycleUpdateOperator::ReadFields",
+    "guarded_mutation_rules::LifecycleWriteObservation",
+    "guarded_mutation_rules::LifecycleWriteObservation::Fence",
+    "guarded_mutation_rules::LifecycleWriteObservation::Fence::0",
+    "guarded_mutation_rules::LifecycleWriteObservation::Matched",
+    "guarded_mutation_rules::LifecycleWriteObservation::Matched::0",
+    "guarded_mutation_rules::LifecycleWriteReply",
+    "guarded_mutation_rules::LifecycleWriteReply::Applied",
+    "guarded_mutation_rules::LifecycleWriteReply::ReadFence",
+    "guarded_mutation_rules::LifecycleWriteReply::Stale",
+    "guarded_mutation_rules::LifecycleWriteReply::Superseded",
+    "guarded_mutation_rules::lifecycle_guarded_reply",
+    "guarded_mutation_rules::lifecycle_mutation_touches",
+    "guarded_mutation_rules::lifecycle_path_contains",
+    "guarded_mutation_rules::lifecycle_preemption_source",
+    "guarded_mutation_rules::lifecycle_stored_fence",
+    "guarded_mutation_rules::lifecycle_update_operator",
+]

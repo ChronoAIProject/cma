@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn lifecycle_path_contains(parent: &[u8], path: &[u8]) -> bool {
+-    if parent.len() > path.len() || (parent.len() < path.len() && path[parent.len()] != b'.') {
++    if parent.len() > path.len() || (parent.len() < path.len() && path[parent.len()] != b'/') {
+         return false;

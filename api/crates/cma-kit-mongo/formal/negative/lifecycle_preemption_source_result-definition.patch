@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules_spec.rs
++++ b/src/guarded_mutation_rules_spec.rs
+@@ -55,3 +55,3 @@
+         && (status@ == terminal@[0]@ || status@ == terminal@[1]@ || status@ == terminal@[2]@);
+-    &&& (read ==> status is Some && !terminal_status)
++    &&& (read ==> status is Some)
+     &&& (status is Some && !terminal_status ==> read)

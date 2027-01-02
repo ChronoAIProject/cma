@@ -1266,3 +1266,6 @@ async fn contention_backoff_skips_first_attempt() {
 
 #[path = "boundary/guarded_write_rules.rs"]
 mod guarded_write_rules;
+
+#[path = "boundary/guarded_mutation.rs"]
+mod guarded_mutation;

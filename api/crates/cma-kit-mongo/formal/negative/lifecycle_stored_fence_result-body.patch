@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -166,3 +166,3 @@
+         LifecycleLeaseObservation::Document(Some(value)) => {
+-            if unsigned_value(value).is_some() {
++            if unsigned_value(value).is_none() {
+                 Ok(Some(value))

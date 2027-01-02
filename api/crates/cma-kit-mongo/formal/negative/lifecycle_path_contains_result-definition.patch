@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules_spec.rs
++++ b/src/guarded_mutation_rules_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    &&& (contains ==> lifecycle_path_contains_spec(parent, path))
++    &&& (contains ==> parent.len() <= path.len())
+     &&& (lifecycle_path_contains_spec(parent, path) ==> contains)

@@ -1,0 +1,9 @@
+--- a/src/guarded_mutation_rules_spec.rs
++++ b/src/guarded_mutation_rules_spec.rs
+@@ -37,4 +37,4 @@
+ ) -> bool {
+-    hit <==> exists |i: int| 0 <= i < protected.len()
+-        && lifecycle_update_hits(operator, path, destination, #[trigger] protected[i])
++    (exists |i: int| 0 <= i < protected.len()
++        && lifecycle_update_hits(operator, path, destination, #[trigger] protected[i])) ==> hit
+ }

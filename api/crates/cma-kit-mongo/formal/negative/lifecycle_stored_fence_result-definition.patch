@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules_spec.rs
++++ b/src/guarded_mutation_rules_spec.rs
+@@ -67,3 +67,3 @@
+         Err(LifecycleFenceInvalid::Field) => observation == LifecycleLeaseObservation::Document(None),
+-        Err(LifecycleFenceInvalid::Negative) => observation matches LifecycleLeaseObservation::Document(Some(fence)) && fence < 0,
++        Err(LifecycleFenceInvalid::Negative) => observation matches LifecycleLeaseObservation::Document(Some(_)),
+     }

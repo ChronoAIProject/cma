@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -117,3 +117,3 @@
+     match observation {
+-        LifecycleWriteObservation::Matched(0) => LifecycleWriteReply::ReadFence,
++        LifecycleWriteObservation::Matched(0) => LifecycleWriteReply::Applied,
+         LifecycleWriteObservation::Matched(_) => LifecycleWriteReply::Applied,

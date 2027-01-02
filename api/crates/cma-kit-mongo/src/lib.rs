@@ -20,3 +20,5 @@ pub use snapshot_collection::snapshot_collection;
 include!("lib_spec.rs");
 
 pub mod guarded_write_rules;
+
+pub mod guarded_mutation_rules;

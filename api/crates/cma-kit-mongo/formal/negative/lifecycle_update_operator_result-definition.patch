@@ -1,0 +1,9 @@
+--- a/src/guarded_mutation_rules_spec.rs
++++ b/src/guarded_mutation_rules_spec.rs
+@@ -7,4 +7,4 @@
+     &&& (action is InvalidDocument <==> !document)
+-    &&& (action is InvalidOperator <==> document && !update)
+-    &&& (action is ReadFields <==> document && update)
++    &&& (action is InvalidOperator ==> document)
++    &&& (action is ReadFields ==> document)
+ }

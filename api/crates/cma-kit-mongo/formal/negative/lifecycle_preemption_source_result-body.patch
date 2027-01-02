@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -133,3 +133,3 @@
+         Some(Some(status)) => {
+-            status != terminal[0] && status != terminal[1] && status != terminal[2]
++            status != terminal[0] && status != terminal[0] && status != terminal[2]
+         }

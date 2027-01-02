@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -24,3 +24,3 @@
+         LifecycleUpdateOperator::InvalidDocument
+-    } else if !operator.is_empty() && operator[0] == b'$' {
++    } else if !operator.is_empty() {
+         LifecycleUpdateOperator::ReadFields

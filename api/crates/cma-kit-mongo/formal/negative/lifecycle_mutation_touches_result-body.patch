@@ -1,0 +1,7 @@
+--- a/src/guarded_mutation_rules.rs
++++ b/src/guarded_mutation_rules.rs
+@@ -78,3 +78,3 @@
+         let touches_destination = match destination {
+-            Some(target) if rename => {
++            Some(target) => {
+                 lifecycle_path_contains(field, target) || lifecycle_path_contains(target, field)

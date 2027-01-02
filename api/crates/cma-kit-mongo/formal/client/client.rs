@@ -255,3 +255,6 @@ verus! {
 
 #[path = "guarded_write_rules_client.rs"]
 mod guarded_write_rules_client;
+
+#[path = "guarded_mutation_client.rs"]
+mod guarded_mutation_client;
