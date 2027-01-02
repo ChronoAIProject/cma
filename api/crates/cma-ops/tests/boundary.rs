@@ -99,10 +99,11 @@ async fn orphan_page_checks_precede_every_catalog_write() {
     let unavailable = HomeBackupError::Unavailable;
     let conflict = HomeBackupError::Conflict;
     let responses = [
-        Ok(page(&["first"], Some("second"))),
+        Ok(page(&["first", "first-other"], Some("second"))),
+        Ok(page(&["next"], Some("third"))),
         Err(unavailable.clone()),
         Ok(page(&["new", "first"], None)),
-        Ok(page(&["twice", "twice"], None)),
+        Ok(page(&["unwritten", "twice", "twice"], None)),
         Ok(page(&["oversized"; 21], None)),
         Ok(page(&["bad-token"], Some("\n"))),
         Ok(page(&["valid", ""], None)),
@@ -124,6 +125,7 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         catalog: ports.clone(),
     });
     for expected in [
+        Ok(2),
         Ok(1),
         Err(unavailable.clone()),
         invalid.clone(),
@@ -153,8 +155,11 @@ async fn orphan_page_checks_precede_every_catalog_write() {
         [
             Call::List(None, 20),
             Call::Admit("first".into()),
+            Call::Admit("first-other".into()),
             Call::List(Some("second".into()), 20),
-            Call::List(Some("second".into()), 20),
+            Call::Admit("next".into()),
+            Call::List(Some("third".into()), 20),
+            Call::List(Some("third".into()), 20),
             Call::List(None, 20),
             Call::List(None, 20),
             Call::List(None, 20),
@@ -216,12 +221,17 @@ async fn scanner_refuses_the_page_after_4096_without_reading_it() {
 async fn orphan_tokens_bind_to_history_before_catalog_writes() {
     let first = "opaque/+first";
     let second = "opaque/+second";
+    let largest = "é".repeat(2048);
+    let oversized = format!("{largest}x");
     let responses = [
         Ok(page(&[], Some(first))),
         Ok(page(&[], Some(second))),
         Ok(page(&["replayed"], Some(first))),
         Ok(page(&["control"], Some("next\u{0085}page"))),
         Ok(page(&["fresh"], Some(first))),
+        Ok(page(&["largest"], Some(&largest))),
+        Ok(page(&["oversized"], Some(&oversized))),
+        Ok(page(&["empty"], Some(""))),
         Ok(page(&["last"], None)),
     ];
     let ports = Arc::new(ScanPorts {
@@ -239,8 +249,11 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
         Ok(0),
         Ok(0),
         Err(refusal.clone()),
-        Err(refusal),
+        Err(refusal.clone()),
         Ok(1),
+        Ok(1),
+        Err(refusal.clone()),
+        Err(refusal),
         Ok(1),
     ] {
         assert_eq!(
@@ -258,9 +271,101 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
             Call::List(None, 20),
             Call::Admit("fresh".into()),
             Call::List(Some(first.into()), 20),
+            Call::Admit("largest".into()),
+            Call::List(Some(largest), 20),
+            Call::List(None, 20),
+            Call::List(None, 20),
             Call::Admit("last".into()),
         ]
     );
+}
+
+#[tokio::test]
+async fn orphan_scan_restarts_with_the_same_ports_and_empty_state() {
+    let responses = [
+        Ok(page(&["first"], Some("resume"))),
+        Err(HomeBackupError::Conflict),
+        Ok(page(&["first"], Some("resume"))),
+        Ok(page(&["last"], None)),
+        Ok(page(&["first"], Some("resume"))),
+        Ok(page(&["last"], None)),
+    ];
+    let ports = Arc::new(ScanPorts {
+        listings: Mutex::new(responses.into()),
+        calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(None),
+    });
+    let mut scanner = OrphanScanner::new(OrphanSources {
+        inventory: ports.clone(),
+        catalog: ports.clone(),
+    });
+
+    let now = "2026-11-16T00:00:00Z";
+    assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+    assert_eq!(
+        scanner.reconcile_page(now).await,
+        Err(HomeBackupError::Conflict)
+    );
+    for _ in 0..4 {
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+    }
+    assert_eq!(
+        *ports.calls.lock().unwrap(),
+        [
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::Admit("last".into()),
+            Call::List(None, 20),
+            Call::Admit("first".into()),
+            Call::List(Some("resume".into()), 20),
+            Call::Admit("last".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn orphan_listing_failures_preserve_the_original_cursor_policy() {
+    for (error, next_cursor) in [
+        (HomeBackupError::Conflict, None),
+        (HomeBackupError::Invalid("malformed listing"), None),
+        (HomeBackupError::Exhausted, Some("cursor")),
+        (HomeBackupError::Unavailable, Some("cursor")),
+        (HomeBackupError::CommitUnknown, Some("cursor")),
+    ] {
+        let responses = [
+            Ok(page(&["kept"], Some("cursor"))),
+            Err(error.clone()),
+            Ok(page(&["next"], None)),
+        ];
+        let ports = Arc::new(ScanPorts {
+            listings: Mutex::new(responses.into()),
+            calls: Mutex::new(vec![]),
+            refuse_once: Mutex::new(None),
+        });
+        let mut scanner = OrphanScanner::new(OrphanSources {
+            inventory: ports.clone(),
+            catalog: ports.clone(),
+        });
+
+        let now = "2026-11-16T00:00:00Z";
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+        assert_eq!(scanner.reconcile_page(now).await, Err(error));
+        assert_eq!(scanner.reconcile_page(now).await, Ok(1));
+        assert_eq!(
+            *ports.calls.lock().unwrap(),
+            [
+                Call::List(None, 20),
+                Call::Admit("kept".into()),
+                Call::List(Some("cursor".into()), 20),
+                Call::List(next_cursor.map(str::to_owned), 20),
+                Call::Admit("next".into()),
+            ]
+        );
+    }
 }
 
 #[path = "cases/ledger_collection_command_boundary.rs"]

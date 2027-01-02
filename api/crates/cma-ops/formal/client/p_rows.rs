@@ -77,11 +77,103 @@ pub fn check_scan_request(cursor: Option<&str>) {
     assert(first.cursor is None && later.cursor == Some("opaque/next") && first.limit == 20 && later.limit == 20); // checks scan_request_rule as scan-request with p_rows::check_scan_request in scanner_refuses_the_page_after_4096_without_reading_it
 }
 
+pub fn check_scan_empty_history() {
+    let history = scan_empty_history();
+    assert(hash_set_inv(&history) && history.deep_view() == Set::<Seq<char>>::empty()); // checks scan_empty_history_rule as scan-empty-history with p_rows::check_scan_empty_history in orphan_scan_restarts_with_the_same_ports_and_empty_state
+}
+
+pub fn check_scan_start_progress() {
+    let initial = scan_start_progress();
+    let ghost exact = initial.cursor.is_none() && initial.pages == 0
+        && initial.tokens.deep_view().is_empty() && initial.identities.deep_view().is_empty()
+        && hash_set_inv(&initial.tokens) && hash_set_inv(&initial.identities);
+    assert(exact); // checks scan_progress_initial_rule as scan-progress-initial with p_rows::check_scan_start_progress in orphan_scan_restarts_with_the_same_ports_and_empty_state
+}
+
+pub fn check_apply_scan_checkpoint() {
+    let mut progress = scan_start_progress();
+    let old_token = "first-token".to_string();
+    let new_token = "next-token".to_string();
+    let old_id = "first-id".to_string();
+    let new_id = "next-id".to_string();
+    let other_id = "other-id".to_string();
+    let final_id = "final-id".to_string();
+    let mut page = scan_empty_page();
+    let seeded = record_orphan_identity(&progress.identities, &mut page, &old_id);
+    assert(seeded);
+    let first = apply_scan_checkpoint(&mut progress,
+        ScanCheckpoint::Advance { count: 1, cursor: old_token, pages: 1 }, page);
+    let mut page = scan_empty_page();
+    let seeded = record_orphan_identity(&progress.identities, &mut page, &new_id);
+    assert(seeded);
+    let seeded = record_orphan_identity(&progress.identities, &mut page, &other_id);
+    assert(seeded);
+    let second = apply_scan_checkpoint(&mut progress,
+        ScanCheckpoint::Advance { count: 2, cursor: new_token, pages: 2 }, page);
+    let ghost exact = first == 1 && second == 2 && progress.pages == 2
+        && progress.cursor.is_some() && progress.cursor->Some_0@ == "next-token"@
+        && progress.tokens.deep_view() =~= set!["first-token"@, "next-token"@]
+        && progress.identities.deep_view() =~= set!["first-id"@, "next-id"@, "other-id"@];
+    assert(exact); // checks scan_progress_checkpoint_rule as scan-progress-checkpoint with p_rows::check_apply_scan_checkpoint in orphan_page_checks_precede_every_catalog_write
+    let mut page = scan_empty_page();
+    let seeded = record_orphan_identity(&progress.identities, &mut page, &final_id);
+    assert(seeded);
+    let finished = apply_scan_checkpoint(&mut progress, ScanCheckpoint::Reset { count: 1 }, page);
+    assert(finished == 1 && progress.cursor.is_none() && progress.pages == 0
+        && progress.tokens.deep_view().is_empty() && progress.identities.deep_view().is_empty());
+}
+
 pub fn check_scan_history(history: &HashSet<String>, value: &String)
     requires hash_set_inv(history),
 {
     let found = scan_history_contains(history, value);
     assert(found == history.deep_view().contains(value@)); // checks scan_history_contains_rule as scan-history with p_rows::check_scan_history in orphan_page_checks_precede_every_catalog_write
+}
+
+pub fn check_scan_record_history() {
+    let mut history = scan_empty_history();
+    let first = "known".to_owned();
+    let second = "next".to_owned();
+    let other = "unseen".to_owned();
+    scan_record_history(&mut history, first.clone());
+    scan_record_history(&mut history, second.clone());
+    scan_record_history(&mut history, first.clone());
+    let kept = scan_history_contains(&history, &first);
+    let recorded = scan_history_contains(&history, &second);
+    let untouched = scan_history_contains(&history, &other);
+    proof {
+        reveal_strlit("known");
+        reveal_strlit("next");
+        reveal_strlit("unseen");
+    }
+    assert(kept && recorded && !untouched && hash_set_inv(&history)); // checks scan_record_history_rule as scan-record-history with p_rows::check_scan_record_history in orphan_tokens_bind_to_history_before_catalog_writes
+}
+
+pub fn check_scan_empty_page() {
+    let page = scan_empty_page();
+    assert(page.deep_view().dom() == Set::<Seq<char>>::empty() && vstd::std_specs::hash::hash_map_inv(&page)); // checks scan_empty_page_rule as scan-empty-page with p_rows::check_scan_empty_page in orphan_page_checks_precede_every_catalog_write
+}
+
+pub fn check_scan_merge_history() {
+    let empty = scan_empty_history();
+    let mut history = scan_empty_history();
+    let mut page = scan_empty_page();
+    let prior = "prior".to_owned();
+    let fresh = "accepted".to_owned();
+    let other = "unseen".to_owned();
+    scan_record_history(&mut history, prior.clone());
+    record_orphan_identity(&empty, &mut page, &prior);
+    record_orphan_identity(&empty, &mut page, &fresh);
+    scan_merge_history(&mut history, page);
+    let kept = scan_history_contains(&history, &prior);
+    let added = scan_history_contains(&history, &fresh);
+    let untouched = scan_history_contains(&history, &other);
+    proof {
+        reveal_strlit("prior");
+        reveal_strlit("accepted");
+        reveal_strlit("unseen");
+    }
+    assert(kept && added && !untouched); // checks scan_merge_history_rule as scan-merge-history with p_rows::check_scan_merge_history in orphan_page_checks_precede_every_catalog_write
 }
 
 pub fn check_scan_token() {

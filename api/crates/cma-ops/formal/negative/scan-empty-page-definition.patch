@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn scan_empty_page_rule(values: Set<Seq<char>>, valid: bool) -> bool {
+-    valid && values =~= Set::<Seq<char>>::empty()
++    valid
+ }
