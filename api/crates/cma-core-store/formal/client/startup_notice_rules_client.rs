@@ -42,4 +42,21 @@ pub fn notice_revision() {
     assert(foreign is InvalidPrior && bad_head is InvalidHead && full_head is SequenceOverflow);
 }
 
+pub fn an_open_notice_keeps_its_exact_saved_digest(expected: &str, foreign: &str)
+    requires expected@ != foreign@,
+{
+    let exact = startup_notice_open_digest(Some(expected), expected);
+    let other = startup_notice_open_digest(Some(foreign), expected);
+    let absent = startup_notice_open_digest(None, expected);
+    assert(exact && !other && !absent); // checks startup_notice_open_digest_rule with startup_notice_rules_client::an_open_notice_keeps_its_exact_saved_digest in startup_notice_rules::notice_digest_refuses_absent_or_foreign_text
+}
+
+pub fn an_existing_notice_matches_its_original_claim(operation: &str, revision: i64) {
+    let present = startup_notice_claim_coordinate(NoticeClaimCoordinate::Operation { stored: Some(operation), expected: operation });
+    let absent = startup_notice_claim_coordinate(NoticeClaimCoordinate::Operation { stored: None, expected: operation });
+    let number = startup_notice_claim_coordinate(NoticeClaimCoordinate::Revision { stored: Some(revision), expected: revision });
+    let other = startup_notice_claim_coordinate(NoticeClaimCoordinate::Revision { stored: Some(revision), expected: 7 });
+    assert(present && !absent && number && (other == (revision == 7))); // checks startup_notice_claim_coordinate_rule with startup_notice_rules_client::an_existing_notice_matches_its_original_claim in startup_notice_rules::notice_claim_keeps_the_original_operation_and_revision
+}
+
 }

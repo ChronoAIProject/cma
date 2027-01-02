@@ -135,3 +135,32 @@ pub fn startup_notice_revision(
         sequence,
     }
 }
+
+/// Rule — A notice's original Open digest must match before accepting its adjusted startup record.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_notice_open_digest_rule(stored, expected, matches)))]
+pub fn startup_notice_open_digest(stored: Option<&str>, expected: &str) -> bool {
+    matches!(stored, Some(digest) if digest == expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NoticeClaimCoordinate<'a> {
+    Operation {
+        stored: Option<&'a str>,
+        expected: &'a str,
+    },
+    Revision {
+        stored: Option<i64>,
+        expected: i64,
+    },
+}
+
+/// Rule — An absent or different claim coordinate leaves the original starting Agent in place.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_notice_claim_coordinate_rule(coordinate, matches)))]
+pub fn startup_notice_claim_coordinate(coordinate: NoticeClaimCoordinate<'_>) -> bool {
+    match coordinate {
+        NoticeClaimCoordinate::Operation { stored, expected } => {
+            matches!(stored, Some(operation) if operation == expected)
+        }
+        NoticeClaimCoordinate::Revision { stored, expected } => stored == Some(expected),
+    }
+}

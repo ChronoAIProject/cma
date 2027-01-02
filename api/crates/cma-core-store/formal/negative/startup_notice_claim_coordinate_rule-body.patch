@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_notice_rules.rs
++++ b/src/operation_rules/startup_notice_rules.rs
+@@ -164,1 +164,1 @@
+-        NoticeClaimCoordinate::Revision { stored, expected } => stored == Some(expected),
++        NoticeClaimCoordinate::Revision { stored, expected } => stored != Some(expected),

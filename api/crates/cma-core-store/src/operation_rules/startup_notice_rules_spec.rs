@@ -71,4 +71,15 @@ pub open spec fn startup_notice_revision_rule(
     }
 }
 
+pub open spec fn startup_notice_open_digest_rule(stored: Option<&str>, expected: &str, matches: bool) -> bool {
+    matches == (stored matches Some(digest) && digest@ == expected@)
+}
+
+pub open spec fn startup_notice_claim_coordinate_rule(coordinate: NoticeClaimCoordinate<'_>, matches: bool) -> bool {
+    matches == match coordinate {
+        NoticeClaimCoordinate::Operation { stored, expected } => stored matches Some(operation) && operation@ == expected@,
+        NoticeClaimCoordinate::Revision { stored, expected } => stored == Some(expected),
+    }
+}
+
 }

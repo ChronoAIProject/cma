@@ -103,3 +103,39 @@ fn notice_revision_reports_numbering_failures_in_original_order() {
         }
     );
 }
+
+#[test]
+fn notice_digest_refuses_absent_or_foreign_text() {
+    assert!(startup_notice_open_digest(Some("original"), "original"));
+    assert!(!startup_notice_open_digest(Some("foreign"), "original"));
+    assert!(!startup_notice_open_digest(None, "original"));
+}
+
+#[test]
+fn notice_claim_keeps_the_original_operation_and_revision() {
+    use NoticeClaimCoordinate::{Operation, Revision};
+    assert!(startup_notice_claim_coordinate(Operation {
+        stored: Some("fixture"),
+        expected: "fixture"
+    }));
+    assert!(!startup_notice_claim_coordinate(Operation {
+        stored: None,
+        expected: "fixture"
+    }));
+    assert!(!startup_notice_claim_coordinate(Operation {
+        stored: Some("foreign"),
+        expected: "fixture"
+    }));
+    assert!(startup_notice_claim_coordinate(Revision {
+        stored: Some(7),
+        expected: 7
+    }));
+    assert!(!startup_notice_claim_coordinate(Revision {
+        stored: Some(8),
+        expected: 7
+    }));
+    assert!(!startup_notice_claim_coordinate(Revision {
+        stored: None,
+        expected: 7
+    }));
+}
