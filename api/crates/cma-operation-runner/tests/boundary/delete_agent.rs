@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
-    delete_claim_custody, delete_claim_path, delete_receiver_action, delete_receiver_budget_ms,
-    DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction, DeleteReceiverAction,
-    DeleteReceiverObservation, DeleteReceiverTarget, DeleteRuntimeObservation,
+    delete_claim_custody, delete_claim_path, delete_purge_action, delete_receiver_action,
+    delete_receiver_budget_ms, DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction,
+    DeletePurgeAction, DeletePurgeReply, DeleteReceiverAction, DeleteReceiverObservation,
+    DeleteReceiverTarget, DeleteRuntimeObservation,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::SandboxStatus;
@@ -186,4 +187,31 @@ fn delete_custody_does_not_renew_at_expiry_and_keeps_the_origin() {
             );
         }
     }
+}
+
+#[test]
+fn purge_requires_an_acknowledgement_to_settle() {
+    use DeletePurgeAction as Action;
+    use DeletePurgeReply as Reply;
+
+    assert_eq!(
+        delete_purge_action::<_, ()>(Reply::Acknowledged("receipt")),
+        Action::Settle("receipt")
+    );
+    assert_eq!(
+        delete_purge_action::<(), _>(Reply::Failed("unavailable")),
+        Action::Retry("unavailable")
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::AttemptExpired),
+        Action::AwaitingQuiescence
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::AccessRevoked),
+        Action::Superseded
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::StaleFence),
+        Action::StaleFence
+    );
 }
