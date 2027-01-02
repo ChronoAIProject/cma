@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -105,3 +105,3 @@
+             if source.stop_present || source.qualified_runtime_present {
+-                result is Current
++                result is Current || result is Historical
+             } else {

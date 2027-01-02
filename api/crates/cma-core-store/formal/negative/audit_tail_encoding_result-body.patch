@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -30,3 +30,3 @@
+         Ok(size) => Ok(retained_bytes(retained, size, limit)),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

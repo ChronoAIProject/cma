@@ -9448,3 +9448,64 @@ items = [
     "retained_provider_readback::source_rules::decode_forward_permit_observation",
     "retained_provider_readback::revive_forward_replay::revive_forward_readback_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact source form of stored values."
+items = [
+    "stored_value",
+    "stored_value::StoredNull",
+    "stored_value::StoredNull::IsAbsent",
+    "stored_value::StoredNull::IsMalformed",
+    "stored_value::StoredValue",
+    "stored_value::StoredValue::Absent",
+    "stored_value::StoredValue::Malformed",
+    "stored_value::StoredValue::Present",
+    "stored_value::StoredValue::Present::0",
+    "stored_value::boolean",
+    "stored_value::document",
+    "stored_value::int64",
+    "stored_value::integer",
+    "stored_value::readable",
+    "stored_value::rules",
+    "stored_value::rules::StoredNull",
+    "stored_value::rules::StoredNull::IsAbsent",
+    "stored_value::rules::StoredNull::IsMalformed",
+    "stored_value::rules::StoredValue",
+    "stored_value::rules::StoredValue::Absent",
+    "stored_value::rules::StoredValue::Malformed",
+    "stored_value::rules::StoredValue::Present",
+    "stored_value::rules::StoredValue::Present::0",
+    "stored_value::rules::readable",
+    "stored_value::rules::stored_value",
+    "stored_value::stored_value",
+    "stored_value::text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve retained Agent read decisions and exact refusals."
+items = [
+    "retained_agent_reads",
+    "retained_agent_reads::RestartOutcomeSource",
+    "retained_agent_reads::RestartOutcomeSource::historical",
+    "retained_agent_reads::RestartOutcomeSource::qualified_runtime_present",
+    "retained_agent_reads::RestartOutcomeSource::stop_present",
+    "retained_agent_reads::RetainedRecordRead",
+    "retained_agent_reads::RetainedRecordRead::Current",
+    "retained_agent_reads::RetainedRecordRead::Historical",
+    "retained_agent_reads::RetainedRecordRead::Malformed",
+    "retained_agent_reads::RetirementTailHeaderRead",
+    "retained_agent_reads::RetirementTailHeaderRead::MalformedAgentId",
+    "retained_agent_reads::RetirementTailHeaderRead::MalformedRowId",
+    "retained_agent_reads::RetirementTailHeaderRead::ReadEntry",
+    "retained_agent_reads::RetirementTailHeaderRead::ReadEntry::0",
+    "retained_agent_reads::RetirementTailHeaderRead::UseLegacy",
+    "retained_agent_reads::audit_tail_encoding",
+    "retained_agent_reads::observed_historical_log_tag",
+    "retained_agent_reads::observed_interrupt_lane",
+    "retained_agent_reads::observed_restart_outcome",
+    "retained_agent_reads::observed_retirement_header",
+    "retained_agent_reads::observed_retirement_status",
+    "retained_agent_reads::observed_turn_coordinates",
+]

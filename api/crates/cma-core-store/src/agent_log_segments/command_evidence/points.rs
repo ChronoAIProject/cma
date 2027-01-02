@@ -10,6 +10,7 @@ use crate::agent_log_segments::{
     reads::{certified::visit_range, LogRange},
     source_keys,
 };
+use crate::retained_agent_reads::audit_tail_encoding;
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -129,7 +130,7 @@ async fn sealed_point<A: Sync, P: ReadPort>(
     found.ok_or_else(|| corrupt().into())
 }
 
-// formal: core — Share the selected active rows only after the whole range passed its proof. | MongoDB driver and JSON size | Reuse verified rows with a current index check, and fall back to the full visit above the byte limit. | agent_log_segments::command_evidence::rules::retained_bytes
+// formal: core — Share verified active rows and fall back above the budget. An encoding error refuses the audit. | MongoDB driver and JSON size | Apply the exact encoding result before updating the shared cache. | retained_agent_reads::audit_tail_encoding
 async fn read_audit_tail<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -163,10 +164,7 @@ async fn read_audit_tail<A: Sync, P: ReadPort>(
                     retain(entry.clone())?;
                 }
                 if let Some(rows) = shared.as_mut().filter(|_| selected.contains(&entry.seq)) {
-                    let total = serde_json::to_vec(&entry)
-                        .ok()
-                        .and_then(|encoded| retained_bytes(bytes, encoded.len(), AUDIT_BYTES));
-                    if let Some(total) = total {
+                    if let Some(total) = audit_entry_bytes(&entry, bytes)? {
                         bytes = total;
                         rows.insert(entry.seq, entry);
                     } else {
@@ -180,5 +178,41 @@ async fn read_audit_tail<A: Sync, P: ReadPort>(
             *tail = shared.map_or(AuditTail::OverBudget, AuditTail::Verified);
             Ok(())
         }
+    }
+}
+
+// formal: core — Use the observed encoding size or return the original encoder error. | JSON encoder | retained_agent_reads::audit_tail_encoding
+fn audit_entry_bytes(
+    entry: &impl serde::Serialize,
+    retained: usize,
+) -> std::result::Result<Option<usize>, SandboxStoreError> {
+    audit_tail_encoding(
+        retained,
+        serde_json::to_vec(entry).map(|encoded| encoded.len()),
+        AUDIT_BYTES,
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    struct UnencodableEntry;
+
+    impl serde::Serialize for UnencodableEntry {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> std::result::Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("unencodable retained entry"))
+        }
+    }
+
+    #[test]
+    fn malformed_audit_entry_refuses_instead_of_discarding_the_verified_cache() {
+        assert!(matches!(
+            audit_entry_bytes(&UnencodableEntry, 0),
+            Err(SandboxStoreError::Corrupt(detail)) if detail == "unencodable retained entry"
+        ));
+        assert_eq!(audit_entry_bytes(&"entry", AUDIT_BYTES).unwrap(), None);
+        assert_eq!(audit_entry_bytes(&"entry", 0).unwrap(), Some(7));
     }
 }

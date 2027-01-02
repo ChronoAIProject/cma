@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -33,3 +33,3 @@
+                 && retirement_closes_rule(RetirementFacts { stored_status: Some(status), ..facts }, accepted),
+-            StoredValue::Malformed => result is Err,
++            StoredValue::Malformed => result is Err || (result matches Ok(accepted) && accepted),
+         }

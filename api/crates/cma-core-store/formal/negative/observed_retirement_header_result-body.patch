@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -76,3 +76,3 @@
+     let Ok(row) = readable(row, ()) else {
+-        return MalformedRowId;
++        return UseLegacy;
+     };

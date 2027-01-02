@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads.rs
++++ b/src/retained_agent_reads.rs
+@@ -169,3 +169,3 @@
+     if source.stop_present || source.qualified_runtime_present {
+-        RetainedRecordRead::Current
++        RetainedRecordRead::Historical
+     } else if historical_source(source.historical) {

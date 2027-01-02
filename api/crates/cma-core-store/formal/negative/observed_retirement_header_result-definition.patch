@@ -1,0 +1,7 @@
+--- a/src/retained_agent_reads_spec.rs
++++ b/src/retained_agent_reads_spec.rs
+@@ -45,3 +45,3 @@
+     match (row, agent) {
+-        (StoredValue::Malformed, _) => result is MalformedRowId,
++        (StoredValue::Malformed, _) => result is MalformedRowId || result is UseLegacy,
+         (_, StoredValue::Malformed) => result is MalformedAgentId,

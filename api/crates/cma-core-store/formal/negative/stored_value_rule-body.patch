@@ -1,0 +1,9 @@
+--- a/src/stored_value/rules.rs
++++ b/src/stored_value/rules.rs
+@@ -39,5 +39,5 @@
+         Some(typed) => StoredValue::Present(typed),
+         None if is_null && matches!(null, StoredNull::IsAbsent) => StoredValue::Absent,
+-        None => StoredValue::Malformed,
++        None => StoredValue::Absent,
+     }
+ }
