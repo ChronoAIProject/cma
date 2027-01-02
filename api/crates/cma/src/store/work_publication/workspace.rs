@@ -61,7 +61,7 @@ pub(in crate::store) fn effect_parent_status(
     .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality under majority read concern. | store::workspace_prepare_recovery_mongo_tests::guarded_effects::uncertain_discard_commit_confirms_the_retained_lease_once
+// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality under majority read concern. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_discard_commit_confirms_the_retained_lease_once
 pub(in crate::store) async fn commit_effect(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -153,7 +153,7 @@ pub(in crate::store) async fn fence_expired_effect(
     }
 }
 
-// formal: blocked — Execute the exact admitted rollback fence and paired phase write through Mongo server time, then confirm its matched count or fence miss. | store::workspace_prepare_recovery_mongo_tests::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
+// formal: blocked — Execute the exact admitted rollback fence and paired phase write through Mongo server time, then confirm its matched count or fence miss. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
 pub(in crate::store) async fn fence_expired_effect_outcome(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -211,7 +211,7 @@ pub(in crate::store) async fn fence_expired_effect_outcome(
         })
 }
 
-// formal: blocked — Read the guarded fence miss in the same Mongo session and map its exact observation. | store::workspace_prepare_recovery_mongo_tests::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
+// formal: blocked — Read the guarded fence miss in the same Mongo session and map its exact observation. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
 pub(in crate::store) async fn classify_guard_miss(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,
@@ -444,24 +444,24 @@ async fn publish_effect(
     };
     let observed = match write {
         WorkspaceTerminalWrite::Discard {
-            mut fields, retained, retained_field, unset_lease, unset_claim, unset_target, unset_pod,
+            mut fields, retained, retained_field, unset_lease, unset_claim, unset_target, ..
         } => {
             fields.insert(retained_field, retained);
             WorkspaceWriteObservation::Discard(
                 store.workspaces.update_one(publication_filter, doc! {
                     "$set": fields,
-                    "$unset": { (unset_lease): "", (unset_claim): "", (unset_target): "", (unset_pod): "" },
+                    "$unset": { (unset_lease): "", (unset_claim): "", (unset_target): "" },
                 }).session(&mut *tx).await.map(|updated| updated.matched_count),
             )
         }
-        WorkspaceTerminalWrite::Fenced { fields, unset_pod } => WorkspaceWriteObservation::Fenced(
+        WorkspaceTerminalWrite::Fenced { fields, .. } => WorkspaceWriteObservation::Fenced(
             transition_with_fence(
                 &store.workspaces,
                 tx,
                 guard.workspace,
                 guard.fence,
                 guard.from,
-                doc! {"$set": fields, "$unset": { (unset_pod): "" }},
+                doc! {"$set": fields},
             )
             .await
             .map(|outcome| match outcome {
