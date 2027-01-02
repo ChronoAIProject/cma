@@ -145,7 +145,7 @@ fn published_startup_lease_wins_and_preserves_origin_bounds() {
         && chosen.unwrap().unwrap().id == current.id
         && late_origin.is_err()
         && wrong_kind.is_err()
-        && absent == Ok(None);
+        && matches!(absent, Ok(None));
     assert!(ordered);
 }
 
