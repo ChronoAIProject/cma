@@ -7,12 +7,12 @@ include!("restart_dispatch_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
-pub struct DispatchFacts<'a, Row, Pin> {
+pub struct DispatchFacts<'a, Row, Stored, Pin> {
     pub fence: Option<bool>,
     pub owner_fenced: bool,
     pub row: Option<Option<&'a Row>>,
     pub runtime: Option<bool>,
-    pub stored: Option<&'a Pin>,
+    pub stored: Option<&'a Stored>,
     pub credit: Option<bool>,
     pub pin: Option<&'a Pin>,
     pub matches: Option<bool>,
@@ -21,14 +21,14 @@ pub struct DispatchFacts<'a, Row, Pin> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum DispatchStep<'a, Row, Pin> {
+pub enum DispatchStep<'a, Row, Stored, Pin> {
     CheckFence,
     FenceOwner,
     ReadRow,
     CheckRuntime(&'a Row),
     CheckCredit,
     Create,
-    Decode(&'a Pin),
+    Decode(&'a Stored),
     CheckPin(&'a Pin),
     Write(&'a Pin),
     Unchanged,
@@ -39,9 +39,9 @@ pub enum DispatchStep<'a, Row, Pin> {
 
 // Rule — Check custody, owner, row and runtime before credit. Only a fresh pin checks credit and a refusal wins over a mismatched request. Reuse a stored pin and send only after the guarded write.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_dispatch_step_rule(facts, step)))]
-pub fn dispatch_step<'a, Row, Pin>(
-    facts: &DispatchFacts<'a, Row, Pin>,
-) -> DispatchStep<'a, Row, Pin> {
+pub fn dispatch_step<'a, Row, Stored, Pin>(
+    facts: &DispatchFacts<'a, Row, Stored, Pin>,
+) -> DispatchStep<'a, Row, Stored, Pin> {
     match facts.fence {
         None => return DispatchStep::CheckFence,
         Some(false) => return DispatchStep::Unchanged,

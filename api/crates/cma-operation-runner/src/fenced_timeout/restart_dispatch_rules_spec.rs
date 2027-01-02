@@ -1,7 +1,7 @@
 verus! {
 
-pub open spec fn restart_dispatch_step_rule<Row, Pin>(
-    facts: &DispatchFacts<'_, Row, Pin>, step: DispatchStep<'_, Row, Pin>,
+pub open spec fn restart_dispatch_step_rule<Row, Stored, Pin>(
+    facts: &DispatchFacts<'_, Row, Stored, Pin>, step: DispatchStep<'_, Row, Stored, Pin>,
 ) -> bool {
     let held = facts.fence == Some(true);
     let fenced = held && facts.owner_fenced;
