@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -107,5 +107,5 @@
+@@ -134,5 +134,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures first_startup_command_rule(has_command, pending, waits)))]
  pub fn first_command_waits(has_command: bool, pending: bool) -> bool {
 -    !has_command || pending

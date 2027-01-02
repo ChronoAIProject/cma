@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules_spec.rs
++++ b/src/operation_rules/startup_custody_rules_spec.rs
+@@ -109,5 +109,5 @@
+ 
+ pub open spec fn startup_postimage_rule<L, E>(written: WrittenStartup<'_, L, E>, terms: StartupPostimage<'_, L, E>) -> bool {
+-    forall |row: ShownStartup<L, E>, now_ms: int| #[trigger] startup_is_shown(terms, row, now_ms) <==> {
++    forall |row: ShownStartup<L, E>, now_ms: int| #[trigger] startup_is_shown(terms, row, now_ms) ==> {
+         &&& row.agent == written.agent@ && row.status == "starting"@ && row.owner == written.owner@
+         &&& row.sandbox == written.sandbox@ && row.workspace == written.workspace@ && row.worktree == written.worktree@

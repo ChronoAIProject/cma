@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -247,5 +247,5 @@
+@@ -274,5 +274,5 @@
          ClaimCustody::Other => return Ok(LeaseChange::TakeOver),
          ClaimCustody::First => None,
 -        ClaimCustody::Waited => Some(budget_ms),

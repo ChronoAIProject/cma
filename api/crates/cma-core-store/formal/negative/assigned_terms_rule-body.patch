@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -125,5 +125,4 @@
+@@ -152,5 +152,4 @@
  ) -> Result<(i64, i64), AssignRefusal> {
      if lease.fence == 0
 -        || lease.fence != lease.origin

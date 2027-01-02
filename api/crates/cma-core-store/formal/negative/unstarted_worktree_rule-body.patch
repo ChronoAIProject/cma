@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -113,5 +113,5 @@
+@@ -140,5 +140,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(unstarted => ensures unstarted_worktree_rule(status, unstarted)))]
  pub fn worktree_unstarted(status: WorktreeStatus) -> bool {
 -    matches!(status, WorktreeStatus::Creating)

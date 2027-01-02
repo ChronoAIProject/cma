@@ -10,6 +10,16 @@ pub open spec fn no(answer: Option<bool>) -> bool {
     answer is Some && !answer->Some_0
 }
 
+pub open spec fn startup_scope_rule(scope: &ClaimScope<'_>, protocol: u32, unclaimed: &str, admitted: bool) -> bool {
+    admitted <==> {
+        &&& scope.placed
+        &&& scope.protocol == protocol
+        &&& scope.member@ != ""@
+        &&& scope.member@ != unclaimed@
+        &&& scope.local is Some ==> scope.local->Some_0@ == scope.member@
+    }
+}
+
 pub open spec fn startup_access_rule(
     startup: &StoredStartup<'_>, now_ms: i64, member: &str, unclaimed: &str, access: ClaimAccess,
 ) -> bool {

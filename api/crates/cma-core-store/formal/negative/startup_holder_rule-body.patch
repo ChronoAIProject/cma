@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -86,5 +86,5 @@
+@@ -113,5 +113,5 @@
  ) -> ClaimCustody {
      if owner == unclaimed {
 -        if base_commit == "" {

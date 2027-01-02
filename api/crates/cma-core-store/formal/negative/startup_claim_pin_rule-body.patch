@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -216,5 +216,5 @@
+@@ -243,5 +243,5 @@
          status: "starting",
          fence,
 -        revision,

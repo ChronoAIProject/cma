@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules_spec.rs
 +++ b/src/operation_rules/startup_claim_rules_spec.rs
-@@ -143,5 +143,5 @@
+@@ -153,5 +153,5 @@
  
  pub open spec fn startup_first_observation_rule(first: Option<(bool, i64)>, custody: ClaimCustody, now_ms: i64, stands: bool) -> bool {
 -    stands <==> (first matches Some((same_lease, deadline_ms)) ==> same_lease && (custody is Waited || now_ms < deadline_ms))

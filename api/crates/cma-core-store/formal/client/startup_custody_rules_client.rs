@@ -36,4 +36,25 @@ pub fn check_receiver_step<A>(served: &A, named: bool) {
     assert(asks && unowned == ReceiverStep::<u8, A>::Answer(named) && wrong == ReceiverStep::<u8, A>::Answer(false) && lost == ReceiverStep::<u8, A>::Answer(false)); // checks startup_receiver_step_rule with startup_custody_rules_client::check_receiver_step in startup_custody_rules::a_receiver_is_asked_again_after_its_owner_fence
 }
 
+pub fn check_startup_postimage(Ghost(row): Ghost<ShownStartup<u8, u16>>)
+    requires row.agent == "a"@, row.status == "starting"@, row.owner == "o"@, row.sandbox == "s"@, row.workspace == "w"@, row.worktree == "t"@,
+        row.lease == 9, row.receiver_epoch == 4, row.until_ms == 6,
+{
+    let terms = startup_postimage(WrittenStartup { agent: "a", owner: "o", sandbox: "s", workspace: "w", worktree: "t", lease: 9u8, receiver_epoch: 4u16 });
+    assert(startup_is_shown(terms, row, 5) && !startup_is_shown(terms, row, 6) && !startup_is_shown(terms, ShownStartup { lease: 8, ..row }, 5) && !startup_is_shown(terms, ShownStartup { receiver_epoch: 5, ..row }, 5)); // checks startup_postimage_rule with startup_custody_rules_client::check_startup_postimage in startup_custody_rules::only_the_exact_written_row_shows_the_write
+}
+
+pub fn check_unknown_startup_step<V>(written: &V) {
+    let seen = UnknownFacts { written: Some(written), shown: Some(true), owned: true, current: Some(true) };
+    let accepted = unknown_startup_step(&seen);
+    let unowned = unknown_startup_step(&UnknownFacts { owned: false, current: None, ..seen });
+    let unread = unknown_startup_step(&UnknownFacts { shown: None, ..seen });
+    let absent = unknown_startup_step(&UnknownFacts { shown: Some(false), ..seen });
+    let unasked = unknown_startup_step(&UnknownFacts { current: None, ..seen });
+    let ended = unknown_startup_step(&UnknownFacts { current: Some(false), ..seen });
+    let empty = unknown_startup_step(&UnknownFacts { written: None::<&V>, ..seen });
+    let ghost counts = accepted == UnknownStep::Accept(written) && unowned == UnknownStep::Accept(written) && unread == UnknownStep::ReadPostimage(written);
+    assert(counts && absent is Unknown && unasked is AskReceiver && ended is Unknown && empty is Unknown); // checks startup_unknown_step_rule with startup_custody_rules_client::check_unknown_startup_step in startup_custody_rules::an_unanswered_commit_counts_only_when_it_is_shown
+}
+
 }

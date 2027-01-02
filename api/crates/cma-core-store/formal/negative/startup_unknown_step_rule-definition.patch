@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules_spec.rs
++++ b/src/operation_rules/startup_custody_rules_spec.rs
+@@ -126,5 +126,5 @@
+             step is AskReceiver
+         } else if facts.owned && no(facts.current) {
+-            step is Unknown
++            step is Unknown || step is Accept
+         } else {
+             step == UnknownStep::Accept(written)

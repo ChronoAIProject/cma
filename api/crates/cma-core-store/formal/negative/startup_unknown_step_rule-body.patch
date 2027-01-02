@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules.rs
++++ b/src/operation_rules/startup_custody_rules.rs
+@@ -220,5 +220,5 @@
+         Some(true) => {}
+     }
+-    if !facts.owned {
++    if !facts.owned || facts.current.is_none() {
+         return UnknownStep::Accept(written);
+     }

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_claim_rules.rs
++++ b/src/operation_rules/startup_claim_rules.rs
+@@ -76,5 +76,5 @@
+         return false;
+     }
+-    if scope.member == "" || scope.member == unclaimed {
++    if scope.member == "" {
+         return false;
+     }
