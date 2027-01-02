@@ -48,7 +48,7 @@ pub fn release_text_has_existing_boundaries() {
 
 pub fn ack_keeps_exact_first_refusal(op: &str, foreign: &str)
     requires
-        retirement_slot_operation_result(SlotOperation::Text(op), true),
+        retirement_slot_operation_valid(SlotOperation::Text(op)),
         op@ != foreign@,
 {
     use SlotField::*;

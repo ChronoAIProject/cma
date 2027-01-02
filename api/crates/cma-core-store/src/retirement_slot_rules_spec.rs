@@ -36,7 +36,11 @@ pub open spec fn retirement_slot_lease_result(kind: MajorOpKind, allowed: bool) 
 }
 
 pub open spec fn retirement_slot_operation_result(operation: SlotOperation<'_>, allowed: bool) -> bool {
-    allowed <==> (operation is Null || (operation matches SlotOperation::Text(text)
+    allowed <==> retirement_slot_operation_valid(operation)
+}
+
+pub open spec fn retirement_slot_operation_valid(operation: SlotOperation<'_>) -> bool {
+(operation is Null || (operation matches SlotOperation::Text(text)
         && (exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace())
         && crate::agent_access_requests::owner_authority::control_free_text(text.spec_bytes(), true)))
 }
@@ -52,7 +56,7 @@ pub open spec fn retirement_slot_ack_result<E>(
     operation: SlotOperation<'_>, fence: u64,
     ack: &SlotField<(SlotOperation<'_>, Result<u64, E>)>, answer: &Result<bool, E>,
 ) -> bool {
-    if fence == 0 || !retirement_slot_operation_result(operation, true) {
+    if fence == 0 || !retirement_slot_operation_valid(operation) {
         *answer == Ok(false)
     } else {
         match ack {
