@@ -4,4 +4,4 @@
          WorkspaceRenewalAction::RenewLegacyExpiry(identity) => observed == (WorkspaceRenewalObservation::Claim { identity: Ok(identity), numbered: None, short: false }),
 -        WorkspaceRenewalAction::Commit(grant) => observed == WorkspaceRenewalObservation::Write(Ok(Some(grant))),
 +        WorkspaceRenewalAction::Commit(grant) => observed == WorkspaceRenewalObservation::Write(Ok(Some(grant))) || observed == WorkspaceRenewalObservation::Write(Ok(None)),
-         WorkspaceRenewalAction::Abort(answer) => match answer {
+         WorkspaceRenewalAction::Abort(answer) => {
