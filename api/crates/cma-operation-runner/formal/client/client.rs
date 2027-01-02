@@ -918,3 +918,6 @@ mod create_workspace_memory_terminal_client;
 mod create_workspace_memory_creation_client;
 
 mod restart_store_client;
+
+#[path = "receiver_claim_rules_client.rs"]
+mod receiver_claim_rules;

@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -459,5 +459,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reply_waits_result(renewal_in_flight, result)))]
+ pub fn reply_waits(renewal_in_flight: bool) -> bool {
+-    renewal_in_flight
++    !renewal_in_flight
+ }
+ 

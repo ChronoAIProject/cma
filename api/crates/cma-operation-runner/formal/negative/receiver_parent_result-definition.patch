@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -138,5 +138,5 @@
+ 
+ pub open spec fn receiver_parent_result(status: SandboxStatus, result: ReceiverParent) -> bool {
+-    &&& (result is Active <==> status is Active)
++    &&& (result is Active ==> status is Active)
+     &&& (result is Creating <==> status is Provisioning)
+ }

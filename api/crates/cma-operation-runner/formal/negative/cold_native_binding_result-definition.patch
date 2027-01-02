@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -148,5 +148,5 @@
+ pub open spec fn cold_native_binding_result(recorded: Option<u64>, admitted: u64, valid_boot: bool, runtime: &str,
+     bound: &str, result: bool) -> bool {
+-    result <==> recorded == Some(admitted) && valid_boot && runtime@ == bound@
++    result ==> recorded == Some(admitted) && valid_boot && runtime@ == bound@
+ }
+ 

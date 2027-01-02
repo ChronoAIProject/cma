@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -200,5 +200,5 @@
+ 
+ pub open spec fn reply_waits_result(renewal_in_flight: bool, result: bool) -> bool {
+-    result <==> renewal_in_flight
++    result ==> renewal_in_flight
+ }
+ 

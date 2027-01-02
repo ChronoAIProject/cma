@@ -11,6 +11,7 @@ pub mod owner_observation;
 pub mod receiver;
 pub mod routing;
 
+pub mod receiver_claim_rules;
 pub mod receiver_renewal;
 pub mod transaction;
 pub mod writer;

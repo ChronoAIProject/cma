@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -127,5 +127,5 @@
+     match target {
+         TakeoverTarget::Allocation { claim_present, controller_present } =>
+-            result <==> kind is ProvisionSandbox && !claim_present && !controller_present,
++            result ==> kind is ProvisionSandbox && !claim_present && !controller_present,
+         TakeoverTarget::RetainedRuntime => !result,
+         TakeoverTarget::AgentSlot => !result,

@@ -1,0 +1,9 @@
+--- a/src/receiver_claim_rules_spec.rs
++++ b/src/receiver_claim_rules_spec.rs
+@@ -107,5 +107,5 @@
+ 
+ pub open spec fn grant_kept_result(pinned: GrantPin<'_>, current: GrantPin<'_>, result: bool) -> bool {
+-    result <==> {
++    result ==> {
+         &&& pinned.handle@ == current.handle@
+         &&& pinned.sandbox@ == current.sandbox@
