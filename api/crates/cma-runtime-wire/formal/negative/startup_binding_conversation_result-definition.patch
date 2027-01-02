@@ -1,0 +1,8 @@
+--- a/src/open_agent_plan_spec.rs
++++ b/src/open_agent_plan_spec.rs
+@@ -51,3 +51,4 @@
+     let exact_reopened = reopened matches Some(conversation) && conversation@ == requested->Some_0@;
+-    allowed <==> requested is None || (requested is Some && (exact_retained || exact_reopened))
++    &&& (requested is None || (requested is Some && (exact_retained || exact_reopened)) ==> allowed)
++    &&& (allowed ==> requested is None || (requested is Some && (exact_retained || reopened is Some)))
+ }

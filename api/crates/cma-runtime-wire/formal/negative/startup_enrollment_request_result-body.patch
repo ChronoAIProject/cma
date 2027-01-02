@@ -1,0 +1,7 @@
+--- a/src/open_agent_plan.rs
++++ b/src/open_agent_plan.rs
+@@ -93,3 +93,3 @@
+     match digests {
+-        None => ReadDigest(attachment),
++        None => Refuse,
+         Some((stored, computed)) if digest_matches(stored, computed) => ValidateOptions(attachment),

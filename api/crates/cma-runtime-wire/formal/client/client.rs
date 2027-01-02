@@ -139,3 +139,6 @@ include!("recovery_commitment_client.rs");
 include!("sandbox_receiver_lease_client.rs");
 
 include!("runtime_status_client.rs");
+
+mod open_agent_plan_client;
+mod startup_enrollment_request_client;
