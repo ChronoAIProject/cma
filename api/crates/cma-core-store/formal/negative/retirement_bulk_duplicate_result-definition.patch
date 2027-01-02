@@ -1,0 +1,7 @@
+--- a/src/retirement_bulk_rules_spec.rs
++++ b/src/retirement_bulk_rules_spec.rs
+@@ -60,3 +60,3 @@
+     if unknown || concern_errors || errors.len() == 0 {
+-        duplicate.is_none()
++        duplicate.is_none() || (unknown && duplicate == Some(0))
+     } else {
