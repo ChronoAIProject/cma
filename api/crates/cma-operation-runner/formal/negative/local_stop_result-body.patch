@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/stop_local_rules.rs
 +++ b/src/fenced_timeout/stop_local_rules.rs
-@@ -31,3 +31,3 @@
-         || input.reserved_profile != Some(input.workspace_profile)
+@@ -32,3 +32,3 @@
+             if id == input.workspace_profile.0 && revision == input.workspace_profile.1)
 -        || input.receipts != Some(0)
-+        || input.receipts == Some(0)
++        || !matches!(input.receipts, None | Some(0))
          || input.cleanup_debt != Some(0)
