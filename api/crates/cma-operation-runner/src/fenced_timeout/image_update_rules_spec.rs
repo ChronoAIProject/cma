@@ -146,6 +146,22 @@ pub open spec fn permit_source_result(kind: ImagePermitKind, source: PermitSourc
     &&& (source is Anchor <==> kind is SuspendAnchor)
 }
 
+pub open spec fn permit_generation_result<E>(
+    source: PermitSource, original: Result<u64, E>, target: u64,
+    anchor: Option<PermitAnchorGenerations>, missing: E, result: Result<u64, E>,
+) -> bool {
+    &&& (source is Original ==> result == original)
+    &&& (source is Target ==> result == Ok(target))
+    &&& (source is Suspended ==> result == match anchor {
+        Some(leg) => Ok(leg.suspended_generation),
+        None => Err(missing),
+    })
+    &&& (source is Anchor ==> result == match anchor {
+        Some(leg) => Ok(leg.generation),
+        None => Err(missing),
+    })
+}
+
 pub open spec fn refresh_guard_result(
     kind: ImagePermitKind, running: bool, recovery: Option<(bool, bool)>, later: LaterEffects,
     guard: Option<RefreshGuard>,
@@ -212,33 +228,81 @@ pub open spec fn permit_write_result(
     stored: Option<PermitPin<'_>>, prior: Option<PermitPin<'_>>,
     proposed: Option<PermitPin<'_>>, plan: PermitWrite,
 ) -> bool {
-    let matching = stored matches Some(pin) && prior matches Some(previous)
-        && same_pin(pin, previous);
-    let replay = prior is None && (proposed is None ||
-        (stored matches Some(pin) && proposed matches Some(candidate)
-            && same_pin(pin, candidate)));
-    let insert = stored is None && prior is None && proposed is Some;
-    &&& (plan is Replay <==> replay)
-    &&& (plan is Insert <==> insert)
-    &&& (plan is CheckReplacement <==> matching && proposed is Some)
-    &&& (plan is MissingProposal <==> matching && proposed is None)
-    &&& (plan is Superseded <==> !(replay || insert || matching))
+    let replacement = plan is CheckReplacement || plan is MissingProposal;
+    &&& (plan is Insert <==> stored is None && prior is None && proposed is Some)
+    &&& (plan is CheckReplacement <==> replacement && proposed is Some)
+    &&& (plan is Replay ==> prior is None)
+    &&& (replacement ==> prior is Some && stored is Some)
+    &&& (prior is None && proposed is None ==> plan is Replay)
+    &&& (prior is Some && stored is None ==> plan is Superseded)
+    &&& match (stored, prior, proposed) {
+        (Some(pin), Some(previous), _) => exact_permit_result(pin, previous, replacement),
+        (Some(pin), None, Some(candidate)) => exact_permit_result(pin, candidate, plan is Replay),
+        _ => !replacement,
+    }
+}
+
+pub open spec fn entry_pin<P>(entry: Option<PermitEntry<'_, P>>) -> Option<PermitPin<'_>> {
+    match entry {
+        Some(value) => Some(value.pin),
+        None => None,
+    }
+}
+
+pub open spec fn permit_change_result<P, E>(
+    revision: PermitRevision<'_, P>, kind: ImagePermitKind, running: bool,
+    recovery: Option<(bool, bool)>, later: LaterEffects, validation: Result<(), E>,
+    plan: Result<PermitChange<'_, P>, E>,
+) -> bool {
+    let stored = entry_pin(revision.stored);
+    let prior = entry_pin(revision.prior);
+    let proposed = entry_pin(revision.proposed);
+    let changing = permit_write_result(stored, prior, proposed, PermitWrite::CheckReplacement);
+    let blocked = refresh_guard_result(kind, running, recovery, later, None);
+    let eligible = exists |guard: RefreshGuard| refresh_guard_result(kind, running, recovery, later, Some(guard));
+    let replay = plan matches Ok(PermitChange::Replay(_));
+    match plan {
+        Err(error) => changing && eligible && validation == Err(error),
+        Ok(PermitChange::Superseded) => permit_write_result(stored, prior, proposed, PermitWrite::Superseded)
+            || changing && blocked,
+        Ok(PermitChange::MissingProposal) => permit_write_result(stored, prior, proposed, PermitWrite::MissingProposal),
+        Ok(PermitChange::Insert(permit)) => permit_write_result(stored, prior, proposed, PermitWrite::Insert)
+            && (revision.proposed matches Some(next) && next.value == permit),
+        Ok(PermitChange::Replay(value)) => value == match revision.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        } && (permit_write_result(stored, prior, proposed, PermitWrite::Replay)
+            || (prior matches Some(previous) && proposed matches Some(next)
+                && changing && eligible && validation is Ok
+                && exact_permit_result(next, previous, replay))),
+        Ok(PermitChange::Replace { prior: old, permit, guard }) => changing && validation is Ok
+            && refresh_guard_result(kind, running, recovery, later, Some(guard))
+            && (revision.prior matches Some(previous) && revision.proposed matches Some(next)
+                && old == previous.value && permit == next.value
+                && exact_permit_result(next.pin, previous.pin, replay)),
+    }
 }
 
 pub open spec fn anchor_reservation_result(
     held: AnchorReservation<'_>, observed: Option<AnchorReservation<'_>>, retained: bool,
 ) -> bool {
-    retained <==> (observed matches Some(current)
+    let same_leg = observed matches Some(current)
         && held.deadline == current.deadline && held.generation == current.generation
         && held.suspended_generation == current.suspended_generation
         && held.target.operation@ == current.target.operation@
         && held.target.origin == current.target.origin
         && held.target.runtime@ == current.target.runtime@
-        && held.target.target_generation == current.target.target_generation
-        && ((held.closed_launch is None && current.closed_launch is None)
-            || (held.closed_launch matches Some(a) && current.closed_launch matches Some(b)
-                && same_pin(PermitPin { transition: a, predecessor: None },
-                    PermitPin { transition: b, predecessor: None }))))
+        && held.target.target_generation == current.target.target_generation;
+    &&& (retained ==> same_leg)
+    &&& match observed {
+        None => !retained,
+        Some(current) => same_leg ==> match (held.closed_launch, current.closed_launch) {
+            (None, None) => retained,
+            (Some(a), Some(b)) => exact_permit_result(PermitPin { transition: a, predecessor: None },
+                PermitPin { transition: b, predecessor: None }, retained),
+            _ => !retained,
+        },
+    }
 }
 
 pub open spec fn image_publication_result(rollback: bool, status: SandboxStatus, result: Option<ImagePublication>) -> bool {
@@ -256,6 +320,50 @@ pub open spec fn active_image_binding_result(
         && runtime.image@ == image@ && runtime.runtime@ == dispatch.runtime@
         && runtime.generation == Some(dispatch.generation) && dispatch.generation == generation
         && (runtime.boot matches Some(boot) && boot@ == dispatch.boot@))
+}
+
+pub open spec fn original_provider_result(
+    operation: &str, original: PublishedBinding<'_>, recovery: Option<OriginalProvider<'_>>,
+    generation: Option<u64>,
+) -> bool {
+    let held = recovery matches Some(state) && state.suspended matches Some(binding)
+        && state.validated && state.operation@ == operation@
+        && binding.runtime@ == original.runtime@ && binding.image@ == original.image@
+        && binding.bound_at@ == original.bound_at@ && binding.generation == original.generation
+        && ((binding.boot is None && original.boot is None)
+            || (binding.boot matches Some(a) && original.boot matches Some(b) && a@ == b@));
+    &&& (recovery is None ==> generation == original.generation)
+    &&& (recovery is Some ==> (generation is Some <==> held))
+    &&& (generation is Some && recovery is Some ==> (recovery matches Some(state)
+        && generation == Some(state.provider_generation)))
+}
+
+pub open spec fn permit_validation_result<E>(
+    authority: PermitAuthority<'_>, generation: Result<u64, E>, permit: Option<PermitPin<'_>>,
+    home: Result<&str, E>, conflict: E, result: Result<(), E>,
+) -> bool {
+    match (generation, authority.uid, permit) {
+        (Err(error), _, _) => result == Err(error),
+        (Ok(_), None, _) => result == Err(conflict),
+        (Ok(_), Some(_), None) => result is Ok,
+        (Ok(generation), Some(uid), Some(pin)) => {
+            let expected = TransitionBinding {
+                operation: authority.operation, runtime: authority.runtime,
+                generation, action: authority.action, uid,
+            };
+            let valid = permit_transition_result(expected, pin.transition, pin.predecessor, Ok(pin.predecessor));
+            let refused = permit_transition_result(expected, pin.transition, pin.predecessor, Err(()));
+            (refused && result == Err(conflict)) || (valid && match pin.predecessor {
+                None => result is Ok,
+                Some(source) => match home {
+                    Err(error) => result == Err(error),
+                    Ok(identity) => launch_source_result(pin.transition, source, identity,
+                        authority.target_generation, authority.original_image, authority.target_image, result is Ok)
+                        && (result is Err ==> result == Err(conflict)),
+                },
+            })
+        },
+    }
 }
 
 pub open spec fn memory_image_binding_result(

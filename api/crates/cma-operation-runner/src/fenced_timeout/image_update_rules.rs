@@ -273,6 +273,38 @@ pub fn permit_source(kind: ImagePermitKind) -> PermitSource {
     }
 }
 
+/// The two source generations from the exact retained rollback row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PermitAnchorGenerations {
+    pub suspended_generation: u64,
+    pub generation: u64,
+}
+
+// Rule — Use the exact provider source for the role. The original observation
+// can fail only on roles that use it, and rollback roles require their row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_generation_result(source, original, target, anchor, missing, result)))]
+pub fn permit_generation<E>(
+    source: PermitSource,
+    original: Result<u64, E>,
+    target: u64,
+    anchor: Option<PermitAnchorGenerations>,
+    missing: E,
+) -> Result<u64, E> {
+    match source {
+        PermitSource::Original => original,
+        PermitSource::Target => Ok(target),
+        PermitSource::Suspended => match anchor {
+            Some(leg) => Ok(leg.suspended_generation),
+            None => Err(missing),
+        },
+        PermitSource::Anchor => match anchor {
+            Some(leg) => Ok(leg.generation),
+            None => Err(missing),
+        },
+    }
+}
+
 /// Presence of persisted effects that disallow replacing a completed permit.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LaterEffects {
@@ -495,6 +527,94 @@ pub fn permit_write(
     }
 }
 
+/// The persisted value and the coordinates borrowed from that value.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PermitEntry<'a, P> {
+    pub value: &'a P,
+    pub pin: PermitPin<'a>,
+}
+
+/// The three slots read under the transaction's current fence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PermitRevision<'a, P> {
+    pub stored: Option<PermitEntry<'a, P>>,
+    pub prior: Option<PermitEntry<'a, P>>,
+    pub proposed: Option<PermitEntry<'a, P>>,
+}
+
+/// A replacement compares the observed BSON and excludes the named later effects.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitChange<'a, P> {
+    Replay(Option<&'a P>),
+    Insert(&'a P),
+    Replace {
+        prior: &'a P,
+        permit: &'a P,
+        guard: RefreshGuard,
+    },
+    MissingProposal,
+    Superseded,
+}
+
+// Rule — A stale prior or a later effect wins over candidate errors. A matching
+// candidate may replay only after all the replacement checks have succeeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures permit_change_result(revision, kind, running, recovery, later, validation, plan)))]
+pub fn plan_permit_change<'a, P, E>(
+    revision: PermitRevision<'a, P>,
+    kind: ImagePermitKind,
+    running: bool,
+    recovery: Option<(bool, bool)>,
+    later: LaterEffects,
+    validation: Result<(), E>,
+) -> Result<PermitChange<'a, P>, E> {
+    let stored = match &revision.stored {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    let prior = match &revision.prior {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    let proposed = match &revision.proposed {
+        Some(entry) => Some(entry.pin),
+        None => None,
+    };
+    match permit_write(stored, prior, proposed) {
+        PermitWrite::Replay => Ok(PermitChange::Replay(match revision.stored {
+            Some(entry) => Some(entry.value),
+            None => None,
+        })),
+        PermitWrite::Insert => match revision.proposed {
+            Some(entry) => Ok(PermitChange::Insert(entry.value)),
+            None => Ok(PermitChange::MissingProposal),
+        },
+        PermitWrite::Superseded => Ok(PermitChange::Superseded),
+        PermitWrite::MissingProposal => Ok(PermitChange::MissingProposal),
+        PermitWrite::CheckReplacement => {
+            let (Some(previous), Some(next)) = (revision.prior, revision.proposed) else {
+                return Ok(PermitChange::MissingProposal);
+            };
+            let Some(guard) = refresh_guard(kind, running, recovery, later) else {
+                return Ok(PermitChange::Superseded);
+            };
+            if let Err(error) = validation {
+                return Err(error);
+            }
+            if exact_permit(next.pin, previous.pin) {
+                return Ok(PermitChange::Replay(match revision.stored {
+                    Some(entry) => Some(entry.value),
+                    None => None,
+                }));
+            }
+            Ok(PermitChange::Replace {
+                prior: previous.value,
+                permit: next.value,
+                guard,
+            })
+        }
+    }
+}
+
 /// The immutable reservation as read under the current custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -595,6 +715,113 @@ pub fn active_image_binding(
         && runtime.generation == Some(generation)
         && dispatch.generation == generation
         && matches!(runtime.boot, Some(boot) if boot == dispatch.boot)
+}
+
+/// The original operation and binding available to unpublished recovery.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OriginalProvider<'a> {
+    pub operation: &'a str,
+    pub validated: bool,
+    pub suspended: Option<PublishedBinding<'a>>,
+    pub provider_generation: u64,
+}
+
+// Rule — An unpublished provider can supply its generation only for the
+// exact admitted operation and suspended runtime. Otherwise use the binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(generation => ensures original_provider_result(operation, original, recovery, generation)))]
+pub fn original_provider_generation(
+    operation: &str,
+    original: PublishedBinding<'_>,
+    recovery: Option<OriginalProvider<'_>>,
+) -> Option<u64> {
+    let Some(recovery) = recovery else {
+        return original.generation;
+    };
+    let Some(suspended) = recovery.suspended else {
+        return None;
+    };
+    if !recovery.validated
+        || recovery.operation != operation
+        || suspended.runtime != original.runtime
+        || suspended.generation != original.generation
+        || suspended.image != original.image
+        || suspended.bound_at != original.bound_at
+    {
+        return None;
+    }
+    match (suspended.boot, original.boot) {
+        (Some(a), Some(b)) if a == b => Some(recovery.provider_generation),
+        (None, None) => Some(recovery.provider_generation),
+        _ => None,
+    }
+}
+
+/// Coordinates from the acquired operation, the route and the retained Home.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PermitAuthority<'a> {
+    pub operation: &'a str,
+    pub runtime: &'a str,
+    pub action: RuntimeTransitionAction,
+    pub uid: Option<&'a str>,
+    pub target_generation: u64,
+    pub original_image: &'a str,
+    pub target_image: &'a str,
+}
+
+// Rule — Check generation and controller custody even on an empty permit
+// read. Only a matching launch may consume the observed Home identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_validation_result(authority, generation, permit, home, conflict, result)))]
+pub fn validate_image_permit<E>(
+    authority: PermitAuthority<'_>,
+    generation: Result<u64, E>,
+    permit: Option<PermitPin<'_>>,
+    home: Result<&str, E>,
+    conflict: E,
+) -> Result<(), E> {
+    let generation = match generation {
+        Ok(generation) => generation,
+        Err(error) => return Err(error),
+    };
+    let Some(uid) = authority.uid else {
+        return Err(conflict);
+    };
+    let Some(permit) = permit else {
+        return Ok(());
+    };
+    let source = permit_transition(
+        TransitionBinding {
+            operation: authority.operation,
+            runtime: authority.runtime,
+            generation,
+            action: authority.action,
+            uid,
+        },
+        permit.transition,
+        permit.predecessor,
+    );
+    let source = match source {
+        Err(()) => return Err(conflict),
+        Ok(None) => return Ok(()),
+        Ok(Some(source)) => source,
+    };
+    let home = match home {
+        Ok(home) => home,
+        Err(error) => return Err(error),
+    };
+    if launch_source(
+        permit.transition,
+        source,
+        home,
+        authority.target_generation,
+        authority.original_image,
+        authority.target_image,
+    ) {
+        Ok(())
+    } else {
+        Err(conflict)
+    }
 }
 
 /// Evidence for the existing memory publication under its store lock.

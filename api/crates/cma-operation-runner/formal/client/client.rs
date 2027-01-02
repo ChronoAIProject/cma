@@ -817,3 +817,6 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "sandbox_dispatch_client.rs"]
+mod sandbox_dispatch_client;

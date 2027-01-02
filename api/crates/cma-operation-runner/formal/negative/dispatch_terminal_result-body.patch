@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -154,1 +154,1 @@
+-        Some(current) => Ok((current, receipt)),
++        Some(_current) => Err(super::Confirmed::Superseded),

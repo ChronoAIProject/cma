@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -242,1 +242,1 @@
+-        CustodyWaitObservation::Registration { present: false } => CustodyWait::Pending,
++        CustodyWaitObservation::Registration { present: false } => CustodyWait::Lost,

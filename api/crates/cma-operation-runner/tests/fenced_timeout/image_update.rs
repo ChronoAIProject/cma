@@ -649,8 +649,8 @@ fn only_forward_activation_adds_rotated() {
 }
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    permit_source, refresh_guard, reuse_permit, ImagePermitKind, LaterEffects, PermitSource,
-    RefreshGuard,
+    permit_generation, permit_source, refresh_guard, reuse_permit, ImagePermitKind, LaterEffects,
+    PermitAnchorGenerations, PermitSource, RefreshGuard,
 };
 
 #[test]
@@ -665,6 +665,33 @@ fn six_slots_select_the_admitted_source() {
         PermitSource::Suspended
     ));
     assert!(matches!(permit_source(SuspendAnchor), PermitSource::Anchor));
+    let leg = Some(PermitAnchorGenerations {
+        suspended_generation: 7,
+        generation: 9,
+    });
+    for (role, expected) in [
+        (SuspendOriginal, 6),
+        (SuspendRollbackSource, 6),
+        (StartTarget, 6),
+        (SuspendTarget, 8),
+        (StartAnchor, 7),
+        (SuspendAnchor, 9),
+    ] {
+        assert_eq!(
+            permit_generation(permit_source(role), Ok(6), 8, leg, 41),
+            Ok(expected)
+        );
+    }
+    for role in [StartAnchor, SuspendAnchor] {
+        assert_eq!(
+            permit_generation(permit_source(role), Ok(6), 8, None, 41),
+            Err(41)
+        );
+    }
+    assert_eq!(
+        permit_generation(permit_source(StartTarget), Err(43), 8, leg, 41),
+        Err(43)
+    );
 }
 
 #[test]
@@ -727,6 +754,9 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     exact_permit, launch_source, permit_transition, LaunchSource, PermitPin, TransitionBinding,
     TransitionPin,
 };
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    original_provider_generation, validate_image_permit, OriginalProvider, PermitAuthority,
+};
 use cma_sandbox_contract::runtime::RuntimeTransitionAction::{Resume, Suspend};
 
 fn transition() -> TransitionPin<'static> {
@@ -750,6 +780,130 @@ fn predecessor() -> LaunchSource<'static> {
         request: "request",
         journal_recovery: false,
     }
+}
+
+#[test]
+fn provider_generation_requires_the_exact_suspended_binding() {
+    let original = PublishedBinding {
+        runtime: "runtime",
+        generation: Some(7),
+        boot: None,
+        image: "old",
+        bound_at: "at",
+    };
+    let state = OriginalProvider {
+        operation: "op",
+        validated: true,
+        suspended: Some(original),
+        provider_generation: 6,
+    };
+    assert_eq!(original_provider_generation("op", original, None), Some(7));
+    assert_eq!(
+        original_provider_generation("op", original, Some(state)),
+        Some(6)
+    );
+    assert_eq!(
+        original_provider_generation("other", original, Some(state)),
+        None
+    );
+    for rejected in [
+        OriginalProvider {
+            validated: false,
+            ..state
+        },
+        OriginalProvider {
+            suspended: None,
+            ..state
+        },
+        OriginalProvider {
+            suspended: Some(PublishedBinding {
+                boot: Some("boot"),
+                ..original
+            }),
+            ..state
+        },
+        OriginalProvider {
+            suspended: Some(PublishedBinding {
+                bound_at: "other",
+                ..original
+            }),
+            ..state
+        },
+    ] {
+        assert_eq!(
+            original_provider_generation("op", original, Some(rejected)),
+            None
+        );
+    }
+}
+
+#[test]
+fn launch_validation_refuses_in_the_store_order() {
+    let authority = PermitAuthority {
+        operation: "op",
+        runtime: "rt",
+        action: Resume,
+        uid: Some("uid"),
+        target_generation: 8,
+        original_image: "new",
+        target_image: "target",
+    };
+    let saved = PermitPin {
+        transition: transition(),
+        predecessor: Some(predecessor()),
+    };
+    let missing = PermitAuthority {
+        uid: None,
+        ..authority
+    };
+    assert_eq!(
+        validate_image_permit(missing, Err(43), None, Err(19), 41),
+        Err(43)
+    );
+    assert_eq!(
+        validate_image_permit(missing, Ok(7), None, Err(19), 41),
+        Err(41)
+    );
+    assert_eq!(
+        validate_image_permit(authority, Ok(7), None, Err(19), 41),
+        Ok(())
+    );
+    assert_eq!(
+        validate_image_permit(authority, Ok(7), Some(saved), Ok("home"), 41),
+        Ok(())
+    );
+    assert_eq!(
+        validate_image_permit(authority, Ok(7), Some(saved), Err(19), 41),
+        Err(19)
+    );
+    assert_eq!(
+        validate_image_permit(authority, Ok(8), Some(saved), Err(19), 41),
+        Err(41)
+    );
+    assert_eq!(
+        validate_image_permit(authority, Ok(7), Some(saved), Ok("other"), 41),
+        Err(41)
+    );
+    let suspend = PermitPin {
+        transition: TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        predecessor: None,
+    };
+    assert_eq!(
+        validate_image_permit(
+            PermitAuthority {
+                action: Suspend,
+                ..authority
+            },
+            Ok(7),
+            Some(suspend),
+            Err(19),
+            41
+        ),
+        Ok(())
+    );
 }
 
 #[test]
@@ -972,7 +1126,8 @@ fn launch_predecessor_is_the_stopped_generation() {
 }
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_reservation, permit_write, AnchorReservation, PermitWrite,
+    anchor_reservation, permit_write, plan_permit_change, AnchorReservation, PermitChange,
+    PermitEntry, PermitRevision, PermitWrite,
 };
 
 #[test]
@@ -1026,6 +1181,64 @@ fn stale_prior_never_replaces_a_newer_suspend() {
     assert!(matches!(
         permit_write(Some(next), Some(pin), Some(next)),
         PermitWrite::Superseded
+    ));
+}
+
+#[test]
+fn refresh_requires_the_exact_prior_and_a_still_open_suspend() {
+    let old = PermitPin {
+        transition: TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        predecessor: None,
+    };
+    let next = PermitPin {
+        transition: TransitionPin {
+            version: "2",
+            ..old.transition
+        },
+        predecessor: None,
+    };
+    let permit = |value, pin| Some(PermitEntry { value, pin });
+    let select = |prior, proposed, rollback, validation| {
+        plan_permit_change(
+            PermitRevision {
+                stored: permit(&17, old),
+                prior: permit(&17, prior),
+                proposed: permit(&18, proposed),
+            },
+            ImagePermitKind::SuspendTarget,
+            true,
+            None,
+            LaterEffects {
+                target_launch: true,
+                rollback,
+                anchor_launch: false,
+            },
+            validation,
+        )
+    };
+    assert!(matches!(
+        select(old, next, false, Ok(())),
+        Ok(PermitChange::Replace {
+            prior: &17,
+            permit: &18,
+            guard: RefreshGuard::BeforeRollback,
+        })
+    ));
+    assert!(matches!(
+        select(old, old, false, Ok(())),
+        Ok(PermitChange::Replay(Some(&17)))
+    ));
+    assert!(matches!(select(old, old, false, Err(41)), Err(41)));
+    assert!(matches!(
+        select(old, next, true, Err(41)),
+        Ok(PermitChange::Superseded)
+    ));
+    assert!(matches!(
+        select(next, old, false, Err(41)),
+        Ok(PermitChange::Superseded)
     ));
 }
 
