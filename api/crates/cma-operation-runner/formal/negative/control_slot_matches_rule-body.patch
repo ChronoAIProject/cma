@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    matches!(target, Some((slot, fence)) if slot == agent && fence == writer)
++    matches!(target, Some((slot, fence)) if slot == agent && fence <= writer)
+         && matches!(phase, OpExecPhase::Executing)

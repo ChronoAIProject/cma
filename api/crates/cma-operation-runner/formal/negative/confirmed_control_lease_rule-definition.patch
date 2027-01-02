@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -55,3 +55,3 @@
+     &&& (compatible ==> watched == Some(held))
+-    &&& (held is None <==> watched is Some && !compatible)
++    &&& (held is None ==> watched is Some && !compatible)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -225,3 +225,3 @@
+ ) -> bool {
+-    !matches!(
++    matches!(
+         state,
