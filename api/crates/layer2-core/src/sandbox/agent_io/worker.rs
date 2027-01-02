@@ -921,7 +921,7 @@ impl AgentCommandWorker {
 }
 
 // formal: no decision — Borrow the four fields of the retained command claim.
-fn turn_claim(claim: &CommandClaim) -> TurnClaim<'_> {
+pub(super) fn turn_claim(claim: &CommandClaim) -> TurnClaim<'_> {
     TurnClaim {
         agent: claim.agent_id.as_str(),
         command: claim.command_id.as_str(),

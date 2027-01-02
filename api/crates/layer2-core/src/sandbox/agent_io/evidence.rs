@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_delivery, turn_evidence, turn_finish, DeliveryStep, FinishStep, FoldEvidence, FoldStep,
-    LedgerDelivery,
+    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, DeliveryStep, DispatchStamp,
+    EvidenceKey, FinishStep, FoldEvidence, FoldStep, LedgerDelivery,
 };
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
@@ -325,7 +325,10 @@ impl CommandEvidence {
             || agent.conversation.last_seq != self.cursor
             || !self.fence_seen
             || !self.turn_seen
-            || command.work.dispatch.as_ref() != Some(&self.dispatch)
+            || !turn_evidence_key(
+                dispatch_key(&self.dispatch),
+                command.work.dispatch.as_ref().map(dispatch_key),
+            )
             || command
                 .work
                 .observation
@@ -448,7 +451,10 @@ impl CommandEvidence {
             cursor: self.cursor,
             fence_seen: self.fence_seen,
             turn_seen: self.turn_seen,
-            same_dispatch: command.work.dispatch.as_ref() == Some(&self.dispatch),
+            same_dispatch: turn_evidence_key(
+                dispatch_key(&self.dispatch),
+                command.work.dispatch.as_ref().map(dispatch_key),
+            ),
             previous: command.work.observation.as_ref().map(|row| row.event_cursor),
             closed_approval: self.closed_approval_scope,
             live: agent.status.is_live(),
@@ -500,7 +506,16 @@ impl CommandEvidence {
                 self.delivery,
                 AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
             ),
-            same_claim: lane.lease.as_ref().is_some_and(|lease| lease.claim == self.dispatch.claim),
+            same_claim: turn_evidence_key(
+                EvidenceKey {
+                    claim: super::worker::turn_claim(&self.dispatch.claim),
+                    dispatch: None,
+                },
+                lane.lease.as_ref().map(|lease| EvidenceKey {
+                    claim: super::worker::turn_claim(&lease.claim),
+                    dispatch: None,
+                }),
+            ),
         };
         match turn_evidence(release) {
             FoldStep::Retain => {}
@@ -526,6 +541,20 @@ impl CommandEvidence {
         next.validate()?;
         *command = next;
         Ok(true)
+    }
+}
+
+// formal: no decision — Borrow all fields of a retained dispatch and its claim.
+fn dispatch_key(dispatch: &CommandDispatch) -> EvidenceKey<'_> {
+    EvidenceKey {
+        claim: super::worker::turn_claim(&dispatch.claim),
+        dispatch: Some(DispatchStamp {
+            sequence: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+            fenced_at: &dispatch.fenced_at,
+            delivery: ledger_delivery(dispatch.delivery),
+        }),
     }
 }
 

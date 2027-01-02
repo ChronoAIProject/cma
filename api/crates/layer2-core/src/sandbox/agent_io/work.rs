@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_refusal, RefusalFacts, RefusalStep, TurnClaim, TurnLease,
+    turn_refusal, RefusalFacts, RefusalStep, TurnLease,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,12 +153,7 @@ impl CommandLease {
     // formal: no decision — Borrow every retained lease coordinate and the original deadline.
     pub(in crate::sandbox) fn turn_lease(&self) -> TurnLease<'_> {
         TurnLease {
-            claim: TurnClaim {
-                agent: self.claim.agent_id.as_str(),
-                command: self.claim.command_id.as_str(),
-                holder: &self.claim.holder,
-                fence: self.claim.fence,
-            },
+            claim: super::worker::turn_claim(&self.claim),
             expires_at: &self.expires_at,
         }
     }
