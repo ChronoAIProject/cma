@@ -63,6 +63,9 @@ mod image_update_client;
 #[path = "turn_claim_client.rs"]
 mod turn_claim_client;
 
+#[path = "startup_rollback_rules_client.rs"]
+mod startup_rollback_rules_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

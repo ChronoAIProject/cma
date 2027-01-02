@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
-    start_agent_rules::*, Confirmed, Outcome as TimeoutOutcome, PhaseBError as StartupPhaseError,
-    QuiescenceTarget, RollbackCause,
+    start_agent_rules::*, Confirmed, OperationContext, Outcome as TimeoutOutcome,
+    PhaseBError as StartupPhaseError, QuiescenceTarget, RollbackCause,
 };
 use cma_operation_runner::ownership::{OwnerIdentity, OwnerIdentity as RoutingAgentOwner};
 use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
@@ -686,36 +686,44 @@ pub fn check_startup_write(observed: Confirmed<()>, value: u16, witness: u32) {
     assert(replayed == StartupWrite::Abort(Confirmed::Replayed(7)));
 }
 
-pub fn check_startup_checkout_refusal(expected: Option<&str>, effect: &str, digest: &[u8], detail: &str) {
-    let digest_example = b"00112233AABBCCDD44556677eeff889900112233AABBCCDD44556677eeff8899";
-    let accepted = startup_checkout_refusal_matches(Some("open"), "open", digest_example, "checkout");
-    let missing = startup_checkout_refusal_matches(None, "open", digest_example, "checkout");
-    assert(!missing); // checks startup_checkout_refusal_result with check_startup_checkout_refusal in start_agent_rules::checkout_receipt_keeps_the_key_and_digest_format
-    assert(accepted);
-    let compared = startup_checkout_refusal_matches(expected, effect, digest, detail);
-    assert(compared ==> expected is Some && expected->Some_0@ == effect@ && digest@.len() == 64 && detail@.len() > 0);
-}
-
-pub fn check_startup_checkout_lease(start_agent: bool, fencing_rollback: bool) {
-    let old_phase = startup_checkout_lease_allowed(true, false);
-    let rollback = startup_checkout_lease_allowed(true, true);
-    assert(!old_phase); // checks startup_checkout_lease_result with check_startup_checkout_lease in start_agent_rules::checkout_receipt_requires_a_startup_rollback_fence
-    assert(rollback);
-    let actual = startup_checkout_lease_allowed(start_agent, fencing_rollback);
-    assert(actual <==> start_agent && fencing_rollback);
-}
-
-pub fn check_startup_worktree_rollback(
-    kind: MajorOpKind, phase: OpExecPhase, expected: &str, effect: &str, digest: &[u8], detail: &str,
+pub fn check_startup_write_settlement(
+    attempt: StartupTransaction<(Confirmed<u16>, Option<u32>), u8>,
 ) {
-    let accepted = startup_worktree_rollback_matches(kind, phase, expected, effect, digest, detail);
-    let sample = b"00112233AABBCCDD44556677eeff889900112233AABBCCDD44556677eeff8899";
-    let executing = startup_worktree_rollback_matches(MajorOpKind::StartAgent, OpExecPhase::Executing, "open", "open", sample, "modified checkout");
-    assert(!executing); // checks startup_worktree_rollback_result with check_startup_worktree_rollback in start_agent_rules::startup_rollback_refuses_foreign_or_incomplete_checkout_evidence
-    assert(accepted ==> kind is StartAgent && phase is FencingRollback && expected@ == effect@);
-    let exact = startup_worktree_rollback_matches(MajorOpKind::StartAgent, OpExecPhase::FencingRollback, "open", "open", sample, "modified checkout");
-    let foreign = startup_worktree_rollback_matches(MajorOpKind::StartAgent, OpExecPhase::FencingRollback, "open", "other", sample, "modified checkout");
-    assert(exact && !foreign);
+    let ghost original = attempt;
+    let result = startup_write_settlement(attempt);
+    let lost_reply = startup_write_settlement(StartupTransaction::Unknown((Confirmed::Applied(7u16), Some(91u32)), 3u8));
+    assert(lost_reply == StartupWriteSettlement::Readback(91)); // checks startup_write_settlement_result with check_startup_write_settlement in start_agent_rules::lost_startup_commit_uses_only_its_own_witness
+    let no_evidence = startup_write_settlement(StartupTransaction::<(Confirmed<u16>, Option<u32>), u8>::Unknown((Confirmed::Superseded, None), 3));
+    assert(no_evidence == StartupWriteSettlement::DriverError(3));
+    assert(result matches StartupWriteSettlement::Readback(witness) ==> original is Unknown && original->Unknown_0.1 == Some(witness));
+}
+
+pub fn check_startup_purge_completion(observed: Option<Confirmed<u32>>) {
+    let selected = startup_purge_completion(observed);
+    let lost = startup_purge_completion::<u32>(None);
+    let stale = startup_purge_completion::<u32>(Some(Confirmed::StaleFence));
+    assert(lost is Awaiting && stale == StartupPurgeCompletion::Stop(TimeoutOutcome::StaleFence)); // checks startup_purge_completion_result with check_startup_purge_completion in start_agent_rules::purge_keeps_confirmed_finality_and_distinct_custody_refusals
+    let prior = startup_purge_completion(Some(Confirmed::Replayed(8u32)));
+    assert(prior == StartupPurgeCompletion::Confirmed(8));
+    assert(selected matches StartupPurgeCompletion::Confirmed(proof) ==> observed == Some(Confirmed::Replayed(proof)) || observed == Some(Confirmed::Applied(proof)));
+}
+
+pub fn check_startup_effect_scope(current: bool, stopped: Option<&u8>, watch: Option<(i64, i64)>) {
+    let accepted = startup_effect_scope(current, stopped, watch);
+    let no_time = startup_effect_scope::<u8>(true, None, Some((80, 80)));
+    assert(!no_time); // checks startup_effect_scope_result with check_startup_effect_scope in start_agent_rules::startup_effect_requires_live_watch_current_scope_and_no_stop
+    assert(accepted ==> current && stopped is None && watch matches Some((now, until)) && now < until);
+    let live = startup_effect_scope::<u8>(true, None, Some((79, 80)));
+    assert(live);
+}
+
+pub fn check_startup_claim_candidate(context: &OperationContext, agent: &str, sandbox: &SandboxId, member: &str, owner: &str, worktree: &str) {
+    let accepted = startup_claim_candidate(context, agent, sandbox, member, owner, worktree);
+    let empty_owner = startup_claim_candidate(context, agent, sandbox, member, "", worktree);
+    proof { reveal_strlit(""); }
+    assert(!empty_owner); // checks startup_claim_candidate_result with check_startup_claim_candidate in start_agent_rules::startup_candidate_binds_exact_slot_sandbox_and_member
+    assert(accepted ==> owner@.len() > 0 && worktree@.len() > 0 && context.sandbox_id.0@ == sandbox.0@);
+    assert(accepted ==> context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@);
 }
 
 }

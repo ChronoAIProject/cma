@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -895,1 +895,1 @@
+-        None => StartupPurgeCompletion::Awaiting,
++        None => StartupPurgeCompletion::Stop(Outcome::Superseded),

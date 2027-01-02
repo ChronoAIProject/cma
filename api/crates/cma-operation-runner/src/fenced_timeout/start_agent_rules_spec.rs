@@ -365,29 +365,48 @@ pub open spec fn startup_write_result<T, Witness>(
     &&& (plan == StartupWrite::Abort(Confirmed::Superseded) <==> observed is Superseded)
 }
 
-pub open spec fn startup_hex_digit(value: u8) -> bool {
-    48 <= value <= 57 || 65 <= value <= 70 || 97 <= value <= 102
-}
-
-pub open spec fn startup_checkout_refusal_result(expected: Option<&str>, effect: &str, request_digest: &[u8], detail: &str, result: bool) -> bool {
-    let receipt_names_the_operation = expected matches Some(key) && key@ == effect@;
-    let well_formed = request_digest@.len() == 64 && (forall |i: int| 0 <= i < 64 ==> startup_hex_digit(#[trigger] request_digest@[i]));
-    result == (receipt_names_the_operation && well_formed && detail@.len() > 0)
-}
-
-pub open spec fn startup_checkout_lease_result(start_agent: bool, fencing_rollback: bool, allowed: bool) -> bool {
-    allowed <==> start_agent && fencing_rollback
-}
-
-pub open spec fn startup_worktree_rollback_result(
-    kind: MajorOpKind, phase: OpExecPhase, expected_effect: &str, effect_key: &str,
-    request_digest: &[u8], detail: &str, accepted: bool,
+pub open spec fn startup_write_settlement_result<Value, Witness, Error>(
+    attempt: StartupTransaction<(Confirmed<Value>, Option<Witness>), Error>,
+    result: StartupWriteSettlement<Value, Witness, Error>,
 ) -> bool {
-    let admits_worktree_refusal = kind is StartAgent && phase is FencingRollback;
-    let digest_is_well_formed = request_digest@.len() == 64
-        && (forall |i: int| 0 <= i < 64 ==> startup_hex_digit(#[trigger] request_digest@[i]));
-    accepted <==> admits_worktree_refusal && expected_effect@ == effect_key@
-        && digest_is_well_formed && detail@.len() != 0
+    &&& (result is Deadline <==> attempt is Deadline)
+    &&& (result is Settled <==> attempt is Settled)
+    &&& (result matches StartupWriteSettlement::Settled(answer) ==> attempt->Settled_0.0 == answer)
+    &&& (result is Readback <==> (attempt is Unknown && attempt->Unknown_0.1 is Some))
+    &&& (result matches StartupWriteSettlement::Readback(witness) ==> attempt->Unknown_0.1 == Some(witness))
+    &&& (result matches StartupWriteSettlement::DriverError(error) ==>
+        attempt == StartupTransaction::Exhausted(error)
+        || (attempt is Unknown && attempt->Unknown_0.1 is None && attempt->Unknown_1 == error))
+}
+
+pub open spec fn startup_purge_completion_result<Proof>(
+    observed: Option<Confirmed<Proof>>, result: StartupPurgeCompletion<Proof>,
+) -> bool {
+    let answer = observed->Some_0;
+    &&& (result is Awaiting <==> observed is None)
+    &&& (result is Confirmed <==> observed is Some && (answer is Applied || answer is Replayed))
+    &&& (result matches StartupPurgeCompletion::Confirmed(proof) ==>
+        answer == Confirmed::Applied(proof) || answer == Confirmed::Replayed(proof))
+    &&& (result matches StartupPurgeCompletion::Stop(outcome) ==>
+        (answer is StaleFence && outcome is StaleFence) || (answer is Superseded && outcome is Superseded))
+}
+
+pub open spec fn startup_effect_scope_result<Stop>(
+    scope_current: bool, stopped: Option<&Stop>, watch: Option<(i64, i64)>, allowed: bool,
+) -> bool {
+    let live = watch matches Some((sample, until)) && sample < until;
+    allowed <==> live && stopped is None && scope_current
+}
+
+pub open spec fn startup_claim_candidate_result(
+    context: &OperationContext, agent: &str, sandbox: &SandboxId, member: &str,
+    owner: &str, worktree: &str, matches: bool,
+) -> bool {
+    let resource = context.resource matches OperationResource::Agent(id) && id@ == agent@;
+    let target = context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@;
+    let lease = cma_sandbox_domain::lease::lease_facts(&context.lease);
+    matches <==> resource && target && context.sandbox_id.0@ == sandbox.0@ && lease.4 == member@
+        && owner@.len() != 0 && worktree@.len() != 0
 }
 
 }

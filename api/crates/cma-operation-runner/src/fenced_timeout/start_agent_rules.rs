@@ -1,6 +1,9 @@
 //! Pure decisions for numbered Agent startup.
 
-use super::{Confirmed, Outcome, PhaseBError, QuiescenceTarget, RollbackCause};
+use super::{
+    Confirmed, OperationContext, OperationResource, Outcome, PhaseBError, QuiescenceTarget,
+    RollbackCause,
+};
 use crate::{
     ownership::OwnerIdentity,
     receiver::{ReceiverClaim, ReceiverQuiescence},
@@ -23,6 +26,11 @@ use cma_sandbox_domain::{
     status::{AgentStatus, WorkspaceStatus},
 };
 use cma_types::{AgentId, SandboxId};
+
+pub use super::startup_rollback_rules::{
+    startup_checkout_lease_allowed, startup_checkout_refusal_matches,
+    startup_worktree_rollback_matches,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -787,51 +795,93 @@ pub fn startup_write<T, Witness>(
     }
 }
 
-/// Match the original checkout refusal, including the 64-digit request identifier.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_checkout_refusal_result(expected, effect, request_digest, detail, result)))]
-pub fn startup_checkout_refusal_matches(
-    expected: Option<&str>,
-    effect: &str,
-    request_digest: &[u8],
-    detail: &str,
-) -> bool {
-    if !matches!(expected, Some(key) if key == effect) || request_digest.len() != 64 {
-        return false;
-    }
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
-        index <= request_digest.len(),
-        forall |i: int| 0 <= i < index ==> startup_hex_digit(#[trigger] request_digest@[i]),
-        decreases request_digest.len() - index
-    ))]
-    while index < request_digest.len() {
-        let byte = request_digest[index];
-        if !(byte.is_ascii_hexdigit()) {
-            return false;
+/// Observation returned by a bounded startup transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupTransaction<T, Error> {
+    Settled(T),
+    Unknown(T, Error),
+    Exhausted(Error),
+    Deadline,
+}
+
+/// An answered transaction, or the exact recovery step after a lost reply.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupWriteSettlement<Value, Witness, Error> {
+    Settled(Confirmed<Value>),
+    Readback(Witness),
+    DriverError(Error),
+    Deadline,
+}
+
+// Rule — Only an unknown commit with its own exact witness can request readback. A settled write preserves its confirmation, and a deadline remains distinct from a driver error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_write_settlement_result(attempt, result)))]
+pub fn startup_write_settlement<Value, Witness, Error>(
+    attempt: StartupTransaction<(Confirmed<Value>, Option<Witness>), Error>,
+) -> StartupWriteSettlement<Value, Witness, Error> {
+    match attempt {
+        StartupTransaction::Settled((confirmation, _)) => {
+            StartupWriteSettlement::Settled(confirmation)
         }
-        index += 1;
+        StartupTransaction::Unknown((_, Some(witness)), _) => {
+            StartupWriteSettlement::Readback(witness)
+        }
+        StartupTransaction::Unknown((_, None), error) | StartupTransaction::Exhausted(error) => {
+            StartupWriteSettlement::DriverError(error)
+        }
+        StartupTransaction::Deadline => StartupWriteSettlement::Deadline,
     }
-    !detail.is_empty()
 }
 
-/// Reuse a checkout refusal only once StartAgent reaches the rollback fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_checkout_lease_result(start_agent, fencing_rollback, result)))]
-pub fn startup_checkout_lease_allowed(start_agent: bool, fencing_rollback: bool) -> bool {
-    start_agent && fencing_rollback
+/// The result of reading the rollback proof after the Purge attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupPurgeCompletion<Proof> {
+    Awaiting,
+    Confirmed(Proof),
+    Stop(Outcome),
 }
 
-// Rule — The exact StartAgent Open refusal can settle only its numbered operation under the rollback fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_worktree_rollback_result(kind, phase, expected_effect, effect_key, request_digest, detail, matches)))]
-pub fn startup_worktree_rollback_matches(
-    kind: MajorOpKind,
-    phase: OpExecPhase,
-    expected_effect: &str,
-    effect_key: &str,
-    request_digest: &[u8],
-    detail: &str,
+// Rule — Only a confirmed Purge or checkout refusal supplies finality. A missing reply stays pending, and a custody refusal records its distinct stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_completion_result(observed, result)))]
+pub fn startup_purge_completion<Proof>(
+    observed: Option<Confirmed<Proof>>,
+) -> StartupPurgeCompletion<Proof> {
+    match observed {
+        None => StartupPurgeCompletion::Awaiting,
+        Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => {
+            StartupPurgeCompletion::Confirmed(proof)
+        }
+        Some(Confirmed::StaleFence) => StartupPurgeCompletion::Stop(Outcome::StaleFence),
+        Some(Confirmed::Superseded) => StartupPurgeCompletion::Stop(Outcome::Superseded),
+    }
+}
+
+/// Classify the current scoped watch's absolute end against the sampled clock.
+// Rule — An effect can run only in current scope, before a stop is recorded, with a live watch strictly before expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures startup_effect_scope_result(scope_current, stopped, watch, allowed)))]
+pub fn startup_effect_scope<Stop>(
+    scope_current: bool,
+    stopped: Option<&Stop>,
+    watch: Option<(i64, i64)>,
 ) -> bool {
-    startup_checkout_lease_allowed(
-        matches!(kind, MajorOpKind::StartAgent),
-        matches!(phase, OpExecPhase::FencingRollback),
-    ) && startup_checkout_refusal_matches(Some(expected_effect), effect_key, request_digest, detail)
+    scope_current && stopped.is_none() && matches!(watch, Some((now, until)) if now < until)
+}
+
+// Rule — The discovered Agent must name the actual Agent slot under the assigned member, expected Sandbox and nonempty owner and Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_claim_candidate_result(context, agent, sandbox, member, owner, worktree, matches)))]
+pub fn startup_claim_candidate(
+    context: &OperationContext,
+    agent: &str,
+    sandbox: &SandboxId,
+    member: &str,
+    owner: &str,
+    worktree: &str,
+) -> bool {
+    matches!(&context.resource, OperationResource::Agent(id) if id.as_str() == agent)
+        && context.sandbox_id.as_str() == sandbox.as_str()
+        && context.lease.observe().owner == member
+        && !owner.is_empty()
+        && !worktree.is_empty()
+        && matches!(&context.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot.as_str() == agent)
 }

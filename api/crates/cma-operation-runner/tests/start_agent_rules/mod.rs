@@ -1223,116 +1223,122 @@ fn only_a_new_startup_write_attaches_a_commit_witness() {
     }
 }
 
-const CHECKOUT_DIGEST: &[u8] = b"00112233AABBCCDD44556677eeff889900112233AABBCCDD44556677eeff8899";
-
 #[test]
-fn checkout_receipt_keeps_the_key_and_digest_format() {
-    assert!(startup_checkout_refusal_matches(
-        Some("open"),
-        "open",
-        CHECKOUT_DIGEST,
-        "checkout"
-    ));
-    assert!(!startup_checkout_refusal_matches(
-        None,
-        "open",
-        CHECKOUT_DIGEST,
-        "checkout"
-    ));
-    assert!(!startup_checkout_refusal_matches(
-        Some("open"),
-        "other",
-        CHECKOUT_DIGEST,
-        "checkout"
-    ));
-    assert!(!startup_checkout_refusal_matches(
-        Some("open"),
-        "open",
-        &CHECKOUT_DIGEST[..63],
-        "checkout"
-    ));
-    assert!(!startup_checkout_refusal_matches(
-        Some("open"),
-        "open",
-        CHECKOUT_DIGEST,
-        ""
-    ));
-    let mut malformed = CHECKOUT_DIGEST.to_vec();
-    malformed[63] = b'g';
-    assert!(!startup_checkout_refusal_matches(
-        Some("open"),
-        "open",
-        &malformed,
-        "checkout"
-    ));
+fn lost_startup_commit_uses_only_its_own_witness() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use StartupTransaction as Attempt;
+    use StartupWriteSettlement as Result;
+
+    for (attempt, expected) in [
+        (
+            Attempt::Unknown((Confirmed::Applied(17), Some("original witness")), 8),
+            Result::Readback("original witness"),
+        ),
+        (
+            Attempt::Unknown((Confirmed::Superseded, None), 8),
+            Result::DriverError(8),
+        ),
+        (
+            Attempt::Settled((Confirmed::Replayed(17), Some("unused"))),
+            Result::Settled(Confirmed::Replayed(17)),
+        ),
+        (Attempt::Exhausted(9), Result::DriverError(9)),
+        (Attempt::Deadline, Result::Deadline),
+    ] {
+        assert_eq!(startup_write_settlement(attempt), expected);
+    }
 }
 
 #[test]
-fn checkout_receipt_requires_a_startup_rollback_fence() {
-    assert!(startup_checkout_lease_allowed(true, true));
-    assert!(!startup_checkout_lease_allowed(true, false));
-    assert!(!startup_checkout_lease_allowed(false, true));
-    assert!(!startup_checkout_lease_allowed(false, false));
-}
+fn purge_keeps_confirmed_finality_and_distinct_custody_refusals() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use StartupPurgeCompletion as Result;
 
-#[test]
-fn startup_rollback_refuses_foreign_or_incomplete_checkout_evidence() {
-    use MajorOpKind::{RestartAgent, StartAgent};
-    use OpExecPhase::{Executing, FencingRollback};
-
-    for (kind, phase, key, digest, detail, expected) in [
+    for (observed, expected) in [
+        (None, Result::Awaiting),
+        (Some(Confirmed::Applied(11)), Result::Confirmed(11)),
+        (Some(Confirmed::Replayed(17)), Result::Confirmed(17)),
         (
-            StartAgent,
-            FencingRollback,
-            "open",
-            CHECKOUT_DIGEST,
-            "checkout",
-            true,
+            Some(Confirmed::StaleFence),
+            Result::Stop(Outcome::StaleFence),
         ),
         (
-            StartAgent,
-            Executing,
-            "open",
-            CHECKOUT_DIGEST,
-            "checkout",
-            false,
-        ),
-        (
-            RestartAgent,
-            FencingRollback,
-            "open",
-            CHECKOUT_DIGEST,
-            "checkout",
-            false,
-        ),
-        (
-            StartAgent,
-            FencingRollback,
-            "foreign",
-            CHECKOUT_DIGEST,
-            "checkout",
-            false,
-        ),
-        (
-            StartAgent,
-            FencingRollback,
-            "open",
-            b"" as &[u8],
-            "checkout",
-            false,
-        ),
-        (
-            StartAgent,
-            FencingRollback,
-            "open",
-            CHECKOUT_DIGEST,
-            "",
-            false,
+            Some(Confirmed::Superseded),
+            Result::Stop(Outcome::Superseded),
         ),
     ] {
-        assert_eq!(
-            startup_worktree_rollback_matches(kind, phase, "open", key, digest, detail),
-            expected
-        );
+        assert_eq!(startup_purge_completion(observed), expected);
     }
+}
+
+#[test]
+fn startup_effect_requires_live_watch_current_scope_and_no_stop() {
+    for (scope, stopped, watch, expected) in [
+        (true, None, None, false),
+        (true, None, Some((79, 80)), true),
+        (true, None, Some((80, 80)), false),
+        (true, None, Some((81, 80)), false),
+        (true, Some(&Outcome::StaleFence), Some((79, 80)), false),
+        (false, None, Some((79, 80)), false),
+    ] {
+        assert_eq!(startup_effect_scope(scope, stopped, watch), expected);
+    }
+}
+
+#[test]
+fn startup_candidate_binds_exact_slot_sandbox_and_member() {
+    use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
+    use cma_types::SandboxId;
+
+    let sandbox = SandboxId("sandbox".into());
+    let mut context = OperationContext {
+        sandbox_id: sandbox.clone(),
+        resource: OperationResource::Agent("agent".into()),
+        lease: ActiveOpLease::successor(
+            None,
+            "startup".into(),
+            MajorOpKind::StartAgent,
+            "member".into(),
+            1,
+        )
+        .expect("startup lease"),
+        owner_epoch: 3,
+        runtime_generation: 7,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: "runtime".into(),
+            boot_id: "boot".into(),
+            slot: "agent".into(),
+            authority_fence: 5,
+        },
+    };
+    assert!(startup_claim_candidate(
+        &context, "agent", &sandbox, "member", "owner", "tree"
+    ));
+    assert!(!startup_claim_candidate(
+        &context,
+        "agent",
+        &sandbox,
+        "wrong member",
+        "owner",
+        "tree"
+    ));
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", "", "tree"
+    ));
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", "owner", ""
+    ));
+    assert!(!startup_claim_candidate(
+        &context,
+        "agent",
+        &SandboxId("other".into()),
+        "member",
+        "owner",
+        "tree"
+    ));
+    context.resource = OperationResource::Workspace("agent".into());
+    assert!(!startup_claim_candidate(
+        &context, "agent", &sandbox, "member", "owner", "tree"
+    ));
 }

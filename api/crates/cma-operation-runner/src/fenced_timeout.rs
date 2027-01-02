@@ -28,6 +28,7 @@ pub mod restart_custody_rules;
 pub mod image_update;
 pub mod image_update_rules;
 pub mod turn_claim_rules;
+pub mod startup_rollback_rules;
 pub mod revive;
 pub mod revive_rules;
 
