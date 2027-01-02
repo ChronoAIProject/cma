@@ -59,4 +59,27 @@ pub open spec fn sandbox_capture_result(
         && sandbox_capture_lease_result(value.lease, value.next_fence, true))
 }
 
+#[verifier::prophetic]
+pub open spec fn generation_home_one_answer<A, F: FnOnce() -> Option<A>>(
+    runtime: Option<&RuntimeBinding>, attach: F,
+) -> bool {
+    sandbox_boot_home_result(runtime, Ok(true)) ==> {
+        &&& attach.requires(())
+        &&& exists |attachment: Option<A>| #[trigger] attach.ensures((), attachment)
+        &&& forall |one: Option<A>, other: Option<A>|
+            #[trigger] attach.ensures((), one) && #[trigger] attach.ensures((), other) ==> one == other
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn sandbox_runtime_generation_result<A, F: FnOnce() -> Option<A>>(
+    runtime: Option<&RuntimeBinding>, high_water: u64, reservation: Option<RuntimeReservation<'_>>,
+    held: Option<&LeaseObservation<'_>>, attach: F, valid: bool,
+) -> bool {
+    let attached = exists |home: A| #[trigger] attach.ensures((), Some(home));
+    valid <==> sandbox_generation_result(runtime, high_water, reservation, held, true)
+        && (sandbox_boot_home_result(runtime, Ok(false))
+            || (sandbox_boot_home_result(runtime, Ok(true)) && attached))
+}
+
 }

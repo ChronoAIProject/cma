@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -150,3 +150,3 @@
+         Ok(true) => {
+-            if attach().is_none() {
++            if attach().is_some() {
+                 return false;

@@ -158,3 +158,46 @@ fn sandbox_capture_keeps_exact_runtime_and_original_writer_hold() {
         capture(2, STAMP)
     ));
 }
+
+#[test]
+fn sandbox_generation_checks_boot_before_the_exact_home() {
+    let mut runtime = binding();
+    assert!(sandbox_runtime_generation::<()>(
+        Some(&runtime),
+        0,
+        None,
+        None,
+        || panic!("legacy boot")
+    ));
+    runtime.boot_id = Some("short".into());
+    assert!(!sandbox_runtime_generation::<()>(
+        Some(&runtime),
+        2,
+        None,
+        None,
+        || panic!("malformed boot")
+    ));
+    runtime.boot_id = Some("a".repeat(32));
+    runtime.provision_generation = Some(2);
+    assert!(!sandbox_runtime_generation::<()>(
+        Some(&runtime),
+        2,
+        None,
+        None,
+        || None
+    ));
+    assert!(sandbox_runtime_generation(
+        Some(&runtime),
+        2,
+        None,
+        None,
+        || Some("original")
+    ));
+    assert!(!sandbox_runtime_generation(
+        Some(&runtime),
+        1,
+        None,
+        None,
+        || Some("original")
+    ));
+}

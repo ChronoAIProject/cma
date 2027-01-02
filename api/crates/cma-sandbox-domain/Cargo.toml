@@ -205,6 +205,7 @@ items = [
     "sandbox_runtime_validation::sandbox_runtime_binding",
     "sandbox_runtime_validation::sandbox_boot_home",
     "sandbox_runtime_validation::sandbox_generation",
+    "sandbox_runtime_validation::sandbox_runtime_generation",
     "sandbox_runtime_validation::sandbox_capture_lease",
     "sandbox_runtime_validation::sandbox_capture",
 ]

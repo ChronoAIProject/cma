@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation_spec.rs
++++ b/src/sandbox_runtime_validation_spec.rs
+@@ -79,3 +79,3 @@
+     let attached = exists |home: A| #[trigger] attach.ensures((), Some(home));
+-    valid <==> sandbox_generation_result(runtime, high_water, reservation, held, true)
++    valid ==> sandbox_generation_result(runtime, high_water, reservation, held, true)
+         && (sandbox_boot_home_result(runtime, Ok(false))
