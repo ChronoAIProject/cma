@@ -1253,12 +1253,17 @@ fn delivery_keeps_ambiguity_and_approval_distinct_from_completion() {
 
 #[test]
 fn runtime_loss_wins_over_interruption_in_both_orders() {
+    use FinishStatus::*;
     use FinishStep::*;
-    assert_eq!(turn_finish(true, false, true, false, true), Keep);
-    assert_eq!(turn_finish(true, false, false, true, false), Apply);
-    assert_eq!(turn_finish(true, false, false, false, false), Corrupt);
-    assert_eq!(turn_finish(true, true, false, false, true), RetainFailure);
-    assert_eq!(turn_finish(false, false, false, false, false), Apply);
+    let loss = Some(FinishFailure::RuntimeLost);
+    let other = Some(FinishFailure::Other);
+    assert_eq!(turn_finish(Failed, Cancelled, loss, None), Keep);
+    assert_eq!(turn_finish(Cancelled, Failed, None, loss), Apply);
+    assert_eq!(turn_finish(Cancelled, Failed, None, other), Corrupt);
+    assert_eq!(turn_finish(Failed, Cancelled, other, None), Corrupt);
+    assert_eq!(turn_finish(Failed, Failed, other, loss), RetainFailure);
+    assert_eq!(turn_finish(InProgress, Completed, None, None), Apply);
+    assert_eq!(turn_finish(Completed, Failed, None, loss), Corrupt);
 }
 
 #[test]
@@ -1418,4 +1423,15 @@ fn log_observation_requires_order_and_preserves_ambiguous_interrupts() {
     assert_eq!(turn_log_observation(deferred(9, "at")), Deferred);
     assert_eq!(turn_log_observation(deferred(10, "at")), Ignore);
     assert_eq!(turn_log_observation(deferred(9, "ax")), Ignore);
+}
+
+#[test]
+fn resolution_retains_the_first_failure_and_waits_for_all_approvals() {
+    use ResolutionObservation::*;
+    use ResolutionStep::*;
+    assert_eq!(turn_resolution::<u64>(Approval { remaining: 0 }), Resume);
+    assert_eq!(turn_resolution::<u64>(Approval { remaining: 1 }), Keep);
+    assert_eq!(turn_resolution::<u64>(Approval { remaining: 2 }), Keep);
+    assert_eq!(turn_resolution(Failure { retained: Some(7), fallback: 9 }), Record(7));
+    assert_eq!(turn_resolution(Failure { retained: None, fallback: 9 }), Record(9));
 }

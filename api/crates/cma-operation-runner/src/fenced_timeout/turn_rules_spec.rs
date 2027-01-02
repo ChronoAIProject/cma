@@ -501,16 +501,18 @@ pub open spec fn turn_delivery_result(
 }
 
 pub open spec fn turn_finish_result(
-    terminal: bool, same: bool,
-    retained_loss_then_cancel: bool, cancelled_then_loss: bool, has_failure: bool, step: FinishStep,
+    previous: FinishStatus, next: FinishStatus, retained: Option<FinishFailure>,
+    incoming: Option<FinishFailure>, step: FinishStep,
 ) -> bool {
-    let original = retained_loss_then_cancel;
-    let accepted = !original && (!terminal || same || cancelled_then_loss);
+    let terminal = previous is Completed || previous is Failed || previous is Cancelled;
+    let original = previous is Failed && next is Cancelled && retained == Some(FinishFailure::RuntimeLost);
+    let lost = previous is Cancelled && next is Failed && incoming == Some(FinishFailure::RuntimeLost);
+    let accepted = !original && (!terminal || previous == next || lost);
     match step {
         FinishStep::Keep => original,
         FinishStep::Corrupt => !original && !accepted,
-        FinishStep::RetainFailure => accepted && has_failure,
-        FinishStep::Apply => accepted && !has_failure,
+        FinishStep::RetainFailure => accepted && retained is Some,
+        FinishStep::Apply => accepted && retained is None,
     }
 }
 
@@ -625,6 +627,18 @@ pub open spec fn turn_log_observation_result(event: LogObservation<'_>, step: Lo
             let deferred = source && prewrite && adjacent && (expected matches Some(value) && value@ == detail@);
             (step is Deferred && deferred) || (step is Ignore && !deferred)
         }
+    }
+}
+
+pub open spec fn turn_resolution_result<C>(
+    observed: ResolutionObservation<C>, step: ResolutionStep<C>,
+) -> bool {
+    match observed {
+        ResolutionObservation::Approval { remaining } =>
+            (step is Resume && remaining == 0) || (step is Keep && remaining > 0),
+        ResolutionObservation::Failure { retained, fallback } =>
+            step matches ResolutionStep::Record(code)
+                && ((retained is None && code == fallback) || retained == Some(code)),
     }
 }
 }

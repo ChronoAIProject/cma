@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -640,5 +640,5 @@
+             step matches ResolutionStep::Record(code)
+-                && ((retained is None && code == fallback) || retained == Some(code)),
+-    }
+-}
+-}
++                && (code == fallback || retained == Some(code)),
++    }
++}
++}

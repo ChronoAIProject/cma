@@ -507,16 +507,19 @@ pub fn check_turn_delivery(
 }
 
 pub fn check_turn_finish(
-    terminal: bool, same: bool,
-    retained_loss_then_cancel: bool, cancelled_then_loss: bool, has_failure: bool,
+    previous: FinishStatus, next: FinishStatus, retained: Option<FinishFailure>, incoming: Option<FinishFailure>,
 ) {
-    let step = turn_finish(terminal, same, retained_loss_then_cancel, cancelled_then_loss, has_failure);
-    let old = turn_finish(true, false, true, false, true);
-    let new = turn_finish(true, false, false, true, false);
-    let conflict = turn_finish(true, false, false, false, false);
-    let retained = turn_finish(true, true, false, false, true);
-    let ghost exact = (step is Apply ==> !has_failure && (!terminal || same || cancelled_then_loss))
-        && old is Keep && new is Apply && conflict is Corrupt && retained is RetainFailure;
+    use FinishStatus::*;
+    let step = turn_finish(previous, next, retained, incoming);
+    let loss = Some(FinishFailure::RuntimeLost);
+    let old = turn_finish(Failed, Cancelled, loss, None);
+    let new = turn_finish(Cancelled, Failed, None, loss);
+    let conflict = turn_finish(Cancelled, Failed, None, Some(FinishFailure::Other));
+    let preserved = turn_finish(Failed, Failed, Some(FinishFailure::Other), loss);
+    let ghost exact = (step is Keep ==> previous is Failed && next is Cancelled && retained == loss)
+        && (step is Apply ==> retained is None && (!(previous is Completed || previous is Failed || previous is Cancelled)
+            || previous == next || (previous is Cancelled && next is Failed && incoming == loss)))
+        && old is Keep && new is Apply && conflict is Corrupt && preserved is RetainFailure;
     assert(exact); // checks turn_finish_result with turn_client::check_turn_finish in fenced_timeout::turn::runtime_loss_wins_over_interruption_in_both_orders
 }
 
@@ -649,6 +652,9 @@ pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<Evide
 
 pub fn check_turn_log_observation(event: LogObservation<'_>) {
     let step = turn_log_observation(event);
+    let advance = turn_log_observation(LogObservation::Entry {
+        sealed: false, agent: "a", expected: "a", cursor: 9, sequence: 10, valid_clock: true,
+    });
     proof {
         reveal_strlit("origin");
         reveal_strlit("other");
@@ -726,11 +732,24 @@ pub fn check_turn_log_observation(event: LogObservation<'_>) {
         } && source && prewrite && (prior matches Some((last, stamp))
             && last as int + 1 == sequence as int && stamp@ == at@)
             && (expected matches Some(value) && value@ == detail@)))
-        && skipped is Corrupt && missed is Missed && late is KeepAmbiguity && gap is Ignore
+        && advance is Advance && skipped is Corrupt && missed is Missed && late is KeepAmbiguity && gap is Ignore
         && start is Start && selected is StartExpected && foreign is BadOrigin
         && fence is Fence && unfenced is Corrupt && applied is ApplyDelivery && failed is PreWrite
         && completed is Complete && cancelled is Cancel && rejected is Fail
         && approval is Approval && closed is Ignore && deferred is Deferred;
     assert(exact); // checks turn_log_observation_result with turn_client::check_turn_log_observation in fenced_timeout::turn::log_observation_requires_order_and_preserves_ambiguous_interrupts
+}
+
+pub fn check_turn_resolution(observed: ResolutionObservation<u64>) {
+    let step = turn_resolution(observed);
+    let last = turn_resolution(ResolutionObservation::<u64>::Approval { remaining: 0 });
+    let other = turn_resolution(ResolutionObservation::<u64>::Approval { remaining: 1 });
+    let original = turn_resolution(ResolutionObservation::Failure { retained: Some(7u64), fallback: 9u64 });
+    let fallback = turn_resolution(ResolutionObservation::Failure { retained: None, fallback: 9u64 });
+    let ghost exact = (step is Resume ==> (observed matches ResolutionObservation::Approval { remaining }
+        && remaining == 0)) && last is Resume && other is Keep
+        && (original matches ResolutionStep::Record(code) && code == 7)
+        && (fallback matches ResolutionStep::Record(code) && code == 9);
+    assert(exact); // checks turn_resolution_result with turn_client::check_turn_resolution in fenced_timeout::turn::resolution_retains_the_first_failure_and_waits_for_all_approvals
 }
 }

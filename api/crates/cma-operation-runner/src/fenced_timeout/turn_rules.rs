@@ -1511,24 +1511,44 @@ pub enum FinishStep {
     Apply,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishStatus {
+    Queued,
+    InProgress,
+    WaitingAction,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishFailure {
+    RuntimeLost,
+    Other,
+}
+
 // Rule — Runtime loss takes precedence over interruption in either observation order.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    ensures turn_finish_result(terminal, same, retained_loss_then_cancel, cancelled_then_loss, has_failure, step),
+    ensures turn_finish_result(previous, next, retained, incoming, step),
 ))]
 pub fn turn_finish(
-    terminal: bool,
-    same: bool,
-    retained_loss_then_cancel: bool,
-    cancelled_then_loss: bool,
-    has_failure: bool,
+    previous: FinishStatus,
+    next: FinishStatus,
+    retained: Option<FinishFailure>,
+    incoming: Option<FinishFailure>,
 ) -> FinishStep {
-    if retained_loss_then_cancel {
+    use FinishStatus::*;
+    if previous == Failed && retained == Some(FinishFailure::RuntimeLost) && next == Cancelled {
         return FinishStep::Keep;
     }
-    if terminal && !same && !cancelled_then_loss {
+    let interrupted_loss = previous == Cancelled && next == Failed
+        && incoming == Some(FinishFailure::RuntimeLost);
+    if matches!(previous, Completed | Failed | Cancelled) && previous != next && !interrupted_loss {
         return FinishStep::Corrupt;
     }
-    if has_failure {
+    if retained.is_some() {
         FinishStep::RetainFailure
     } else {
         FinishStep::Apply
@@ -1883,6 +1903,40 @@ pub fn turn_log_observation(event: LogObservation<'_>) -> LogStep {
                 }
             }
             LogStep::Ignore
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ResolutionObservation<C> {
+    Approval { remaining: usize },
+    Failure { retained: Option<C>, fallback: C },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResolutionStep<C> {
+    Resume,
+    Keep,
+    Record(C),
+}
+
+// Rule — Resume only after the last approval and preserve the first failure code.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_resolution_result(observed, step),
+))]
+pub fn turn_resolution<C: Copy>(observed: ResolutionObservation<C>) -> ResolutionStep<C> {
+    match observed {
+        ResolutionObservation::Approval { remaining } => {
+            if remaining == 0 {
+                ResolutionStep::Resume
+            } else {
+                ResolutionStep::Keep
+            }
+        }
+        ResolutionObservation::Failure { retained, fallback } => {
+            ResolutionStep::Record(retained.unwrap_or(fallback))
         }
     }
 }
