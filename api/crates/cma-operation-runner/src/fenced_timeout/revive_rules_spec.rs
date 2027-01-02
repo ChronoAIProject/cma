@@ -102,13 +102,23 @@ pub open spec fn revive_inspection_matches_result(
 
 pub open spec fn revive_inspection_route_result<S>(
     retained: &str, dispatched: &str, sandbox: &str, generation: u64,
-    inspected: ReviveInspection, status: Option<S>, result: ReviveInspectionRoute<S>,
+    inspected: Option<(ReviveInspection, Option<S>)>, result: ReviveInspectionRoute<S>,
 ) -> bool {
-    let qualified = revive_inspection_matches_result(retained, dispatched, sandbox, generation, inspected, true);
-    match result {
-        ReviveInspectionRoute::Refuse => !qualified,
-        ReviveInspectionRoute::UseObserved(observed) => qualified && status == Some(observed),
-        ReviveInspectionRoute::ReadStatus => qualified && status is None,
+    match inspected {
+        None => result is Unobserved,
+        Some((inspection, status)) => {
+            let qualified = revive_inspection_matches_result(
+                retained, dispatched, sandbox, generation, inspection, true,
+            );
+            match result {
+                ReviveInspectionRoute::Unobserved => false,
+                ReviveInspectionRoute::Refuse => !qualified,
+                ReviveInspectionRoute::UseObserved(handle, observed) =>
+                    qualified && handle == inspection.handle && status == Some(observed),
+                ReviveInspectionRoute::ReadStatus(handle) =>
+                    qualified && handle == inspection.handle && status is None,
+            }
+        },
     }
 }
 

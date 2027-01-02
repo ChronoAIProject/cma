@@ -279,14 +279,15 @@ pub fn check_revive_inspection_route(status: u64) {
     let exact = ReviveInspection {
         handle: "retained", sandbox: "sbx_revive", generation: 8, running: true,
     };
-    let embedded = revive_inspection_route("retained", "retained", "sbx_revive", 8, exact, Some(status));
-    assert(embedded == ReviveInspectionRoute::UseObserved(status)); // checks revive_inspection_route_result with revive_client::check_revive_inspection_route in fenced_timeout::retained_revive::revive_replay_selects_status_only_after_inspection_matches
+    let embedded = revive_inspection_route("retained", "retained", "sbx_revive", 8, Some((exact, Some(status))));
+    assert(embedded == ReviveInspectionRoute::UseObserved(exact.handle, status)); // checks revive_inspection_route_result with revive_client::check_revive_inspection_route in fenced_timeout::retained_revive::revive_replay_selects_status_only_after_inspection_matches
 
-    let missing = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, exact, None);
-    assert(missing is ReadStatus);
+    let missing = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, Some((exact, None)));
+    let unobserved = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, None);
+    assert(missing == ReviveInspectionRoute::ReadStatus(exact.handle) && unobserved is Unobserved);
 
-    let stale = revive_inspection_route("retained", "retained", "sbx_revive", 9, exact, Some(status));
-    let changed = revive_inspection_route::<u64>("retained", "other", "sbx_revive", 8, exact, None);
+    let stale = revive_inspection_route("retained", "retained", "sbx_revive", 9, Some((exact, Some(status))));
+    let changed = revive_inspection_route::<u64>("retained", "other", "sbx_revive", 8, Some((exact, None)));
     assert(stale is Refuse && changed is Refuse);
 }
 

@@ -96,40 +96,50 @@ impl RetainedRevivePort for RetainedReviveEffects<'_> {
             .map_err(super::support::retained_store_error)
     }
 
-    // formal: core — Qualify the actual provider inspection and use the embedded status or read status as ordered. | fenced_timeout::revive_rules::revive_inspection_route
+    // formal: blocked — Inspect once and read status only when the exact observed runtime has none. | Provider awaits | fenced_timeout::revive_rules::revive_inspection_route selects absence, rejection, embedded status or a read of the observed handle. | sandbox::worker_tests::lifecycle_queue_tests::provider_replay_tests::registered_revive_refuses_contradictory_inspection_before_status_read
     async fn inspect_dispatched(
         &self,
         target: &Self::Target,
         dispatch: &Self::Dispatch,
     ) -> Result<Self::Receipt, Self::Error> {
         let adapter = &self.worker.dependencies.adapter;
-        let inspected = adapter
+        let (observed, embedded_status) = adapter
             .inspect_runtime(target)
             .await?
-            .ok_or_else(|| AdapterError::Unavailable("retained runtime not observed".into()))?;
-        let observed = inspected.observation;
-        let handle = observed.handle;
+            .map_or((None, None), |inspected| (Some(inspected.observation), inspected.status));
         let route = revive_inspection_route(
             self.previous.handle.as_str(),
             &dispatch.runtime_id,
             self.sandbox.id.as_str(),
             self.ctx.runtime_generation,
-            ReviveInspection {
-                handle: handle.as_str(),
-                sandbox: &observed.sandbox_id,
-                generation: observed.generation,
-                running: observed.lifecycle.is_running(),
-            },
-            inspected.status,
+            observed.as_ref().map(|observed| {
+                (
+                    ReviveInspection {
+                        handle: observed.handle.as_str(),
+                        sandbox: &observed.sandbox_id,
+                        generation: observed.generation,
+                        running: observed.lifecycle.is_running(),
+                    },
+                    embedded_status,
+                )
+            }),
         );
-        let status = match route {
-            ReviveInspectionRoute::Refuse => {
-                return Err(AdapterError::Rejected("retained runtime identity changed".into()).into());
+        match route {
+            ReviveInspectionRoute::Unobserved => {
+                Err(AdapterError::Unavailable("retained runtime not observed".into()).into())
             }
-            ReviveInspectionRoute::UseObserved(status) => status,
-            ReviveInspectionRoute::ReadStatus => adapter.runtime_status(&handle).await?,
-        };
-        Ok((handle, status))
+            ReviveInspectionRoute::Refuse => {
+                Err(AdapterError::Rejected("retained runtime identity changed".into()).into())
+            }
+            ReviveInspectionRoute::UseObserved(handle, status) => {
+                Ok((RuntimeHandle(handle.to_owned()), status))
+            }
+            ReviveInspectionRoute::ReadStatus(handle) => {
+                let handle = RuntimeHandle(handle.to_owned());
+                let status = adapter.runtime_status(&handle).await?;
+                Ok((handle, status))
+            }
+        }
     }
 
     // formal: no decision — Preserve the admitted spec, runtime generation and funding.

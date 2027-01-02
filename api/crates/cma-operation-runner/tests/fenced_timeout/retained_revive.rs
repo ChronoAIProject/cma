@@ -584,19 +584,24 @@ fn revive_replay_selects_status_only_after_inspection_matches() {
     let status = String::from("embedded status");
     let allocation = status.as_ptr();
     let embedded =
-        revive_inspection_route("retained", "retained", "sbx_revive", 8, exact, Some(status));
-    let ReviveInspectionRoute::UseObserved(observed) = embedded else {
+        revive_inspection_route("retained", "retained", "sbx_revive", 8, Some((exact, Some(status))));
+    let ReviveInspectionRoute::UseObserved(handle, observed) = embedded else {
         panic!("qualified inspection must use the status it received");
     };
     assert_eq!(observed, "embedded status");
     assert_eq!(observed.as_ptr(), allocation);
+    assert_eq!(handle, "retained");
     assert_eq!(
-        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, exact, None),
-        ReviveInspectionRoute::ReadStatus
+        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, None),
+        ReviveInspectionRoute::Unobserved
+    );
+    assert_eq!(
+        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, Some((exact, None))),
+        ReviveInspectionRoute::ReadStatus("retained")
     );
     for status in [Some(String::from("embedded status")), None] {
         assert_eq!(
-            revive_inspection_route("retained", "other", "sbx_revive", 8, exact, status),
+            revive_inspection_route("retained", "other", "sbx_revive", 8, Some((exact, status))),
             ReviveInspectionRoute::Refuse
         );
     }
