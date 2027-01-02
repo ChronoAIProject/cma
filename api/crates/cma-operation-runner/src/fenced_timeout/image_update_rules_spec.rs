@@ -118,14 +118,14 @@ pub open spec fn image_finality_result<P>(
     closed_launch: Option<&P>,
     accepted: bool,
 ) -> bool {
-    accepted <==> {
-        &&& admitted.operation@ == stopped.operation@
-        &&& admitted.origin == stopped.origin
-        &&& admitted.runtime@ == stopped.runtime@
-        &&& admitted.target_generation == stopped.target_generation
-        &&& (suspended_generation == original_generation
+    accepted <==> (
+        admitted.operation@ == stopped.operation@
+        && admitted.origin == stopped.origin
+        && admitted.runtime@ == stopped.runtime@
+        && admitted.target_generation == stopped.target_generation
+        && (suspended_generation == original_generation
             || (closed_launch is Some && suspended_generation == stopped.target_generation))
-    }
+    )
 }
 
 pub open spec fn image_event_result(
@@ -198,14 +198,14 @@ pub open spec fn launch_source_result(
     transition: TransitionPin<'_>, source: LaunchSource<'_>, home: &str,
     target_generation: u64, original_image: &str, target_image: &str, accepted: bool,
 ) -> bool {
-    accepted <==> {
-        &&& source.generation == transition.generation
-        &&& source.uid@ == transition.uid@
-        &&& source.version@ == transition.version@
-        &&& source.home@ == home@
-        &&& (source.generation == target_generation ==> source.image@ == target_image@)
-        &&& (source.generation != target_generation ==> source.image@ == original_image@)
-    }
+    accepted <==> (
+        source.generation == transition.generation
+        && source.uid@ == transition.uid@
+        && source.version@ == transition.version@
+        && source.home@ == home@
+        && (source.generation == target_generation ==> source.image@ == target_image@)
+        && (source.generation != target_generation ==> source.image@ == original_image@)
+    )
 }
 
 pub open spec fn permit_write_result(
@@ -255,25 +255,30 @@ pub open spec fn active_image_binding_result(
     accepted <==> (binding matches Some(runtime)
         && runtime.image@ == image@ && runtime.runtime@ == dispatch.runtime@
         && runtime.generation == Some(dispatch.generation) && dispatch.generation == generation
-        && runtime.boot == Some(dispatch.boot))
+        && (runtime.boot matches Some(boot) && boot@ == dispatch.boot@))
 }
 
 pub open spec fn memory_image_binding_result(
-    target: &str, source_generation: u64, high_water: u64, binding: PublishedBinding<'_>,
-    attached: Option<PublishedBinding<'_>>, original: Option<&str>, rollback_image: Option<&str>, at: &str,
-    plan: MemoryImageWrite,
+    evidence: MemoryImageEvidence<'_>, binding: PublishedBinding<'_>,
+    attached: Option<PublishedBinding<'_>>, plan: MemoryImageWrite,
 ) -> bool {
-    let candidate = binding.generation matches Some(generation) && generation > source_generation
-        && binding.boot is Some && binding.image@ == target@ && rollback_image is Some;
-    let current = attached matches Some(existing) && existing.runtime@ == binding.runtime@
-        && existing.generation == binding.generation && existing.boot == binding.boot
+    let eligible = !evidence.resume_pause && !evidence.needs_credential && evidence.quiescent
+        && !evidence.unpublished && evidence.valid_binding && evidence.rollback_image is Some
+        && binding.image@ == evidence.target@ && binding.boot is Some
+        && (binding.generation matches Some(generation) && generation > evidence.source_generation);
+    let retained = attached matches Some(existing) && existing.runtime@ == binding.runtime@
+        && existing.generation == binding.generation
+        && (existing.boot matches Some(boot) && binding.boot matches Some(next) && boot@ == next@)
         && existing.image@ == binding.image@ && existing.bound_at@ == binding.bound_at@;
-    let retain = current && binding.generation == Some(high_water);
-    let bind = !current && (binding.generation matches Some(generation) && generation as int == high_water as int + 1)
-        && original == rollback_image && binding.bound_at@ == at@;
-    &&& (plan is Retain <==> candidate && retain)
-    &&& (plan is Bind <==> candidate && bind)
-    &&& (plan is Refuse <==> !candidate || !(retain || bind))
+    let next = !retained && !evidence.retained_transition && !evidence.provisioning
+        && (binding.generation matches Some(gen) && gen as int == evidence.high_water as int + 1)
+        && (evidence.original matches Some(original) && evidence.rollback_image matches Some(rollback)
+            && original@ == rollback@)
+        && binding.bound_at@ == evidence.at@;
+    &&& (plan is Retain <==> eligible && retained && binding.generation == Some(evidence.high_water))
+    &&& (plan is Bind <==> eligible && next)
+    &&& (plan matches MemoryImageWrite::Bind(generation) ==> binding.generation == Some(generation))
+    &&& (plan is Refuse <==> !eligible || !(next || (retained && binding.generation == Some(evidence.high_water))))
 }
 
 pub open spec fn dispatch_phase_result(phase: OpExecPhase, fields: RollbackFields, allowed: bool) -> bool {
@@ -285,7 +290,7 @@ pub open spec fn dispatch_phase_result(phase: OpExecPhase, fields: RollbackField
 pub open spec fn image_boot_ready_result(
     install_ready: bool, restore_pending: bool, original_boot: Option<&str>, boot: &str, ready: bool,
 ) -> bool {
-    !ready <==> (!install_ready || restore_pending || original_boot == Some(boot))
+    !ready <==> (!install_ready || restore_pending || (original_boot matches Some(previous) && previous@ == boot@))
 }
 
 pub open spec fn image_credential_result(managed: bool, expires: Option<u64>, deadline: i64, allowed: bool) -> bool {

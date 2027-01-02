@@ -594,61 +594,87 @@ pub fn active_image_binding(
         && runtime.runtime == dispatch.runtime
         && runtime.generation == Some(generation)
         && dispatch.generation == generation
-        && runtime.boot == Some(dispatch.boot)
+        && matches!(runtime.boot, Some(boot) if boot == dispatch.boot)
 }
 
-// Rule — A memory publication may reuse the already bound runtime or advance
-// one generation. A new binding needs the recorded original image and bind time.
+/// Evidence for the existing memory publication under its store lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MemoryImageEvidence<'a> {
+    pub target: &'a str,
+    pub source_generation: u64,
+    pub high_water: u64,
+    pub original: Option<&'a str>,
+    pub rollback_image: Option<&'a str>,
+    pub at: &'a str,
+    pub resume_pause: bool,
+    pub needs_credential: bool,
+    pub quiescent: bool,
+    pub unpublished: bool,
+    pub valid_binding: bool,
+    pub retained_transition: bool,
+    pub provisioning: bool,
+}
+
+/// Publication on an already bound runtime or on a new generation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum MemoryImageWrite {
     Retain,
-    Bind,
+    Bind(u64),
     Refuse,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures memory_image_binding_result(target, source_generation, high_water, binding, attached, original, rollback_image, at, plan)))]
+// Rule — Keep the exact current binding or advance one generation under the
+// recorded rollback image. A new binding needs the exact publication time.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures memory_image_binding_result(evidence, binding, attached, plan)))]
 pub fn memory_image_binding(
-    target: &str,
-    source_generation: u64,
-    high_water: u64,
+    evidence: MemoryImageEvidence<'_>,
     binding: PublishedBinding<'_>,
     attached: Option<PublishedBinding<'_>>,
-    original: Option<&str>,
-    rollback_image: Option<&str>,
-    at: &str,
 ) -> MemoryImageWrite {
     let Some(generation) = binding.generation else {
         return MemoryImageWrite::Refuse;
     };
-    if binding.image != target
-        || binding.boot.is_none()
-        || generation <= source_generation
-        || rollback_image.is_none()
+    let Some(rollback_image) = evidence.rollback_image else {
+        return MemoryImageWrite::Refuse;
+    };
+    let Some(boot) = binding.boot else {
+        return MemoryImageWrite::Refuse;
+    };
+    if evidence.resume_pause
+        || evidence.needs_credential
+        || !evidence.quiescent
+        || evidence.unpublished
+        || !evidence.valid_binding
+        || binding.image != evidence.target
+        || generation <= evidence.source_generation
     {
         return MemoryImageWrite::Refuse;
     }
     if let Some(current) = attached {
         if current.runtime == binding.runtime
             && current.generation == binding.generation
-            && current.boot == binding.boot
+            && matches!(current.boot, Some(current_boot) if current_boot == boot)
             && current.image == binding.image
             && current.bound_at == binding.bound_at
         {
-            return if generation == high_water {
+            return if generation == evidence.high_water {
                 MemoryImageWrite::Retain
             } else {
                 MemoryImageWrite::Refuse
             };
         }
     }
-    if high_water == u64::MAX
-        || generation != high_water + 1
-        || original != rollback_image
-        || binding.bound_at != at
+    if evidence.retained_transition
+        || evidence.provisioning
+        || evidence.high_water == u64::MAX
+        || generation != evidence.high_water + 1
+        || !matches!(evidence.original, Some(original) if original == rollback_image)
+        || binding.bound_at != evidence.at
     {
         return MemoryImageWrite::Refuse;
     }
-    MemoryImageWrite::Bind
+    MemoryImageWrite::Bind(generation)
 }
 
 /// Evidence of later rollback work on a row observed by the receiver.
@@ -684,7 +710,9 @@ pub fn image_boot_ready(
     original_boot: Option<&str>,
     boot: &str,
 ) -> bool {
-    install_ready && !restore_pending && original_boot != Some(boot)
+    install_ready
+        && !restore_pending
+        && !matches!(original_boot, Some(previous) if previous == boot)
 }
 
 // Rule — The chosen image leg needs a current credential. Managed material

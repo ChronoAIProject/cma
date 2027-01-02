@@ -1083,7 +1083,7 @@ fn anchor_recheck_rejects_a_changed_reservation() {
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     active_image_binding, image_publication, memory_image_binding, ImagePublication,
-    MemoryImageWrite, PublishedBinding, ReopenBinding,
+    MemoryImageEvidence, MemoryImageWrite, PublishedBinding, ReopenBinding,
 };
 
 #[test]
@@ -1157,12 +1157,30 @@ fn publication_requires_the_dispatched_receiver() {
 
 #[test]
 fn memory_publication_requires_the_pinned_generation() {
-    let plan = |high, binding, attached, original, rollback, at| {
-        memory_image_binding("new", 8, high, binding, attached, original, rollback, at)
+    let plan = |high_water, binding, attached, original, rollback_image, at| {
+        memory_image_binding(
+            MemoryImageEvidence {
+                target: "new",
+                source_generation: 8,
+                high_water,
+                original,
+                rollback_image,
+                at,
+                resume_pause: false,
+                needs_credential: false,
+                quiescent: true,
+                unpublished: false,
+                valid_binding: true,
+                retained_transition: false,
+                provisioning: false,
+            },
+            binding,
+            attached,
+        )
     };
     assert!(matches!(
         plan(8, published(), None, Some("old"), Some("old"), "time"),
-        MemoryImageWrite::Bind
+        MemoryImageWrite::Bind(9)
     ));
     assert!(matches!(
         plan(

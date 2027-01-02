@@ -3,4 +3,4 @@
 @@ -595,3 +595,2 @@
          && runtime.generation == Some(generation)
 -        && dispatch.generation == generation
-         && runtime.boot == Some(dispatch.boot)
+         && matches!(runtime.boot, Some(boot) if boot == dispatch.boot)

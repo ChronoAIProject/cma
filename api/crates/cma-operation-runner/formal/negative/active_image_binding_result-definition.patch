@@ -4,4 +4,4 @@
          && runtime.image@ == image@ && runtime.runtime@ == dispatch.runtime@
 -        && runtime.generation == Some(dispatch.generation) && dispatch.generation == generation
 +        && runtime.generation == Some(dispatch.generation)
-         && runtime.boot == Some(dispatch.boot))
+         && (runtime.boot matches Some(boot) && boot@ == dispatch.boot@))

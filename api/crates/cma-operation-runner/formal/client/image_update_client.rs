@@ -12,7 +12,7 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
     TransitionPin,
     permit_write, PermitWrite, anchor_reservation, AnchorReservation,
     image_publication, ImagePublication, active_image_binding, PublishedBinding, ReopenBinding,
-    memory_image_binding, MemoryImageWrite,
+    memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
 };
 
@@ -29,8 +29,7 @@ pub fn replay_binds_the_original_permit<P, E>(read: Result<Option<P>, E>) {
     let retained = start_target::<u64, u64>(Ok(Some(73)));
     let missing = start_target::<u64, u64>(Ok(None));
     let refused = start_target::<u64, u64>(Err(19));
-    assert(retained matches Ok(StartTarget::Replay(73)));
-    assert(exact && missing matches Ok(StartTarget::ReadOriginalStop)); // checks start_target_result with image_update_client::replay_binds_the_original_permit in fenced_timeout::image_update::boot_uses_the_retained_permit_or_confirms_original_stop
+    assert(exact && retained matches Ok(StartTarget::Replay(73)) && missing matches Ok(StartTarget::ReadOriginalStop)); // checks start_target_result with image_update_client::replay_binds_the_original_permit in fenced_timeout::image_update::boot_uses_the_retained_permit_or_confirms_original_stop
     assert(refused == Err(19));
 }
 
@@ -66,8 +65,7 @@ pub fn only_the_closed_launch_can_stop_the_target<P, E>(
     let closed_target = target_stop(Some(73u64), Err(19u64));
     let unknown_target = target_stop(None::<u64>, Err(19u64));
     let still_keep_the_closed_launch = target_stop(Some(73u64), Ok::<(), u64>(()));
-    assert(exact && closed_target matches TargetStop::StopTarget { closed_launch: 73 }); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
-    assert(unknown_target is StopOriginal);
+    assert(exact && closed_target matches TargetStop::StopTarget { closed_launch: 73 } && unknown_target is StopOriginal); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
     assert(still_keep_the_closed_launch matches TargetStop::OriginalAlreadyStopped { closed_launch: Some(73) });
 }
 
@@ -180,13 +178,13 @@ pub fn check_image_finality(
         ImageIdentity { operation: "op", origin: 7, runtime: "home", target_generation: 9 },
         8, 9, None::<&u64>,
     );
-    let ghost exact = accepted <==> {
-        &&& expected.origin == actual.origin
-        &&& expected.operation@ == actual.operation@
-        &&& expected.runtime@ == actual.runtime@
-        &&& expected.target_generation == actual.target_generation
-        &&& (suspended == original || (suspended == actual.target_generation && launch is Some))
-    };
+    let ghost exact = accepted <==> (
+        expected.origin == actual.origin
+        && expected.operation@ == actual.operation@
+        && expected.runtime@ == actual.runtime@
+        && expected.target_generation == actual.target_generation
+        && (suspended == original || (suspended == actual.target_generation && launch is Some))
+    );
     assert(exact && original_stopped && !unclosed); // checks image_finality_result with image_update_client::check_image_finality in fenced_timeout::image_update::rollback_finality_requires_the_original_or_a_closed_target
 }
 
@@ -242,6 +240,21 @@ pub fn check_reuse_permit(kind: ImagePermitKind, prior: Option<u64>) {
     assert((result is Ok <==> prior is Some && !(kind is SuspendTarget)) && (result matches Ok(saved) ==> prior == Some(saved)) && (result is Err ==> result == Err(prior)) && retained == Ok(41) && refresh == Err(Some(41)) && absent == Err(None)); // checks reuse_permit_result with image_update_client::check_reuse_permit in fenced_timeout::image_update::only_target_suspension_reobserves_an_existing_pin
 }
 
+spec fn same_transition_fields(a: TransitionPin<'_>, b: TransitionPin<'_>) -> bool {
+    a.operation@ == b.operation@ && a.runtime@ == b.runtime@ && a.generation == b.generation
+        && a.action == b.action && a.uid@ == b.uid@ && a.version@ == b.version@
+}
+
+spec fn same_permit_fields(a: PermitPin<'_>, b: PermitPin<'_>) -> bool {
+    same_transition_fields(a.transition, b.transition) && match (a.predecessor, b.predecessor) {
+        (Some(x), Some(y)) => x.request@ == y.request@ && x.journal_recovery == y.journal_recovery
+            && x.image@ == y.image@ && x.home@ == y.home@ && x.generation == y.generation
+            && x.uid@ == y.uid@ && x.version@ == y.version@,
+        (None, None) => a.predecessor is None && b.predecessor is None,
+        _ => a.predecessor is None && b.predecessor is None,
+    }
+}
+
 pub fn check_exact_permit(left: PermitPin<'_>, right: PermitPin<'_>) {
     let ghost expected = left;
     let ghost observed = right;
@@ -259,13 +272,20 @@ pub fn check_exact_permit(left: PermitPin<'_>, right: PermitPin<'_>) {
             action: RuntimeTransitionAction::Suspend, uid: "uid", version: "2" }, predecessor: None },
     );
     proof { reveal_strlit("1"); reveal_strlit("2"); }
-    let ghost valid = exact ==> expected.transition.version@ == observed.transition.version@
-        && expected.transition.action == observed.transition.action
-        && expected.transition.generation == observed.transition.generation
-        && expected.transition.uid@ == observed.transition.uid@
-        && expected.transition.operation@ == observed.transition.operation@
-        && expected.transition.runtime@ == observed.transition.runtime@;
-    assert(valid && matched && !different); // checks exact_permit_result with image_update_client::check_exact_permit in fenced_timeout::image_update::permit_replay_requires_exact_persisted_fields
+    let pin = PermitPin {
+        transition: TransitionPin { operation: "op", runtime: "rt", generation: 7,
+            action: RuntimeTransitionAction::Resume, uid: "uid", version: "1" },
+        predecessor: Some(LaunchSource { uid: "uid", version: "1", generation: 7, home: "home",
+            image: "old", request: "request", journal_recovery: false }),
+    };
+    let changed = PermitPin { transition: pin.transition, predecessor: Some(LaunchSource {
+        uid: "uid", version: "1", generation: 7, home: "home", image: "old",
+        request: "request", journal_recovery: true,
+    }) };
+    let retained = exact_permit(pin, pin);
+    let different_policy = exact_permit(pin, changed);
+    let ghost valid = exact <==> same_permit_fields(expected, observed);
+    assert(valid && matched && !different && retained && !different_policy); // checks exact_permit_result with image_update_client::check_exact_permit in fenced_timeout::image_update::permit_replay_requires_exact_persisted_fields
 }
 
 pub fn check_permit_transition(expected: TransitionBinding<'_>, observed: TransitionPin<'_>, source: Option<u64>) {
@@ -285,10 +305,17 @@ pub fn check_permit_transition(expected: TransitionBinding<'_>, observed: Transi
         TransitionPin { operation: "op", runtime: "rt", generation: 7,
             action: RuntimeTransitionAction::Suspend, uid: "uid", version: "" }, None::<u64>,
     );
+    let missing_source = permit_transition(
+        TransitionBinding { operation: "op", runtime: "rt", generation: 7,
+            action: RuntimeTransitionAction::Resume, uid: "uid" },
+        TransitionPin { operation: "op", runtime: "rt", generation: 7,
+            action: RuntimeTransitionAction::Resume, uid: "uid", version: "1" }, None::<u64>,
+    );
     let ghost same_transition = result is Ok ==> binding.uid@ == permit.uid@ && binding.operation@ == permit.operation@
         && binding.runtime@ == permit.runtime@ && binding.generation == permit.generation
-        && permit.version@.len() > 0 && permit.action == binding.action && result == Ok(source);
-    assert(same_transition && launch == Ok(Some(19)) && missing_version is Err); // checks permit_transition_result with image_update_client::check_permit_transition in fenced_timeout::image_update::transition_must_name_its_exact_launch_or_stop
+        && permit.version@.len() > 0 && permit.action == binding.action && result == Ok(source)
+        && (source is Some <==> binding.action is Resume);
+    assert(same_transition && launch == Ok(Some(19)) && missing_version is Err && missing_source is Err); // checks permit_transition_result with image_update_client::check_permit_transition in fenced_timeout::image_update::transition_must_name_its_exact_launch_or_stop
 }
 
 pub fn check_launch_source(transition: TransitionPin<'_>, source: LaunchSource<'_>, home: &str, target: u64, original: &str, next: &str) {
@@ -330,13 +357,15 @@ pub fn check_permit_write(
     let replay = permit_write(None, None, None);
     let insert = permit_write(None, None, Some(pin));
     let stale_write = permit_write(Some(pin), Some(stale), Some(pin));
+    let replay_match = permit_write(Some(pin), None, Some(pin));
+    let replay_drift = permit_write(Some(pin), None, Some(stale));
     let refresh = permit_write(Some(pin), Some(pin), Some(stale));
     let missing = permit_write(Some(pin), Some(pin), None);
     let ghost safe = (plan is Insert <==> present is None && previous is None && requested is Some)
         && (plan is CheckReplacement ==> (present matches Some(found) && previous matches Some(prior)
-            && found.transition.version@ == prior.transition.version@
-            && found.transition.uid@ == prior.transition.uid@ && requested is Some));
-    assert(safe && replay is Replay && insert is Insert && stale_write is Superseded && refresh is CheckReplacement && missing is MissingProposal); // checks permit_write_result with image_update_client::check_permit_write in fenced_timeout::image_update::stale_prior_never_replaces_a_newer_suspend
+            && same_permit_fields(found, prior) && requested is Some))
+        && (plan is Replay && requested is Some ==> (present matches Some(found) && requested matches Some(candidate) && same_permit_fields(found, candidate)));
+    assert(safe && replay is Replay && insert is Insert && stale_write is Superseded && refresh is CheckReplacement && missing is MissingProposal && replay_match is Replay && replay_drift is Superseded); // checks permit_write_result with image_update_client::check_permit_write in fenced_timeout::image_update::stale_prior_never_replaces_a_newer_suspend
 }
 
 pub fn check_anchor_reservation(held: AnchorReservation<'_>, current: Option<AnchorReservation<'_>>) {
@@ -354,11 +383,23 @@ pub fn check_anchor_reservation(held: AnchorReservation<'_>, current: Option<Anc
     let same = anchor_reservation(leg, Some(leg));
     let changed = anchor_reservation(leg, Some(other));
     let absent = anchor_reservation(leg, None);
+    let launch = TransitionPin { operation: "op", runtime: "rt", generation: 7,
+        action: RuntimeTransitionAction::Resume, uid: "uid", version: "1" };
+    let closed = AnchorReservation { closed_launch: Some(launch), ..leg };
+    let drift = AnchorReservation { closed_launch: Some(TransitionPin { version: "2", ..launch }), ..leg };
+    let same_launch = anchor_reservation(closed, Some(closed));
+    let changed_launch = anchor_reservation(closed, Some(drift));
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
     let ghost safe = retained ==> (observed matches Some(readback)
         && readback.deadline == expected.deadline && readback.generation == expected.generation
         && readback.target.origin == expected.target.origin
-        && readback.suspended_generation == expected.suspended_generation);
-    assert(safe && same && !changed && !absent); // checks anchor_reservation_result with image_update_client::check_anchor_reservation in fenced_timeout::image_update::anchor_recheck_rejects_a_changed_reservation
+        && readback.target.operation@ == expected.target.operation@
+        && readback.target.runtime@ == expected.target.runtime@
+        && readback.target.target_generation == expected.target.target_generation
+        && readback.suspended_generation == expected.suspended_generation
+        && ((readback.closed_launch is None && expected.closed_launch is None)
+            || (readback.closed_launch matches Some(a) && expected.closed_launch matches Some(b) && same_transition_fields(a, b))));
+    assert(safe && same && !changed && !absent && same_launch && !changed_launch); // checks anchor_reservation_result with image_update_client::check_anchor_reservation in fenced_timeout::image_update::anchor_recheck_rejects_a_changed_reservation
 }
 
 pub fn check_image_publication(rollback: bool, status: SandboxStatus) {
@@ -386,28 +427,40 @@ pub fn check_active_image_binding(
     );
     let ghost safe = accepted ==> (actual matches Some(bound)
         && bound.runtime@ == requested.runtime@ && bound.image@ == image@
-        && bound.boot == Some(requested.boot) && bound.generation == Some(generation)
+        && (bound.boot matches Some(boot) && boot@ == requested.boot@) && bound.generation == Some(generation)
         && requested.generation == generation);
     assert(safe && exact && !stale); // checks active_image_binding_result with image_update_client::check_active_image_binding in fenced_timeout::image_update::publication_requires_the_dispatched_receiver
 }
 
 pub fn check_memory_image_binding(
-    target: &str, source: u64, high_water: u64, binding: PublishedBinding<'_>,
-    attached: Option<PublishedBinding<'_>>, original: Option<&str>, rollback: Option<&str>, at: &str,
+    evidence: MemoryImageEvidence<'_>, binding: PublishedBinding<'_>, attached: Option<PublishedBinding<'_>>,
 ) {
     let ghost retained = binding;
-    let plan = memory_image_binding(target, source, high_water, binding, attached, original, rollback, at);
-    let bound_now = memory_image_binding("new", 7, 7,
-        PublishedBinding { runtime: "rt", generation: Some(8), boot: Some("boot"), image: "new", bound_at: "at" },
-        None, Some("old"), Some("old"), "at");
-    let missing = memory_image_binding("new", 7, 7,
-        PublishedBinding { runtime: "rt", generation: Some(8), boot: None, image: "new", bound_at: "at" },
-        None, Some("old"), Some("old"), "at");
-    let ghost safe = (plan is Bind ==> (retained.generation matches Some(generation)
-        && generation as int == high_water as int + 1) && rollback is Some && original == rollback
-        && retained.bound_at@ == at@ && retained.boot is Some)
-        && (plan is Retain ==> attached is Some && retained.generation == Some(high_water));
-    assert(safe && bound_now is Bind && missing is Refuse); // checks memory_image_binding_result with image_update_client::check_memory_image_binding in fenced_timeout::image_update::memory_publication_requires_the_pinned_generation
+    let plan = memory_image_binding(evidence, binding, attached);
+    let allowed = MemoryImageEvidence {
+        target: "new", source_generation: 7, high_water: 7, original: Some("old"), rollback_image: Some("old"),
+        at: "at", resume_pause: false, needs_credential: false, quiescent: true, unpublished: false,
+        valid_binding: true, retained_transition: false, provisioning: false,
+    };
+    let runtime = PublishedBinding { runtime: "rt", generation: Some(8), boot: Some("boot"), image: "new", bound_at: "at" };
+    let bound_now = memory_image_binding(allowed, runtime, None);
+    let hold = memory_image_binding(MemoryImageEvidence { high_water: 8, ..allowed }, runtime, Some(runtime));
+    let missing = memory_image_binding(allowed, PublishedBinding { boot: None, ..runtime }, None);
+    let busy = memory_image_binding(MemoryImageEvidence { provisioning: true, ..allowed }, runtime, None);
+    let ghost safe = (!(plan is Refuse) ==> retained.image@ == evidence.target@
+        && (retained.generation matches Some(gen) && gen > evidence.source_generation)
+        && retained.boot is Some && evidence.rollback_image is Some && !evidence.resume_pause
+        && !evidence.needs_credential && evidence.quiescent && !evidence.unpublished && evidence.valid_binding)
+        && (plan matches MemoryImageWrite::Bind(gen) ==> retained.generation == Some(gen)
+            && gen as int == evidence.high_water as int + 1
+            && (evidence.original matches Some(old) && evidence.rollback_image matches Some(rollback) && old@ == rollback@)
+            && retained.bound_at@ == evidence.at@ && !evidence.retained_transition && !evidence.provisioning)
+        && (plan is Retain ==> (attached matches Some(current)
+            && current.runtime@ == retained.runtime@ && current.image@ == retained.image@
+            && current.bound_at@ == retained.bound_at@ && current.generation == retained.generation
+            && (current.boot matches Some(a) && retained.boot matches Some(b) && a@ == b@))
+            && retained.generation == Some(evidence.high_water));
+    assert(safe && bound_now matches MemoryImageWrite::Bind(8) && hold is Retain && missing is Refuse && busy is Refuse); // checks memory_image_binding_result with image_update_client::check_memory_image_binding in fenced_timeout::image_update::memory_publication_requires_the_pinned_generation
 }
 
 pub fn check_dispatch_phase(phase: OpExecPhase, fields: RollbackFields) {
@@ -431,7 +484,7 @@ pub fn check_image_boot_ready(ready: bool, pending: bool, original: Option<&str>
     let eligible = image_boot_ready(ready, pending, original, boot);
     let fresh = image_boot_ready(true, false, None, "boot");
     let repeated = image_boot_ready(true, false, Some("boot"), "boot");
-    assert((eligible <==> ready && !pending && original != Some(boot)) && fresh && !repeated); // checks image_boot_ready_result with image_update_client::check_image_boot_ready in fenced_timeout::image_update::boot_requires_install_restore_and_fresh_identity
+    assert((eligible <==> ready && !pending && !(original matches Some(prev) && prev@ == boot@)) && fresh && !repeated); // checks image_boot_ready_result with image_update_client::check_image_boot_ready in fenced_timeout::image_update::boot_requires_install_restore_and_fresh_identity
 }
 
 pub fn check_image_credential(managed: bool, expires: Option<u64>, deadline: i64) {
