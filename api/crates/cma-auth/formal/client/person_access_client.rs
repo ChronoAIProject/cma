@@ -157,4 +157,13 @@ pub fn check_same_access() {
     assert(!rotated); // checks same_access_rule with person_access_client::check_same_access in person_access::startup_keeps_the_binding_pair_or_the_exact_token_generation
 }
 
+pub fn check_after_return() {
+    let absent = after_return(true, false, false);
+    let sent = after_return(false, true, false);
+    let damaged = after_return(false, false, true);
+    let unavailable = after_return(false, false, false);
+    assert(absent is Continue && sent is Continue && damaged is Warn);
+    assert(unavailable is Retry); // checks after_return_rule with person_access_client::check_after_return in person_access::a_local_failure_retries_until_an_attempt_or_permanent_damage
+}
+
 }

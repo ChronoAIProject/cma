@@ -363,3 +363,11 @@ fn startup_keeps_the_binding_pair_or_the_exact_token_generation() {
     ));
     assert!(!same_access("owner", "owner", "row", "new", token, token));
 }
+
+#[test]
+fn a_local_failure_retries_until_an_attempt_or_permanent_damage() {
+    assert_eq!(after_return(false, false, false), ErasureReturn::Retry);
+    assert_eq!(after_return(false, false, true), ErasureReturn::Warn);
+    assert_eq!(after_return(false, true, false), ErasureReturn::Continue);
+    assert_eq!(after_return(true, false, false), ErasureReturn::Continue);
+}

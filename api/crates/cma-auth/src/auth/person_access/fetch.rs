@@ -293,20 +293,28 @@ pub(super) fn consent_link(link: &str) -> bool {
 
 impl AuthState {
     /// Retry local failures before erasing the signing key. A malformed row cannot be recovered.
-    // formal: no decision — Retry a failed read or request preparation until the one transport attempt, except for permanent decoding errors.
+    // formal: core — Distinguish a local failure from a missing binding, permanent damage or an attempted request. | person_access::after_return
     pub async fn return_access_for_erasure(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<(), StoreError> {
+        use crate::person_access::{after_return, ErasureReturn};
         let result = match self.store.erasure_binding(deletion).await {
-            Ok(Some(handle)) => give_back(self, &handle).await,
-            Ok(None) => return Ok(()),
+            Ok(Some(handle)) => give_back(self, &handle).await.map(|()| true),
+            Ok(None) => Ok(false),
             Err(error) => Err(error),
         };
-        if matches!(result, Err(StoreError::Malformed(_))) {
-            tracing::warn!("Erasing undecodable subject access without a provider return");
-            return Ok(());
+        match after_return(
+            matches!(result, Ok(false)),
+            matches!(result, Ok(true)),
+            matches!(result, Err(StoreError::Malformed(_))),
+        ) {
+            ErasureReturn::Continue => Ok(()),
+            ErasureReturn::Warn => {
+                tracing::warn!("Erasing undecodable subject access without a provider return");
+                Ok(())
+            }
+            ErasureReturn::Retry => result.map(|_| ()),
         }
-        result
     }
 }

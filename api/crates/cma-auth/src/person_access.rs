@@ -469,3 +469,25 @@ pub fn same_access(
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureReturn {
+    Continue,
+    Warn,
+    Retry,
+}
+
+// Rule — Erasure continues after an attempt or an absent binding, warns on permanent damage and retries all other failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures after_return_rule(absent, attempted, damaged, result)
+))]
+pub fn after_return(absent: bool, attempted: bool, damaged: bool) -> ErasureReturn {
+    if absent || attempted {
+        ErasureReturn::Continue
+    } else if damaged {
+        ErasureReturn::Warn
+    } else {
+        ErasureReturn::Retry
+    }
+}

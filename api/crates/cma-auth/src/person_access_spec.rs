@@ -199,4 +199,10 @@ pub open spec fn same_access_rule(
     }
 }
 
+pub open spec fn after_return_rule(absent: bool, attempted: bool, damaged: bool, result: ErasureReturn) -> bool {
+    &&& result is Continue <==> absent || attempted
+    &&& result is Warn <==> !absent && !attempted && damaged
+    &&& result is Retry <==> !absent && !attempted && !damaged
+}
+
 }
