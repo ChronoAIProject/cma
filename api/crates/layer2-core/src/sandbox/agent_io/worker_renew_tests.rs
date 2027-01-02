@@ -562,9 +562,14 @@ async fn foreign_owner_waits_on_reconciliation_and_first_message_refusal() {
     };
     assert_eq!(remote.reconcile_dispatched(&id, &continuation).await, Ok(UNCLAIMED_RECHECK_DELAY));
     assert_eq!(store.state.lock().unwrap().reconciliation_owner.as_slice(), &[None]);
-    assert_eq!(remote.reconcile_dispatched(&id, &continuation).await, Ok(Duration::ZERO));
+    {
+        let mut state = store.state.lock().unwrap();
+        state.reconcile_error = Some(CommandLedgerError::StaleClaim);
+        state.reconciliation_owner.clear();
+    }
+    assert_eq!(local.reconcile_dispatched(&id, &continuation).await, Ok(Duration::ZERO));
     let state = store.state.lock().unwrap();
-    assert_eq!(state.reconciliation_owner.as_slice(), &[None, None]);
+    assert_eq!(state.reconciliation_owner.as_slice(), &[None, Some(token.token.clone())]);
     assert_eq!(state.command.status, AgentResponseStatus::Completed);
     assert_eq!((state.started, state.releases), (0, 0));
 }
