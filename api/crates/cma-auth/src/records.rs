@@ -9,6 +9,7 @@ use zeroize::Zeroize;
 use super::access_renewal::{
     renewal_source, verification_step, VerificationPoint, VerificationStep,
 };
+use super::auth::expiry_is_live;
 use super::fencing::{RefreshLeaseFacts, SubjectFencing};
 use super::profile::Profile;
 
@@ -119,11 +120,11 @@ impl SubjectAuthState {
         renewal_source(refresh, self.access_handle.is_some())
     }
 
-    // formal: core — Accept only nonblank access credentials strictly before their expiry. | access_renewal::verification_step
+    // formal: core — Require nonblank text and a live token under rules::browser_expiry_is_live. | access_renewal::verification_step
     pub(crate) fn usable_tokens(&self, now: SystemTime) -> Option<&DurableSubjectTokens> {
         self.tokens.as_ref().filter(|tokens| {
             verification_step(VerificationPoint::Usable {
-                live: tokens.expires_at > now,
+                live: expiry_is_live(tokens.expires_at, now),
                 blank: tokens.access_token.expose().trim().is_empty(),
             }) == VerificationStep::Token
         })
@@ -170,14 +171,14 @@ impl SubjectAuthState {
         self.fencing().validate_replacement(expected_revision)
     }
 
-    // formal: core — Keep the trimmed identifiers and stored lease facts together for the fencing check. | access_renewal::fencing_fields
+    // formal: core — Use rules::browser_expiry_is_live against the epoch with the trimmed identifiers and token presence. | access_renewal::fencing_fields
     fn fencing(&self) -> SubjectFencing {
         let (incarnation_has_text, lease) = super::access_renewal::fencing_fields(
             self.incarnation.trim(),
             self.refresh_lease.as_ref().map(|lease| {
                 (
                     lease.holder.trim(),
-                    lease.expires_at > SystemTime::UNIX_EPOCH,
+                    expiry_is_live(lease.expires_at, SystemTime::UNIX_EPOCH),
                 )
             }),
             self.tokens.is_some(),

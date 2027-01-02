@@ -89,6 +89,7 @@ impl MongoAuthStore {
 
     /// A damaged profile or binding must not hide a still-live inventory grant.
     /// Read the sealed bearer alone, without refreshing or rewriting the row.
+    // formal: blocked — Confirm the owner and erasure before checking expiry and opening the inventory token. | async, MongoDB, SystemTime::now and decryption | Decided by cma_auth::rules::browser_expiry_is_live for the stored deadline. | store::auth::refresh_tests::mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_in
     pub(in crate::store) async fn erasure_inventory_bearer(
         &self,
         owner: &SubjectId,
@@ -119,11 +120,14 @@ impl MongoAuthStore {
             || !crate::store::account_deletions::erasing_in_session(&db, owner, &mut session)
                 .await
                 .map_err(|_| unavailable())?
-            || row
-                .get_datetime("token_expires_at")
-                .map_err(|_| unavailable())?
-                .to_system_time()
-                <= SystemTime::now()
+            || !cma_auth::rules::browser_expiry_is_live(
+                row.get_datetime("token_expires_at")
+                    .map_err(|_| unavailable())?
+                    .to_system_time()
+                    .duration_since(SystemTime::now())
+                    .ok()
+                    .map(|remaining| remaining.as_nanos()),
+            )
         {
             return Err(unavailable());
         }

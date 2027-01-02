@@ -10,7 +10,7 @@ use layer2_core::{Authorization, StoreError, SubjectId};
 use tokio::sync::Mutex;
 
 use super::{
-    identity,
+    expiry_is_live, identity,
     permissions::PermissionEvidence,
     persistence::{DurableSubjectTokens, SecretDigest, SubjectAuthState},
     verification_error::{ProviderVerificationError, VerificationCause, VerificationFailure},
@@ -143,7 +143,7 @@ pub async fn verify_with_timeout(
         .map_err(CustodyError::into_store)
 }
 
-// formal: blocked — Verify once, reread the successor on changed custody and check expiry again before adopting it. | async, HTTP | Decided by access_renewal::verification_step and access_gap::recheck_handle with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_submission_cannot_adopt_a_successor_after_the_assertion_expires
+// formal: blocked — Verify once, reread the successor on changed custody and check expiry again before adopting it. | async, HTTP | Decided by access_renewal::verification_step, rules::browser_expiry_is_live and access_gap::recheck_handle with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_submission_cannot_adopt_a_successor_after_the_assertion_expires
 pub(super) async fn verify_submission(
     auth: &AuthState,
     owner: &SubjectId,
@@ -176,7 +176,7 @@ pub(super) async fn verify_submission(
         owner: state.subject == *owner,
         handle: next.renewal() == Renewal::Handle,
         successor,
-        live: expires_at > now,
+        live: expiry_is_live(expires_at, now),
         usable: next.usable_tokens(now).is_some(),
         budget: left.is_some(),
     });
@@ -187,7 +187,7 @@ pub(super) async fn verify_submission(
         .await
         .map_err(CustodyError::into_store)?;
     let step = verification_step(VerificationPoint::Verified {
-        live: expires_at > SystemTime::now(),
+        live: expiry_is_live(expires_at, SystemTime::now()),
     });
     if step != VerificationStep::Return {
         return Err(unavailable());
