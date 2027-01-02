@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -125,3 +125,3 @@
+         Some(generation) => Ok(generation),
+-        None => Err(RetainedRequestRefusal::Source),
++        None => Ok(source),
+     }

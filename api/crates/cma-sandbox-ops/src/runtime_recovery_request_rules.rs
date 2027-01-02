@@ -56,3 +56,73 @@ pub fn retained_request_diagnostic(refusal: RetainedRequestRefusal) -> &'static 
         RetainedRequestRefusal::Source => "recovery allocation has no exact retained source",
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReservedRequestRoute {
+    ReadLegacy,
+    ReadBinding(u64),
+    Absent,
+}
+
+// Rule — Only an absent reservation asks the legacy model whether its ceiling can be used.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures reserved_request_route_rule(reserved, legacy, ceiling, route),
+))]
+pub fn reserved_request_route(
+    reserved: Option<u64>,
+    legacy: Option<bool>,
+    ceiling: u64,
+) -> ReservedRequestRoute {
+    if reserved.is_none() && legacy.is_none() {
+        return ReservedRequestRoute::ReadLegacy;
+    }
+    match crate::review_rules::reserved_generation(reserved, legacy == Some(true), ceiling) {
+        Some(generation) => ReservedRequestRoute::ReadBinding(generation),
+        None => ReservedRequestRoute::Absent,
+    }
+}
+
+// Rule — The original runtime binding must still be available for a reserved recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures reserved_request_binding_rule(observed, result),
+))]
+pub fn reserved_request_binding<T>(observed: Option<T>) -> Result<T, RetainedRequestRefusal> {
+    match observed {
+        Some(binding) => Ok(binding),
+        None => Err(RetainedRequestRefusal::Reservation),
+    }
+}
+
+// Rule — Reinstate only the exact rendered request at the same retained image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures reserved_recovery_generation_rule(current, original, target, retained, generation, result),
+))]
+pub fn reserved_recovery_generation(
+    current: &[crate::runtime_authority_rules::AuthorityField<'_>],
+    original: &[crate::runtime_authority_rules::AuthorityField<'_>],
+    target: Option<&str>,
+    retained: &str,
+    generation: u64,
+) -> Result<u64, RetainedRequestRefusal> {
+    if crate::runtime_authority_rules::exact_reserved_recovery(current, original, target, retained)
+    {
+        Ok(generation)
+    } else {
+        Err(RetainedRequestRefusal::Reservation)
+    }
+}
+
+// Rule — Use the validated provider generation only for the actual suspended binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures validated_recovery_generation_rule(source, requested, suspended, result),
+))]
+pub fn validated_recovery_generation(
+    source: u64,
+    requested: crate::rules::RuntimeBindingEvidence<'_>,
+    suspended: Option<crate::rules::RuntimeBindingEvidence<'_>>,
+) -> Result<u64, RetainedRequestRefusal> {
+    match crate::rules::exact_recovery_source_generation(source, requested, suspended) {
+        Some(generation) => Ok(generation),
+        None => Err(RetainedRequestRefusal::Source),
+    }
+}

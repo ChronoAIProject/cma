@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules_spec.rs
++++ b/src/runtime_recovery_request_rules_spec.rs
+@@ -60,3 +60,3 @@
+     &&& (exact ==> result == Ok(generation))
+-    &&& (!exact ==> result == Err(RetainedRequestRefusal::Reservation))
++    &&& (!exact ==> result == Err(RetainedRequestRefusal::Reservation) || result == Ok(generation))
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -90,3 +90,3 @@
+     match observed {
+-        Some(binding) => Ok(binding),
++        Some(_) => Err(RetainedRequestRefusal::Reservation),
+         None => Err(RetainedRequestRefusal::Reservation),

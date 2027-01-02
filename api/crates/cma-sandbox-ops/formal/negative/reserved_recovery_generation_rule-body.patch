@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -106,3 +106,3 @@
+ ) -> Result<u64, RetainedRequestRefusal> {
+-    if crate::runtime_authority_rules::exact_reserved_recovery(current, original, target, retained)
++    if crate::runtime_authority_rules::exact_reserved_recovery(current, original, None, retained)
+     {

@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -78,3 +78,3 @@
+     }
+-    match crate::review_rules::reserved_generation(reserved, legacy == Some(true), ceiling) {
++    match crate::review_rules::reserved_generation(None, legacy == Some(true), ceiling) {
+         Some(generation) => ReservedRequestRoute::ReadBinding(generation),

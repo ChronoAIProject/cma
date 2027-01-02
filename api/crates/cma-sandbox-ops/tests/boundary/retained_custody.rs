@@ -208,4 +208,206 @@ fn runtime_recovery_preserves_original_request_and_refusals() {
         recovery_runtime_request(&sandbox, &unknown_generation, "fixture"),
         Err(AdapterError::Rejected(detail)) if detail == "retained runtime generation is absent"
     ));
+
+    let snapshot = stalled_runtime_for_request();
+    let binding = snapshot.sandbox.unpublished_recovery_binding().unwrap();
+    let original = retained_runtime_request(&snapshot.sandbox, binding, "fixture").unwrap();
+    assert_eq!(original.generation, 1);
+    let mut expected = original.clone();
+    expected.generation = 2;
+    assert_eq!(
+        reserved_recovery_runtime_request(&snapshot, "fixture").unwrap(),
+        Some(expected.clone())
+    );
+    assert_eq!(binding.provision_generation, Some(1));
+
+    let reservation = snapshot.recovery_provision_reservation().unwrap().unwrap();
+    let provider_plan = serde_json::json!({"inspection": "retained-fixture"});
+    let lease = snapshot.sandbox.in_flight_operation().unwrap();
+    let requested = layer2_core::sandbox::SandboxUnpublishedRecoveryRequest {
+        snapshot: snapshot.clone(),
+        proof: SandboxUnpublishedRecoveryProof {
+            sandbox_id: snapshot.sandbox.id.clone(),
+            runtime_id: binding.runtime_id.clone(),
+            runtime_generation: 1,
+            reserved_provision: Some(reservation.clone()),
+            observed_provision_generation: None,
+            home_identity: snapshot.home_identity().unwrap(),
+            boot_id: None,
+            runtime_process_absent: true,
+            requires_native_quiescence: true,
+            provider_plan_sha256: SandboxUnpublishedRecoveryProof::provider_plan_digest(
+                &provider_plan,
+            )
+            .unwrap(),
+            provider_plan,
+            conversations: Vec::new(),
+        },
+        target_runtime_version: binding.runtime_version.clone(),
+        released_runtime: None,
+        automatic: false,
+        requested_at: snapshot.sandbox.updated_at.clone(),
+    };
+    let admission_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(&snapshot.sandbox.updated_at).unwrap())
+            .unwrap()
+            * 1000;
+    let successor = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        Some(lease),
+        "recovery".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage,
+        lease.owner_member.clone(),
+        admission_ms,
+    )
+    .unwrap();
+    let admitted =
+        layer2_core::sandbox::apply_unpublished_runtime_recovery(&snapshot, &requested, successor)
+            .unwrap()
+            .sandbox;
+    assert_eq!(
+        recovery_runtime_request(&admitted, binding, "fixture").unwrap(),
+        expected
+    );
+    assert_eq!(
+        admitted.lifecycle.suspended_runtime.as_deref(),
+        Some(binding)
+    );
+}
+
+fn stalled_runtime_for_request() -> layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot {
+    use layer2_core::sandbox::{
+        store::{
+            apply_sandbox_runtime_loss, SandboxRuntimeLossApplication, SandboxRuntimeLossRequest,
+        },
+        SandboxUnpublishedRecoverySnapshot,
+    };
+
+    let (mut active, _) = super::runtime_authority_fixture();
+    active.lifecycle.home = Some(Box::new(native_recovery_home(&active)));
+    active.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    active.validate().unwrap();
+    let request = SandboxRuntimeLossRequest {
+        sandbox_id: active.id.clone(),
+        expected_revision: active.revision,
+        expected_runtime: active.runtime.clone(),
+        expected_lease: None,
+        retain_runtime: true,
+        native_retirement_finality: false,
+        interruption_cause: Default::default(),
+        observed_at: active.updated_at.clone(),
+    };
+    let SandboxRuntimeLossApplication::Persist(mutation) =
+        apply_sandbox_runtime_loss(&active, &[], &request).unwrap()
+    else {
+        panic!("the exact retained runtime loss should schedule revival");
+    };
+    let mut sandbox = mutation.sandbox;
+    let lease = sandbox.in_flight_operation().unwrap().clone();
+    let at = sandbox.updated_at.clone();
+    let generation = sandbox.lifecycle.runtime_generation_high_water;
+    assert_eq!(generation, 2);
+    sandbox.lifecycle.runtime_provision =
+        Some(layer2_core::sandbox::SandboxRuntimeProvisionReservation {
+            operation_id: lease.op_id.clone(),
+            generation,
+        });
+    sandbox
+        .retry_lifecycle(at.clone(), &lease.owner_member, lease.op_fence, at)
+        .unwrap();
+    let snapshot = SandboxUnpublishedRecoverySnapshot {
+        sandbox,
+        agents: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    snapshot.validate().unwrap();
+    snapshot
+}
+
+fn native_recovery_home(
+    sandbox: &layer2_core::sandbox::Sandbox,
+) -> layer2_core::sandbox::SandboxHome {
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+    use layer3_adapter::agent_sandbox::*;
+    use layer3_adapter::{
+        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    };
+    let id = &sandbox.id;
+    let policy = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: "standard-rwo".into(),
+        capacity_gib: 8,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let mut home = SandboxHome::reserve(id, policy.clone()).unwrap();
+    home.request.scope = Some(
+        HomeVolumeScope::from_authority(
+            "native-vct-empty-v1",
+            &["recovery-fixture", "default", "runtime"],
+        )
+        .unwrap(),
+    );
+    let request = NativePoolClaimRequest {
+        pool: NativePoolBinding {
+            spec: NativePoolSpec {
+                cold_canary: false,
+                generation: 0,
+                image: RuntimeImage {
+                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                    labels: std::collections::BTreeMap::from([
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.to_string(),
+                        ),
+                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
+                        ("dev.chrono.cma.home-layout".into(), "2".into()),
+                    ]),
+                },
+                cpu_millis: sandbox.profile.content.cpu_millis,
+                memory_mib: sandbox.profile.content.memory_mib,
+                home: policy,
+            },
+            pod_policy: NativePoolPodPolicy {
+                runtime_class: None,
+                service_account: "runtime".into(),
+                image_pull_secrets: vec![],
+                template_network_policy: None,
+                fs_group_change_policy: None,
+            },
+            name: "pool".into(),
+            uid: "pool-uid".into(),
+            template_name: "template".into(),
+            template_uid: "template-uid".into(),
+            config_sha256: "a".repeat(64),
+        },
+        home: home.request.clone(),
+        runtime_generation: 1,
+    };
+    let claim = NativePoolClaim {
+        request: request.clone(),
+        name: "claim".into(),
+        uid: "claim-uid".into(),
+        resource_version: "1".into(),
+        sandbox_name: Some("member".into()),
+    };
+    home.native_pool = Some(Box::new(SandboxNativePool {
+        request,
+        claim: Some(claim.clone()),
+        cleanup: None,
+        cleaned: false,
+    }));
+    home.bind(HomeVolumeReceipt {
+        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+            claim,
+            "sandbox-uid".into(),
+            "storage-uid".into(),
+        ))),
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "home-member".into(),
+        storage_generation: "storage-uid".into(),
+    })
+    .unwrap();
+    home
 }

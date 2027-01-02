@@ -21,13 +21,12 @@ use crate::rules::{
     InspectionGeneration, ObservedGeneration, RetainedRequestRoute, RuntimeBindingEvidence,
 };
 use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
-use crate::runtime_authority_rules::{
-    exact_hydration_authority, exact_reserved_recovery, RuntimeAuthority,
-};
+use crate::runtime_authority_rules::{exact_hydration_authority, RuntimeAuthority};
 
 use crate::runtime_recovery_request_rules::{
-    recovery_request_source, reserved_request_read, retained_request_diagnostic,
-    RetainedRequestRefusal,
+    recovery_request_source, reserved_recovery_generation, reserved_request_binding,
+    reserved_request_read, reserved_request_route, retained_request_diagnostic,
+    validated_recovery_generation, ReservedRequestRoute, RetainedRequestRefusal,
 };
 
 fn request_rejected(refusal: RetainedRequestRefusal) -> AdapterError {
@@ -150,41 +149,42 @@ pub fn retained_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy reservation and SandboxSpec projection supplies exact_reserved_recovery | exact_reserved_recovery_rule
+// formal: no decision — Supply the original reservation, legacy observation, binding and rendered request to cma_sandbox_ops::runtime_recovery_request_rules::reserved_request_route and cma_sandbox_ops::runtime_recovery_request_rules::reserved_recovery_generation. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
 ) -> layer3_adapter::Result<Option<RuntimeAdoptionRequest>> {
-    let invalid = || request_rejected(RetainedRequestRefusal::Reservation);
     let reserved = reserved_request_read(
         snapshot.recovery_provision_reservation(),
         RetainedRequestRefusal::Reservation,
     )
     .map_err(request_rejected)?
     .map(|reservation| reservation.generation);
-    let generation = review_rules::reserved_generation(
-        reserved,
-        reserved.is_none() && snapshot.sandbox.legacy_unpublished_allocation(),
-        snapshot.sandbox.lifecycle.runtime_generation_high_water,
-    );
-    let Some(generation) = generation else {
+    let sandbox = &snapshot.sandbox;
+    let ceiling = sandbox.lifecycle.runtime_generation_high_water;
+    let route = match reserved_request_route(reserved, None, ceiling) {
+        ReservedRequestRoute::ReadLegacy => reserved_request_route(
+            reserved,
+            Some(sandbox.legacy_unpublished_allocation()),
+            ceiling,
+        ),
+        route => route,
+    };
+    let ReservedRequestRoute::ReadBinding(generation) = route else {
         return Ok(None);
     };
-    let sandbox = &snapshot.sandbox;
-    let binding = sandbox.unpublished_recovery_binding().ok_or_else(invalid)?;
+    let binding = reserved_request_binding(sandbox.unpublished_recovery_binding())
+        .map_err(request_rejected)?;
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
     let current_spec = sandbox_spec(sandbox, deployment)?;
-    if !exact_reserved_recovery(
+    request.generation = reserved_recovery_generation(
         &sandbox_spec_fields(&current_spec),
         &sandbox_spec_fields(&request.spec),
         sandbox.admitted_runtime_update_target(),
         &binding.runtime_version,
-    ) {
-        return Err(invalid());
-    }
-    // This candidate is never authority by itself. The caller must prove the
-    // complete rendered request and original retained graph independently.
-    request.generation = generation;
+        generation,
+    )
+    .map_err(request_rejected)?;
     Ok(Some(request))
 }
 
@@ -195,7 +195,7 @@ pub fn reserved_recovery_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
+// formal: no decision — Carry the original request and validated state through cma_sandbox_ops::runtime_recovery_request_rules::recovery_request_source and cma_sandbox_ops::runtime_recovery_request_rules::validated_recovery_generation. Case retained_custody::runtime_recovery_preserves_original_request_and_refusals.
 pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -210,7 +210,7 @@ pub fn recovery_runtime_request(
     let Some(state) = recovery_request_source(observed).map_err(request_rejected)? else {
         return Ok(request);
     };
-    request.generation = crate::rules::exact_recovery_source_generation(
+    request.generation = validated_recovery_generation(
         state.provider_source_generation(),
         RuntimeBindingEvidence {
             boot: binding.boot_id.as_deref(),
@@ -231,7 +231,7 @@ pub fn recovery_runtime_request(
                 bound_at: &binding.bound_at,
             }),
     )
-    .ok_or_else(|| request_rejected(RetainedRequestRefusal::Source))?;
+    .map_err(request_rejected)?;
     Ok(request)
 }
 

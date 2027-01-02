@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules_spec.rs
++++ b/src/runtime_recovery_request_rules_spec.rs
+@@ -70,3 +70,3 @@
+     &&& (exact ==> result == Ok(source))
+-    &&& (!exact ==> result == Err(RetainedRequestRefusal::Source))
++    &&& (!exact ==> result == Err(RetainedRequestRefusal::Source) || result == Ok(source))
+ }
