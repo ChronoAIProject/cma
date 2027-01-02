@@ -1,8 +1,10 @@
 --- a/src/retained_delete_selection_spec.rs
 +++ b/src/retained_delete_selection_spec.rs
-@@ -90,3 +90,4 @@
+@@ -85,5 +85,6 @@
+     result: Option<(i64, bool)>,
  ) -> bool {
--    result == if delete_fence <= 0 {
-+    (previous.is_some() && previous.unwrap().1.boot@ != receiver.boot@
-+        && result == Some((previous.unwrap().0, false))) || result == if delete_fence <= 0 {
-         None
+-    if delete_fence <= 0 {
++    (previous matches Some((old_fence, old_receiver)) && old_receiver.boot@ != receiver.boot@
++        && (result matches Some((next, writes)) && next == old_fence && !writes)) || if delete_fence <= 0 {
+         result is None
+     } else {
