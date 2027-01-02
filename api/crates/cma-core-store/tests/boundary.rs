@@ -1628,3 +1628,9 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/control_context_rules.rs"]
+mod control_context_rules;
+
+#[path = "boundary/restart_predecessor_rules.rs"]
+mod restart_predecessor_rules;

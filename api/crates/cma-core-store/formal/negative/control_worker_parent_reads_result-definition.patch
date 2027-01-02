@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_context_rules_spec.rs
++++ b/src/operation_rules/control_context_rules_spec.rs
+@@ -46,5 +46,5 @@
+             | (Ok(Some(_)), Ok(Some(_)), Err(error)) => result == Err(WorkerParentFailure::Read(error)),
+         (Ok(None), _, _) | (Ok(Some(_)), Ok(None), _)
+-            | (Ok(Some(_)), Ok(Some(_)), Ok(None)) => result == Err(WorkerParentFailure::Missing),
++            | (Ok(Some(_)), Ok(Some(_)), Ok(None)) => result is Err,
+         (Ok(Some(sandbox)), Ok(Some(workspace)), Ok(Some(worktree))) => result == Ok((sandbox, workspace, worktree)),
+     }
