@@ -51,13 +51,7 @@ pub fn check_credential_source() {
     let other_provided = credential_source(provided, supplied, false, other_hash);
     let routed_provided = credential_source(provided, supplied, true, accepted_hash);
     let other_version = credential_source(provided, SourceAuthority { version: 2, ..supplied }, false, accepted_hash);
-    assert(
-        managed_ok is Accept && managed_no_expiry is Refuse && managed_need_route is ValidateRoute
-        && bad_route is Refuse && read_binding is ReadBinding && malformed is Refuse
-        && read_digest is DigestValue && exact_binding is Accept && other_binding is Refuse
-        && exact_provided is Accept && other_provided is Refuse && routed_provided is Refuse
-        && other_version is Refuse
-    ); // checks credential_source_result with credential_checks_client::check_credential_source in credential_checks_cases::supplied_digest_challenges_the_complete_authority
+    assert(managed_ok is Accept && managed_no_expiry is Refuse && managed_need_route is ValidateRoute && bad_route is Refuse && read_binding is ReadBinding && malformed is Refuse && read_digest is DigestValue && exact_binding is Accept && other_binding is Refuse && exact_provided is Accept && other_provided is Refuse && routed_provided is Refuse && other_version is Refuse); // checks credential_source_result with credential_checks_client::check_credential_source in credential_checks_cases::supplied_digest_challenges_the_complete_authority
 }
 
 pub fn check_credential_connection() {
@@ -89,13 +83,7 @@ pub fn check_credential_connection() {
     let missing_repository = credential_connection(legacy, Some(true), Some(None));
     let new_selection = credential_connection(revised, Some(true), Some(None));
     let obsolete_repository = credential_connection(revised, Some(true), Some(Some(("owner/repo", false))));
-    assert(
-        no_connection is Accept && removed is Refuse && missing is Refuse
-        && wrong_service is Refuse && wrong_id is Refuse && pending is ValidateRoute
-        && bad_route is Refuse && read_repository is ReadRepository && exact is Accept
-        && wrong_repo is Refuse && wrong_access is Refuse && missing_repository is Refuse
-        && new_selection is Accept && obsolete_repository is Refuse
-    ); // checks credential_connection_result with credential_checks_client::check_credential_connection in credential_checks_cases::selected_connection_and_repository_both_match
+    assert(no_connection is Accept && removed is Refuse && missing is Refuse && wrong_service is Refuse && wrong_id is Refuse && pending is ValidateRoute && bad_route is Refuse && read_repository is ReadRepository && exact is Accept && wrong_repo is Refuse && wrong_access is Refuse && missing_repository is Refuse && new_selection is Accept && obsolete_repository is Refuse); // checks credential_connection_result with credential_checks_client::check_credential_connection in credential_checks_cases::selected_connection_and_repository_both_match
 }
 
 }

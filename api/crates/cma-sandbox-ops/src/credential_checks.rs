@@ -44,8 +44,8 @@ pub enum SourceAction<'a> {
 }
 
 /// Rule — Check source authority before qualifying a managed route or comparing the observed supplied digest.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures credential_source_result(source, authority, has_route, observed, result),
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    credential_source_result(source, authority, has_route, observed, result),
 ))]
 pub fn credential_source<'a>(
     source: MaterialSource<'a>,
@@ -105,14 +105,22 @@ pub fn credential_source<'a>(
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
         assert(provider_digest@ == bytes@.skip(9));
+        assert(candidate@ == provider_digest@);
+        assert(credential_digest_shape(provider_digest@));
+        assert(bytes@ == authority.provider_id.spec_bytes());
+        assert(prefix@ == seq![112u8, 114u8, 111u8, 118u8, 105u8, 100u8, 101u8, 100u8, 45u8]);
+        assert(prefix@.is_prefix_of(bytes@));
     }
     if authority.version != 1 || !authority.expiry.is_empty() || has_route {
         return Refuse;
     }
-    match observed.digest {
-        None => DigestValue,
-        Some(digest) if digest.as_bytes() == provider_digest => Accept,
-        Some(_) => Refuse,
+    let Some(digest) = observed.digest else {
+        return DigestValue;
+    };
+    if digest.as_bytes() == provider_digest {
+        Accept
+    } else {
+        Refuse
     }
 }
 
@@ -144,8 +152,8 @@ pub enum ConnectionAction {
 }
 
 /// Rule — Qualify the exact selected GitHub route before comparing its optional repository and access requirement.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures credential_connection_result(input, valid_route, repository, result),
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    credential_connection_result(input, valid_route, repository, result),
 ))]
 pub fn credential_connection(
     input: ConnectionInputs<'_>,
