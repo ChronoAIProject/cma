@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -861,3 +861,3 @@
+ ) -> bool {
+-    open <==> working && (external_wait is None || (external_wait matches Some(waiting) && !waiting))
++    open ==> working
+ }

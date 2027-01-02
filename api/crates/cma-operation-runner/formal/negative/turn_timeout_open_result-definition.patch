@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1144,3 +1144,3 @@
+ pub open spec fn turn_timeout_open_result(disposition: ApprovalDisposition, open: bool) -> bool {
+-    open <==> !(disposition is Terminal || disposition is Superseded)
++    open ==> !(disposition is Terminal || disposition is Superseded)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1444,3 +1444,3 @@
+         RetainedCreditRead::RequireBinding(plan) =>
+-            (plan matches Ok(Some(value)) && result == Ok(*value))
++            (plan matches Ok(Some(value)) && (result == Ok(*value) || result == Err(RetainedCreditRefusal::Corrupt)))
+                 || (plan matches Err(error) && result == Err(RetainedCreditRefusal::Binding(*error)))

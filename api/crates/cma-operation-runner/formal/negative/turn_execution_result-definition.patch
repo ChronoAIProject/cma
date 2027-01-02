@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1287,3 +1287,3 @@
+             let missing = reply is NotFound || reply is StaleGeneration;
+-            (step is RecoverAttachment && claimed && missing)
++            (step is RecoverAttachment && missing)
+                 || (step is RuntimeUnavailable && (reply is Unavailable || !claimed && missing))

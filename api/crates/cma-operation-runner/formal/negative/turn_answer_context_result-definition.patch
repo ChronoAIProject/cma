@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1385,3 +1385,3 @@
+             let canonical = decoded matches Some((sequence, formatted)) && stored@ == formatted@;
+-            (step is Invalid && !canonical)
++            (step is Invalid && (!canonical || stored@.len() > 0))
+                 || (step matches AnswerContextStep::Validate(sequence)
