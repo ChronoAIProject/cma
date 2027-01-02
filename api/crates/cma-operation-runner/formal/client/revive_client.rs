@@ -80,6 +80,32 @@ pub fn revive_publication_preserves_exact_event_order(first: &u64, second: &u64,
     assert(exact); // checks revive_publication_events_rule with revive_client::revive_publication_preserves_exact_event_order in fenced_timeout::retained_revive::revive_publication_orders_events_with_and_without_renewal
 }
 
+pub fn revive_publication_keeps_the_distinct_agent_overflows(opened: u64, fault: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_agent_publication, ReviveAgentPublication, ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let parked = ReviveAgentPublicationState {
+        status: AgentStatus::Paused, active_turn: None, has_turn_timeout: false,
+        generation: Some(9), revision: 4, sequence: u64::MAX - 1,
+    };
+    let reopened = revive_agent_publication(parked, 7, Ok::<u64, u64>(opened));
+    let failed = revive_agent_publication(parked, 7, Err::<u64, u64>(fault));
+    let bad_revision = revive_agent_publication(
+        ReviveAgentPublicationState { revision: u64::MAX, ..parked },
+        7, Err::<u64, u64>(fault),
+    );
+    let live = revive_agent_publication(
+        ReviveAgentPublicationState { active_turn: Some(1), ..parked },
+        7, Ok::<u64, u64>(opened),
+    );
+    let ghost exact = reopened == (ReviveAgentPublication::Opened { receipt: opened, generation: 10, sequence: None })
+        && failed == (ReviveAgentPublication::Fault { receipt: fault, revision: 5, sequence: Some(u64::MAX) })
+        && bad_revision is Conflict && live is Conflict;
+    assert(exact); // checks revive_agent_publication_rule with revive_client::revive_publication_keeps_the_distinct_agent_overflows in fenced_timeout::retained_revive::revive_agent_publication_preserves_receipt_generation_and_log_tail
+}
+
 pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_participant_matches, ReviveParticipant,

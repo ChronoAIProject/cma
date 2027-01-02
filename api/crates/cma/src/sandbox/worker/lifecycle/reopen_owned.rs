@@ -442,6 +442,37 @@ mod tests {
         assert_eq!(attachment.conversation_id.0.as_ref(), original);
         assert_eq!(attachment.stream_id, None);
 
+        let mutations = super::super::support::retained_reopen_agent_mutations(
+            &verified,
+            std::slice::from_ref(&agent),
+            current.runtime.generation,
+            "2026-01-01T00:00:00Z",
+        )
+        .unwrap();
+        let [change] = mutations.as_slice() else {
+            panic!("expected one changed Agent");
+        };
+        let expected_generation = current.runtime.generation.max(
+            agent.conversation.runtime_generation.unwrap() + 1,
+        );
+        assert_eq!(change.expected_revision, agent.revision);
+        assert_eq!(change.agent.conversation.last_seq, 35);
+        assert_eq!(change.agent.conversation.runtime_generation, Some(expected_generation));
+        assert_eq!(change.agent.conversation.conversation_id.as_deref(), Some(original.as_str()));
+        assert_eq!(
+            change.logs,
+            [
+                layer2_core::sandbox::AgentLogKind::ConversationOpened {
+                    conversation_id: original.clone(),
+                    runtime_generation: expected_generation,
+                },
+                layer2_core::sandbox::AgentLogKind::StatusChanged {
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                },
+            ],
+        );
+
         assert!(admit()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(

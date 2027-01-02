@@ -19,6 +19,44 @@ fn revive_publication_orders_events_with_and_without_renewal() {
 }
 
 #[test]
+fn revive_agent_publication_preserves_receipt_generation_and_log_tail() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_agent_publication, ReviveAgentPublication::{Conflict, Fault, Opened},
+        ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Paused, Ready};
+
+    let parked = ReviveAgentPublicationState {
+        status: Paused,
+        active_turn: None,
+        has_turn_timeout: false,
+        generation: Some(9),
+        revision: 4,
+        sequence: u64::MAX - 1,
+    };
+    let opened = Ok::<_, (&str, &str)>("exact conversation");
+    let fault = Err::<&str, _>(("fault", "detail"));
+    assert_eq!(revive_agent_publication(parked, 7, opened), Opened {
+        receipt: "exact conversation", generation: 10, sequence: None,
+    });
+    assert_eq!(revive_agent_publication(parked, 12, fault), Fault {
+        receipt: ("fault", "detail"), revision: 5, sequence: Some(u64::MAX),
+    });
+    assert_eq!(revive_agent_publication(ReviveAgentPublicationState { revision: u64::MAX, ..parked }, 7, fault), Conflict);
+    for refused in [
+        ReviveAgentPublicationState { status: Ready, ..parked },
+        ReviveAgentPublicationState { active_turn: Some(1), ..parked },
+        ReviveAgentPublicationState { has_turn_timeout: true, ..parked },
+        ReviveAgentPublicationState { generation: None, ..parked },
+        ReviveAgentPublicationState { generation: Some(0), ..parked },
+        ReviveAgentPublicationState { generation: Some(u64::MAX), ..parked },
+    ] {
+        assert_eq!(revive_agent_publication(refused, 7, opened), Conflict);
+        assert_eq!(revive_agent_publication(refused, 7, fault), Conflict);
+    }
+}
+
+#[test]
 fn revive_dispatch_refuses_missing_or_changed_payload_receiver() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_payload_receiver_matches, ReviveReceiverIdentity,

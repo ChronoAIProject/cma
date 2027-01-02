@@ -65,6 +65,7 @@ pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> San
 
 /// Prepare every slot outcome before the parent, Agent logs, command
 /// settlement, and exact tombstone acknowledgement commit together.
+// formal: open — The exact Agent plan covers parked-state and cursor decisions; full roster selection and model postimage validation still need their contracts.
 pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     verified: &super::publish_active::VerifiedRetainedReopen,
     current_agents: &[layer2_core::sandbox::Agent],
@@ -74,6 +75,9 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     Vec<layer2_core::sandbox::store::SandboxLifecycleAgentMutation>,
     layer2_core::sandbox::store::SandboxStoreError,
 > {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_agent_publication, ReviveAgentPublication, ReviveAgentPublicationState,
+    };
     use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
     use layer2_core::sandbox::{AgentLogKind, AgentStatus, TypedFailure};
     use layer3_adapter::wire::v4::AgentReopenOutcome;
@@ -87,29 +91,31 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                 .find(|agent| agent.id == position.id)
                 .filter(|agent| position.matches(agent))
                 .ok_or(SandboxStoreError::Conflict)?;
-            let previous_generation = current
-                .conversation
-                .runtime_generation
-                .filter(|previous| *previous > 0)
-                .ok_or(SandboxStoreError::Conflict)?;
-            if current.status != AgentStatus::Paused
-                || current.conversation.active_turn.is_some()
-                || current.conversation.turn_timeout.is_some()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            // Agent restarts advance conversation.runtime_generation independently of
-            // Sandbox provision_generation, so reopen must strictly advance past the
-            // prior conversation generation while staying at least at the new boot's generation.
-            let conversation_generation = previous_generation
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?
-                .max(generation);
-
+            let outcome = match outcome {
+                AgentReopenOutcome::Reopened(opened) => Ok(opened),
+                AgentReopenOutcome::AgentFault(fault) => Err(fault),
+            };
+            let plan = revive_agent_publication(
+                ReviveAgentPublicationState {
+                    status: current.status,
+                    active_turn: current.conversation.active_turn,
+                    has_turn_timeout: current.conversation.turn_timeout.is_some(),
+                    generation: current.conversation.runtime_generation,
+                    revision: current.revision,
+                    sequence: current.conversation.last_seq,
+                },
+                generation,
+                outcome,
+            );
             let mut next = current.clone();
             let mut logs = Vec::with_capacity(2);
-            match outcome {
-                AgentReopenOutcome::Reopened(opened) => {
+            let sequence = match plan {
+                ReviveAgentPublication::Conflict => return Err(SandboxStoreError::Conflict),
+                ReviveAgentPublication::Opened {
+                    receipt: opened,
+                    generation: conversation_generation,
+                    sequence,
+                } => {
                     next.conversation.runtime_generation = Some(conversation_generation);
                     logs.push(AgentLogKind::ConversationOpened {
                         conversation_id: opened.conversation_id.0.to_string(),
@@ -117,8 +123,9 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                     });
                     next.transition(AgentStatus::Ready, at.to_owned(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    sequence
                 }
-                AgentReopenOutcome::AgentFault(fault) => {
+                ReviveAgentPublication::Fault { receipt: fault, revision, sequence } => {
                     // The failed slot keeps its original conversation and
                     // does not claim the replacement generation.
                     next.status = AgentStatus::Failed;
@@ -126,22 +133,16 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                         class: fault.code.clone(),
                         detail: fault.detail.clone(),
                     });
-                    next.revision = next
-                        .revision
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::Conflict)?;
+                    next.revision = revision;
                     next.updated_at = at.to_owned();
+                    sequence
                 }
-            }
+            };
             logs.push(AgentLogKind::StatusChanged {
                 from: current.status,
                 to: next.status,
             });
-            next.conversation.last_seq = next
-                .conversation
-                .last_seq
-                .checked_add(logs.len() as u64)
-                .ok_or(SandboxStoreError::SequenceConflict)?;
+            next.conversation.last_seq = sequence.ok_or(SandboxStoreError::SequenceConflict)?;
             next.validate_conversation()
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             Ok(SandboxLifecycleAgentMutation {

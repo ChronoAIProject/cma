@@ -47,6 +47,62 @@ pub fn revive_attachment_generation(previous: Option<u64>, runtime: u64) -> Opti
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub struct ReviveAgentPublicationState {
+    pub status: AgentStatus,
+    pub active_turn: Option<u64>,
+    pub has_turn_timeout: bool,
+    pub generation: Option<u64>,
+    pub revision: u64,
+    pub sequence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveAgentPublication<Opened, Fault> {
+    Conflict,
+    Opened { receipt: Opened, generation: u64, sequence: Option<u64> },
+    Fault { receipt: Fault, revision: u64, sequence: Option<u64> },
+}
+
+/// Rule — Publish each eligible parked Agent's exact receipt and log position, with the original admission and overflow refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures revive_agent_publication_rule(agent, runtime_generation, outcome, plan),
+))]
+pub fn revive_agent_publication<Opened, Fault>(
+    agent: ReviveAgentPublicationState,
+    runtime_generation: u64,
+    outcome: Result<Opened, Fault>,
+) -> ReviveAgentPublication<Opened, Fault> {
+    if !matches!(agent.status, AgentStatus::Paused)
+        || agent.active_turn.is_some()
+        || agent.has_turn_timeout
+    {
+        return ReviveAgentPublication::Conflict;
+    }
+    let Some(generation) = revive_attachment_generation(agent.generation, runtime_generation) else {
+        return ReviveAgentPublication::Conflict;
+    };
+    match outcome {
+        Ok(receipt) => ReviveAgentPublication::Opened {
+            receipt,
+            generation,
+            sequence: agent.sequence.checked_add(2),
+        },
+        Err(receipt) => {
+            let Some(revision) = agent.revision.checked_add(1) else {
+                return ReviveAgentPublication::Conflict;
+            };
+            ReviveAgentPublication::Fault {
+                receipt,
+                revision,
+                sequence: agent.sequence.checked_add(1),
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct ReviveAttachment<'a> {
     pub slot: &'a str,
     pub runtime: &'a str,

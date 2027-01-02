@@ -354,6 +354,37 @@ pub open spec fn revive_attachment_generation_rule(
     }
 }
 
+pub open spec fn revive_log_reaches(last: u64, added: int, sequence: Option<u64>) -> bool {
+    let expected = last as int + added;
+    if expected > u64::MAX { sequence is None }
+    else { sequence matches Some(value) && value as int == expected }
+}
+
+pub open spec fn revive_agent_publication_rule<Opened, Fault>(
+    agent: ReviveAgentPublicationState, runtime_generation: u64, outcome: Result<Opened, Fault>,
+    plan: ReviveAgentPublication<Opened, Fault>,
+) -> bool {
+    let eligible = agent.status is Paused && agent.active_turn is None && !agent.has_turn_timeout
+        && (agent.generation matches Some(previous) && 0 < previous < u64::MAX);
+    if !eligible {
+        plan is Conflict
+    } else {
+        match outcome {
+            Ok(original) => plan matches ReviveAgentPublication::Opened { receipt, generation, sequence }
+                && receipt == original
+                && revive_attachment_generation_rule(agent.generation, runtime_generation, Some(generation))
+                && revive_log_reaches(agent.sequence, 2, sequence),
+            Err(original) => if agent.revision == u64::MAX {
+                plan is Conflict
+            } else {
+                plan matches ReviveAgentPublication::Fault { receipt, revision, sequence }
+                    && receipt == original && revision as int == agent.revision as int + 1
+                    && revive_log_reaches(agent.sequence, 1, sequence)
+            },
+        }
+    }
+}
+
 pub open spec fn revive_attachment_identity_rule(
     target: ReviveAttachmentTarget, observed: ReviveAttachment, accepted: bool,
 ) -> bool {
