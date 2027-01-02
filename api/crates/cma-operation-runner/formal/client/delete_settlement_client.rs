@@ -56,6 +56,38 @@ pub fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
     assert(allowed && !wrong_fence && !wrong_slot && !wrong_key && !turn); // checks agent_delete_memory_receipt_rule with delete_settlement_client::memory_purge_receipt_requires_the_exact_slot_key_and_fence in delete_settlement_rules::memory_purge_receipt_requires_the_exact_slot_key_and_fence
 }
 
+pub fn memory_delete_log_successor_refuses_overflow() {
+    let one = delete_memory_sequence(7);
+    let end = delete_memory_sequence(u64::MAX - 1);
+    let overflow = delete_memory_sequence(u64::MAX);
+    assert(one == Some(8u64) && end == Some(u64::MAX) && overflow is None); // checks agent_delete_memory_sequence_rule with delete_settlement_client::memory_delete_log_successor_refuses_overflow in delete_settlement_rules::memory_delete_log_successor_refuses_overflow
+}
+
+pub fn memory_delete_publication_requires_whole_record_equality_and_valid_conversation() {
+    let expected = (3u64, 4u64, 5u64, Some(6u64));
+    let supplied = (3u64, 4u64, 5u64, Some(6u64));
+    let wrong_event = (3u64, 4u64, 7u64, Some(6u64));
+    let exact = delete_memory_projection(&supplied, &expected,
+        |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
+        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (target.0 == 3) { target.0 == 3 },
+    );
+    let different = delete_memory_projection(&wrong_event, &expected,
+        |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
+        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (target.0 == 3) { target.0 == 3 },
+    );
+    let corrupt = delete_memory_projection(&supplied, &expected,
+        |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
+        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+            ensures answer == (target.0 == 2) { target.0 == 2 },
+    );
+    assert(exact && !different && !corrupt); // checks agent_delete_memory_projection_rule with delete_settlement_client::memory_delete_publication_requires_whole_record_equality_and_valid_conversation in delete_settlement_rules::memory_delete_publication_requires_whole_record_equality_and_valid_conversation
+}
+
 pub fn memory_records_only_the_deleting_to_deleted_witness() {
     let deleted = delete_memory_witness(AgentStatus::Deleting, AgentStatus::Deleted);
     let replay = delete_memory_witness(AgentStatus::Deleted, AgentStatus::Deleted);

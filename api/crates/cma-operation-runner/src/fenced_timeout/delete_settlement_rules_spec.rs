@@ -72,6 +72,38 @@ pub open spec fn agent_delete_memory_receipt_rule(
         && receipt.operation@ == operation@ && receipt.active_turn is None)
 }
 
+pub open spec fn agent_delete_memory_sequence_rule(last: u64, next: Option<u64>) -> bool {
+    &&& (next is None <==> last == u64::MAX)
+    &&& (next matches Some(seq) ==> seq as int == last as int + 1)
+}
+
+#[verifier::prophetic]
+pub open spec fn agent_delete_one_projection_answer<'a, T, E, V>(
+    observed: &'a T, expected: &'a T, equal: E, valid: V,
+) -> bool
+where
+    E: Fn(&'a T, &'a T) -> bool,
+    V: Fn(&'a T) -> bool,
+{
+    &&& forall |first: bool, second: bool|
+        #[trigger] equal.ensures((observed, expected), first)
+        && #[trigger] equal.ensures((observed, expected), second) ==> first == second
+    &&& forall |first: bool, second: bool|
+        #[trigger] valid.ensures((expected,), first)
+        && #[trigger] valid.ensures((expected,), second) ==> first == second
+}
+
+#[verifier::prophetic]
+pub open spec fn agent_delete_memory_projection_rule<'a, T, E, V>(
+    observed: &'a T, expected: &'a T, equal: E, valid: V, accepted: bool,
+) -> bool
+where
+    E: Fn(&'a T, &'a T) -> bool,
+    V: Fn(&'a T) -> bool,
+{
+    accepted <==> equal.ensures((observed, expected), true) && valid.ensures((expected,), true)
+}
+
 pub open spec fn agent_delete_memory_witness_rule(current: AgentStatus, next: AgentStatus, record: bool) -> bool {
     record == (current is Deleting && next is Deleted)
 }

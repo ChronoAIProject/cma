@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_settlement_rules_spec.rs
++++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
+@@ -103,3 +103,3 @@
+ {
+-    accepted <==> equal.ensures((observed, expected), true) && valid.ensures((expected,), true)
++    accepted ==> equal.ensures((observed, expected), true) && valid.ensures((expected,), true)
+ }
