@@ -1,8 +1,6 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -9,7 +9,10 @@
-             == (observed.key@, observed.agent@, observed.workspace@, observed.worktree@, observed.base@);
-     let exact = observed_digest matches Some(digest) && digest@ == expected_digest@;
+@@ -14,3 +14,6 @@
 -    &&& (result is ReadDigest <==> matching && observed_digest is None)
 -    &&& (result is Exact <==> matching && exact)
 -    &&& (result is Refuse <==> !matching || observed_digest is Some && !exact)
@@ -12,5 +10,3 @@
 +    &&& (result is ReadDigest ==> weak_matching && observed_digest is None)
 +    &&& (result is Exact ==> weak_matching && exact)
 +    &&& (result is Refuse ==> !matching || observed_digest is Some && !exact)
- }
- 

@@ -1,9 +1,5 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -95,5 +95,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_ready_row_write_result(matched_rows, segmented, result)))]
- pub fn startup_ready_row_write(matched_rows: u64, segmented: Option<bool>) -> ReadyRowWrite {
+@@ -105,1 +105,1 @@
 -    if matched_rows != 1 {
 +    if matched_rows == 0 {
-         return ReadyRowWrite::Superseded;
-     }

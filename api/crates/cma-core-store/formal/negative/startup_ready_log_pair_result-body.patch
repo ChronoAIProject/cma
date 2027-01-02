@@ -1,9 +1,5 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -79,5 +79,5 @@
-     current_head: u64,
- ) -> bool {
--    exact_entries && current_head >= recorded_second
-+    exact_entries && current_head > recorded_second
- }
- 
+@@ -89,1 +89,1 @@
+-    ready_record_equal(Some(entries.0), Some(entries.1), compare) && current_head >= recorded_second
++    ready_record_equal(Some(entries.0), Some(entries.1), compare) && current_head > recorded_second
