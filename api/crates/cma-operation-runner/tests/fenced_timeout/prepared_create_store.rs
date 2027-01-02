@@ -1,7 +1,65 @@
 use cma_operation_runner::fenced_timeout::prepared_create_store_rules::{
-    prepared_publication_receipt_matches, prepared_rollback_read_allowed,
+    prepared_checkpoint_cas, prepared_owned_runtime_matches, prepared_publication_receipt_matches,
+    prepared_rollback_read_allowed, PreparedCheckpointObservation, PreparedCheckpointStep,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+
+#[test]
+fn rollback_checkpoint_requires_the_original_prior_evidence() {
+    use MajorOpKind::{ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox};
+    use OpExecPhase::{Executing, FencingRollback};
+    use PreparedCheckpointObservation::{Kind, Phase, Prior, WriteMatched};
+    use PreparedCheckpointStep::*;
+
+    let plan = prepared_checkpoint_cas::<u64>;
+    assert_eq!(plan(Phase(Executing)), Conflict);
+    assert_eq!(plan(Phase(FencingRollback)), BuildPhaseSelector);
+    assert_eq!(plan(Kind(ClaimPreparedSandbox)), Prepared);
+    assert_eq!(plan(Kind(ProvisionSandbox)), DetachedOnly);
+    assert_eq!(plan(Kind(CreateWorkspace)), Conflict);
+    assert_eq!(plan(Prior(None)), RequireAbsent);
+    assert_eq!(plan(Prior(Some(71))), RequireOriginal(71));
+    assert_eq!(plan(WriteMatched(1)), Applied);
+    assert_eq!(plan(WriteMatched(0)), Superseded);
+    assert_eq!(plan(WriteMatched(2)), Superseded);
+}
+
+#[test]
+fn claimed_preparation_keeps_its_exact_runtime_process() {
+    let expected = RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-version".into(),
+        provision_generation: Some(7),
+        bound_at: "fixture-original".into(),
+    };
+    let rebound = RuntimeBinding {
+        bound_at: "fixture-rebound".into(),
+        ..expected.clone()
+    };
+    let restarted = RuntimeBinding {
+        boot_id: None,
+        ..rebound.clone()
+    };
+    let new_generation = RuntimeBinding {
+        provision_generation: Some(8),
+        ..rebound.clone()
+    };
+    assert!(prepared_owned_runtime_matches(
+        Some(&expected),
+        Some(&rebound)
+    ));
+    assert!(!prepared_owned_runtime_matches(
+        Some(&expected),
+        Some(&restarted)
+    ));
+    assert!(!prepared_owned_runtime_matches(
+        Some(&expected),
+        Some(&new_generation)
+    ));
+    assert!(!prepared_owned_runtime_matches(None, None));
+}
 
 #[test]
 fn publication_keeps_the_original_key_under_current_custody() {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    equal <==> ((rows.workspace_owner@, rows.worktree_owner@, rows.agent_owner@) == (owner@, owner@, owner@)
++    equal ==> ((rows.workspace_owner@, rows.worktree_owner@, rows.agent_owner@) == (owner@, owner@, owner@)
+         && (rows.workspace_sandbox@, rows.worktree_sandbox@, rows.agent_sandbox@) == (sandbox@, sandbox@, sandbox@)

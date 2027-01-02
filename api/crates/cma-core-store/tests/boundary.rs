@@ -1617,3 +1617,9 @@ mod startup_notice_rules;
 mod startup_readback_rules;
 #[path = "boundary/startup_ready_rules.rs"]
 mod startup_ready_rules;
+
+#[path = "boundary/create_rollback_parent.rs"]
+mod create_rollback_parent;
+
+#[path = "boundary/create_terminal_home.rs"]
+mod create_terminal_home;

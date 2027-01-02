@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn create_prior_session_shape_result(fields: usize, uuid_width: Option<usize>, valid: bool) -> bool {
+-    valid <==> (fields, uuid_width) == (1usize, Some(16usize))
++    valid ==> (fields, uuid_width) == (1usize, Some(16usize))
+ }

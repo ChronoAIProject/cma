@@ -8,7 +8,9 @@
       "package": "cma-conversation-types",
       "version": "0.1.0",
       "library": "cma_conversation_types",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -18,7 +20,9 @@
       "package": "cma-kit-mongo",
       "version": "0.1.0",
       "library": "cma_kit_mongo",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -28,7 +32,9 @@
       "package": "cma-operation-runner",
       "version": "0.1.0",
       "library": "cma_operation_runner",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -38,7 +44,9 @@
       "package": "cma-runtime-wire",
       "version": "0.1.0",
       "library": "cma_runtime_wire",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -48,7 +56,9 @@
       "package": "cma-sandbox-contract",
       "version": "0.1.0",
       "library": "cma_sandbox_contract",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -58,7 +68,9 @@
       "package": "cma-sandbox-domain",
       "version": "0.1.0",
       "library": "cma_sandbox_domain",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -68,7 +80,33 @@
       "package": "cma-types",
       "version": "0.1.0",
       "library": "cma_types",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "layer3_adapter",
+      "package": "layer3-adapter",
+      "version": "0.1.0",
+      "library": "layer3_adapter",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "layer2_core",
+      "package": "layer2-core",
+      "version": "0.1.0",
+      "library": "layer2_core",
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {

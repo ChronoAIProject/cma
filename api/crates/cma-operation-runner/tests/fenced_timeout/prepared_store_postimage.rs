@@ -1,8 +1,80 @@
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
-    prepared_child_fence, prepared_ready_sequence, prepared_startup_receipt,
-    prepared_workspace_authority, PreparedChildFence, PreparedReadySequence, PreparedStartupSource,
+    prepared_child_fence, prepared_child_graph_matches, prepared_child_resources_match,
+    prepared_ready_sequence, prepared_startup_receipt, prepared_workspace_authority,
+    PreparedChildFence, PreparedChildProvider, PreparedChildResources, PreparedChildRows,
+    PreparedReadySequence, PreparedStartupSource,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+#[test]
+fn prepared_publication_binds_provider_receipt_to_the_stored_children() {
+    let graph = |agent_owner, worktree_agent| PreparedChildRows {
+        workspace_id: "workspace",
+        workspace_owner: "owner",
+        workspace_sandbox: "sandbox",
+        worktree_id: "tree",
+        worktree_owner: "owner",
+        worktree_sandbox: "sandbox",
+        worktree_workspace: "workspace",
+        worktree_agent,
+        agent_id: "agent",
+        agent_owner,
+        agent_sandbox: "sandbox",
+        agent_workspace: "workspace",
+        agent_worktree: "tree",
+    };
+    assert!(prepared_child_graph_matches(
+        "owner",
+        "sandbox",
+        graph("owner", Some("agent"))
+    ));
+    assert!(!prepared_child_graph_matches(
+        "owner",
+        "sandbox",
+        graph("other-owner", Some("agent"))
+    ));
+    assert!(!prepared_child_graph_matches(
+        "owner",
+        "sandbox",
+        graph("owner", None)
+    ));
+
+    let resources = |reservation_conversation, tree_path| PreparedChildResources {
+        agent: "agent",
+        conversation: Some("conversation"),
+        reservation_conversation,
+        workspace_commit: Some("commit"),
+        tree_commit: "commit",
+        tree_path,
+        branch: "branch",
+        home: "home",
+    };
+    let provider = |stream| PreparedChildProvider {
+        agent: "agent",
+        conversation: "conversation",
+        commit: "commit",
+        path: "path",
+        branch: "branch",
+        home: "home",
+        stream,
+    };
+    assert!(prepared_child_resources_match(
+        resources(Some("conversation"), "path"),
+        provider(7)
+    ));
+    assert!(!prepared_child_resources_match(
+        resources(Some("conversation"), "path"),
+        provider(0)
+    ));
+    assert!(!prepared_child_resources_match(
+        resources(Some("other"), "path"),
+        provider(7)
+    ));
+    assert!(!prepared_child_resources_match(
+        resources(Some("conversation"), "other-path"),
+        provider(7)
+    ));
+}
 
 #[test]
 fn prepared_startup_preserves_the_original_held_receipt() {

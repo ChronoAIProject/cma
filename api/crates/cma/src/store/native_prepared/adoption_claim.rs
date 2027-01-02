@@ -3,7 +3,7 @@ use super::same_runtime;
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::native_prepared::{model, model::Record, read_with_workspace_proof};
 use crate::store::sandbox_mongo::MongoSandboxStore;
-use layer2_core::sandbox::{Sandbox, SandboxOrigin};
+use layer2_core::sandbox::{same_prepared_home, Sandbox, SandboxOrigin};
 use mongodb::{bson::doc, ClientSession};
 
 pub(in crate::store::native_prepared) async fn claimed_transaction(
@@ -42,7 +42,10 @@ pub(in crate::store::native_prepared::adoption) async fn claimed_with_workspace_
         || sandbox.owner != owned.owner
         || sandbox.profile != owned.sandbox
         || !same_runtime(&record, sandbox)
-        || sandbox.lifecycle.home.as_ref() != record.payload.home.as_ref()
+        || !same_prepared_home(
+            sandbox.lifecycle.home.as_deref(),
+            record.payload.home.as_deref(),
+        )
     {
         return Ok(None);
     }

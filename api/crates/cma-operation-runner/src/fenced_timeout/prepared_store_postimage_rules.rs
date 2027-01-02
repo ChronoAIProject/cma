@@ -91,3 +91,85 @@ pub fn prepared_startup_receipt<M, R>(
         Some(receipt)
     }
 }
+
+/// Identity from the three original Store child rows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedChildRows<'a> {
+    pub workspace_id: &'a str,
+    pub workspace_owner: &'a str,
+    pub workspace_sandbox: &'a str,
+    pub worktree_id: &'a str,
+    pub worktree_owner: &'a str,
+    pub worktree_sandbox: &'a str,
+    pub worktree_workspace: &'a str,
+    pub worktree_agent: Option<&'a str>,
+    pub agent_id: &'a str,
+    pub agent_owner: &'a str,
+    pub agent_sandbox: &'a str,
+    pub agent_workspace: &'a str,
+    pub agent_worktree: &'a str,
+}
+
+/// The owned children must form the same Sandbox → Workspace → Agent/Worktree graph.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures prepared_child_graph_result(owner, sandbox, rows, equal),
+))]
+pub fn prepared_child_graph_matches(
+    owner: &str,
+    sandbox: &str,
+    rows: PreparedChildRows<'_>,
+) -> bool {
+    rows.workspace_owner == owner
+        && rows.worktree_owner == owner
+        && rows.agent_owner == owner
+        && rows.workspace_sandbox == sandbox
+        && rows.worktree_sandbox == sandbox
+        && rows.agent_sandbox == sandbox
+        && rows.worktree_workspace == rows.workspace_id
+        && rows.agent_workspace == rows.workspace_id
+        && rows.agent_worktree == rows.worktree_id
+        && matches!(rows.worktree_agent, Some(recorded) if recorded == rows.agent_id)
+}
+
+/// Compare the provider's accepted resources to the children actually read.
+/// The Worker has a separate request-to-response receipt gate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedChildResources<'a> {
+    pub agent: &'a str,
+    pub conversation: Option<&'a str>,
+    pub reservation_conversation: Option<&'a str>,
+    pub workspace_commit: Option<&'a str>,
+    pub tree_commit: &'a str,
+    pub tree_path: &'a str,
+    pub branch: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedChildProvider<'a> {
+    pub agent: &'a str,
+    pub conversation: &'a str,
+    pub commit: &'a str,
+    pub path: &'a str,
+    pub branch: &'a str,
+    pub home: &'a str,
+    pub stream: u128,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures prepared_child_resources_result(rows, provider, equal),
+))]
+pub fn prepared_child_resources_match(
+    rows: PreparedChildResources<'_>,
+    provider: PreparedChildProvider<'_>,
+) -> bool {
+    matches!(rows.conversation, Some(held) if held == provider.conversation)
+        && matches!(rows.reservation_conversation, Some(held) if held == provider.conversation)
+        && matches!(rows.workspace_commit, Some(held) if held == provider.commit)
+        && rows.tree_path == provider.path
+        && rows.branch == provider.branch
+        && rows.tree_commit == provider.commit
+        && rows.agent == provider.agent
+        && rows.home == provider.home
+        && provider.stream != 0
+}

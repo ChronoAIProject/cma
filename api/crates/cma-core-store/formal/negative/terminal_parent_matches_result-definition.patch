@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_parent_spec.rs
++++ b/src/create_rollback/terminal_parent_spec.rs
+@@ -36,4 +36,2 @@
+     &&& (equal ==> coordinates_match)
+-    &&& (coordinates_match ==> layer2_core::sandbox::same_prepared_home_result(
+-        original.home.as_ref(), current.home.as_ref(), equal))
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_rollback_companion_rules.rs
++++ b/src/fenced_timeout/create_rollback_companion_rules.rs
+@@ -47,3 +47,3 @@
+         Confirmed::Applied(()) => CreateFailedWrite::VerifyHome {
+-            fail_cold_workspace: matches!(kind, MajorOpKind::ProvisionSandbox),
++            fail_cold_workspace: matches!(kind, MajorOpKind::ClaimPreparedSandbox),
+         },

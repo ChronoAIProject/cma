@@ -380,3 +380,21 @@ pub mod receiver_composition_rules;
 pub mod sandbox_terminal_rules;
 pub mod provision_runtime_binding;
 pub mod provision_runtime_binding_rules;
+
+pub mod cold_home_marker_rules;
+
+pub mod cold_progress_commit_rules;
+
+pub mod create_home_save_rules;
+
+pub mod create_publication_completion_rules;
+
+pub mod create_publication_parent_rules;
+
+pub mod create_publication_precommit_rules;
+
+pub mod create_rollback_companion_rules;
+
+pub mod create_rollback_completion_rules;
+
+pub mod prepared_child_publication_rules;

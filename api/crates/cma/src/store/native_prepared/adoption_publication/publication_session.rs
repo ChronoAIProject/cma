@@ -20,6 +20,16 @@
 use super::unavailable;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
+    create_prior_session_action, create_prior_session_shape, create_publication_guard,
+    create_replay_outcome, create_replay_start, create_reservation_recovery,
+    create_reservation_write, create_unmatched_reservation, CreatePriorSessionAction,
+    CreatePriorSessionObservation, CreatePublicationAttempt, CreatePublicationGuard,
+    CreatePublicationGuardStep, CreateReplayCustody, CreateReplayOutcome, CreateReplayRead,
+    CreateReplayStart, CreateReservationRecovery, CreateReservationWrite,
+    CreateUnmatchedReservation,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::SandboxStoreError;
 use mongodb::bson::{doc, oid::ObjectId, spec::BinarySubtype, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
@@ -73,11 +83,22 @@ impl PublicationSession {
         Ok(Self { record, token })
     }
 
-    /// The parent, read inside the attempt's transaction, still holds this
-    /// exact reservation, token included.
-    pub(super) fn holds(&self, parent: Option<&Document>) -> bool {
-        parent.and_then(|row| row.get_document(PUBLICATION_SESSION).ok()) == Some(&self.record)
+    /// Check the exact reservation held by the parent in this transaction's snapshot.
+    // formal: blocked — Pass the original reservation and the snapshot document to the publication guard. | BSON field access | fenced_timeout::create_terminal_store_rules::create_publication_guard | store::native_prepared::adoption::publication::publication_session::tests::transaction_snapshot_requires_the_original_reservation_document
+    pub(super) fn snapshot_guard(&self, parent: Option<&Document>) -> CreatePublicationGuardStep {
+        create_publication_guard(
+            CreatePublicationGuard::InSnapshot {
+                expected: &self.record,
+                observed: parent.and_then(|row| row.get_document(PUBLICATION_SESSION).ok()),
+            },
+            same_publication_reservation,
+        )
     }
+}
+
+// formal: blocked — Compare both complete reservation documents, including the token. | BSON Document equality | fenced_timeout::create_terminal_store_rules::create_publication_guard | store::native_prepared::adoption::publication::publication_session::tests::transaction_snapshot_requires_the_original_reservation_document
+fn same_publication_reservation(expected: &Document, observed: &Document) -> bool {
+    expected == observed
 }
 
 impl Drop for PublicationSession {
@@ -149,17 +170,30 @@ impl MongoSandboxStore {
                 let lsid = earlier
                     .get_document("lsid")
                     .map_err(|_| invalid_reservation())?;
-                if lsid.len() != 1
-                    || !matches!(lsid.get("id"), Some(Bson::Binary(id))
-                        if id.subtype == BinarySubtype::Uuid && id.bytes.len() == 16)
-                {
+                let uuid_width = match lsid.get("id") {
+                    Some(Bson::Binary(id)) if id.subtype == BinarySubtype::Uuid => {
+                        Some(id.bytes.len())
+                    }
+                    _ => None,
+                };
+                if !create_prior_session_shape(lsid.len(), uuid_width) {
                     return Err(invalid_reservation());
                 }
                 // Only a returned attempt of this operation is ever ended.
-                if !recoverable(ctx, earlier)? {
-                    return Err(SandboxStoreError::Unavailable(WITHHELD.into()));
-                }
-                if lsid != session.id() && !self.end_publication_session(id, lsid).await {
+                let recoverable = recoverable(ctx, earlier)?;
+                let action =
+                    create_prior_session_action(CreatePriorSessionObservation::Authority {
+                        recoverable,
+                        different_session: (recoverable && lsid != session.id()).then_some(lsid),
+                    });
+                let action = match action {
+                    CreatePriorSessionAction::End(prior) => {
+                        let ended = self.end_publication_session(id, prior).await;
+                        create_prior_session_action(CreatePriorSessionObservation::Ended(ended))
+                    }
+                    action => action,
+                };
+                if action != CreatePriorSessionAction::Replace {
                     return Err(SandboxStoreError::Unavailable(WITHHELD.into()));
                 }
                 doc! {PUBLICATION_SESSION: earlier.clone()}
@@ -178,16 +212,23 @@ impl MongoSandboxStore {
             .await;
         #[cfg(test)]
         tests::reserved(ctx).await;
-        match recorded {
-            Ok(Some(_)) => Ok(Reservation::Reserved(attempt)),
+        match create_reservation_write(recorded) {
+            CreateReservationWrite::Reserved => Ok(Reservation::Reserved(attempt)),
             // Custody lost meanwhile is classified by reads alone; a replaced
             // record under intact custody is withheld.
-            Ok(None) if !self.authorized(&authority, session).await? => {
-                let settled = self.settled_publication(ctx, session, replay).await?;
-                Ok(Reservation::Settled(settled))
+            CreateReservationWrite::ReadCustody => {
+                let live = self.authorized(&authority, session).await?;
+                match create_unmatched_reservation(live) {
+                    CreateUnmatchedReservation::ReadTerminal => {
+                        let settled = self.settled_publication(ctx, session, replay).await?;
+                        Ok(Reservation::Settled(settled))
+                    }
+                    CreateUnmatchedReservation::Withhold => {
+                        Err(SandboxStoreError::Unavailable(WITHHELD.into()))
+                    }
+                }
             }
-            Ok(None) => Err(SandboxStoreError::Unavailable(WITHHELD.into())),
-            Err(error) => {
+            CreateReservationWrite::Failed(error) => {
                 tracing::warn!(
                     sandbox_id = %id,
                     held = earlier.is_some(),
@@ -221,8 +262,16 @@ impl MongoSandboxStore {
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        held.map(|_| ())
-            .ok_or_else(|| SandboxStoreError::Unavailable(REPLACED.into()))
+        let guard = CreatePublicationGuard::BeforeStart {
+            held_under_live_custody: held.is_some(),
+        };
+        if create_publication_guard(guard, same_publication_reservation)
+            == CreatePublicationGuardStep::Start
+        {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Unavailable(REPLACED.into()))
+        }
     }
 
     /// Without the operation's custody no transaction starts. Reads alone
@@ -230,6 +279,7 @@ impl MongoSandboxStore {
     /// stale, the identical receipt replays and another receipt at this
     /// fence supersedes it. An unsettled parent that still carries a record
     /// is withheld; one without a record is superseded.
+    // formal: blocked — Decode the first read before selecting a receipt lookup, then verify the second read's own custody. | Async MongoDB and BSON | fenced_timeout::create_terminal_store_rules::create_replay_start and fenced_timeout::create_terminal_store_rules::create_replay_outcome | settled_create_validates_the_lease_on_the_receipt_matching_read
     async fn settled_publication(
         &self,
         ctx: &OperationContext,
@@ -250,17 +300,25 @@ impl MongoSandboxStore {
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        let Some(row) = row else {
-            return Ok(Confirmed::Superseded);
+        let (lease_fence, terminal_fence, holds_reservation) = match row {
+            Some(row) => {
+                let lease_fence = crate::store::work_schema::sandbox_operation_lease(&row)?
+                    .map(|lease| signed(lease.op_fence))
+                    .transpose()?;
+                let terminal_fence =
+                    crate::store::work_schema::sandbox_terminal_receipt_fence(&row)?;
+                (
+                    lease_fence,
+                    terminal_fence,
+                    row.contains_key(PUBLICATION_SESSION),
+                )
+            }
+            None => (None, None, false),
         };
-        let lease_fence = crate::store::work_schema::sandbox_operation_lease(&row)?
-            .map(|lease| signed(lease.op_fence))
-            .transpose()?;
-        let terminal_fence = crate::store::work_schema::sandbox_terminal_receipt_fence(&row)?;
-        match lease_fence {
-            None => return Ok(Confirmed::Superseded),
-            Some(stored) if stored != fence => return Ok(Confirmed::StaleFence),
-            Some(_) => {}
+        match create_replay_start(fence, lease_fence) {
+            CreateReplayStart::Superseded => return Ok(Confirmed::Superseded),
+            CreateReplayStart::StaleFence => return Ok(Confirmed::StaleFence),
+            CreateReplayStart::ReadReceipt => {}
         }
         #[cfg(test)]
         tests::before_settled_replay(ctx).await;
@@ -272,31 +330,31 @@ impl MongoSandboxStore {
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        if let Some(row) = replayed {
+        let observed_lease;
+        let read = if let Some(row) = replayed {
             // The matching read can see a later version of the parent.
-            let invalid = || {
-                SandboxStoreError::Corrupt(
-                    "settled Create replay disagrees with operation custody".into(),
-                )
-            };
-            let lease =
-                crate::store::work_schema::sandbox_operation_lease(&row)?.ok_or_else(invalid)?;
-            let terminal_fence = crate::store::work_schema::sandbox_terminal_receipt_fence(&row)?;
-            if lease.op_id != ctx.lease.op_id
-                || lease.op_kind != ctx.lease.op_kind
-                || lease.op_fence != ctx.lease.op_fence
-                || lease.owner_member != ctx.lease.owner_member
-                || lease.phase != ctx.lease.phase
-                || terminal_fence != Some(fence)
-            {
-                return Err(invalid());
+            observed_lease = crate::store::work_schema::sandbox_operation_lease(&row)?;
+            match observed_lease.as_ref() {
+                Some(lease) => CreateReplayRead::Match {
+                    lease: replay_custody(lease),
+                    terminal_fence: crate::store::work_schema::sandbox_terminal_receipt_fence(
+                        &row,
+                    )?,
+                },
+                None => CreateReplayRead::MissingLease,
             }
-            return Ok(Confirmed::Replayed(()));
+        } else {
+            CreateReplayRead::Miss {
+                terminal_fence,
+                holds_reservation,
+            }
+        };
+        match create_replay_outcome(replay_custody(&ctx.lease), read) {
+            CreateReplayOutcome::Replayed => Ok(Confirmed::Replayed(())),
+            CreateReplayOutcome::Superseded => Ok(Confirmed::Superseded),
+            CreateReplayOutcome::Withheld => Err(SandboxStoreError::Unavailable(WITHHELD.into())),
+            CreateReplayOutcome::Corrupt => Err(invalid_terminal_custody()),
         }
-        if terminal_fence != Some(fence) && row.contains_key(PUBLICATION_SESSION) {
-            return Err(SandboxStoreError::Unavailable(WITHHELD.into()));
-        }
-        Ok(Confirmed::Superseded)
     }
 
     /// Remove this attempt's record once its transaction is known to have
@@ -307,6 +365,8 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         recorded: &PublicationSession,
     ) {
+        #[cfg(test)]
+        tests::before_clear(ctx).await;
         let filter = doc! {"_id": ctx.sandbox_id.as_str(), PUBLICATION_SESSION: &recorded.record};
         let cleared = self
             .sandboxes
@@ -375,6 +435,7 @@ fn live_custody(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
 /// or an older one, and its attempt is not running in this process: it
 /// returned, possibly with its abort unconfirmed, or its process lost the
 /// custody this attempt holds. Any other record is never ended.
+// formal: blocked — Decode the original reservation and consult the local registry only when the recovery plan requires it. | BSON and mutex | fenced_timeout::create_terminal_store_rules::create_reservation_recovery | an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding
 fn recoverable(ctx: &OperationContext, earlier: &Document) -> Result<bool, SandboxStoreError> {
     let (fence, epoch) = (signed(ctx.lease.op_fence)?, signed(ctx.owner_epoch)?);
     let earlier_fence = earlier
@@ -395,19 +456,52 @@ fn recoverable(ctx: &OperationContext, earlier: &Document) -> Result<bool, Sandb
     let token = earlier
         .get_object_id("token")
         .map_err(|_| invalid_reservation())?;
-    if earlier_fence <= 0 || earlier_epoch <= 0 || member.is_empty() || operation.is_empty() {
-        return Err(invalid_reservation());
+    let current = CreatePublicationAttempt {
+        operation: &ctx.lease.op_id,
+        member: &ctx.lease.owner_member,
+        fence,
+        epoch,
+        deadline_ms: ctx.lease.deadline_at_ms,
+    };
+    let earlier = CreatePublicationAttempt {
+        operation,
+        member,
+        fence: earlier_fence,
+        epoch: earlier_epoch,
+        deadline_ms: deadline,
+    };
+    match create_reservation_recovery(current, earlier, None) {
+        CreateReservationRecovery::Invalid => Err(invalid_reservation()),
+        CreateReservationRecovery::Withhold => Ok(false),
+        CreateReservationRecovery::Recover => Ok(true),
+        CreateReservationRecovery::CheckRunning => {
+            let running = running_attempts(|running| running.contains(&token))?;
+            Ok(matches!(
+                create_reservation_recovery(current, earlier, Some(running)),
+                CreateReservationRecovery::Recover
+            ))
+        }
     }
-    let custody = earlier_fence < fence
-        || (earlier_fence == fence && member == ctx.lease.owner_member && earlier_epoch <= epoch);
-    Ok(custody
-        && !running_attempts(|running| running.contains(&token))?
-        && operation == ctx.lease.op_id
-        && deadline == ctx.lease.deadline_at_ms)
 }
 
 fn invalid_reservation() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid Create publication session reservation".into())
+}
+
+// formal: no decision — Borrow the exact five lease fields checked at terminal readback.
+fn replay_custody(lease: &ActiveOpLease) -> CreateReplayCustody<'_> {
+    CreateReplayCustody {
+        operation: &lease.op_id,
+        kind: lease.op_kind,
+        owner: &lease.owner_member,
+        fence: lease.op_fence,
+        phase: lease.phase,
+    }
+}
+
+// formal: no decision — Construct the existing error for inconsistent terminal custody.
+fn invalid_terminal_custody() -> SandboxStoreError {
+    SandboxStoreError::Corrupt("settled Create replay disagrees with operation custody".into())
 }
 
 #[cfg(test)]

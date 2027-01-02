@@ -15,7 +15,21 @@ use crate::store::sandbox_mongo::{
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxPhases, SandboxTerminalWrite};
 use crate::store::MongoSandboxCredentialStore;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use cma_operation_runner::fenced_timeout::create_publication_completion_rules::{
+    create_publication_completion, CreateCommitAction, CreateCommitObservation,
+    CreatePublicationNotice,
+};
+use cma_operation_runner::fenced_timeout::create_publication_parent_rules::{
+    create_publication_parent, CreatePublicationParent, CreatePublicationParentStep,
+};
+use cma_operation_runner::fenced_timeout::create_publication_precommit_rules::{
+    create_publication_precommit, CreatePrecommitAction, CreatePrecommitObservation,
+    CreateStagingRefusal,
+};
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
+    create_forward_revision, create_publication_retry, CreatePublicationGuardStep,
+    CreateRetryObservation, CreateRetryStep,
+};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus, SandboxStoreError,
 };
@@ -32,13 +46,15 @@ impl MongoSandboxStore {
         lineage: CreateSuccessLineage<'_>,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.sandbox_id != parent.id
-            || ctx.lease.phase != OpExecPhase::Executing
-            || parent.status != SandboxStatus::Provisioning
-            || credential.generation != 1
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let revision = create_forward_revision(
+            ctx.sandbox_id.as_str(),
+            parent.id.as_str(),
+            ctx.lease.phase,
+            parent.status,
+            credential.generation,
+            parent.revision,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let mut active = parent.clone();
         active.credential.current = Some(credential.clone());
         active.credential.delivered = true;
@@ -46,10 +62,7 @@ impl MongoSandboxStore {
         settle_create_work(&mut active, at);
         // The numbered create's terminal write publishes a single successor.
         active.status = SandboxStatus::Active;
-        active.revision = active
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        active.revision = revision;
         active.updated_at = at.to_owned();
         active.failure = None;
         active
@@ -90,29 +103,69 @@ impl MongoSandboxStore {
             let mut scope = match TransactionScope::start_create_publication(&mut session).await {
                 Ok(scope) => scope,
                 Err(failure) => {
-                    if failure.confirmed_fence_abort {
-                        self.clear_publication_session(ctx, &recorded).await;
-                        if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
-                            continue;
+                    let observed = CreatePrecommitObservation::StartFailed {
+                        error: failure.error,
+                        aborted: failure.confirmed_fence_abort,
+                    };
+                    match create_publication_precommit(observed) {
+                        CreatePrecommitAction::ClearAndConsiderRetry(error) => {
+                            self.clear_publication_session(ctx, &recorded).await;
+                            if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                                continue;
+                            }
+                            return Err(unavailable(error));
                         }
+                        CreatePrecommitAction::ReturnError(error) => {
+                            return Err(unavailable(error))
+                        }
+                        _ => unreachable!("a failed transaction start always returns its error"),
                     }
-                    return Err(unavailable(failure.error));
                 }
             };
             let staged = scope.publish_create_success(self, &body, pinned).await;
             let session = scope.release();
-            let result = match staged {
+            let staged = match staged {
                 Ok(Ok(result)) => Ok(result),
-                Ok(Err(refusal)) => {
-                    // The roster is part of this publication: an Active parent
-                    // never publishes with an empty pinned slot. Confirm the
-                    // abort, then fail closed with the refusal.
-                    if !confirm_precommit_abort(session).await {
-                        return Err(SandboxStoreError::Unavailable(
-                            "Create publication abort is unconfirmed after a roster refusal".into(),
-                        ));
-                    }
+                Ok(Err(refusal)) => Err(CreateStagingRefusal::Roster(ApplyError::Domain(refusal))),
+                Err(ApplyError::Driver(error)) if is_transaction_write_conflict(&error) => Err(
+                    CreateStagingRefusal::WriteConflict(ApplyError::Driver(error)),
+                ),
+                Err(error) => Err(CreateStagingRefusal::OtherError(error)),
+            };
+            let action = create_publication_precommit(CreatePrecommitObservation::Staged(staged));
+            let action = match action {
+                CreatePrecommitAction::Abort(refusal) => {
+                    let confirmed = confirm_precommit_abort(session).await;
+                    create_publication_precommit(CreatePrecommitObservation::Aborted {
+                        refusal,
+                        confirmed,
+                    })
+                }
+                action => action,
+            };
+            match action {
+                CreatePrecommitAction::Commit => {}
+                CreatePrecommitAction::ClearAndConsiderRetry(error) => {
                     self.clear_publication_session(ctx, &recorded).await;
+                    if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
+                        continue;
+                    }
+                    return Err(create_apply_error(error));
+                }
+                CreatePrecommitAction::ReturnError(error) => return Err(create_apply_error(error)),
+                CreatePrecommitAction::UnconfirmedRosterAbort => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "Create publication abort is unconfirmed after a roster refusal".into(),
+                    ));
+                }
+                CreatePrecommitAction::UnconfirmedAbort => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "Create publication abort is unconfirmed".into(),
+                    ));
+                }
+                CreatePrecommitAction::ClearAndReportRoster(refusal) => {
+                    self.clear_publication_session(ctx, &recorded).await;
+                    let refusal = create_apply_error(refusal);
                     tracing::warn!(
                         sandbox_id = %parent.id,
                         error = %refusal,
@@ -120,71 +173,88 @@ impl MongoSandboxStore {
                     );
                     return Err(refusal);
                 }
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok(Confirmed::Applied(())) => {}
-                Err(ApplyError::Driver(error)) if is_transaction_write_conflict(&error) => {
-                    if confirm_precommit_abort(session).await {
-                        self.clear_publication_session(ctx, &recorded).await;
-                        if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
-                            continue;
-                        }
-                    }
-                    return Err(unavailable(error));
-                }
-                other => {
-                    if !confirm_precommit_abort(session).await {
-                        return Err(SandboxStoreError::Unavailable(
-                            "Create publication abort is unconfirmed".into(),
-                        ));
-                    }
+                CreatePrecommitAction::ClearAndReturn(result) => {
                     self.clear_publication_session(ctx, &recorded).await;
-                    return other.map_err(|err| match err {
-                        ApplyError::Domain(error) => error,
-                        ApplyError::Driver(error) => unavailable(error),
-                    });
+                    return result.map_err(create_apply_error);
+                }
+                CreatePrecommitAction::Abort(_) => {
+                    unreachable!("an observed abort cannot request another abort")
                 }
             }
-            let result = match commit_transaction(session).await {
-                CommitOutcome::Committed => Confirmed::Applied(()),
-                CommitOutcome::Unknown(error) => {
-                    phases
+            let observed = match commit_transaction(session).await {
+                CommitOutcome::Committed => CreateCommitObservation::Committed,
+                CommitOutcome::Unknown(error) => CreateCommitObservation::Unknown(error),
+                CommitOutcome::Retry(error) => CreateCommitObservation::Retry {
+                    write_conflict: is_transaction_write_conflict(&error),
+                    error,
+                },
+                CommitOutcome::Failed(error) => CreateCommitObservation::Failed(error),
+            };
+            let prepared = matches!(lineage, CreateSuccessLineage::Prepared(_));
+            let action = create_publication_completion(observed, prepared, pinned.len());
+            let action = match action {
+                CreateCommitAction::ReadTerminal(error) => {
+                    let result = phases
                         .confirm_terminal_commit(session, &write, error)
-                        .await?
+                        .await?;
+                    create_publication_completion(
+                        CreateCommitObservation::Readback(result),
+                        prepared,
+                        pinned.len(),
+                    )
                 }
-                CommitOutcome::Retry(error) if is_transaction_write_conflict(&error) => {
+                action => action,
+            };
+            match action {
+                CreateCommitAction::ClearAndConsiderRetry(error) => {
                     self.clear_publication_session(ctx, &recorded).await;
                     if retry_create_publication(ctx, attempt, MAX_ATTEMPTS).await {
                         continue;
                     }
                     return Err(unavailable(error));
                 }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    return Err(unavailable(error))
+                CreateCommitAction::ReturnError(error) => return Err(unavailable(error)),
+                CreateCommitAction::ClearAndFinish { result, notice } => {
+                    self.clear_publication_session(ctx, &recorded).await;
+                    self.notify_create_publication(parent, notice);
+                    return Ok(result);
                 }
-            };
-            // The terminal receipt resolved this attempt; the receipt itself
-            // stays byte-identical for replay.
-            self.clear_publication_session(ctx, &recorded).await;
-            if matches!(result, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-                self.notify_sandbox_admitted(&parent.id);
-                if matches!(lineage, CreateSuccessLineage::Prepared(_)) {
-                    self.agent_parent_ready.notify_waiters();
-                    self.notify_agent_admitted(&parent.id);
-                } else if !pinned.is_empty() {
-                    self.agent_parent_ready.notify_waiters();
-                    self.notify_agent_admitted(&parent.id);
-                    self.notify_agent_command_admitted_for_sandbox(&parent.id);
+                CreateCommitAction::ReadTerminal(_) => {
+                    unreachable!("an authoritative readback cannot request another read")
                 }
             }
-            return Ok(result);
         }
         unreachable!("the last publication attempt returns its result")
     }
 
+    // formal: blocked — Deliver the selected publication notifications in order. | Tokio notification and relay | fenced_timeout::create_publication_completion_rules::create_publication_completion | confirmed_create_clears_the_reservation_before_notifying
+    fn notify_create_publication(&self, parent: &Sandbox, notice: CreatePublicationNotice) {
+        match notice {
+            CreatePublicationNotice::None => {}
+            CreatePublicationNotice::Sandbox => self.notify_sandbox_admitted(&parent.id),
+            CreatePublicationNotice::SandboxAndAgents => {
+                self.notify_sandbox_admitted(&parent.id);
+                self.agent_parent_ready.notify_waiters();
+                self.notify_agent_admitted(&parent.id);
+            }
+            CreatePublicationNotice::SandboxAgentsAndCommands => {
+                self.notify_sandbox_admitted(&parent.id);
+                self.agent_parent_ready.notify_waiters();
+                self.notify_agent_admitted(&parent.id);
+                self.notify_agent_command_admitted_for_sandbox(&parent.id);
+            }
+        }
+    }
+
     pub(crate) fn notify_prepared_agent_command_ready(&self, sandbox_id: &layer2_core::SandboxId) {
         self.notify_agent_command_admitted_for_sandbox(sandbox_id);
+    }
+}
+
+fn create_apply_error(error: ApplyError) -> SandboxStoreError {
+    match error {
+        ApplyError::Domain(error) => error,
+        ApplyError::Driver(error) => unavailable(error),
     }
 }
 
@@ -204,6 +274,7 @@ struct CreatePublication<'a> {
 }
 
 impl CreatePublicationBody for CreatePublication<'_> {
+    // formal: blocked — Stage the terminal write, then authorize companions against the exact parent snapshot. | MongoDB transaction and BSON decode | fenced_timeout::create_publication_parent_rules::create_publication_parent and fenced_timeout::create_terminal_store_rules::create_publication_guard | store::native_prepared::adoption::publication::publication_session::tests::a_changed_create_parent_refuses_all_companion_writes
     async fn stage(&self, session: &mut ClientSession) -> Result<Confirmed<()>, ApplyError> {
         let Self {
             store,
@@ -227,20 +298,39 @@ impl CreatePublicationBody for CreatePublication<'_> {
         // The definitive transaction-start boundary: only the exact
         // reserving attempt proceeds. A replacement after this snapshot
         // makes this transaction's own parent write conflict instead.
-        if !reservation.holds(stored.as_ref()) {
+        if reservation.snapshot_guard(stored.as_ref()) != CreatePublicationGuardStep::Stage {
             return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
                 "Create publication reservation was replaced".into(),
             )));
         }
         let result = phases.publish_terminal_in_session(write, session).await?;
-        if result != Confirmed::Applied(()) {
-            return Ok(result);
-        }
-        let stored = stored.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        let current = crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
-        let mut snapshot = current.clone();
+        let stored = match create_publication_parent(
+            CreatePublicationParent::Written {
+                write: result,
+                snapshot: stored,
+            },
+            same_create_parent,
+        ) {
+            CreatePublicationParentStep::Return(result) => return Ok(result),
+            CreatePublicationParentStep::Decode(stored) => stored,
+            CreatePublicationParentStep::Conflict => {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            CreatePublicationParentStep::Publish => {
+                unreachable!("only a decoded parent can authorize companions")
+            }
+        };
+        let mut snapshot =
+            crate::store::sandboxes::read_sandbox(&stored).map_err(ApplyError::Domain)?;
         snapshot.hydrate_operation_lease(parent.operation_lease().cloned());
-        if &snapshot != parent {
+        if create_publication_parent::<(), _, _>(
+            CreatePublicationParent::Decoded {
+                original: parent,
+                retained: &snapshot,
+            },
+            same_create_parent,
+        ) != CreatePublicationParentStep::Publish
+        {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         let mut events = match lineage {
@@ -290,21 +380,44 @@ impl CreatePublicationBody for CreatePublication<'_> {
     }
 }
 
+// formal: blocked — Compare the original Sandbox and the decoded snapshot after restoring the original numbered lease. | Sandbox aggregate equality | fenced_timeout::create_publication_parent_rules::create_publication_parent | store::native_prepared::adoption::publication::publication_session::tests::a_changed_create_parent_refuses_all_companion_writes
+fn same_create_parent(original: &Sandbox, retained: &Sandbox) -> bool {
+    original == retained
+}
+
+// formal: blocked — Apply the existing jitter and sample the clock on each side of the wait selected by the rule. | Async timer and clock | fenced_timeout::create_terminal_store_rules::create_publication_retry | sandbox::worker_tests::execution_tests::b2_mongo_contracts::phase_c_identity::write_conflict::cold_phase_c_write_conflict_retries_while_renewed_custody_is_live
 async fn retry_create_publication(ctx: &OperationContext, attempt: usize, max: usize) -> bool {
-    if attempt >= max {
+    let deadline = ctx.lease.deadline_at_ms;
+    if create_publication_retry(attempt, max, deadline, CreateRetryObservation::BeforeDelay)
+        != CreateRetryStep::ReadDelay
+    {
         return false;
     }
     let delay = transient_retry_delay(attempt);
     // Renewal can extend custody past the expiry captured at Phase C entry,
     // and the guarded publication checks the stored lease against `$$NOW`.
     // Only the fixed operation deadline bounds another attempt here.
-    let deadline = ctx.lease.deadline_at_ms;
     let now = || mongodb::bson::DateTime::now().timestamp_millis();
-    if now().saturating_add(delay.as_millis() as i64) >= deadline {
+    if create_publication_retry(
+        attempt,
+        max,
+        deadline,
+        CreateRetryObservation::BeforeSleep {
+            now_ms: now(),
+            delay_ms: delay.as_millis() as i64,
+        },
+    ) != CreateRetryStep::Sleep
+    {
         return false;
     }
     tokio::time::sleep(delay).await;
-    if now() >= deadline {
+    if create_publication_retry(
+        attempt,
+        max,
+        deadline,
+        CreateRetryObservation::AfterSleep { now_ms: now() },
+    ) != CreateRetryStep::Retry
+    {
         return false;
     }
     tracing::debug!(

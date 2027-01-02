@@ -227,6 +227,56 @@ async fn failed_home_preflight_leaves_the_first_post_for_takeover() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn legacy_home_dispatch_decodes_its_ack_before_refusing_it() {
+    use crate::store::HomeDispatch;
+    use layer2_core::sandbox::SandboxStoreError;
+
+    let fixture = ColdHomeFixture::with_dispatch(Vec::new(), false).await;
+    let parent = fixture.parent().await;
+    let request = &parent.lifecycle.home.as_ref().unwrap().request;
+    let attempt = || fixture.store.dispatch_cold_home(&fixture.claim, request);
+    assert!(matches!(
+        attempt().await.unwrap(),
+        Some(HomeDispatch::First)
+    ));
+
+    let rows = fixture.database.collection::<Document>("sandboxes");
+    let filter = doc! {"_id": fixture.claim.sandbox_id.as_str()};
+    let row = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    let mut legacy = row.get_document("op_create_home_dispatch").unwrap().clone();
+    assert_eq!(
+        legacy.remove("single_post"),
+        Some(mongodb::bson::Bson::Boolean(true))
+    );
+    rows.update_one(
+        filter.clone(),
+        doc! {"$set": {"op_create_home_dispatch": &legacy}},
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        attempt().await.unwrap(),
+        Some(HomeDispatch::Observe)
+    ));
+
+    rows.update_one(filter.clone(), doc! {"$set": {"op_create_home_ack": {}}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        attempt().await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+
+    legacy.insert("foreign", 1_i64);
+    rows.update_one(filter, doc! {"$set": {"op_create_home_dispatch": &legacy}})
+        .await
+        .unwrap();
+    assert!(matches!(attempt().await, Err(SandboxStoreError::Conflict)));
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
     for original_engine in [false, true] {
         assert_late_home_is_reused_after_takeover(original_engine).await;

@@ -4,6 +4,7 @@ use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::prepared_create_store_rules::prepared_owned_runtime_matches;
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
     prepared_startup_receipt, PreparedStartupSource,
 };
@@ -248,17 +249,7 @@ pub(super) async fn claimed(
 }
 
 pub(super) fn same_runtime(record: &Record, sandbox: &Sandbox) -> bool {
-    record
-        .payload
-        .runtime
-        .as_ref()
-        .zip(sandbox.runtime.as_ref())
-        .is_some_and(|(a, b)| {
-            a.runtime_id == b.runtime_id
-                && a.provision_generation == b.provision_generation
-                && a.runtime_version == b.runtime_version
-                && a.boot_id == b.boot_id
-        })
+    prepared_owned_runtime_matches(record.payload.runtime.as_ref(), sandbox.runtime.as_ref())
 }
 
 pub(in crate::store) async fn completed_workspace(

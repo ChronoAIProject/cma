@@ -6,6 +6,10 @@ use super::{claimed, prepared_create_lineage, unavailable};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::native_create::PreparedCreateLineage;
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::prepared_create_store_rules::{
+    prepared_checkpoint_cas, prepared_rollback_read_allowed, PreparedCheckpointObservation,
+    PreparedCheckpointStep,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -15,10 +19,9 @@ use mongodb::options::{ReadConcern, WriteConcern};
 /// The validated compute cleanup checkpoint of a prepared Create rollback.
 use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
 
+// formal: blocked — The read-authorization rule selects the Prepared rollback phase before the guarded BSON selector is rendered. | BSON encoder | fenced_timeout::prepared_create_store_rules::prepared_rollback_read_allowed | prepared_rollback_refuses_the_wrong_kind_or_phase_before_database_access
 fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
-    if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-        || ctx.lease.phase != OpExecPhase::FencingRollback
-    {
+    if !prepared_rollback_read_allowed(ctx.lease.op_kind, ctx.lease.phase) {
         return Err(SandboxStoreError::Conflict);
     }
     crate::store::work_schema::sandbox_phase_filter(
@@ -30,7 +33,8 @@ fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
 }
 
 fn cleanup_authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
-    if ctx.lease.phase != OpExecPhase::FencingRollback {
+    let observation = PreparedCheckpointObservation::<()>::Phase(ctx.lease.phase);
+    if prepared_checkpoint_cas(observation) != PreparedCheckpointStep::BuildPhaseSelector {
         return Err(SandboxStoreError::Conflict);
     }
     let phase = crate::store::work_schema::sandbox_phase_filter(
@@ -39,9 +43,10 @@ fn cleanup_authority(ctx: &OperationContext) -> Result<Document, SandboxStoreErr
         OpExecPhase::FencingRollback,
         true,
     )?;
-    match ctx.lease.op_kind {
-        MajorOpKind::ClaimPreparedSandbox => Ok(phase),
-        MajorOpKind::ProvisionSandbox => Ok(doc! {
+    let observation = PreparedCheckpointObservation::<()>::Kind(ctx.lease.op_kind);
+    match prepared_checkpoint_cas(observation) {
+        PreparedCheckpointStep::Prepared => Ok(phase),
+        PreparedCheckpointStep::DetachedOnly => Ok(doc! {
             "$and": [
                 phase,
                 { crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY: { "$type": "object" } },
@@ -165,9 +170,14 @@ impl MongoSandboxStore {
         let encode = |cleanup: &NativePoolCleanup| {
             mongodb::bson::serialize_to_document(cleanup).map_err(corrupt)
         };
-        let recorded = match prior {
-            Some(prior) => doc! {PREPARED_CLAIM_CLEANUP: encode(prior)?},
-            None => doc! {PREPARED_CLAIM_CLEANUP: {"$exists": false}},
+        let recorded = match prepared_checkpoint_cas(PreparedCheckpointObservation::Prior(prior)) {
+            PreparedCheckpointStep::RequireOriginal(prior) => {
+                doc! {PREPARED_CLAIM_CLEANUP: encode(prior)?}
+            }
+            PreparedCheckpointStep::RequireAbsent => {
+                doc! {PREPARED_CLAIM_CLEANUP: {"$exists": false}}
+            }
+            _ => unreachable!("a prior checkpoint only selects its exact comparison"),
         };
         let result = self
             .sandboxes
@@ -178,6 +188,7 @@ impl MongoSandboxStore {
             .write_concern(WriteConcern::majority())
             .await
             .map_err(unavailable)?;
-        Ok(result.matched_count == 1)
+        let observation = PreparedCheckpointObservation::<()>::WriteMatched(result.matched_count);
+        Ok(prepared_checkpoint_cas(observation) == PreparedCheckpointStep::Applied)
     }
 }

@@ -1,5 +1,12 @@
 //! Only the worker that creates the dispatch marker can issue the original POST.
 use super::*;
+use cma_operation_runner::fenced_timeout::cold_home_marker_rules::{
+    cold_home_marker, ColdHomeMarkerIdentity, ObservedColdHomeMarker,
+};
+use cma_operation_runner::fenced_timeout::provision_store_rules::{
+    cold_home_ack_write, cold_home_grant, cold_home_replay, ColdHomeAck, ColdHomeAckObservation,
+    ColdHomeAckWrite, ColdHomeGrant, ColdHomeGrantObservation, ColdHomeMarker, ColdHomeReplay,
+};
 
 pub(in crate::store) fn single_home_dispatch(mut marker: Document) -> Document {
     marker.insert("single_post", true);
@@ -36,7 +43,9 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         request: &HomeVolumeRequest,
     ) -> Result<Option<HomeDispatch>, SandboxStoreError> {
-        if ctx.lease.phase != OpExecPhase::Executing {
+        if cold_home_grant::<Document>(ColdHomeGrantObservation::Phase(ctx.lease.phase))
+            != ColdHomeGrant::Write
+        {
             return Err(SandboxStoreError::Conflict);
         }
         let plain = cold_home_dispatch(ctx, request)?;
@@ -57,16 +66,17 @@ impl MongoSandboxStore {
         first.insert(HOME_DISPATCH, doc! {"$exists":false});
         first.insert(HOME_ACK, doc! {"$exists":false});
         let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
-        if self
+        let written = self
             .sandboxes
             .update_one(
                 first,
                 doc! {"$set":{HOME_DISPATCH:&single, HOME_SINGLE_SEND_ORIGIN:&single}},
             )
             .await
-            .map_err(unavailable)?
-            .matched_count
-            == 1
+            .map_err(unavailable)?;
+        if cold_home_grant::<Document>(ColdHomeGrantObservation::WriteMatched(
+            written.matched_count,
+        )) == ColdHomeGrant::First
         {
             return Ok(Some(HomeDispatch::First));
         }
@@ -79,8 +89,11 @@ impl MongoSandboxStore {
             .read_concern(mongodb::options::ReadConcern::majority())
             .await
             .map_err(unavailable)?;
-        row.map(|row| replay_dispatch(&row, &plain, ctx, request))
-            .transpose()
+        match cold_home_grant(ColdHomeGrantObservation::Read(row)) {
+            ColdHomeGrant::Replay(row) => replay_dispatch(&row, &plain, ctx, request).map(Some),
+            ColdHomeGrant::NoGrant => Ok(None),
+            _ => unreachable!("a Home grant lookup returns its row or absence"),
+        }
     }
 
     #[cfg(test)]
@@ -171,21 +184,23 @@ impl MongoSandboxStore {
             .update_one(guard, doc! {"$set":{HOME_ACK:ack}})
             .await
             .map_err(unavailable)?;
-        if written.matched_count == 1 {
+        if cold_home_ack_write(ColdHomeAckObservation::WriteMatched(written.matched_count))
+            == ColdHomeAckWrite::Retained
+        {
             return Ok(TransitionOutcome::Applied);
         }
-        if self
+        let held = self
             .sandboxes
             .find_one(custody)
             .projection(doc! {"_id":1})
             .read_concern(mongodb::options::ReadConcern::majority())
             .await
-            .map_err(unavailable)?
-            .is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
+            .map_err(unavailable)?;
+        match cold_home_ack_write(ColdHomeAckObservation::CustodyFound(held.is_some())) {
+            ColdHomeAckWrite::Conflict => Err(SandboxStoreError::Conflict),
+            ColdHomeAckWrite::Superseded => Ok(TransitionOutcome::Superseded),
+            _ => unreachable!("a Home custody read classifies only a missed acknowledgement"),
         }
-        Ok(TransitionOutcome::Superseded)
     }
 }
 
@@ -222,6 +237,7 @@ pub(super) fn unbound_original(
     replay_dispatch(row, &plain, ctx, &home.request).map(Some)
 }
 
+// formal: blocked — Decode the stored acknowledgement only when the original Home marker permits a read. | BSON and typed provider acknowledgement | fenced_timeout::provision_store_rules::cold_home_replay | outstanding_home_post_and_scoped_absence_never_grant_a_second_post
 fn replay_dispatch(
     row: &Document,
     plain: &Document,
@@ -231,11 +247,16 @@ fn replay_dispatch(
     let marker = row
         .get_document(HOME_DISPATCH)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    if !home_dispatch_matches(marker, plain) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if !row.contains_key(HOME_ACK) {
-        return Ok(HomeDispatch::Observe);
+    let marker = observed_cold_home_marker(plain, marker);
+    let stored = if row.contains_key(HOME_ACK) {
+        ColdHomeAck::Stored
+    } else {
+        ColdHomeAck::Absent
+    };
+    match cold_home_replay(marker, stored) {
+        ColdHomeReplay::Observe => return Ok(HomeDispatch::Observe),
+        ColdHomeReplay::Decode => {}
+        _ => return Err(SandboxStoreError::Conflict),
     }
     let ack: layer3_adapter::HomeProvisionReceipt = mongodb::bson::deserialize_from_document(
         row.get_document(HOME_ACK)
@@ -243,8 +264,112 @@ fn replay_dispatch(
             .clone(),
     )
     .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-    if marker == plain || !ack.matches_original(request, &ctx.lease.op_id) {
-        return Err(SandboxStoreError::Conflict);
+    match cold_home_replay(marker, ColdHomeAck::Decoded) {
+        ColdHomeReplay::VerifyOriginal => {
+            let exact = ack.matches_original(request, &ctx.lease.op_id);
+            match cold_home_replay(marker, ColdHomeAck::Qualified(exact)) {
+                ColdHomeReplay::Accept => Ok(HomeDispatch::Accepted(Box::new(ack))),
+                _ => Err(SandboxStoreError::Conflict),
+            }
+        }
+        _ => Err(SandboxStoreError::Conflict),
     }
-    Ok(HomeDispatch::Accepted(Box::new(ack)))
+}
+
+/// Interpret the exact two persisted forms originally recognized by BSON equality.
+// formal: blocked — Observe both concrete marker documents before classifying dispatch custody. | BSON field accessors | fenced_timeout::cold_home_marker_rules::cold_home_marker | store::sandbox_admission::atomic_create::home_dispatch::marker_tests::cold_home_marker_projection_agrees_with_bson_equality
+pub(super) fn observed_cold_home_marker(
+    expected: &Document,
+    retained: &Document,
+) -> ColdHomeMarker {
+    let Some(expected) = home_marker_identity(expected) else {
+        return ColdHomeMarker::Other;
+    };
+    let Some(identity) = home_marker_identity(retained) else {
+        return ColdHomeMarker::Other;
+    };
+    let single_send = match retained.get("single_post") {
+        None => None,
+        Some(mongodb::bson::Bson::Boolean(value)) => Some(*value),
+        Some(_) => return ColdHomeMarker::Other,
+    };
+    cold_home_marker(
+        &expected,
+        &ObservedColdHomeMarker {
+            identity,
+            fields: retained.len(),
+            single_send,
+        },
+    )
+}
+
+fn home_marker_identity(marker: &Document) -> Option<ColdHomeMarkerIdentity<'_>> {
+    Some(ColdHomeMarkerIdentity {
+        operation: marker.get_str("op_id").ok()?,
+        originating_fence: marker.get_i64("origin_fence").ok()?,
+        allocation: marker.get_str("allocation_id").ok()?,
+        runtime_generation: marker.get_i64("runtime_generation").ok()?,
+        request_digest: marker.get_str("request_digest").ok()?,
+    })
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn cold_home_marker_projection_agrees_with_bson_equality() {
+        let original = doc! {
+            "op_id": "fixture",
+            "origin_fence": 17_i64,
+            "allocation_id": "fixture-allocation",
+            "runtime_generation": 3_i64,
+            "request_digest": "fixture-digest",
+        };
+        let single = single_home_dispatch(original.clone());
+        for retained in [
+            original.clone(),
+            single.clone(),
+            doc! {},
+            doc! {
+                "request_digest": "fixture-digest",
+                "runtime_generation": 3_i64,
+                "allocation_id": "fixture-allocation",
+                "origin_fence": 17_i64,
+                "op_id": "fixture",
+            },
+        ] {
+            assert_same_marker_classification(&retained, &original, &single);
+        }
+        for (key, replacement) in [
+            ("single_post", mongodb::bson::Bson::Boolean(false)),
+            ("single_post", mongodb::bson::Bson::String("true".into())),
+            ("origin_fence", mongodb::bson::Bson::Int32(17)),
+            (
+                "request_digest",
+                mongodb::bson::Bson::String("other".into()),
+            ),
+            ("unrecognized", mongodb::bson::Bson::Null),
+        ] {
+            let mut changed = single.clone();
+            changed.insert(key, replacement);
+            assert_same_marker_classification(&changed, &original, &single);
+        }
+    }
+
+    fn assert_same_marker_classification(
+        retained: &Document,
+        original: &Document,
+        single: &Document,
+    ) {
+        let selection = observed_cold_home_marker(original, retained);
+        assert_eq!(
+            matches!(selection, ColdHomeMarker::Legacy),
+            retained == original
+        );
+        assert_eq!(
+            matches!(selection, ColdHomeMarker::SingleSend),
+            retained == single
+        );
+    }
 }

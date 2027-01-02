@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_rollback_completion_rules_spec.rs
++++ b/src/fenced_timeout/create_rollback_completion_rules_spec.rs
+@@ -14,3 +14,2 @@
+             &&& action is ReadTerminal
+-            &&& (action matches CreateRollbackAction::ReadTerminal(original) ==> original == error)
+         },

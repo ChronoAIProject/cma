@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_rollback_completion_rules.rs
++++ b/src/fenced_timeout/create_rollback_completion_rules.rs
+@@ -45,3 +45,3 @@
+         CreateRollbackObservation::Staged(result) => Abort(result),
+-        CreateRollbackObservation::Unknown(error) => ReadTerminal(error),
++        CreateRollbackObservation::Unknown(error) => ReturnError(error),
+         CreateRollbackObservation::Failed(error) => ReturnError(error),

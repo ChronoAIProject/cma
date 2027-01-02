@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
-@@ -66,3 +66,3 @@
+@@ -127,3 +127,3 @@
      (step is Superseded <==> observed is None)
 -        && (step is ReadReceipt <==> observed == Some(requested))
 +        && (step is ReadReceipt ==> observed == Some(requested))

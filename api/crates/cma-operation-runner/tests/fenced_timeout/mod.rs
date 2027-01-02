@@ -464,3 +464,21 @@ mod receiver_authority;
 mod receiver_composition;
 mod sandbox_terminal;
 mod provision_runtime_binding;
+
+mod cold_home_marker;
+
+mod cold_progress_commit;
+
+mod create_home_save;
+
+mod create_publication_completion;
+
+mod create_publication_parent;
+
+mod create_publication_precommit;
+
+mod create_rollback_companion;
+
+mod create_rollback_completion;
+
+mod prepared_child_publication;

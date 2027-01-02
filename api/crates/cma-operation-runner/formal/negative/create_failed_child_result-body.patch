@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/create_rollback_companion_rules.rs
++++ b/src/fenced_timeout/create_rollback_companion_rules.rs
+@@ -70,3 +70,4 @@
+     match (startup, workspace_failure) {
+-        (Some(startup), _) => CreateFailedChild::Startup(startup),
++        (Some(_), Some(event)) => CreateFailedChild::WorkspaceEvent(event),
++        (Some(startup), None) => CreateFailedChild::Startup(startup),
+         (None, Some(event)) => CreateFailedChild::WorkspaceEvent(event),

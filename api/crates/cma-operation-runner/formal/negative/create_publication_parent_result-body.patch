@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_publication_parent_rules.rs
++++ b/src/fenced_timeout/create_publication_parent_rules.rs
+@@ -51,3 +51,3 @@
+         CreatePublicationParent::Decoded { original, retained } => {
+-            if same(original, retained) {
++            if !same(original, retained) {
+                 Publish

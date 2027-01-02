@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_home.rs
++++ b/src/create_rollback/terminal_home.rs
+@@ -83,3 +83,3 @@
+         TerminalHomeAck::Accepted { retained, observed } => match retained {
+-            Some(receipt) => same_prepared_volume_receipt(receipt, observed),
++            Some(receipt) => !same_prepared_volume_receipt(receipt, observed),
+             None => false,

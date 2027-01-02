@@ -5,7 +5,8 @@ use crate::sandbox::worker::native_create::{ColdCreateReceipt, PreparedCreateRec
 use crate::store::sandbox_admission::atomic_create::create_publication_at;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::MongoSandboxCredentialStore;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use cma_operation_runner::fenced_timeout::prepared_create_store_rules::prepared_publication_receipt_matches;
+use cma_operation_runner::fenced_timeout::provision_store_rules::cold_publication_receipt_matches;
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{SandboxStoreError, Workspace};
 
@@ -21,6 +22,7 @@ mod publication_session;
 mod settlement;
 
 impl MongoSandboxStore {
+    // formal: blocked — Check the bootstrap receipt before reading publication time and invoking the existing Workspace, roster and session writers. | Async MongoDB read and transaction | fenced_timeout::provision_store_rules::cold_publication_receipt_matches | cold_bootstrap_replays_one_claim_one_mint_one_install
     pub(crate) async fn commit_cold_create(
         &self,
         ctx: &OperationContext,
@@ -28,11 +30,14 @@ impl MongoSandboxStore {
         receipt: ColdCreateReceipt,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || receipt.bootstrap.authority_fence != ctx.lease.op_fence
-            || receipt.bootstrap.receipt.rt_op_id
-                != ctx.keys().supervisor_operation_key("bootstrap").as_str()
-        {
+        let original_key = ctx.keys().supervisor_operation_key("bootstrap");
+        if !cold_publication_receipt_matches(
+            ctx.lease.op_kind,
+            ctx.lease.op_fence,
+            original_key.as_str(),
+            receipt.bootstrap.authority_fence,
+            &receipt.bootstrap.receipt.rt_op_id,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let committed_at = create_publication_at(self, ctx, at).await?;
@@ -50,6 +55,7 @@ impl MongoSandboxStore {
         .await
     }
 
+    // formal: blocked — The receipt rule chooses whether to read the publication time and enter the existing session writer. | Async MongoDB read and transaction | fenced_timeout::prepared_create_store_rules::prepared_publication_receipt_matches | prepared_publication_refuses_unbound_receipts_before_database_access
     pub(crate) async fn commit_prepared_create(
         &self,
         ctx: &OperationContext,
@@ -57,14 +63,16 @@ impl MongoSandboxStore {
         receipt: PreparedCreateReceipt,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-            || receipt.resources.authority_fence != ctx.lease.op_fence
-            || receipt.resources.receipt.rt_op_id
-                != ctx
-                    .keys()
-                    .supervisor_operation_key("prepare_agent_resources")
-                    .as_str()
-        {
+        let original_key = ctx
+            .keys()
+            .supervisor_operation_key("prepare_agent_resources");
+        if !prepared_publication_receipt_matches(
+            ctx.lease.op_kind,
+            ctx.lease.op_fence,
+            original_key.as_str(),
+            receipt.resources.authority_fence,
+            &receipt.resources.receipt.rt_op_id,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let committed_at = create_publication_at(self, ctx, at).await?;

@@ -1,6 +1,9 @@
 //! Resolve and admit the Agents a cold Workspace pins, with its publication.
 use crate::sandbox::worker::native_create::PinnedAgents;
 use crate::store::sandbox_mongo::{MongoSandboxStore, AGENT_PROFILE_REVISIONS};
+use cma_operation_runner::fenced_timeout::provision_store_rules::{
+    cold_roster_publication, ColdRosterAction, ColdRosterObservation,
+};
 use layer2_core::profiles::{AgentProfileRevision, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{SandboxStoreError, Workspace};
@@ -58,19 +61,24 @@ pub(super) fn admissions(
     let declared = workspace.profile.content.agent_profiles.len();
     let incomplete =
         || SandboxStoreError::InvalidTransaction("Create Workspace roster is unresolved");
-    let Some(pinned) = pinned else {
-        return if declared == 0 {
-            Ok(Vec::new())
-        } else {
-            Err(incomplete())
-        };
+    let pinned = match cold_roster_publication(declared, ColdRosterObservation::Revisions(pinned)) {
+        ColdRosterAction::Build(pinned) => pinned,
+        ColdRosterAction::Publish(admissions) => return Ok(admissions),
+        ColdRosterAction::Refuse => return Err(incomplete()),
+        ColdRosterAction::UseSlot(_) => unreachable!("no roster slot has been selected"),
     };
     let admissions = pinned
         .revisions
         .iter()
         .enumerate()
         .map(|(index, revision)| {
-            let index = u16::try_from(index).map_err(|_| incomplete())?;
+            let plan = cold_roster_publication::<&PinnedAgents, AgentAdmission>(
+                declared,
+                ColdRosterObservation::Slot(index),
+            );
+            let ColdRosterAction::UseSlot(index) = plan else {
+                return Err(incomplete());
+            };
             AgentAdmission::workspace_profile_slot(
                 workspace,
                 index,
@@ -81,8 +89,11 @@ pub(super) fn admissions(
             .map_err(|_| incomplete())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if admissions.len() != declared {
-        return Err(incomplete());
+    match cold_roster_publication::<&PinnedAgents, _>(
+        declared,
+        ColdRosterObservation::Admissions(admissions),
+    ) {
+        ColdRosterAction::Publish(admissions) => Ok(admissions),
+        _ => Err(incomplete()),
     }
-    Ok(admissions)
 }

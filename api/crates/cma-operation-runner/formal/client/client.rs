@@ -856,3 +856,30 @@ mod receiver_composition_client;
 mod sandbox_terminal_client;
 #[path = "provision_runtime_binding_client.rs"]
 mod provision_runtime_binding_client;
+
+#[path = "cold_home_marker_client.rs"]
+mod cold_home_marker_client;
+
+#[path = "cold_progress_commit_client.rs"]
+mod cold_progress_commit_client;
+
+#[path = "create_home_save_client.rs"]
+mod create_home_save_client;
+
+#[path = "create_publication_completion_client.rs"]
+mod create_publication_completion_client;
+
+#[path = "create_publication_parent_client.rs"]
+mod create_publication_parent_client;
+
+#[path = "create_publication_precommit_client.rs"]
+mod create_publication_precommit_client;
+
+#[path = "create_rollback_companion_client.rs"]
+mod create_rollback_companion_client;
+
+#[path = "create_rollback_completion_client.rs"]
+mod create_rollback_completion_client;
+
+#[path = "prepared_child_publication_client.rs"]
+mod prepared_child_publication_client;

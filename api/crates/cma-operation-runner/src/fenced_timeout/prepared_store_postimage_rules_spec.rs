@@ -40,4 +40,25 @@ pub open spec fn prepared_startup_receipt_result<M, R>(
     &&& (result matches Some(original) ==> original == receipt)
 }
 
+pub open spec fn prepared_child_graph_result(
+    owner: &str, sandbox: &str, rows: PreparedChildRows<'_>, equal: bool,
+) -> bool {
+    equal <==> ((rows.workspace_owner@, rows.worktree_owner@, rows.agent_owner@) == (owner@, owner@, owner@)
+        && (rows.workspace_sandbox@, rows.worktree_sandbox@, rows.agent_sandbox@) == (sandbox@, sandbox@, sandbox@)
+        && (rows.worktree_workspace@, rows.agent_workspace@, rows.agent_worktree@)
+            == (rows.workspace_id@, rows.workspace_id@, rows.worktree_id@)
+        && (rows.worktree_agent matches Some(associated) && associated@ == rows.agent_id@))
+}
+
+pub open spec fn prepared_child_resources_result(
+    rows: PreparedChildResources<'_>, provider: PreparedChildProvider<'_>, equal: bool,
+) -> bool {
+    let conversation = rows.conversation matches Some(id) && id@ == provider.conversation@;
+    let reservation = rows.reservation_conversation matches Some(id) && id@ == provider.conversation@;
+    let commit = rows.workspace_commit matches Some(id) && id@ == provider.commit@;
+    equal <==> (conversation && reservation && commit && provider.stream != 0
+        && (rows.agent@, rows.tree_commit@, rows.tree_path@, rows.branch@, rows.home@)
+            == (provider.agent@, provider.commit@, provider.path@, provider.branch@, provider.home@))
+}
+
 }

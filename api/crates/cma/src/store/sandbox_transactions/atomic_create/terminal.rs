@@ -1,8 +1,7 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
 use super::{
-    cold_home_dispatch, create_publication_at, create_slot_release,
-    matches_prepared_workspace, record_create_rollback_debts, settle_create_work,
-    CREATE_PUBLICATION_AT, HOME_DISPATCH,
+    cold_home_dispatch, create_publication_at, create_slot_release, matches_prepared_workspace,
+    record_create_rollback_debts, settle_create_work, CREATE_PUBLICATION_AT, HOME_DISPATCH,
 };
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
@@ -13,14 +12,23 @@ use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandbo
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, FenceCheck, GuardedWriteError,
-    TransitionOutcome,
+    transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::create_rollback::terminal_parent::{
+    rollback_parent_matches, terminal_parent_step, CreateRollbackParentStep, CreateRollbackSnapshot,
+};
+use cma_operation_runner::fenced_timeout::create_rollback_companion_rules::{
+    create_failed_child, create_failed_write, create_failure_payload, CreateFailedChild,
+    CreateFailedWrite,
+};
+use cma_operation_runner::fenced_timeout::create_rollback_completion_rules::{
+    create_rollback_completion, CreateRollbackAction, CreateRollbackObservation,
+};
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_rollback_startup;
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    Sandbox, SandboxStatus,
-    SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
+    Sandbox, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -44,36 +52,44 @@ async fn guard_rollback_snapshot(
     let row = scope
         .find_one(&store.sandboxes, doc! {"_id": parent.id.as_str()})
         .await
-        .map_err(ApplyError::Driver)?
-        .ok_or_else(conflict)?;
-    if replay::status(&row).map_err(ApplyError::Domain)? == SandboxStatus::Provisioning {
-        let current = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
-        if current.owner != parent.owner
-            || current.origin != parent.origin
-            || current.revision != parent.revision
-            || current.runtime != parent.runtime
-            || current.lifecycle.home != parent.lifecycle.home
-        {
-            return Err(conflict());
+        .map_err(ApplyError::Driver)?;
+    let CreateRollbackParentStep::DecodeStatus(row) =
+        terminal_parent_step(CreateRollbackSnapshot::Parent(row))
+    else {
+        return Err(conflict());
+    };
+    let status = replay::status(&row).map_err(ApplyError::Domain)?;
+    match terminal_parent_step(CreateRollbackSnapshot::Status { row, status }) {
+        CreateRollbackParentStep::CheckProvisioningParent(row) => {
+            let current =
+                crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
+            if !rollback_parent_matches(parent, &current) {
+                return Err(conflict());
+            }
+            let owner = scope
+                .update_one(
+                    &store.sandbox_admissions,
+                    doc! {"_id": parent.owner.as_str()},
+                    doc! {"$inc": {"fence": 1_i64}},
+                )
+                .await
+                .map_err(ApplyError::Driver)?;
+            match terminal_parent_step(CreateRollbackSnapshot::OwnerLock {
+                row,
+                matched: owner.matched_count,
+            }) {
+                CreateRollbackParentStep::Locked(row) => Ok(row),
+                _ => Err(conflict()),
+            }
         }
-        let owner = scope
-            .update_one(
-                &store.sandbox_admissions,
-                doc! {"_id": parent.owner.as_str()},
-                doc! {"$inc": {"fence": 1_i64}},
-            )
-            .await
-            .map_err(ApplyError::Driver)?;
-        if owner.matched_count != 1 {
-            return Err(conflict());
+        CreateRollbackParentStep::DecodeTerminalCustody(row) => {
+            crate::store::work_schema::sandbox_operation_lease(&row).map_err(ApplyError::Domain)?;
+            crate::store::work_schema::sandbox_terminal_receipt_fence(&row)
+                .map_err(ApplyError::Domain)?;
+            Ok(row)
         }
-    } else {
-        crate::store::work_schema::sandbox_operation_lease(&row).map_err(ApplyError::Domain)?;
-        crate::store::work_schema::sandbox_terminal_receipt_fence(&row)
-            .map_err(ApplyError::Domain)?;
+        _ => unreachable!("decoded status selects the provisioning or terminal parent read"),
     }
-
-    Ok(row)
 }
 
 impl MongoSandboxStore {
@@ -94,12 +110,14 @@ impl MongoSandboxStore {
             claim_cleanup,
         } = receipt;
         let parent = &parent;
-        if ctx.sandbox_id != parent.id || parent.status != SandboxStatus::Provisioning {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if (ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox) != startup.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let startup = create_rollback_startup(
+            ctx.sandbox_id.as_str(),
+            parent.id.as_str(),
+            parent.status,
+            ctx.lease.op_kind,
+            startup,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let committed_at = create_publication_at(self, ctx, at).await?;
         let at = committed_at.as_str();
         let mut failed = parent.clone();
@@ -112,20 +130,7 @@ impl MongoSandboxStore {
         )?;
         failed.runtime = None;
         settle_create_work(&mut failed, at);
-        let (class, detail) = match cause {
-            RollbackCause::Deadline => (
-                "sandbox_create_timeout",
-                "Sandbox creation did not complete",
-            ),
-            RollbackCause::EffectRefused => (
-                "sandbox_create_refused",
-                "Sandbox creation did not complete",
-            ),
-            RollbackCause::CreateCredentialExpiry => (
-                "terminal_security",
-                "The managed Sandbox credential expires within the safety margin",
-            ),
-        };
+        let (class, detail) = create_failure_payload(cause);
         let failure = layer2_core::sandbox::TypedFailure {
             class: class.into(),
             detail: detail.into(),
@@ -178,10 +183,10 @@ impl MongoSandboxStore {
         )
         .await?
         {
-            if matches!(settled, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-                self.notify_outbox_committed(&parent.id);
-            }
-            return Ok(settled);
+            return self.finish_create_rollback(
+                parent,
+                create_rollback_completion(CreateRollbackObservation::Preflight(settled)),
+            );
         }
         let mut scope = TransactionScope::start(&mut session)
             .await
@@ -205,45 +210,52 @@ impl MongoSandboxStore {
             let _ = replay::validate_cleanup(&persisted, ctx.lease.op_kind, claim_cleanup.as_ref())
                 .map_err(ApplyError::Domain)?;
             let result = scope.publish_sandbox_terminal(&phases, &write).await?;
-            if result == Confirmed::Replayed(()) {
-                return replay::confirm_replay(&persisted, &ctx.lease, claim_cleanup.as_ref())
-                    .map_err(ApplyError::Domain);
-            }
-            if result != Confirmed::Applied(()) {
-                return Ok(result);
-            }
+            let fail_cold_workspace = match create_failed_write(result, ctx.lease.op_kind) {
+                CreateFailedWrite::ConfirmReplay => {
+                    return replay::confirm_replay(&persisted, &ctx.lease, claim_cleanup.as_ref())
+                        .map_err(ApplyError::Domain);
+                }
+                CreateFailedWrite::Return(result) => return Ok(result),
+                CreateFailedWrite::VerifyHome {
+                    fail_cold_workspace,
+                } => fail_cold_workspace,
+            };
             #[cfg(test)]
             crate::sandbox::worker::native_create::SettledCreateRollbackDigest::record(
                 &parent.id, &canonical, &persisted,
             );
             replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
                 .map_err(ApplyError::Domain)?;
-            let workspace_failure = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+            let workspace_failure = if fail_cold_workspace {
                 Box::pin(self.fail_cold_workspace(&mut scope, &persisted, &failed, at)).await?
             } else {
                 None
             };
             let session = scope.release();
-            if let Some(startup) = startup.as_ref() {
-                Box::pin(fail_create_startup(
-                    self,
-                    session,
-                    parent,
-                    ctx,
-                    startup,
-                    &failure,
-                    &command_failure,
-                ))
-                .await?;
-            } else if let Some(event) = workspace_failure {
-                crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    session,
-                    &parent.id,
-                    at.to_owned(),
-                    event,
-                )
-                .await?;
+            match create_failed_child(startup.as_ref(), workspace_failure) {
+                CreateFailedChild::Startup(startup) => {
+                    Box::pin(fail_create_startup(
+                        self,
+                        session,
+                        parent,
+                        ctx,
+                        startup,
+                        &failure,
+                        &command_failure,
+                    ))
+                    .await?;
+                }
+                CreateFailedChild::WorkspaceEvent(event) => {
+                    crate::store::sandbox_events::append_in_transaction(
+                        self,
+                        session,
+                        &parent.id,
+                        at.to_owned(),
+                        event,
+                    )
+                    .await?;
+                }
+                CreateFailedChild::None => {}
             }
             record_create_rollback_debts(
                 self,
@@ -271,20 +283,29 @@ impl MongoSandboxStore {
             Ok(result)
         }
         .await;
-        if !matches!(result, Ok(Confirmed::Applied(()))) {
-            session.abort_guarded().await.map_err(unavailable)?;
-            let outcome = commit_error(result)?;
-            if matches!(outcome, Confirmed::Replayed(())) {
-                self.notify_outbox_committed(&parent.id);
+        match create_rollback_completion::<_, mongodb::error::Error>(
+            CreateRollbackObservation::Staged(result),
+        ) {
+            CreateRollbackAction::Commit => {}
+            CreateRollbackAction::Abort(staged) => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                let settled = commit_error(staged)?;
+                return self.finish_create_rollback(
+                    parent,
+                    create_rollback_completion(CreateRollbackObservation::Aborted(settled)),
+                );
             }
-            return Ok(outcome);
+            _ => unreachable!("a staged rollback either commits or aborts"),
         }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {
-                self.notify_outbox_committed(&parent.id);
-                Ok(Confirmed::Applied(()))
+        let observed = match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => CreateRollbackObservation::Committed,
+            CommitOutcome::Unknown(error) => CreateRollbackObservation::Unknown(error),
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                CreateRollbackObservation::Failed(error)
             }
-            CommitOutcome::Unknown(error) => {
+        };
+        let action = match create_rollback_completion(observed) {
+            CreateRollbackAction::ReadTerminal(error) => {
                 let confirmed = replay::confirm_unknown(
                     self,
                     &session,
@@ -294,12 +315,30 @@ impl MongoSandboxStore {
                     error,
                 )
                 .await?;
-                if matches!(confirmed, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                create_rollback_completion(CreateRollbackObservation::Readback(confirmed))
+            }
+            action => action,
+        };
+        self.finish_create_rollback(parent, action)
+    }
+
+    fn finish_create_rollback(
+        &self,
+        parent: &Sandbox,
+        action: CreateRollbackAction<ApplyError, mongodb::error::Error>,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        match action {
+            CreateRollbackAction::Finish {
+                result,
+                wake_outbox,
+            } => {
+                if wake_outbox {
                     self.notify_outbox_committed(&parent.id);
                 }
-                Ok(confirmed)
+                Ok(result)
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            CreateRollbackAction::ReturnError(error) => Err(unavailable(error)),
+            _ => unreachable!("a resolved Create rollback only returns its result"),
         }
     }
 }

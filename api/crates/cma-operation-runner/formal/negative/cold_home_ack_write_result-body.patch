@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules.rs
++++ b/src/fenced_timeout/provision_store_rules.rs
+@@ -123,3 +123,3 @@
+     match observed {
+-        ColdHomeAckObservation::WriteMatched(1) => ColdHomeAckWrite::Retained,
++        ColdHomeAckObservation::WriteMatched(1) => ColdHomeAckWrite::ReadCustody,
+         ColdHomeAckObservation::WriteMatched(_) => ColdHomeAckWrite::ReadCustody,

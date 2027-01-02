@@ -4,6 +4,13 @@ use crate::store::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_operation_runner::fenced_timeout::cold_progress_commit_rules::{
+    cold_progress_commit, ColdProgressAction, ColdProgressCommit, ColdProgressObservation,
+};
+use cma_operation_runner::fenced_timeout::create_home_save_rules::{
+    cold_progress_postimage_allowed, create_home_save, HomeEvidenceAction, HomeEvidenceSave,
+    HomeProgressResult,
+};
 use layer2_core::released_runtime::ReleasedLane;
 use mongodb::ClientSession;
 use std::future::Future;
@@ -67,16 +74,36 @@ impl MongoSandboxStore {
         let result = self
             .write_cold_create_progress(ctx, expected_revision, next, None, Some((filter, encoded)))
             .await;
-        if !matches!(result, Ok(TransitionOutcome::Applied)) {
-            if let Some(ack) = ack {
-                if self.retain_home_ack(ctx, next.owner.as_str(), ack).await?
-                    == TransitionOutcome::Superseded
-                {
-                    return Ok(TransitionOutcome::Superseded);
+        let result = match result {
+            Ok(TransitionOutcome::Applied) => {
+                HomeProgressResult::Applied(TransitionOutcome::Applied)
+            }
+            unapplied => HomeProgressResult::Unapplied(unapplied),
+        };
+        let next_action = create_home_save(HomeEvidenceSave::Progress {
+            result,
+            acknowledgement: ack,
+        });
+        match next_action {
+            HomeEvidenceAction::Finish(result) => result,
+            HomeEvidenceAction::Retain {
+                progress,
+                acknowledgement,
+            } => {
+                let result = self
+                    .retain_home_ack(ctx, next.owner.as_str(), acknowledgement)
+                    .await
+                    .map(|outcome| (outcome == TransitionOutcome::Superseded).then_some(outcome));
+                match create_home_save::<_, _, &layer3_adapter::HomeProvisionReceipt>(
+                    HomeEvidenceSave::Retention { progress, result },
+                ) {
+                    HomeEvidenceAction::Finish(result) => result,
+                    HomeEvidenceAction::Retain { .. } => {
+                        unreachable!("a Home retention reply resolves its progress attempt")
+                    }
                 }
             }
         }
-        result
     }
 
     async fn write_cold_create_progress(
@@ -88,15 +115,16 @@ impl MongoSandboxStore {
         dispatch: Option<(Document, Option<Document>)>,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
         let markers = cold_allocation_dispatch_forms(ctx)?;
-        if ctx.lease.phase != OpExecPhase::Executing
-            || next.id != ctx.sandbox_id
-            || next.status != SandboxStatus::Provisioning
-            || expected_revision.checked_add(1) != Some(next.revision)
-            || next.runtime.as_ref().is_some_and(|binding| {
-                binding.provision_generation != Some(ctx.runtime_generation)
-                    || !binding.valid_boot_id()
-            })
-        {
+        if !cold_progress_postimage_allowed(
+            ctx.sandbox_id.as_str(),
+            ctx.lease.phase,
+            expected_revision,
+            ctx.runtime_generation,
+            next.id.as_str(),
+            next.status,
+            next.revision,
+            next.runtime.as_ref(),
+        ) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "invalid cold create progress",
             ));
@@ -247,6 +275,7 @@ impl ColdCreateProgressDriver for MongoColdCreateProgressDriver<'_> {
     }
 }
 
+// formal: blocked — Run the selected start, write, abort and commit effects in order. | MongoDB session and Tokio backoff | fenced_timeout::cold_progress_commit_rules::cold_progress_commit | store::sandbox_admission::atomic_create::progress::save::tests::retries_write_conflict_on_start_apply_and_commit_retry
 async fn run_transactional_cold_create_progress<D: ColdCreateProgressDriver>(
     driver: &mut D,
 ) -> Result<TransitionOutcome, SandboxStoreError> {
@@ -260,45 +289,64 @@ async fn run_transactional_cold_create_progress<D: ColdCreateProgressDriver>(
         }
         let mut session = match driver.start().await {
             Ok(session) => session,
-            Err(error) if is_transient(&error) && attempt + 1 < TRANSACTION_ATTEMPTS => continue,
-            Err(error) => return Err(unavailable(error)),
-        };
-        let error = match driver.apply(&mut session).await {
-            Ok(TransitionOutcome::Applied) => match driver.commit(&mut session).await {
-                CommitOutcome::Committed => return Ok(TransitionOutcome::Applied),
-                CommitOutcome::Retry(_) => {
-                    if attempt + 1 == TRANSACTION_ATTEMPTS {
-                        return Err(unresolved());
-                    }
-                    continue;
+            Err(error) => {
+                let observed = ColdProgressObservation::<TransitionOutcome, _, SandboxStoreError>::StartFailed {
+                    transient: is_transient(&error),
+                    error,
+                };
+                match cold_progress_commit(attempt, TRANSACTION_ATTEMPTS, observed) {
+                    ColdProgressAction::Retry => continue,
+                    ColdProgressAction::DriverError(error) => return Err(unavailable(error)),
+                    _ => unreachable!("a failed start can only retry or report its error"),
                 }
-                CommitOutcome::Failed(_) | CommitOutcome::Unknown(_) => return Err(unresolved()),
+            }
+        };
+        let observed = match driver.apply(&mut session).await {
+            Ok(TransitionOutcome::Applied) => ColdProgressObservation::Applied,
+            Ok(outcome) => ColdProgressObservation::Refused(outcome),
+            Err(ProgressApplyError::Driver(error)) => ColdProgressObservation::DriverFailed {
+                transient: is_transient(&error),
+                error,
             },
-            Ok(outcome) => {
+            Err(ProgressApplyError::Domain(error)) => ColdProgressObservation::DomainFailed(error),
+        };
+        match cold_progress_commit(attempt, TRANSACTION_ATTEMPTS, observed) {
+            ColdProgressAction::Commit => {
+                let reply = match driver.commit(&mut session).await {
+                    CommitOutcome::Committed => ColdProgressCommit::Committed,
+                    CommitOutcome::Retry(_) => ColdProgressCommit::Retry,
+                    CommitOutcome::Failed(_) | CommitOutcome::Unknown(_) => {
+                        ColdProgressCommit::Unresolved
+                    }
+                };
+                let observed = ColdProgressObservation::<
+                    TransitionOutcome,
+                    mongodb::error::Error,
+                    SandboxStoreError,
+                >::Commit(reply);
+                match cold_progress_commit(attempt, TRANSACTION_ATTEMPTS, observed) {
+                    ColdProgressAction::Applied => return Ok(TransitionOutcome::Applied),
+                    ColdProgressAction::Retry => continue,
+                    ColdProgressAction::CommitUnresolved => return Err(unresolved()),
+                    _ => unreachable!("the commit reply can only resolve or retry its attempt"),
+                }
+            }
+            ColdProgressAction::AbortRefusal(result) => {
                 driver
                     .abort_refusal(&mut session)
                     .await
                     .map_err(unavailable)?;
-                return Ok(outcome);
+                return result;
             }
-            Err(ProgressApplyError::Driver(error)) if is_transient(&error) => {
+            ColdProgressAction::AbortThenRetry => {
                 driver.abort_best_effort(&mut session).await;
-                error
+                continue;
             }
-            Err(ProgressApplyError::Driver(error)) => {
+            ColdProgressAction::AbortThenReturn(error) => {
                 driver.abort_best_effort(&mut session).await;
                 return Err(unavailable(error));
             }
-            Err(ProgressApplyError::Domain(error)) => {
-                driver
-                    .abort_refusal(&mut session)
-                    .await
-                    .map_err(unavailable)?;
-                return Err(error);
-            }
-        };
-        if attempt + 1 == TRANSACTION_ATTEMPTS {
-            return Err(unavailable(error));
+            _ => unreachable!("the guarded write selects commit or one abort path"),
         }
     }
     unreachable!("cold create progress has a nonzero transaction attempt limit")

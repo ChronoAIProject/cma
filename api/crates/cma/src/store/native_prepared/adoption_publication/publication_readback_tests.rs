@@ -1,5 +1,57 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::Bson;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_publication_refuses_unbound_receipts_before_database_access() {
+    let fixture = executed().await;
+    let attempt = observed(&fixture.database).await;
+
+    let mut wrong_kind = fixture.operation.clone();
+    wrong_kind.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    let mut wrong_fence = fixture.receipt();
+    wrong_fence.resources.authority_fence = 0;
+    let mut wrong_key = fixture.receipt();
+    wrong_key.resources.receipt.rt_op_id = "unrelated-receipt".into();
+
+    for (operation, receipt) in [
+        (&wrong_kind, fixture.receipt()),
+        (&fixture.operation, wrong_fence),
+        (&fixture.operation, wrong_key),
+    ] {
+        let result = constructed(|| {
+            attempt
+                .store
+                .commit_prepared_create(operation, &fixture.custody, receipt, &fixture.at)
+        })
+        .await;
+        assert_eq!(result, Err(SandboxStoreError::Conflict));
+        assert!(attempt.sent.lock().unwrap().is_empty());
+    }
+
+    assert_eq!(attempt.commit(&fixture).await, Ok(Confirmed::Applied(())));
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_rollback_refuses_the_wrong_kind_or_phase_before_database_access() {
+    let fixture = executed().await;
+    let observer = observed(&fixture.database).await;
+    let mut wrong_kind = fixture.operation.clone();
+    wrong_kind.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    wrong_kind.lease.phase = OpExecPhase::FencingRollback;
+
+    for request in [&fixture.operation, &wrong_kind] {
+        assert!(matches!(
+            constructed(|| observer.store.read_prepared_rollback(request)).await,
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert!(observer.sent.lock().unwrap().is_empty());
+    }
+    fixture.database.drop().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -55,6 +107,10 @@ async fn stale_publication_custody_reports_malformed_lease_and_terminal_result()
             .await
             .unwrap();
     }
+    assert_eq!(attempt.commit(&fixture).await, Ok(Confirmed::Superseded));
+    attempt.assert_reads_only();
+    let removed = sandboxes.delete_one(doc! {"_id": id}).await.unwrap();
+    assert_eq!(removed.deleted_count, 1);
     assert_eq!(attempt.commit(&fixture).await, Ok(Confirmed::Superseded));
     attempt.assert_reads_only();
     fixture.database.drop().await.unwrap();

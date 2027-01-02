@@ -9,7 +9,7 @@ use crate::sandbox::prepared_create_replay_test_support::ExecutedCreate;
 use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed, OperationContext};
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::sandbox_mongo::MongoSandboxStore;
-use futures_util::TryStreamExt;
+use futures_util::{FutureExt, TryStreamExt};
 use layer2_core::sandbox::store::SandboxEventStore;
 use layer2_core::sandbox::{SandboxEvent, SandboxStoreError};
 use mongodb::bson::{doc, oid::ObjectId, Document};
@@ -21,6 +21,42 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use tokio::sync::oneshot;
+
+#[test]
+fn transaction_snapshot_requires_the_original_reservation_document() {
+    use cma_operation_runner::fenced_timeout::create_terminal_store_rules::CreatePublicationGuardStep::{
+        Refuse, Stage,
+    };
+
+    let token = ObjectId::new();
+    let original = doc! {
+        "token": token,
+        "op_fence": 17_i64,
+        "lsid": {"id": "synthetic-session"},
+    };
+    let reservation = super::PublicationSession::running(original.clone()).unwrap();
+    let exact = doc! {PUBLICATION_SESSION: original.clone()};
+    let missing = doc! {};
+    let malformed = doc! {PUBLICATION_SESSION: "synthetic"};
+    let mut replaced = original.clone();
+    replaced.insert("token", ObjectId::new());
+    let mut changed_session = original.clone();
+    changed_session.insert("lsid", doc! {"id": "other-session"});
+    let mut extra = original;
+    extra.insert("unrecognised", 1);
+
+    assert_eq!(reservation.snapshot_guard(Some(&exact)), Stage);
+    assert_eq!(reservation.snapshot_guard(None), Refuse);
+    for foreign in [
+        missing,
+        malformed,
+        doc! {PUBLICATION_SESSION: replaced},
+        doc! {PUBLICATION_SESSION: changed_session},
+        doc! {PUBLICATION_SESSION: extra},
+    ] {
+        assert_eq!(reservation.snapshot_guard(Some(&foreign)), Refuse);
+    }
+}
 
 tokio::task_local! {
     pub(super) static RUNNING_OVERRIDE: Arc<Mutex<std::collections::HashSet<ObjectId>>>;
@@ -57,9 +93,18 @@ async fn replace(ctx: &OperationContext, replacements: &Mutex<HashMap<String, Re
 /// before the writer handles the reply: it signals, then waits for release.
 type Pause = (oneshot::Sender<()>, oneshot::Receiver<()>);
 static PAUSES: LazyLock<Mutex<HashMap<String, Pause>>> = LazyLock::new(Mutex::default);
+static CLEAR_PAUSES: LazyLock<Mutex<HashMap<String, Pause>>> = LazyLock::new(Mutex::default);
 
 pub(super) async fn reserved(ctx: &OperationContext) {
-    let pause = PAUSES.lock().unwrap().remove(ctx.sandbox_id.as_str());
+    pause_at(ctx, &PAUSES).await;
+}
+
+pub(super) async fn before_clear(ctx: &OperationContext) {
+    pause_at(ctx, &CLEAR_PAUSES).await;
+}
+
+async fn pause_at(ctx: &OperationContext, pauses: &Mutex<HashMap<String, Pause>>) {
+    let pause = pauses.lock().unwrap().remove(ctx.sandbox_id.as_str());
     if let Some((reached, release)) = pause {
         reached.send(()).unwrap();
         release.await.unwrap();
@@ -324,6 +369,72 @@ async fn a_reservation_replaced_before_its_start_never_starts_a_transaction() {
     fixture.database.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn a_changed_create_parent_refuses_all_companion_writes() {
+    let fixture = executed().await;
+    let id = fixture.receipt.parent.id.as_str();
+    let sandboxes = fixture.store.sandboxes.clone();
+    let mut before = rows(&fixture).await;
+    let stored = before.collections[0]
+        .iter_mut()
+        .find(|row| row.get_str("_id").ok() == Some(id))
+        .unwrap();
+    let original_activity = &fixture.receipt.parent.last_activity_at;
+    let changed_activity = if original_activity == "2027-01-01T18:00:01.000Z" {
+        "2027-01-01T18:00:02.000Z"
+    } else {
+        "2027-01-01T18:00:01.000Z"
+    };
+    stored
+        .get_document_mut("record")
+        .unwrap()
+        .insert("last_activity_at", changed_activity);
+    assert_eq!(
+        crate::store::sandboxes::read_sandbox(stored)
+            .unwrap()
+            .last_activity_at,
+        changed_activity
+    );
+
+    let planted = (
+        sandboxes,
+        doc! { "record.last_activity_at": changed_activity },
+    );
+    REPLACEMENTS.lock().unwrap().insert(id.to_owned(), planted);
+    let attempt = observed(&fixture.database).await;
+    assert!(matches!(
+        attempt.commit(&fixture).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(!REPLACEMENTS.lock().unwrap().contains_key(id));
+
+    let (starts, kills, _) = attempt.effects();
+    assert_eq!((starts, kills), (1, 0));
+    {
+        let sent = attempt.sent.lock().unwrap();
+        assert!(sent.iter().any(|(name, _)| name == "abortTransaction"));
+        assert!(!sent.iter().any(|(name, _)| name == "commitTransaction"));
+        let transaction_writes: Vec<_> = sent
+            .iter()
+            .filter(|(name, command)| {
+                command.get_bool("autocommit").ok() == Some(false)
+                    && matches!(
+                        name.as_str(),
+                        "insert" | "update" | "findAndModify" | "delete"
+                    )
+            })
+            .map(|(name, command)| (name.as_str(), command.get_str(name).unwrap()))
+            .collect();
+        assert_eq!(transaction_writes, [("update", "sandboxes")]);
+    }
+
+    let mut after = rows(&fixture).await;
+    assert_eq!(after.take_record(id), None);
+    assert_eq!(after, before);
+    fixture.database.drop().await.unwrap();
+}
+
 /// An attempt whose reservation stays byte-identical while its lease lapses,
 /// its original deadline passes or a successor takes custody, between its
 /// reservation write and its transaction start, starts nothing: no
@@ -443,6 +554,53 @@ async fn an_observer_never_ends_a_session_whose_reservation_reply_is_outstanding
     let mut settled = rows(&fixture).await;
     assert_eq!(settled.take_record(id), None);
     eprintln!("observer during the reservation reply: {observed:?}; kills 0, transactions 0");
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn confirmed_create_clears_the_reservation_before_notifying() {
+    let fixture = executed().await;
+    let observer = observed(&fixture.database).await;
+    let id = fixture.receipt.parent.id.as_str();
+    let (reached, at_clear) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    assert!(CLEAR_PAUSES
+        .lock()
+        .unwrap()
+        .insert(id.to_owned(), (reached, released))
+        .is_none());
+
+    let mut publication = observer.commit(&fixture);
+    tokio::select! {
+        result = &mut publication => panic!("publication finished before clearing: {result:?}"),
+        reached = at_clear => reached.unwrap(),
+    }
+    let store = &observer.store;
+    let committed = store
+        .sandboxes
+        .find_one(doc! {"_id": id})
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.get_str("status").unwrap(), "active");
+    assert!(committed.contains_key(PUBLICATION_SESSION));
+    assert!(store.sandbox_admitted.notified().now_or_never().is_none());
+    assert!(store.agent_admitted.notified().now_or_never().is_none());
+
+    release.send(()).unwrap();
+    assert_eq!(publication.await, Ok(Confirmed::Applied(())));
+    assert!(store.sandbox_admitted.notified().now_or_never().is_some());
+    assert!(store.agent_admitted.notified().now_or_never().is_some());
+    let settled = store
+        .sandboxes
+        .find_one(doc! {"_id": id})
+        .read_concern(mongodb::options::ReadConcern::majority())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!settled.contains_key(PUBLICATION_SESSION));
     fixture.database.drop().await.unwrap();
 }
 

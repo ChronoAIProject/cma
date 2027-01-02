@@ -1,5 +1,6 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_publication_timestamp;
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_workspace_authority;
 
 #[path = "progress/save.rs"]
@@ -233,6 +234,7 @@ pub(in crate::store) fn cold_home_dispatch(
 
 /// Recover the actual timestamp of the committed result so B1 can compare
 /// the same mutation and companion receipt when the caller retries.
+// formal: blocked — Read the original terminal row and decode its timestamp before selecting the exact replay time. | Async MongoDB and BSON | fenced_timeout::create_terminal_store_rules::create_publication_timestamp | a_settled_create_replays_by_reads_alone_after_its_deadline
 pub(in crate::store) async fn create_publication_at(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
@@ -251,10 +253,8 @@ pub(in crate::store) async fn create_publication_at(
         .read_concern(mongodb::options::ReadConcern::majority())
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(row) = row else {
-        return Ok(proposed.to_owned());
-    };
-    row.get_str(CREATE_PUBLICATION_AT)
+    let observed = row.as_ref().map(|row| row.get_str(CREATE_PUBLICATION_AT));
+    create_publication_timestamp(proposed, observed)
         .map(str::to_owned)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }

@@ -1,11 +1,37 @@
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
-    prepared_child_fence, prepared_ready_sequence, prepared_startup_receipt,
-    prepared_workspace_authority, PreparedStartupSource,
+    prepared_child_fence, prepared_child_graph_matches, prepared_child_resources_match,
+    prepared_ready_sequence, prepared_startup_receipt, prepared_workspace_authority,
+    PreparedChildProvider, PreparedChildResources, PreparedChildRows, PreparedStartupSource,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_prepared_child_graph(agent_owner: &str, associated: Option<&str>) {
+    let same = prepared_child_graph_matches("owner", "sandbox", PreparedChildRows {
+        workspace_id: "workspace", workspace_owner: "owner", workspace_sandbox: "sandbox",
+        worktree_id: "tree", worktree_owner: "owner", worktree_sandbox: "sandbox",
+        worktree_workspace: "workspace", worktree_agent: associated,
+        agent_id: "agent", agent_owner, agent_sandbox: "sandbox",
+        agent_workspace: "workspace", agent_worktree: "tree",
+    });
+    let ghost association = associated matches Some(recorded) && recorded@ == "agent"@;
+    assert(same <==> (agent_owner@ == "owner"@ && association)); // checks prepared_child_graph_result with prepared_store_postimage_client::check_prepared_child_graph in fenced_timeout::prepared_store_postimage::prepared_publication_binds_provider_receipt_to_the_stored_children
+}
+
+pub fn check_prepared_child_resources(stream: u128, reservation_conversation: Option<&str>) {
+    let selected = prepared_child_resources_match(PreparedChildResources {
+        agent: "agent", conversation: Some("conversation"), reservation_conversation,
+        workspace_commit: Some("commit"), tree_commit: "commit", tree_path: "path",
+        branch: "branch", home: "home",
+    }, PreparedChildProvider {
+        agent: "agent", conversation: "conversation", commit: "commit", path: "path",
+        branch: "branch", home: "home", stream,
+    });
+    let ghost retained = reservation_conversation matches Some(id) && id@ == "conversation"@;
+    assert(selected <==> (stream != 0 && retained)); // checks prepared_child_resources_result with prepared_store_postimage_client::check_prepared_child_resources in fenced_timeout::prepared_store_postimage::prepared_publication_binds_provider_receipt_to_the_stored_children
+}
 
 pub fn check_prepared_child_fence(lease: u64, accepted: u64, next: u64) {
     let output = prepared_child_fence(lease, accepted, next);

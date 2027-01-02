@@ -1,0 +1,6 @@
+--- a/src/create_rollback/terminal_home_spec.rs
++++ b/src/create_rollback/terminal_home_spec.rs
+@@ -30,3 +30,2 @@
+             &&& (valid ==> retained is Some)
+-            &&& (retained is Some ==> valid == layer3_adapter::prepared_volume_receipt_equal(retained->0, observed))
+         },

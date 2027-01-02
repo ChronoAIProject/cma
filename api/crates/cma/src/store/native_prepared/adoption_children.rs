@@ -13,8 +13,13 @@ use crate::store::sandbox_admission::atomic_create::{
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
+use cma_operation_runner::fenced_timeout::prepared_child_publication_rules::{
+    prepared_attachment, PreparedAttachmentInput,
+};
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
-    prepared_ready_sequence, prepared_startup_receipt, PreparedStartupSource,
+    prepared_child_graph_matches, prepared_child_resources_match, prepared_ready_sequence,
+    prepared_startup_receipt, PreparedChildProvider, PreparedChildResources, PreparedChildRows,
+    PreparedStartupSource,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
@@ -61,30 +66,53 @@ impl MongoSandboxStore {
                 .map_err(ApplyError::Domain)?;
         let provider = &completed.resources.receipt;
         let conversation: &str = provider.conversation_id.0.as_ref();
-        if workspace.owner != parent.owner
-            || tree.owner != parent.owner
-            || agent.owner != parent.owner
-            || workspace.sandbox_id != parent.id
-            || tree.sandbox_id != parent.id
-            || agent.sandbox_id != parent.id
-            || tree.workspace_id != workspace.id
-            || agent.workspace_id != workspace.id
-            || agent.worktree_id != tree.id
-            || tree.agent_id.as_ref() != Some(&agent.id)
-            || workspace.profile != completed.lineage.workspace_profile
+        if !prepared_child_graph_matches(
+            parent.owner.as_str(),
+            parent.id.as_str(),
+            PreparedChildRows {
+                workspace_id: workspace.id.as_str(),
+                workspace_owner: workspace.owner.as_str(),
+                workspace_sandbox: workspace.sandbox_id.as_str(),
+                worktree_id: tree.id.as_str(),
+                worktree_owner: tree.owner.as_str(),
+                worktree_sandbox: tree.sandbox_id.as_str(),
+                worktree_workspace: tree.workspace_id.as_str(),
+                worktree_agent: tree.agent_id.as_ref().map(|id| id.as_str()),
+                agent_id: agent.id.as_str(),
+                agent_owner: agent.owner.as_str(),
+                agent_sandbox: agent.sandbox_id.as_str(),
+                agent_workspace: agent.workspace_id.as_str(),
+                agent_worktree: agent.worktree_id.as_str(),
+            },
+        ) || workspace.profile != completed.lineage.workspace_profile
             || !matches!(&agent.origin, AgentOrigin::Lifecycle { operation_id }
                 if operation_id == &completed.lineage.ownership_operation)
-            || agent.work.warm_conversation_id.as_deref() != Some(conversation)
-            || member.conversation_id.as_deref() != Some(conversation)
-            || workspace.resolved_commit.as_ref() != Some(&provider.resources.base_commit)
-            || tree.path != provider.resources.worktree_path
-            || provider.resources.branch
-                != crate::sandbox::native_prepared::prepared_worktree_branch(parent.id.as_str())
-            || tree.base_commit != provider.resources.base_commit
-            || provider.resources.agent_id.as_str() != agent.id.as_str()
-            || provider.resources.home != format!("/home/cma/.cma/agents/{}/home", agent.id)
-            || provider.output_stream_id.is_nil()
         {
+            return Err(conflict());
+        }
+        let branch = crate::sandbox::native_prepared::prepared_worktree_branch(parent.id.as_str());
+        let home = format!("/home/cma/.cma/agents/{}/home", agent.id);
+        if !prepared_child_resources_match(
+            PreparedChildResources {
+                agent: agent.id.as_str(),
+                conversation: agent.work.warm_conversation_id.as_deref(),
+                reservation_conversation: member.conversation_id.as_deref(),
+                workspace_commit: workspace.resolved_commit.as_deref(),
+                tree_commit: &tree.base_commit,
+                tree_path: &tree.path,
+                branch: &branch,
+                home: &home,
+            },
+            PreparedChildProvider {
+                agent: provider.resources.agent_id.as_str(),
+                conversation,
+                commit: &provider.resources.base_commit,
+                path: &provider.resources.worktree_path,
+                branch: &provider.resources.branch,
+                home: &provider.resources.home,
+                stream: provider.output_stream_id.as_u128(),
+            },
+        ) {
             return Err(conflict());
         }
         let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
@@ -166,27 +194,37 @@ impl MongoSandboxStore {
             "op_create_prepared_result",
             mongodb::bson::serialize_to_document(&completed.resources).map_err(create_corrupt)?,
         );
-        let runtime = parent.runtime.as_ref().ok_or_else(conflict)?;
-        let generation = agent.conversation.runtime_generation.ok_or_else(conflict)?;
-        if generation == 0 || runtime.provision_generation != Some(generation) {
-            return Err(conflict());
-        }
-        let boot_id = runtime.boot_id.as_deref().ok_or_else(conflict)?;
-        let signed = |value: u64| i64::try_from(value).map_err(|_| conflict());
+        let attachment = prepared_attachment(
+            parent
+                .runtime
+                .as_ref()
+                .map(|runtime| PreparedAttachmentInput {
+                    runtime: &runtime.runtime_id,
+                    bound_generation: runtime.provision_generation,
+                    boot: runtime.boot_id.as_deref(),
+                    operation: &provider.rt_op_id,
+                    authority: completed.resources.authority_fence,
+                    conversation,
+                    stream: &provider.output_stream_id,
+                }),
+            agent.conversation.runtime_generation,
+        )
+        .ok_or_else(conflict)?;
         agent_fields.insert(
             "runtime_attachment",
             doc! {
                 "version": 1_i64,
-                "runtime_id": &runtime.runtime_id,
-                "provision_generation": signed(generation)?,
-                "boot_id": boot_id,
-                "rt_op_id": &provider.rt_op_id,
-                "authority_fence": signed(completed.resources.authority_fence)?,
-                "conversation_id": conversation,
-                "conversation_generation": signed(generation)?,
-                "stream_id": provider.output_stream_id.to_string(),
+                "runtime_id": attachment.runtime,
+                "provision_generation": attachment.generation,
+                "boot_id": attachment.boot,
+                "rt_op_id": attachment.operation,
+                "authority_fence": attachment.authority,
+                "conversation_id": attachment.conversation,
+                "conversation_generation": attachment.generation,
+                "stream_id": attachment.stream.to_string(),
             },
         );
+        let signed = |value: u64| i64::try_from(value).map_err(|_| conflict());
         let mut workspace_fields =
             crate::store::workspaces::workspace_replacement_fields(&workspace)
                 .map_err(ApplyError::Domain)?;

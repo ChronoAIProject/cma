@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn create_prior_session_shape(fields: usize, uuid_width: Option<usize>) -> bool {
+-    fields == 1 && uuid_width == Some(16)
++    uuid_width == Some(16)
+ }

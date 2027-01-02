@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -43,3 +43,3 @@
+     &&& (outcome is ReadCustody <==> write matches Ok(None))
+-    &&& (outcome matches CreateReservationWrite::Failed(error) ==> write == Err(error))
++    &&& (outcome is Failed ==> write is Err)
+ }

@@ -1,3 +1,4 @@
+use crate::sandbox::worker::native_create::ColdCreateReceipt;
 use super::*;
 use crate::sandbox::worker_tests::native_pool_tests::NATIVE_POOL_FIXTURE_IMAGE;
 #[path = "bootstrap/binding_fixture.rs"]
@@ -350,6 +351,7 @@ async fn exercise_bootstrap_with_policy(
         .await
         .unwrap();
     assert_eq!(retained.bootstrap, receipt.bootstrap);
+    assert_receipt_refuses_before_publication_read(&store, &custody, &ctx, &receipt, &at).await;
     use crate::runtime_request_audit::tests::LogCapture;
     use crate::sandbox::native_image_update::NativeImageUpdate;
     use crate::sandbox::scoped_sandbox_effects::{RetainedReceipt, RetainedSandboxEffects};
@@ -528,4 +530,41 @@ async fn exercise_bootstrap_with_policy(
     }
     assert!(harness.actions.snapshot().is_empty());
     database.drop().await.unwrap();
+}
+
+async fn assert_receipt_refuses_before_publication_read(
+    store: &MongoSandboxStore,
+    custody: &crate::store::MongoSandboxCredentialStore,
+    ctx: &OperationContext,
+    receipt: &ColdCreateReceipt,
+    at: &str,
+) {
+    use layer2_core::sandbox::lifecycle::MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
+
+    let original = &receipt.bootstrap.receipt.rt_op_id;
+    for (kind, fence, key) in [
+        (ClaimPreparedSandbox, u64::MAX, original.as_str()),
+        (ProvisionSandbox, ctx.lease.op_fence, original.as_str()),
+        (ProvisionSandbox, u64::MAX, "different-bootstrap-effect"),
+    ] {
+        // Reaching the publication read would report the overflowing fence
+        // as corrupt. The incorrect receipt must return Conflict first.
+        let mut context = ctx.clone();
+        context.lease.op_kind = kind;
+        context.lease.op_fence = u64::MAX;
+        let mut bootstrap = receipt.bootstrap.clone();
+        bootstrap.authority_fence = fence;
+        bootstrap.receipt.rt_op_id = key.into();
+        let refused = ColdCreateReceipt {
+            parent: receipt.parent.clone(),
+            credential: receipt.credential.clone(),
+            workspace: receipt.workspace.clone(),
+            pinned_agents: None,
+            bootstrap,
+        };
+        assert_eq!(
+            Box::pin(store.commit_cold_create(&context, custody, refused, at)).await,
+            Err(SandboxStoreError::Conflict)
+        );
+    }
 }

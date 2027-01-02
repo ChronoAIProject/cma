@@ -5,6 +5,10 @@ use std::sync::Arc;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_operation_runner::fenced_timeout::create_home_store_rules::{
+    create_home_release, create_rollback_debts, CreateBoundHome, CreateHomeRelease,
+};
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_slot_release_origin;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -238,24 +242,22 @@ pub(in crate::store) async fn insert_create_with_guard(
 
 /// Add these fields to the guarded Failed publication in the transaction
 /// holding the owner admission fence.
+// formal: blocked — Encode the selected original operation and fence in the owner slot release fields. | BSON and Serde | fenced_timeout::create_terminal_store_rules::create_slot_release_origin | create_dispatch_and_slot_release_keep_the_original_fence
 pub(in crate::store) fn create_slot_release(
     ctx: &OperationContext,
 ) -> Result<Document, ApplyError> {
-    if !matches!(ctx.resource, OperationResource::Sandbox)
-        || ctx.lease.phase != OpExecPhase::FencingRollback
-        || !matches!(
-            ctx.lease.op_kind,
-            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-        )
-        || ctx.lease.op_id.is_empty()
-        || ctx.lease.originating_fence() == 0
-        || ctx.lease.originating_fence() > ctx.lease.op_fence
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
+    let (operation, fence) = create_slot_release_origin(
+        &ctx.resource,
+        ctx.lease.op_kind,
+        ctx.lease.phase,
+        &ctx.lease.op_id,
+        ctx.lease.originating_fence(),
+        ctx.lease.op_fence,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let origin = OwnerSlotReleaseOrigin {
-        op_id: Some(ctx.lease.op_id.clone()),
-        op_fence: ctx.lease.originating_fence(),
+        op_id: Some(operation.to_owned()),
+        op_fence: fence,
     };
     Ok(doc! {
         "owner_slot_released": true,
@@ -323,17 +325,18 @@ pub(in crate::store) async fn record_create_rollback_debts(
         .home
         .as_deref()
         .map(|home| rollback_home(home, ctx))
-        .transpose()?
-        .flatten();
+        .transpose()
+        .map(Option::flatten);
+    let debts = create_rollback_debts(sandbox.credential.source.is_managed(), home)?;
     let writer = store.outbox_debts();
     let guard = create_guard(sandbox, ctx);
-    if sandbox.credential.source.is_managed() {
+    if debts.activate_credential_guard {
         writer
             .activate_guard(tx, &guard, &Op1RollbackAuthority, now_ms)
             .await
             .map_err(debt_error)?;
     }
-    if let Some(home) = home {
+    if let Some(home) = debts.home {
         writer
             .upsert_pending(tx, &guard.origin, &[home], now_ms)
             .await
@@ -342,50 +345,61 @@ pub(in crate::store) async fn record_create_rollback_debts(
     Ok(())
 }
 
+// formal: blocked — Render the cleanup intent selected from the original Home receipt, reservation and release state. | Stored Home and provider types | fenced_timeout::create_home_store_rules::create_home_release | journaled_create_retains_the_original_home_reply_after_failed_publication
 fn rollback_home(
     home: &SandboxHome,
     ctx: &OperationContext,
 ) -> Result<Option<PendingIntent>, ApplyError> {
-    if home.released {
-        return Ok(None);
-    }
-    if let Some(receipt) = &home.receipt {
-        let (allocation_id, allocation_uid) = match &receipt.native_authority {
-            Some(native) => (
-                native.claim.sandbox_name.as_ref().ok_or_else(|| {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(
-                        "create rollback native home lacks its member identity".into(),
-                    ))
-                })?,
-                &native.sandbox_uid,
-            ),
-            None => (&receipt.storage_reference, &receipt.storage_generation),
-        };
-        return Ok(Some(PendingIntent::HomeStorageRelease(Box::new(
-            HomeTarget {
-                allocation_id: allocation_id.clone(),
-                allocation_uid: allocation_uid.clone(),
-                home: home.request.clone(),
-                receipt: Some(receipt.clone()),
-            },
-        ))));
-    }
-    if home.native_pool.is_none() && ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
-        return Ok(Some(home_dispatch::outstanding_debt(ctx, &home.request)));
-    }
-    let native = home.native_pool.as_ref().ok_or_else(|| {
-        ApplyError::Domain(SandboxStoreError::Corrupt(
-            "create rollback home lacks its allocation authority".into(),
-        ))
-    })?;
-    let cleanup = native.cleanup.clone().unwrap_or_else(|| NativePoolCleanup {
-        request: native.request.clone(),
-        claim: native.claim.clone(),
-        members: Vec::new(),
+    let receipt = home.receipt.as_ref().map(|receipt| CreateBoundHome {
+        receipt,
+        storage: (&receipt.storage_reference, &receipt.storage_generation),
+        member: receipt.native_authority.as_ref().map(|native| {
+            (
+                native.claim.sandbox_name.as_deref(),
+                native.sandbox_uid.as_str(),
+            )
+        }),
     });
-    Ok(Some(PendingIntent::HomeReservationRelease(Box::new(
-        cleanup,
-    ))))
+    let reservation = home
+        .native_pool
+        .as_deref()
+        .map(|native| (native, native.cleanup.as_ref()));
+    let plan = create_home_release(ctx.lease.op_kind, home.released, receipt, reservation);
+    let intent = match plan {
+        CreateHomeRelease::None => return Ok(None),
+        CreateHomeRelease::Storage {
+            receipt,
+            allocation,
+            uid,
+        } => PendingIntent::HomeStorageRelease(Box::new(HomeTarget {
+            allocation_id: allocation.to_owned(),
+            allocation_uid: uid.to_owned(),
+            home: home.request.clone(),
+            receipt: Some(receipt.clone()),
+        })),
+        CreateHomeRelease::Dispatched => home_dispatch::outstanding_debt(ctx, &home.request),
+        CreateHomeRelease::Reservation(native) => {
+            PendingIntent::HomeReservationRelease(Box::new(NativePoolCleanup {
+                request: native.request.clone(),
+                claim: native.claim.clone(),
+                members: Vec::new(),
+            }))
+        }
+        CreateHomeRelease::RetainedCleanup(cleanup) => {
+            PendingIntent::HomeReservationRelease(Box::new(cleanup.clone()))
+        }
+        CreateHomeRelease::MissingMember => {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "create rollback native home lacks its member identity".into(),
+            )));
+        }
+        CreateHomeRelease::MissingAuthority => {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "create rollback home lacks its allocation authority".into(),
+            )));
+        }
+    };
+    Ok(Some(intent))
 }
 
 fn create_guard(sandbox: &Sandbox, ctx: &OperationContext) -> GuardRef {

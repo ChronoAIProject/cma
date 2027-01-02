@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_rollback_companion_rules_spec.rs
++++ b/src/fenced_timeout/create_rollback_companion_rules_spec.rs
+@@ -25,3 +25,2 @@
+     &&& (plan is None <==> (startup is None && workspace_failure is None))
+-    &&& (plan matches CreateFailedChild::Startup(original) ==> startup == Some(original))
+     &&& (plan matches CreateFailedChild::WorkspaceEvent(original) ==> workspace_failure == Some(original))
