@@ -116,7 +116,7 @@ impl MongoAuthStore {
         }
     }
 
-    // formal: blocked — Reuse an open owner's mark or fence, create and read the winning mark before commit. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
+    // formal: blocked — Reuse an open owner's mark or fence, create and read the winning mark before commit. | async, MongoDB | Decided by access_publication::publication. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
     pub(super) async fn take_access_mark(
         &self,
         owner: &SubjectId,
@@ -185,7 +185,7 @@ impl MongoAuthStore {
         ))
     }
 
-    // formal: blocked — Fence the original mark, read deletion under the fence and write the expected subject in that transaction. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
+    // formal: blocked — Fence the original mark, read deletion under the fence and write the expected subject in that transaction. | async, MongoDB | Decided by access_publication::publication. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
     pub(super) async fn publish_marked_access(
         &self,
         mark: &str,
@@ -339,7 +339,7 @@ fn unavailable(error: mongodb::error::Error) -> StoreError {
     StoreError::Unavailable("could not persist authorization".into())
 }
 
-// formal: core — Preserve missing fields separately from invalid BSON and decode the winning scalar mark. | access_publication::publication
+// formal: blocked — Distinguish a missing mark from invalid BSON and read the winning scalar mark. | cross-crate call | cma-auth proves access_publication::publication. CMA passes the owner match, field presence, scalar text and read stage. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
 fn access_mark_read(
     owner: &SubjectId,
     row: Option<&Document>,
@@ -361,7 +361,7 @@ fn access_mark_read(
     }
 }
 
-// formal: blocked — Abort every unwritten body and await the terminal command before reporting a mark or publication. | async, MongoDB | Decided by access_publication::publication. | marked_publication_checks_deletion_under_the_fence_before_writing
+// formal: blocked — Abort every unwritten body and await the terminal command before reporting a mark or publication. | async, MongoDB | Decided by access_publication::publication. | store::account_erasure::race_tests::access::marked_publication_checks_deletion_under_the_fence_before_writing
 async fn finish_access<T>(
     session: &mut ClientSession,
     result: Result<Option<T>, Failure>,

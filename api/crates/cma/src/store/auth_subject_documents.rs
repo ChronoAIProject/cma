@@ -2,7 +2,7 @@
 use super::*;
 
 impl MongoAuthStore {
-    // formal: blocked — Read a single owner under the running verification lease before opening either envelope. | async, MongoDB | Decided by access_publication::publication. | only_the_current_verification_lease_may_read_the_binding
+    // formal: blocked — Read a single owner under the running verification lease before opening either envelope. | async, MongoDB | Decided by access_publication::publication. | store::account_erasure::race_tests::access::only_the_current_verification_lease_may_read_the_binding
     pub(super) async fn read_erasure_binding(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,
