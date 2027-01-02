@@ -1,5 +1,8 @@
 --- a/src/workspace/native_pin_spec.rs
 +++ b/src/workspace/native_pin_spec.rs
-@@ -6 +6 @@
+@@ -5,3 +5,4 @@
+ ) -> bool {
 -    result <==> sends_initialization && retained_member is Some
-+    result <==> retained_member is Some
++    &&& (sends_initialization && retained_member is Some ==> result)
++    &&& (result ==> retained_member is Some)
+ }
