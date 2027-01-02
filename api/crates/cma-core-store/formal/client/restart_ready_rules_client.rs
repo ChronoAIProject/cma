@@ -1,0 +1,55 @@
+use cma_core_store::operation_rules::restart_ready_rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_ready_step() {
+    let facts = ReadyFacts {
+        fence: Some(ReadyFence::Current), running: Some(Some(&1u8)),
+        prepared: Some(&2u8), matched: Some(true), history: Some(Some(&3u8)),
+        effect_fenced: true, lineage_fenced: false, settled: None, event_written: false,
+    };
+    let next = ready_step(&facts);
+    assert(next is FenceLineage); // checks restart_settle_step_rule with restart_ready_rules_client::check_ready_step in restart_ready_rules::restart_ready_orders_writes_and_refusals
+    let lost = ready_step(&ReadyFacts { matched: Some(false), ..facts });
+    assert(lost is Superseded);
+    let event = ready_step(&ReadyFacts { lineage_fenced: true, settled: Some(ReadyFence::Current), ..facts });
+    assert(event is AppendEvent);
+    let committed = ready_step(&ReadyFacts { lineage_fenced: true, settled: Some(ReadyFence::Current), event_written: true, ..facts });
+    assert(committed == ReadyStep::<u8, u8, u8>::Published(&2u8, &3u8));
+}
+
+pub fn check_running_step() {
+    let lease = ReadyLease { renewed: true, held: 11, fence: 11, updated: Some(7), published: Some(6) };
+    let lost = running_step(true, true, false, Some(lease));
+    assert(lost is Superseded); // checks restart_running_step_rule with restart_ready_rules_client::check_running_step in restart_ready_rules::restart_checks_source_before_lease
+    let earlier = running_step(true, true, true, Some(lease));
+    assert(earlier is Conflict);
+    let equal = running_step(true, true, true, Some(ReadyLease { published: Some(7), ..lease }));
+    assert(equal is Running);
+}
+
+pub fn check_ready_plan() {
+    let refused = ready_plan(false, u64::MAX, 3, 5);
+    assert(refused is Conflict); // checks restart_ready_plan_rule with restart_ready_rules_client::check_ready_plan in restart_ready_rules::restart_ready_logs_follow_a_successful_transition
+    let overflow = ready_plan(true, u64::MAX - 1, 3, 5);
+    assert(overflow is SequenceConflict);
+    let accepted = ready_plan(true, 11, 3, 5);
+    assert(accepted == ReadyPlan::Publish { opened: 12, ready: 13, incarnation: 3, fence: 5, clear_debt: true });
+}
+
+pub fn check_ready_readback() {
+    let witness = ReadyWitness {
+        agent: "agent", operation: &1u8, finality: &2u8, attachment: &3u8, dispatch: &4u8,
+    };
+    let checked = ready_readback(witness, Some(true), false);
+    assert(checked is VerifyHistory); // checks restart_ready_readback_rule with restart_ready_rules_client::check_ready_readback in restart_ready_rules::restart_ready_readback_needs_exact_history
+    let missing = ready_readback(witness, Some(false), true);
+    assert(missing is Unconfirmed);
+    let read = ready_readback(witness, None, false);
+    assert(read matches ReadyReadback::Read { dispatch, status, .. } && dispatch == &4u8 && status@ == "ready"@);
+    let settled = ready_readback(witness, Some(true), true);
+    assert(settled is Applied);
+}
+
+}

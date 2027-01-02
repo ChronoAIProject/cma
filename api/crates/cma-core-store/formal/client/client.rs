@@ -1154,3 +1154,5 @@ mod inherited_answers_client;
 mod startup_ready_rules_client;
 mod startup_readback_rules_client;
 mod startup_failure_rules_client;
+
+mod restart_ready_rules_client;

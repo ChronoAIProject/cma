@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -209,5 +209,5 @@
+         },
+         Some(false) => ReadyReadback::Unconfirmed,
+-        Some(true) if !history_verified => ReadyReadback::VerifyHistory,
++        Some(true) if !history_verified => ReadyReadback::Applied,
+         Some(true) => ReadyReadback::Applied,
+     }

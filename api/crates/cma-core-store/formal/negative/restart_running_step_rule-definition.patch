@@ -1,0 +1,12 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -42,7 +42,7 @@
+     let qualified = lease matches Some(held) && held.renewed && held.held <= held.fence
+         && ((held.updated, held.published) matches (Some(previous), Some(at)) && previous <= at);
+-    &&& (step is Superseded <==> !current)
++    &&& (step is Superseded ==> !current)
+     &&& (step is ReadLease <==> current && lease is None)
+-    &&& (step is Conflict <==> current && lease is Some && !qualified)
++    &&& (step is Conflict ==> !current || lease is Some && !qualified)
+     &&& (step is Running <==> current && qualified)
+ }

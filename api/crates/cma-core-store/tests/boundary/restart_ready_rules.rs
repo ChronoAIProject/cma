@@ -1,0 +1,152 @@
+use cma_core_store::operation_rules::restart_ready_rules::*;
+
+#[test]
+fn restart_ready_orders_writes_and_refusals() {
+    let mut facts = ReadyFacts::<u8, u8, u8> {
+        fence: None,
+        running: None,
+        prepared: None,
+        matched: None,
+        history: None,
+        effect_fenced: false,
+        lineage_fenced: false,
+        settled: None,
+        event_written: false,
+    };
+    assert_eq!(ready_step(&facts), ReadyStep::CheckFence);
+    facts.fence = Some(ReadyFence::Stale);
+    assert_eq!(ready_step(&facts), ReadyStep::Stale);
+    facts.fence = Some(ReadyFence::Superseded);
+    assert_eq!(ready_step(&facts), ReadyStep::Superseded);
+    facts.fence = Some(ReadyFence::Current);
+    assert_eq!(ready_step(&facts), ReadyStep::ReadRunning);
+    facts.running = Some(None);
+    assert_eq!(ready_step(&facts), ReadyStep::Superseded);
+    facts.running = Some(Some(&1));
+    assert_eq!(ready_step(&facts), ReadyStep::Prepare(&1));
+    facts.prepared = Some(&2);
+    assert_eq!(ready_step(&facts), ReadyStep::MatchRow(&2));
+    facts.matched = Some(false);
+    assert_eq!(ready_step(&facts), ReadyStep::Superseded);
+    facts.matched = Some(true);
+    assert_eq!(ready_step(&facts), ReadyStep::Record(&2));
+    facts.history = Some(None);
+    assert_eq!(ready_step(&facts), ReadyStep::SequenceConflict);
+    facts.history = Some(Some(&3));
+    assert_eq!(ready_step(&facts), ReadyStep::FenceEffect);
+    facts.effect_fenced = true;
+    assert_eq!(ready_step(&facts), ReadyStep::FenceLineage);
+    facts.lineage_fenced = true;
+    assert_eq!(ready_step(&facts), ReadyStep::Settle(&2));
+    facts.settled = Some(ReadyFence::Stale);
+    assert_eq!(ready_step(&facts), ReadyStep::Stale);
+    facts.settled = Some(ReadyFence::Superseded);
+    assert_eq!(ready_step(&facts), ReadyStep::Superseded);
+    facts.settled = Some(ReadyFence::Current);
+    assert_eq!(ready_step(&facts), ReadyStep::AppendEvent);
+    facts.event_written = true;
+    assert_eq!(ready_step(&facts), ReadyStep::Published(&2, &3));
+}
+
+#[test]
+fn restart_checks_source_before_lease() {
+    let lease = ReadyLease {
+        renewed: true,
+        held: 11,
+        fence: 11,
+        updated: Some(7),
+        published: Some(7),
+    };
+    assert_eq!(running_step(true, true, true, None), RunningStep::ReadLease);
+    assert_eq!(
+        running_step(true, true, true, Some(lease)),
+        RunningStep::Running
+    );
+    for bad in [
+        ReadyLease {
+            renewed: false,
+            ..lease
+        },
+        ReadyLease { held: 12, ..lease },
+        ReadyLease {
+            updated: None,
+            ..lease
+        },
+        ReadyLease {
+            published: None,
+            ..lease
+        },
+        ReadyLease {
+            published: Some(6),
+            ..lease
+        },
+    ] {
+        assert_eq!(
+            running_step(true, true, true, Some(bad)),
+            RunningStep::Conflict
+        );
+        for (source, idle, continues) in [
+            (false, true, true),
+            (true, false, true),
+            (true, true, false),
+        ] {
+            assert_eq!(
+                running_step(source, idle, continues, Some(bad)),
+                RunningStep::Superseded
+            );
+        }
+    }
+}
+
+#[test]
+fn restart_ready_logs_follow_a_successful_transition() {
+    assert_eq!(ready_plan(false, u64::MAX, 3, 5), ReadyPlan::Conflict);
+    assert_eq!(
+        ready_plan(true, u64::MAX - 1, 3, 5),
+        ReadyPlan::SequenceConflict
+    );
+    assert_eq!(
+        ready_plan(true, u64::MAX - 2, 3, 5),
+        ReadyPlan::Publish {
+            opened: u64::MAX - 1,
+            ready: u64::MAX,
+            incarnation: 3,
+            fence: 5,
+            clear_debt: true,
+        }
+    );
+}
+
+#[test]
+fn restart_ready_readback_needs_exact_history() {
+    let witness = ReadyWitness {
+        agent: "agent",
+        operation: &1,
+        finality: &2,
+        attachment: &3,
+        dispatch: &4,
+    };
+    assert_eq!(
+        ready_readback(witness, None, false),
+        ReadyReadback::Read {
+            agent: "agent",
+            status: "ready",
+            operation: &1,
+            finality: &2,
+            attachment: &3,
+            dispatch: &4,
+        }
+    );
+    assert_eq!(
+        ready_readback(witness, Some(false), true),
+        ReadyReadback::Unconfirmed
+    );
+    assert_eq!(
+        ready_readback(witness, Some(true), false),
+        ReadyReadback::VerifyHistory
+    );
+    assert_eq!(
+        ready_readback(witness, Some(true), true),
+        ReadyReadback::Applied
+    );
+}
