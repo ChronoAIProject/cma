@@ -129,12 +129,14 @@ impl Worker {
                     let registry = worker.checks.registry.clone();
                     let (work, asks) = (worker.work.clone(), worker.asks.clone());
                     loop {
-                        activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
+                        // The shared budget sets the time, so a refused check
+                        // does not wait for a whole interval.
+                        let next = work.next_run_at();
+                        let wait = next.saturating_duration_since(Instant::now());
+                        activity.waiting(wait + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
                             _ = shutdown.changed() => break,
-                            // The shared budget sets the time, so a refused
-                            // check does not wait for a whole interval.
-                            _ = tokio::time::sleep_until(work.next_run_at()) => {
+                            _ = tokio::time::sleep_until(next) => {
                                 activity.scheduled();
                                 let _scan = activity.reconciliation();
                                 if work.run(|| worker.sweep()).await.is_err() {
