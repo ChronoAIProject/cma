@@ -26,6 +26,7 @@ fn check_live_input_resolution(entry: &u64, owner: Option<&u8>, status: InputSta
 fn check_live_owner_observation(status: InputStatus, manager: Option<&u64>) {
     let ghost prior = status;
     let next = live_owner_observation(status, manager);
+    let ghost next = next;
     let unmanaged = live_owner_observation::<u64>(InputStatus::CheckOwner, None);
     let current = live_owner_observation(InputStatus::CheckOwner, Some(&37_u64));
     let ghost exact = match (prior, manager) {
@@ -53,12 +54,12 @@ fn check_unresolved_live_input(status: InputStatus) {
     let observed = unresolved_live_input(status);
     let ghost matches_input = match prior {
         InputStatus::Usable => observed is None,
-        InputStatus::WrongGeneration | InputStatus::WrongConversation => observed == Some("stale_target"),
+        InputStatus::WrongGeneration | InputStatus::WrongConversation => observed matches Some(text) && text@ == "stale_target"@,
         InputStatus::WrongOwner | InputStatus::CheckOwner | InputStatus::ExpiredOwner
-            | InputStatus::WrongFence | InputStatus::ClosedAtWrongFence | InputStatus::ClosedAtOlderFence => observed == Some("stale_owner"),
-        InputStatus::Unpublished => observed == Some("unpublished"),
-        InputStatus::RecorderEnded | InputStatus::Missing => observed == Some("missing_receiver"),
-        InputStatus::SenderClosed => observed == Some("closed_sender"),
+            | InputStatus::WrongFence | InputStatus::ClosedAtWrongFence | InputStatus::ClosedAtOlderFence => observed matches Some(text) && text@ == "stale_owner"@,
+        InputStatus::Unpublished => observed matches Some(text) && text@ == "unpublished"@,
+        InputStatus::RecorderEnded | InputStatus::Missing => observed matches Some(text) && text@ == "missing_receiver"@,
+        InputStatus::SenderClosed => observed matches Some(text) && text@ == "closed_sender"@,
     };
     assert(matches_input); // checks unresolved_live_input_rule with check_unresolved_live_input in sandbox::live_agents::recovery::missing::missing_tests::unresolved_reason_preserves_staging_and_exact_target
 }

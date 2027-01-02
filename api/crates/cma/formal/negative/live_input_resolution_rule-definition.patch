@@ -1,7 +1,7 @@
 --- a/src/sandbox/live_agents/input_decisions_spec.rs
 +++ b/src/sandbox/live_agents/input_decisions_spec.rs
-@@ -14,4 +14,4 @@
-         (observed matches Some((original, _)) && actual == original)
+@@ -17,4 +17,4 @@
+     }
 -    &&& (result is StaleGeneration) == stale
 -    &&& (result is NotFound) == (!usable && !stale)
 +    &&& (result is StaleGeneration) ==> (stale || observed matches Some((_, InputStatus::RecorderEnded)))

@@ -10,8 +10,11 @@ pub open spec fn live_input_resolution_rule<T, O>(
         && (status is WrongGeneration || status is WrongOwner || status is ExpiredOwner
             || (status is RecorderEnded && owner is Some));
     &&& (result is Connected) == usable
-    &&& (result matches LiveInputResolution::Connected(actual)) ==>
-        (observed matches Some((original, _)) && actual == original)
+    &&& if let LiveInputResolution::Connected(actual) = result {
+        observed matches Some((original, _)) && actual == original
+    } else {
+        !usable
+    }
     &&& (result is StaleGeneration) == stale
     &&& (result is NotFound) == (!usable && !stale)
 }
@@ -50,11 +53,11 @@ pub open spec fn unresolved_live_input_rule(status: InputStatus, reason: Option<
         || status is WrongFence || status is ClosedAtWrongFence || status is ClosedAtOlderFence;
     let missing = status is RecorderEnded || status is Missing;
     &&& (reason is None) == (status is Usable)
-    &&& target ==> reason matches Some(text) && text@ == "stale_target"@
-    &&& owner ==> reason matches Some(text) && text@ == "stale_owner"@
-    &&& status is Unpublished ==> reason matches Some(text) && text@ == "unpublished"@
-    &&& missing ==> reason matches Some(text) && text@ == "missing_receiver"@
-    &&& status is SenderClosed ==> reason matches Some(text) && text@ == "closed_sender"@
+    &&& target ==> (reason matches Some(text) && text@ == "stale_target"@)
+    &&& owner ==> (reason matches Some(text) && text@ == "stale_owner"@)
+    &&& status is Unpublished ==> (reason matches Some(text) && text@ == "unpublished"@)
+    &&& missing ==> (reason matches Some(text) && text@ == "missing_receiver"@)
+    &&& status is SenderClosed ==> (reason matches Some(text) && text@ == "closed_sender"@)
 }
 
 pub open spec fn published_live_input_available_rule(status: Option<InputStatus>, available: bool) -> bool {
