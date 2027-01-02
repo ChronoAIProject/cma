@@ -1,3 +1,11 @@
+fenced_timeout::retire_sandbox_rules::retirement_home_commit	fenced_timeout/retire_sandbox_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(output =>
+    requires retirement_home_commit_answers(&home, validate, apply),
+    ensures retirement_home_commit_result(&home, validate, apply, &output),
+))]"	proved	Contract: retirement_home_commit_result	retirement_home_commit_result	retire_sandbox_client::check_retirement_home_commit	retirement_home_commit_result	proof	cma-operation-runner	fenced_timeout::retire_sandbox::retirement_home_validates_preimage_then_exact_postimage	deciding
+fenced_timeout::retire_sandbox_rules::retirement_home_write	fenced_timeout/retire_sandbox_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(output =>
+    requires retirement_home_cleanup_answers(&native, released, &receipt, build_attachment),
+    ensures retirement_home_write_result(&native, released, &receipt, build_attachment, &output),
+))]"	proved	Contract: retirement_home_write_result	retirement_home_write_result	retire_sandbox_client::check_retirement_home_write	retirement_home_write_result	proof	cma-operation-runner	fenced_timeout::retire_sandbox::retirement_home_write_keeps_reservation_attachment_and_error	deciding
 function	file	decision	status	reason	predicate	client	control	category	crates	boundary	kind
 <fenced_timeout::driver::QuiescenceProof as RollbackConfirmation>::matches	fenced_timeout/driver.rs	Return the proof's own answer for this context.	no decision	Return the proof's own answer for this context.				no decision	cma-operation-runner		no decision
 agent_create_end::decide_agent_create	agent_create_end.rs	Closed replay, the sealed reason, verified success and indefinite owner waits precede machine expiry, reconciliation and bounded retries.	proved	Contract: agent_create_end_result	agent_create_end_result	check_create_parks_for_owner	agent_create_end_result	proof	cma-operation-runner	agent_create_end::owner_waits_park_without_expiry	deciding

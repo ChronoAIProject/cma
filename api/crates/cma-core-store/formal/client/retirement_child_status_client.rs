@@ -82,4 +82,24 @@ pub fn mirrored_child_fields() {
     assert(exact); // checks child_status_fields_result with retirement_child_status_client::mirrored_child_fields in retirement_child_status::retirement_keeps_lineage_refusal_and_mirrors_the_next_revision
 }
 
+pub proof fn retirement_child_status_fields_has_one_answer<
+    'a, Value, E, F: Fn(Option<&'a Value>, Option<&'a Value>) -> bool,
+>(
+    observed: &Result<ChildStatusObservation<'a, Value, E>, E>,
+    owner: &str,
+    sandbox: &str,
+    status: &str,
+    equal: F,
+    first: &Result<ChildStatusFields<'_>, ChildStatusRefusal<E>>,
+    second: &Result<ChildStatusFields<'_>, ChildStatusRefusal<E>>,
+)
+    requires
+        child_lineage_answers(observed, owner, sandbox, equal),
+        child_status_fields_result(observed, owner, sandbox, status, equal, first),
+        child_status_fields_result(observed, owner, sandbox, status, equal, second),
+    ensures
+        first == second,
+{
+}
+
 }
