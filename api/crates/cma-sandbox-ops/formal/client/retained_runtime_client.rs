@@ -26,13 +26,15 @@ pub fn check_retained_request_plan<'a, S, V, E,
         requested, suspended, current, credential, scoped, render, validate, scope_reaches, historical,
         missing, invalid, foreign,
     );
-    let ghost exact = if requested.generation matches Some(generation) && generation > 0 {
+    let ghost exact = if requested.generation is Some && requested.generation.unwrap() > 0 {
+        let generation = requested.generation.unwrap();
         exists|rendered: Result<(S, bool, V), E>| #[trigger] spec_answer.ensures((), rendered)
             && match rendered {
                 Err(error) => result == Err(error),
                 Ok((spec, image, reaches)) => {
                     if binding_option_eq(suspended, Some(requested)) {
-                        if credential matches Some(cutoff) && cutoff > 0 {
+                        if credential is Some && credential.unwrap() > 0 {
+                            let cutoff = credential.unwrap();
                             exists|valid: bool| #[trigger] check.ensures((), valid)
                                 && if valid {
                                     result matches Ok(plan)

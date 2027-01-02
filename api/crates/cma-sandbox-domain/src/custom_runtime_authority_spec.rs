@@ -32,7 +32,8 @@ pub open spec fn capture_origin_answers<'a, H, O, E,
 >(
     validated: Result<(), E>, managed: bool, profile: Option<&'a str>, attachment: A, origin: F,
 ) -> bool {
-    profile matches Some(image) && validated is Ok && !managed ==> {
+    profile is Some && validated is Ok && !managed ==> {
+        let image = profile.unwrap();
         &&& attachment.requires(())
         &&& exists|home: Option<H>| #[trigger] attachment.ensures((), home)
         &&& forall|first: Option<H>, second: Option<H>|
@@ -57,7 +58,8 @@ pub open spec fn capture_origin_rule<'a, H, O, E,
 ) -> bool {
     match validated {
         Err(error) => result == Err(error),
-        Ok(()) => if profile matches Some(image) && !managed {
+        Ok(()) => if profile is Some && !managed {
+            let image = profile.unwrap();
             exists|home: Option<H>| #[trigger] attachment.ensures((), home)
                 && match home {
                     None => result == Err(invalid),

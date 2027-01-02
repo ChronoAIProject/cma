@@ -42,7 +42,8 @@ pub fn check_capture_custom_origin<'a, H, O, E,
     let result = capture_custom_origin(validated, managed, profile, attachment, origin, invalid);
     let ghost exact = match request {
         Err(error) => result == Err(error),
-        Ok(()) => if !managed && profile matches Some(image) {
+        Ok(()) => if !managed && profile is Some {
+            let image = profile.unwrap();
             exists|home: Option<H>| #[trigger] read.ensures((), home)
                 && match home {
                     Some(actual) => check.ensures((image, actual), result),

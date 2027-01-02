@@ -40,11 +40,12 @@ pub open spec fn retained_plan_answers<'a, S, V, E,
     current: Option<RuntimeBindingEvidence<'a>>, credential: Option<u64>, scoped: bool,
     render: R, validate: C, scope_reaches: Q, historical: H,
 ) -> bool {
-    requested.generation matches Some(generation) && generation > 0 ==> {
+    requested.generation is Some && requested.generation.unwrap() > 0 ==> {
         &&& retained_read(render)
         &&& forall|rendered: Result<(S, bool, V), E>| #[trigger] render.ensures((), rendered)
             && rendered is Ok && selected_binding(requested, suspended, current) is Suspended
-            && credential matches Some(cutoff) && cutoff > 0 ==> {
+            && credential is Some && credential.unwrap() > 0 ==> {
+                let cutoff = credential.unwrap();
                 &&& retained_read(validate)
                 &&& forall|valid: bool| #[trigger] validate.ensures((), valid) && valid ==> {
                     if scoped { retained_read(scope_reaches) } else { historical_at(historical, cutoff) }
