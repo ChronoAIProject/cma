@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_refusal, RefusalFacts, RefusalStep};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
@@ -222,7 +223,11 @@ impl AdmittedAgentCommand {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         self.require_claim(claim, &now)?;
-        if self.work.dispatch.is_some() || self.status != AgentResponseStatus::Queued {
+        let facts = RefusalFacts::Claimed {
+            queued: self.status == AgentResponseStatus::Queued,
+            dispatched: self.work.dispatch.is_some(),
+        };
+        if turn_refusal(facts) != RefusalStep::Record {
             return Err(CommandLedgerError::Conflict);
         }
         self.record_refusal(code, now)
@@ -238,11 +243,18 @@ impl AdmittedAgentCommand {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         self.validate()?;
-        if seconds_from_rfc3339(&now).is_none() {
-            return Err(CommandLedgerError::Invalid);
-        }
-        if self.revision != expected_revision || !self.awaiting_claim(&now) {
-            return Err(CommandLedgerError::StaleClaim);
+        let facts = RefusalFacts::Unclaimed {
+            valid_clock: seconds_from_rfc3339(&now).is_some(),
+            expected: expected_revision,
+            revision: self.revision,
+            queued: self.status == AgentResponseStatus::Queued,
+            dispatched: self.work.dispatch.is_some(),
+            live: self.work.lease.as_ref().is_some_and(|lease| lease.live_at(&now)),
+        };
+        match turn_refusal(facts) {
+            RefusalStep::Invalid => return Err(CommandLedgerError::Invalid),
+            RefusalStep::Record => {}
+            _ => return Err(CommandLedgerError::StaleClaim),
         }
         self.record_refusal(code, now)
     }
@@ -262,16 +274,24 @@ impl AdmittedAgentCommand {
         code: CommandFailureCode,
         now: String,
     ) -> Result<(), CommandLedgerError> {
-        if code == CommandFailureCode::QueueTimeout && !self.queue_expired(&now) {
-            return Err(CommandLedgerError::Invalid);
-        }
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(CommandLedgerError::Corrupt)?;
+        let legacy = code.legacy_code();
+        let facts = RefusalFacts::Record {
+            timeout: code == CommandFailureCode::QueueTimeout,
+            expired: self.queue_expired(&now),
+            revision: self.revision,
+            precise: code.budget_error().is_some()
+                || code == CommandFailureCode::SessionCapacityUnavailable,
+            legacy_differs: code != legacy,
+        };
+        let (revision, precise, warn) = match turn_refusal(facts) {
+            RefusalStep::Write { revision, precise, warn } => (revision, precise, warn),
+            RefusalStep::Invalid => return Err(CommandLedgerError::Invalid),
+            _ => return Err(CommandLedgerError::Corrupt),
+        };
+        self.revision = revision;
         self.status = AgentResponseStatus::Failed;
         self.work.lease = None;
-        if code != code.legacy_code() {
+        if warn {
             tracing::warn!(
                 event = "command_refusal",
                 command_id = %self.receipt.envelope.command_id.as_str().chars().take(128).collect::<String>(),
@@ -282,13 +302,7 @@ impl AdmittedAgentCommand {
         }
         self.work.failure = Some(CommandFailure {
             // Durable stores keep refusal precision in additive sidecars.
-            code: if code.budget_error().is_some()
-                || code == CommandFailureCode::SessionCapacityUnavailable
-            {
-                code
-            } else {
-                code.legacy_code()
-            },
+            code: if precise { code } else { legacy },
             at: now,
         });
         Ok(())
