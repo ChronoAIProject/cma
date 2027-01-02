@@ -80,7 +80,7 @@ pub fn check_timeout_timer<T>(observed: Option<T>) {
     let expired = timeout_timer::<u64>(None);
     let ready = timeout_timer(Some(17u64));
     let ghost registered = expired == Err(InvalidTimerDeadline) && ready == Ok(17u64)
-        && (timer is Err <==> observed is None) && (observed matches Some(value) ==> timer == Ok(value));
+        && (timer is Err <==> observed is None) && (observed is Some ==> timer == Ok(observed->Some_0));
     assert(registered); // checks timeout_timer_result with driver_rules_client::check_timeout_timer in fenced_timeout::driver::timeout_entry_keeps_phase_and_deadline_precedence
 }
 
@@ -115,7 +115,7 @@ pub fn check_retry_wake_plan<T>(observed: Option<T>, ready: i64) {
     let absent = retry_wake_plan::<u64>(None, 41);
     let ghost registered = wake == Some((23u64, 41i64)) && absent is None
         && (selected is None <==> observed is None)
-        && (observed matches Some(instant) ==> selected == Some((instant, ready)));
+        && (observed is Some ==> selected == Some((observed->Some_0, ready)));
     assert(registered); // checks retry_wake_plan_result with driver_rules_client::check_retry_wake_plan in fenced_timeout::driver::retry_driver_wakes_only_after_confirmed_store_write
 }
 
