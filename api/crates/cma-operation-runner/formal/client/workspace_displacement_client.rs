@@ -13,7 +13,8 @@ pub fn check_workspace_stop_source() {
     let changed = workspace_stop_source(8, true, Some(exact));
     let status_changed = workspace_stop_source(7, false, Some(retired));
     let absent = workspace_stop_source(7, false, None);
-    assert(recorded is Recorded && observed is Observed && changed is Refuse && status_changed is Refuse && absent is Refuse); // checks workspace_stop_source_rule with workspace_displacement_client::check_workspace_stop_source in workspace_displacement::settlement_uses_a_stop_for_the_locked_parent
+    assert(changed is Refuse); // checks workspace_stop_source_rule with workspace_displacement_client::check_workspace_stop_source in workspace_displacement::settlement_uses_a_stop_for_the_locked_parent
+    assert(recorded is Recorded && observed is Observed && status_changed is Refuse && absent is Refuse);
 }
 
 pub fn check_workspace_displacement(
