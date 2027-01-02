@@ -331,12 +331,35 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         dispatch: None,
         claim: Some(claim),
         lease: Some((claim, Some(105))),
-        now: Some(105),
-        deadline: Some(105),
+        clock: Some(TurnClock {
+            now: Some(105),
+            deadline: Some(105),
+        }),
         unchanged_record: true,
         queued: true,
     };
     let retry = TurnAttempt::<u64>::Retry;
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                clock: None,
+                ..read
+            },
+            retry
+        ),
+        ReadClock
+    );
+    assert_eq!(
+        turn_settlement(
+            TurnReadback {
+                clock: None,
+                dispatch: Some(7),
+                ..read
+            },
+            retry
+        ),
+        Reconcile
+    );
     assert_eq!(
         turn_settlement(
             TurnReadback {
@@ -442,7 +465,10 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         RejectClaimed(9)
     );
     let live = TurnReadback {
-        now: Some(104),
+        clock: Some(TurnClock {
+            now: Some(104),
+            deadline: Some(105),
+        }),
         ..held
     };
     assert_eq!(turn_settlement(live, retry), Release);
@@ -538,19 +564,55 @@ fn claim_receipt_refuses_wrong_identity_before_deadline_equality() {
         lease_until: Some(5),
     };
     assert_eq!(
-        turn_claim_receipt(expected, observed, true, Some(4), Some(5)),
+        turn_claim_receipt(expected, observed, true, None),
+        ReadClock
+    );
+    assert_eq!(
+        turn_claim_receipt(
+            expected,
+            observed,
+            true,
+            Some(TurnClock {
+                now: Some(4),
+                deadline: Some(5)
+            })
+        ),
         Drive
     );
     assert_eq!(
-        turn_claim_receipt(expected, observed, true, Some(5), Some(5)),
+        turn_claim_receipt(
+            expected,
+            observed,
+            true,
+            Some(TurnClock {
+                now: Some(5),
+                deadline: Some(5)
+            })
+        ),
         SettleTimeout
     );
     assert_eq!(
-        turn_claim_receipt(expected, observed, true, Some(5), Some(6)),
+        turn_claim_receipt(
+            expected,
+            observed,
+            true,
+            Some(TurnClock {
+                now: Some(5),
+                deadline: Some(6)
+            })
+        ),
         Stale
     );
     assert_eq!(
-        turn_claim_receipt(expected, observed, false, Some(5), Some(5)),
+        turn_claim_receipt(
+            expected,
+            observed,
+            false,
+            Some(TurnClock {
+                now: Some(5),
+                deadline: Some(5)
+            })
+        ),
         Corrupt
     );
     for changed in [
@@ -580,7 +642,15 @@ fn claim_receipt_refuses_wrong_identity_before_deadline_equality() {
         },
     ] {
         assert_eq!(
-            turn_claim_receipt(expected, changed, true, Some(5), Some(5)),
+            turn_claim_receipt(
+                expected,
+                changed,
+                true,
+                Some(TurnClock {
+                    now: Some(5),
+                    deadline: Some(5)
+                })
+            ),
             Corrupt
         );
     }

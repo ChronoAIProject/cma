@@ -254,6 +254,7 @@ pub enum TurnSettlement<C> {
     Corrupt,
     Terminal,
     Reconcile,
+    ReadClock,
     Superseded,
     StaleClaim,
     Wait,
@@ -263,6 +264,14 @@ pub enum TurnSettlement<C> {
     TimeoutClaimed,
     Release,
     ReleaseForAttachment,
+}
+
+/// Clock samples from the existing command scheduler.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnClock {
+    pub now: Option<u64>,
+    pub deadline: Option<u64>,
 }
 
 /// Readback after an input attempt. An inline prediction has no persisted claim.
@@ -278,8 +287,7 @@ pub struct TurnReadback<'a> {
     pub dispatch: Option<u64>,
     pub claim: Option<TurnClaim<'a>>,
     pub lease: Option<(TurnClaim<'a>, Option<u64>)>,
-    pub now: Option<u64>,
-    pub deadline: Option<u64>,
+    pub clock: Option<TurnClock>,
     pub unchanged_record: bool,
     pub queued: bool,
 }
@@ -301,7 +309,10 @@ pub fn turn_settlement<C: Copy>(
     if read.dispatch.is_some() {
         return TurnSettlement::Reconcile;
     }
-    let expired = matches!((read.now, read.deadline), (Some(now), Some(limit)) if now >= limit);
+    let Some(clock) = read.clock else {
+        return TurnSettlement::ReadClock;
+    };
+    let expired = matches!((clock.now, clock.deadline), (Some(now), Some(limit)) if now >= limit);
     let Some(claim) = read.claim else {
         if !read.unchanged_record {
             return TurnSettlement::Superseded;
@@ -325,7 +336,7 @@ pub fn turn_settlement<C: Copy>(
     {
         return TurnSettlement::StaleClaim;
     }
-    if !matches!((read.now, until), (Some(now), Some(end)) if now < end) {
+    if !matches!((clock.now, until), (Some(now), Some(end)) if now < end) {
         return if expired && read.queued {
             TurnSettlement::TimeoutUnclaimed
         } else {
@@ -420,20 +431,20 @@ pub struct ExpectedClaim<'a> {
 pub enum ClaimReceipt {
     Corrupt,
     SettleTimeout,
+    ReadClock,
     Stale,
     Drive,
 }
 
 // Rule — Drive only a new exact claim, checking its receipt before expiry and expiry before live custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    ensures turn_claim_receipt_result(expected, observed, same_receipt, now, queue_deadline, step),
+    ensures turn_claim_receipt_result(expected, observed, same_receipt, clock, step),
 ))]
 pub fn turn_claim_receipt(
     expected: ExpectedClaim<'_>,
     observed: ClaimedTurn<'_>,
     same_receipt: bool,
-    now: Option<u64>,
-    queue_deadline: Option<u64>,
+    clock: Option<TurnClock>,
 ) -> ClaimReceipt {
     if !same_receipt
         || expected.agent != observed.agent
@@ -445,10 +456,13 @@ pub fn turn_claim_receipt(
     {
         return ClaimReceipt::Corrupt;
     }
-    if matches!((now, queue_deadline), (Some(at), Some(end)) if at >= end) {
+    let Some(clock) = clock else {
+        return ClaimReceipt::ReadClock;
+    };
+    if matches!((clock.now, clock.deadline), (Some(at), Some(end)) if at >= end) {
         return ClaimReceipt::SettleTimeout;
     }
-    if matches!((now, observed.lease_until), (Some(at), Some(end)) if at < end) {
+    if matches!((clock.now, observed.lease_until), (Some(at), Some(end)) if at < end) {
         ClaimReceipt::Drive
     } else {
         ClaimReceipt::Stale

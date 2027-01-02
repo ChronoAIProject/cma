@@ -16,11 +16,8 @@ pub open spec fn turn_binding_result(
     binding: ControlBinding<'_>, control: ControlRecord<'_>, source: SourceRecord<'_>, valid: bool,
 ) -> bool {
     let control_key = control.command@ == binding.command@ && control.response is None;
-    let owner = match (source.owner, control.owner) {
-        (TurnOwner::Person(a), TurnOwner::Person(b)) => a@ == b@,
-        (TurnOwner::Organization(a), TurnOwner::Organization(b)) => a@ == b@,
-        _ => false,
-    };
+    let owner = (source.owner matches TurnOwner::Person(a) && control.owner matches TurnOwner::Person(b) && a@ == b@)
+        || (source.owner matches TurnOwner::Organization(a) && control.owner matches TurnOwner::Organization(b) && a@ == b@);
     let source_key = source.message && source.command@ == binding.response_command@
         && source.command@ != binding.command@ && source.command@.len() > 0
         && source.agent@ == control.agent@
@@ -69,13 +66,18 @@ pub open spec fn turn_settlement_result<C>(
 ) -> bool {
     let exact = read.same_receipt && read.key@ == read.expected_key@ && read.turn == read.expected_turn;
     let unbound = exact && !read.terminal && read.dispatch is None;
-    let inline = unbound && read.claim is None;
+    let timed = unbound && read.clock is Some;
+    let (now, limit) = match read.clock {
+        Some(c) => (c.now, c.deadline),
+        None => (None, None),
+    };
+    let inline = timed && read.claim is None;
     let unchanged = inline && read.unchanged_record;
-    let expired = read.now matches Some(now) && read.deadline matches Some(limit) && limit <= now;
-    let owned = unbound && (read.claim matches Some(claim) && read.lease matches Some((held, _))
+    let expired = now matches Some(at) && limit matches Some(end) && end <= at;
+    let owned = timed && (read.claim matches Some(claim) && read.lease matches Some((held, _))
         && claim.agent@ == held.agent@ && claim.command@ == held.command@
         && claim.holder@ == held.holder@ && claim.fence == held.fence);
-    let live = read.lease matches Some((_, Some(end))) && read.now matches Some(now) && now < end;
+    let live = read.lease matches Some((_, Some(end))) && now matches Some(at) && at < end;
     let held = owned && live;
     let fresh = unchanged && !expired;
     let retry = attempt is Retry || attempt is RetryAttachment;
@@ -83,8 +85,9 @@ pub open spec fn turn_settlement_result<C>(
         TurnSettlement::Corrupt => !exact || ((fresh || held) && attempt is Finished),
         TurnSettlement::Terminal => exact && read.terminal,
         TurnSettlement::Reconcile => exact && !read.terminal && read.dispatch is Some,
+        TurnSettlement::ReadClock => unbound && read.clock is None,
         TurnSettlement::Superseded => inline && !unchanged,
-        TurnSettlement::StaleClaim => unbound && read.claim is Some && (!owned || (!live && !(expired && read.queued))),
+        TurnSettlement::StaleClaim => timed && read.claim is Some && (!owned || (!live && !(expired && read.queued))),
         TurnSettlement::Wait => fresh && retry,
         TurnSettlement::RejectUnclaimed(code) => fresh && (attempt matches TurnAttempt::Reject(c) && code == c),
         TurnSettlement::RejectClaimed(code) => held && (attempt matches TurnAttempt::Reject(c) && code == c),
@@ -115,19 +118,20 @@ pub open spec fn turn_selection_result(
 
 pub open spec fn turn_claim_receipt_result(
     expected: ExpectedClaim<'_>, observed: ClaimedTurn<'_>, same_receipt: bool,
-    now: Option<u64>, queue_deadline: Option<u64>, step: ClaimReceipt,
+    clock: Option<TurnClock>, step: ClaimReceipt,
 ) -> bool {
     let issued = same_receipt && !observed.dispatched
         && observed.agent@ == expected.agent@ && observed.holder@ == expected.holder@
         && observed.key@ == expected.key@ && observed.turn == expected.turn
         && observed.revision as int == expected.revision as int + 1;
-    let expired = now matches Some(at) && queue_deadline matches Some(end) && at >= end;
-    let live = now matches Some(at) && observed.lease_until matches Some(end) && at < end;
+    let expired = clock matches Some(time) && time.now matches Some(at) && time.deadline matches Some(end) && at >= end;
+    let live = clock matches Some(time) && time.now matches Some(at) && observed.lease_until matches Some(end) && at < end;
     match step {
         ClaimReceipt::Corrupt => !issued,
+        ClaimReceipt::ReadClock => issued && clock is None,
         ClaimReceipt::SettleTimeout => issued && expired,
-        ClaimReceipt::Stale => issued && !expired && !live,
-        ClaimReceipt::Drive => issued && !expired && live,
+        ClaimReceipt::Stale => issued && clock is Some && !expired && !live,
+        ClaimReceipt::Drive => issued && clock is Some && !expired && live,
     }
 }
 

@@ -101,9 +101,11 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
     let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 3 };
     let observed = TurnReadback {
         same_receipt: true, expected_key: "k", key: "k", expected_turn: Some(2), turn: Some(2), terminal: false,
-        dispatch: None, claim: Some(claim), lease: Some((claim, Some(105))), now: Some(105),
-        deadline: Some(105), unchanged_record: true, queued: true,
+        dispatch: None, claim: Some(claim), lease: Some((claim, Some(105))),
+        clock: Some(TurnClock { now: Some(105), deadline: Some(105) }), unchanged_record: true, queued: true,
     };
+    let no_clock = turn_settlement(TurnReadback { clock: None, ..observed }, TurnAttempt::<u64>::Retry);
+    let corrupt = turn_settlement(TurnReadback { same_receipt: false, terminal: true, clock: None, ..observed }, TurnAttempt::<u64>::Retry);
     let timeout = turn_settlement(observed, TurnAttempt::<u64>::Retry);
     let newer = TurnClaim { fence: 4, ..claim };
     let takeover = turn_settlement(TurnReadback { lease: Some((newer, Some(106))), ..observed }, TurnAttempt::<u64>::Retry);
@@ -117,8 +119,8 @@ pub fn check_turn_settlement(read: TurnReadback<'_>, attempt: TurnAttempt<u64>) 
             && (read.claim matches Some(claim) && read.lease matches Some((held, Some(end)))
             && claim.holder@ == held.holder@ && claim.fence == held.fence
             && claim.agent@ == held.agent@ && claim.command@ == held.command@
-            && (read.now matches Some(now) && now < end)))
-        && timeout is TimeoutUnclaimed && takeover is StaleClaim && lost is Reconcile
+            && (read.clock matches Some(clock) && clock.now matches Some(now) && now < end)))
+        && no_clock is ReadClock && corrupt is Corrupt && timeout is TimeoutUnclaimed && takeover is StaleClaim && lost is Reconcile
         && terminal is Terminal && mismatch is Corrupt;
     assert(exact); // checks turn_settlement_result with turn_client::check_turn_settlement in fenced_timeout::turn::lost_reply_and_takeover_preserve_dispatch_and_custody
 }
@@ -148,21 +150,22 @@ pub fn check_turn_selection(observed: Option<SelectedCommand<'_>>, selected: Sel
 }
 
 pub fn check_turn_claim_receipt(expected: ExpectedClaim<'_>, observed: ClaimedTurn<'_>, same: bool) {
-    let selected = turn_claim_receipt(expected, observed, same, Some(4), Some(5));
+    let selected = turn_claim_receipt(expected, observed, same, Some(TurnClock { now: Some(4), deadline: Some(5) }));
     let claim = ExpectedClaim { agent: "a", holder: "h", key: "x", turn: Some(2), revision: 6 };
     let receipt = ClaimedTurn {
         agent: "a", holder: "h", key: "x", turn: Some(2), revision: 7, dispatched: false,
         lease_until: Some(5),
     };
-    let drive = turn_claim_receipt(claim, receipt, true, Some(4), Some(5));
-    let expired = turn_claim_receipt(claim, receipt, true, Some(5), Some(5));
-    let stale = turn_claim_receipt(claim, receipt, true, Some(5), Some(6));
-    let corrupt = turn_claim_receipt(claim, ClaimedTurn { revision: 6, ..receipt }, true, Some(5), Some(5));
+    let sample = turn_claim_receipt(claim, receipt, true, None);
+    let drive = turn_claim_receipt(claim, receipt, true, Some(TurnClock { now: Some(4), deadline: Some(5) }));
+    let expired = turn_claim_receipt(claim, receipt, true, Some(TurnClock { now: Some(5), deadline: Some(5) }));
+    let stale = turn_claim_receipt(claim, receipt, true, Some(TurnClock { now: Some(5), deadline: Some(6) }));
+    let corrupt = turn_claim_receipt(claim, ClaimedTurn { revision: 6, ..receipt }, true, Some(TurnClock { now: Some(5), deadline: Some(5) }));
     let ghost exact = (selected is Drive ==> same && observed.lease_until is Some
         && observed.lease_until.unwrap() > 4 && observed.revision as int == expected.revision as int + 1
         && observed.agent@ == expected.agent@ && observed.holder@ == expected.holder@
         && observed.key@ == expected.key@ && observed.turn == expected.turn && !observed.dispatched)
-        && drive is Drive && expired is SettleTimeout && stale is Stale && corrupt is Corrupt;
+        && sample is ReadClock && drive is Drive && expired is SettleTimeout && stale is Stale && corrupt is Corrupt;
     assert(exact); // checks turn_claim_receipt_result with turn_client::check_turn_claim_receipt in fenced_timeout::turn::claim_receipt_refuses_wrong_identity_before_deadline_equality
 }
 

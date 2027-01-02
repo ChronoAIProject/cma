@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -111,3 +111,3 @@
+@@ -114,3 +114,3 @@
  ) -> bool {
 -    allow <==> (observed is None || (observed matches Some(prior)
 +    allow ==> (observed is None || (observed matches Some(prior)
