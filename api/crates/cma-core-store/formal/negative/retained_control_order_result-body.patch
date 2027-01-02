@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_claim_receipt_rules.rs
++++ b/src/operation_rules/control_claim_receipt_rules.rs
+@@ -171,3 +171,3 @@
+         (Some(stop), Some(delete)) => {
+-            delete.revision > stop.revision && delete.operation != stop.operation
++            delete.revision >= stop.revision && delete.operation != stop.operation
+         }

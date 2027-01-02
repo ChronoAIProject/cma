@@ -21,3 +21,5 @@ pub mod workspace_claim_rules;
 pub mod workspace_renewal_rules;
 
 pub mod tool_open_helpers;
+
+pub mod control_claim_receipt_rules;

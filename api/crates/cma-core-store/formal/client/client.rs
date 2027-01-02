@@ -1195,3 +1195,5 @@ mod workspace_repository_failure_rules_client;
 #[path = "tool_open_helpers_client.rs"]
 mod tool_open_helpers_client;
 mod retained_provider_source_client;
+
+mod control_claim_receipt_client;

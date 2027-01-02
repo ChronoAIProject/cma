@@ -1658,3 +1658,6 @@ mod workspace_repository_failure_rules;
 
 #[path = "boundary/tool_open_helpers.rs"]
 mod tool_open_helpers;
+
+#[path = "boundary/control_claim_receipt.rs"]
+mod control_claim_receipt;

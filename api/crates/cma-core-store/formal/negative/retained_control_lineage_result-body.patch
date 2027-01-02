@@ -1,0 +1,6 @@
+--- a/src/operation_rules/control_claim_receipt_rules.rs
++++ b/src/operation_rules/control_claim_receipt_rules.rs
+@@ -119,3 +119,2 @@
+         && receipt.subject.sandbox == expected.sandbox
+-        && receipt.subject.owner == expected.owner
+         && receipt.revision >= 0

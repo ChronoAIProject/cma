@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_claim_receipt_rules_spec.rs
++++ b/src/operation_rules/control_claim_receipt_rules_spec.rs
+@@ -44,3 +44,3 @@
+ ) -> bool {
+-    &&& (valid ==> retained_control_lineage_matches(receipt, agent))
++    &&& (valid ==> receipt is None || (receipt matches Some(stored) && stored.subject.agent@ == agent.subject.agent@))
+     &&& (retained_control_lineage_matches(receipt, agent) ==> valid)
