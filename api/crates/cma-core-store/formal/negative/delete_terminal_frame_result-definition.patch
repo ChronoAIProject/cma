@@ -1,7 +1,7 @@
 --- a/src/delete_publication/terminal_spec.rs
 +++ b/src/delete_publication/terminal_spec.rs
 @@ -22,3 +22,3 @@
-         &&& frame.write_fence == write_fence
--        &&& frame.operation_id@ == operation_id@
-+        &&& frame.operation_id@ == frame.operation_id@
-         &&& frame.finality == finality)
+         && frame.write_fence == write_fence
+-        && frame.operation_id@ == operation_id@
++        && frame.operation_id@ == frame.operation_id@
+         && frame.finality == finality)
