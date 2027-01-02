@@ -2510,7 +2510,7 @@ pub fn image_immutable_target(parts: Option<(&[u8], bool)>) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= name.len(), 0 < name.len() <= 2_048,
+            parts == Some((name, digest_valid)), digest_valid, index <= name.len(), 0 < name.len() <= 2_048,
             forall|i: int| 0 <= i < index ==> image_name_byte(name@, i),
         decreases name.len() - index,
     ))]
@@ -2524,7 +2524,7 @@ pub fn image_immutable_target(parts: Option<(&[u8], bool)>) -> bool {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
                     assert(!image_name_byte(name@, index as int));
-                    assert(!(forall|i: int| 0 <= i < name.len() ==> #[trigger] image_name_byte(name@, i)));
+                    assert(image_immutable_target_result(parts, index == name.len()));
                 }
                 return false;
             }
