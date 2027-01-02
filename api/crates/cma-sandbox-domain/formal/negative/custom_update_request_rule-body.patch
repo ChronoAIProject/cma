@@ -1,6 +1,6 @@
 --- a/src/custom_runtime_authority.rs
 +++ b/src/custom_runtime_authority.rs
-@@ -218,3 +218,3 @@
+@@ -230,3 +230,3 @@
          };
 -        if request.automatic || request.image != target || request.completed {
 +        if request.image != target || request.completed {

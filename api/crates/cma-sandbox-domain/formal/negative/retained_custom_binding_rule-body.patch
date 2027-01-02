@@ -1,6 +1,6 @@
 --- a/src/custom_runtime_authority.rs
 +++ b/src/custom_runtime_authority.rs
-@@ -261,3 +261,3 @@
+@@ -273,3 +273,3 @@
              ))
 -        && binding.started
 +        && !binding.started

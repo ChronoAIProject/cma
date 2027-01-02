@@ -1,6 +1,6 @@
 --- a/src/custom_runtime_authority_spec.rs
 +++ b/src/custom_runtime_authority_spec.rs
-@@ -57,3 +57,2 @@
+@@ -62,3 +62,2 @@
      valid <==> {
 -        &&& 0 < revision <= current_revision
          &&& key.spec_bytes().len() <= 256
