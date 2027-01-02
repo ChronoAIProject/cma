@@ -12,6 +12,8 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 #[doc(hidden)]
+pub mod rejected_mint_rules;
+#[doc(hidden)]
 pub mod revive_dispatch_rules;
 #[doc(hidden)]
 pub mod revive_issuance_rules;
