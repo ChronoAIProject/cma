@@ -15,7 +15,8 @@ use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_core_store::create_rollback::terminal_parent::{
-    rollback_parent_matches, terminal_parent_step, CreateRollbackParentStep, CreateRollbackSnapshot,
+    terminal_parent_matches, terminal_parent_step, CreateRollbackParent, CreateRollbackParentStep,
+    CreateRollbackSnapshot,
 };
 use cma_operation_runner::fenced_timeout::create_rollback_companion_rules::{
     create_failed_child, create_failed_write, create_failure_payload, CreateFailedChild,
@@ -28,7 +29,8 @@ use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_ro
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    Sandbox, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
+    observe_prepared_home, same_prepared_home_views, PreparedHome, Sandbox, SandboxStatus,
+    SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -37,6 +39,35 @@ use mongodb::{
 
 #[path = "terminal/replay.rs"]
 mod replay;
+
+#[cfg(test)]
+#[path = "terminal/parent_tests.rs"]
+mod parent_tests;
+
+// formal: blocked — Borrow both actual parent records and observe each original Home. | Provider collection traversal | terminal_parent_matches and same_prepared_home_views compare the original observations. | store::sandbox_admission::atomic_create::terminal::parent_tests::rollback_parent_keeps_owner_origin_revision_runtime_and_home
+fn rollback_parent_matches(original: &Sandbox, current: &Sandbox) -> bool {
+    let original_home = observe_prepared_home(original.lifecycle.home.as_deref());
+    let current_home = observe_prepared_home(current.lifecycle.home.as_deref());
+    terminal_parent_matches(
+        &observe_parent(original, original_home.as_ref()),
+        &observe_parent(current, current_home.as_ref()),
+        |left, right| same_prepared_home_views(Some(left), Some(right)),
+    )
+}
+
+// formal: no decision — Borrow the owner, persisted origin, revision, runtime and Home of the same parent.
+fn observe_parent<'a, 'h>(
+    parent: &'a Sandbox,
+    home: Option<&'a PreparedHome<'h>>,
+) -> CreateRollbackParent<'a, PreparedHome<'h>> {
+    CreateRollbackParent {
+        owner: parent.owner.as_str(),
+        origin: parent.origin.replay_key(),
+        revision: parent.revision,
+        runtime: parent.runtime.as_ref(),
+        home,
+    }
+}
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())

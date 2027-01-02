@@ -1,6 +1,6 @@
 --- a/src/create_rollback/terminal_home_spec.rs
 +++ b/src/create_rollback/terminal_home_spec.rs
-@@ -48,3 +48,2 @@
+@@ -63,3 +63,2 @@
              &&& (step is CheckDispatch <==> (unbound && !replay))
 -            &&& (step matches TerminalHomeRead::ReadAcknowledgement(request) ==> request == home.request)
              &&& (step matches TerminalHomeRead::CheckDispatch(request) ==> request == home.request)

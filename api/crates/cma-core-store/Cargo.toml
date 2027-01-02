@@ -96,7 +96,6 @@ items = [
     "create_rollback::terminal_parent::CreateRollbackSnapshot::Status",
     "create_rollback::terminal_parent::CreateRollbackSnapshot::Status::row",
     "create_rollback::terminal_parent::CreateRollbackSnapshot::Status::status",
-    "create_rollback::terminal_parent::rollback_parent_matches",
     "create_rollback::terminal_parent::terminal_parent_matches",
     "create_rollback::terminal_parent::terminal_parent_step",
 ]

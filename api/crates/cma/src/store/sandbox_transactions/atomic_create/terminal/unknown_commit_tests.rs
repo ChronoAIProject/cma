@@ -138,3 +138,27 @@ async fn uncertain_create_rollback_readback_requires_typed_owner_custody() {
     }
     database.drop().await.unwrap();
 }
+
+#[test]
+fn accepted_rollback_home_uses_the_original_receipts() {
+    let original = HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: "fixture-volume".into(),
+        request_sha256: "a".repeat(64),
+        storage_reference: "fixture-storage".into(),
+        storage_generation: "original-generation".into(),
+    };
+    let changed = HomeVolumeReceipt {
+        storage_generation: "different-generation".into(),
+        ..original.clone()
+    };
+    assert!(matches_retained_rollback_home_receipt(
+        Some(&original),
+        &original.clone(),
+    ));
+    assert!(!matches_retained_rollback_home_receipt(
+        Some(&original),
+        &changed,
+    ));
+    assert!(!matches_retained_rollback_home_receipt(None, &original));
+}

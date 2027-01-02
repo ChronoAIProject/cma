@@ -1,7 +1,7 @@
 --- a/src/create_rollback/terminal_parent_spec.rs
 +++ b/src/create_rollback/terminal_parent_spec.rs
-@@ -36,4 +36,2 @@
-     &&& (equal ==> coordinates_match)
--    &&& (coordinates_match ==> layer2_core::sandbox::same_prepared_home_result(
--        original.home.as_ref(), current.home.as_ref(), equal))
+@@ -59,3 +59,3 @@
+     let homes_match = (original.home is None && current.home is None) || matching_pair;
+-    equal == (terminal_parent_coordinates_match(original, current) && homes_match)
++    equal ==> (terminal_parent_coordinates_match(original, current) && homes_match)
  }

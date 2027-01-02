@@ -20,7 +20,9 @@ use cma_core_store::create_rollback::terminal_receipt::{
 use cma_operation_runner::fenced_timeout::provision_store_rules::ColdHomeMarker;
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
-use layer3_adapter::observe_prepared_volume_receipt;
+use layer3_adapter::{
+    observe_prepared_volume_receipt, same_prepared_volume_receipt, HomeVolumeReceipt,
+};
 use mongodb::bson::{self, Bson};
 
 pub(super) async fn confirm_unknown(
@@ -51,6 +53,22 @@ fn record_decoder() -> RollbackRecordDecoder {
         require_schema: crate::store::work_schema::require,
         read_lease: crate::store::work_schema::sandbox_operation_lease,
     }
+}
+
+// formal: blocked — Compare the original retained and accepted Home receipts. | Provider receipt traversal | terminal_home_ack_matches and same_prepared_volume_receipt compare both original observations. | store::sandbox_admission::atomic_create::terminal::replay::tests::accepted_rollback_home_uses_the_original_receipts
+fn matches_retained_rollback_home_receipt(
+    retained: Option<&HomeVolumeReceipt>,
+    observed: &HomeVolumeReceipt,
+) -> bool {
+    let retained = retained.map(observe_prepared_volume_receipt);
+    let observed = observe_prepared_volume_receipt(observed);
+    terminal_home_ack_matches(
+        TerminalHomeAck::Accepted {
+            retained: retained.as_ref(),
+            observed: &observed,
+        },
+        same_prepared_volume_receipt,
+    )
 }
 
 pub(super) async fn settled(
@@ -121,12 +139,10 @@ pub(super) fn verify_rollback_home(
             ) {
                 return Err(SandboxStoreError::Conflict);
             }
-            let retained = home.receipt.as_ref().map(observe_prepared_volume_receipt);
-            let observed = observe_prepared_volume_receipt(&expected.home_receipt);
-            return if terminal_home_ack_matches(TerminalHomeAck::Accepted {
-                retained: retained.as_ref(),
-                observed: &observed,
-            }) {
+            return if matches_retained_rollback_home_receipt(
+                home.receipt.as_ref(),
+                &expected.home_receipt,
+            ) {
                 Ok(())
             } else {
                 Err(SandboxStoreError::Conflict)
@@ -167,19 +183,18 @@ pub(super) fn verify_rollback_home(
                 .and_then(|home| home.receipt.as_ref());
             let valid = match observed {
                 Some(crate::store::HomeDispatch::Accepted(ack)) => {
-                    let retained = retained.map(observe_prepared_volume_receipt);
-                    let observed_receipt = observe_prepared_volume_receipt(&ack.home().receipt);
-                    terminal_home_ack_matches(TerminalHomeAck::Accepted {
-                        retained: retained.as_ref(),
-                        observed: &observed_receipt,
-                    })
+                    matches_retained_rollback_home_receipt(retained, &ack.home().receipt)
                 }
-                Some(crate::store::HomeDispatch::Observe) => {
-                    terminal_home_ack_matches(TerminalHomeAck::Observe)
-                }
-                _ => terminal_home_ack_matches(TerminalHomeAck::Other {
-                    has_retained_receipt: retained.is_some(),
-                }),
+                Some(crate::store::HomeDispatch::Observe) => terminal_home_ack_matches(
+                    TerminalHomeAck::Observe,
+                    same_prepared_volume_receipt,
+                ),
+                _ => terminal_home_ack_matches(
+                    TerminalHomeAck::Other {
+                        has_retained_receipt: retained.is_some(),
+                    },
+                    same_prepared_volume_receipt,
+                ),
             };
             if !valid {
                 return Err(SandboxStoreError::Conflict);

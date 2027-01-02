@@ -37,7 +37,7 @@ pub fn check_provision_runtime_binding(
 
 pub fn check_provision_runtime_saved(parent: u64, saved: Result<(), u64>) {
     let actual = provision_runtime_saved(parent, saved);
-    assert((actual == Ok(parent)) == (saved == Ok(()))); // checks provision_runtime_saved_result with provision_runtime_binding_client::check_provision_runtime_saved in fenced_timeout::provision_runtime_binding::post_pod_binding_reads_before_sampling_and_returns_only_the_saved_parent
+    assert((saved is Ok) ==> actual == Ok(parent)); // checks provision_runtime_saved_result with provision_runtime_binding_client::check_provision_runtime_saved in fenced_timeout::provision_runtime_binding::post_pod_binding_reads_before_sampling_and_returns_only_the_saved_parent
     assert((actual is Ok) == (saved is Ok));
     assert(actual matches Err(error) ==> saved == Err(error));
 

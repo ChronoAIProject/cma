@@ -1,9 +1,9 @@
 use cma_core_store::create_rollback::terminal_parent::{
-    rollback_parent_matches, terminal_parent_step, CreateRollbackParentStep, CreateRollbackSnapshot,
+    terminal_parent_matches, terminal_parent_step, CreateRollbackParent, CreateRollbackParentStep,
+    CreateRollbackSnapshot,
 };
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
-use layer2_core::sandbox::{RuntimeBinding, SandboxHome, SandboxOrigin};
-use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy};
 
 #[test]
 fn rollback_parent_locks_only_the_live_owner_row() {
@@ -51,46 +51,61 @@ fn rollback_parent_locks_only_the_live_owner_row() {
 
 #[test]
 fn rollback_parent_keeps_owner_origin_revision_runtime_and_home() {
-    let mut original = super::retained_decisions::sandbox();
-    original.origin = SandboxOrigin::Lifecycle {
-        operation_id: "original".into(),
-    };
-    let home = SandboxHome::reserve(
-        &original.id,
-        HomeVolumePolicy {
-            mode: HomeVolumeMode::LegacySnapshot,
-            storage_class: "standard".into(),
-            capacity_gib: 20,
-            template_name: "fixture".into(),
-            template_generation: "original".into(),
-        },
-    )
-    .unwrap();
-    original.lifecycle.home = Some(Box::new(home));
-    original.runtime = Some(RuntimeBinding {
+    let runtime = RuntimeBinding {
         boot_id: Some("a".repeat(32)),
         runtime_id: "fixture-runtime".into(),
         runtime_version: "fixture-version".into(),
         provision_generation: Some(7),
         bound_at: "fixture-time".into(),
-    });
-    assert!(rollback_parent_matches(&original, &original.clone()));
-
-    let mut changed = original.clone();
-    changed.owner.0 = "other-owner".into();
-    assert!(!rollback_parent_matches(&original, &changed));
-    let mut changed = original.clone();
-    changed.origin = SandboxOrigin::Trigger {
-        launch_id: "original".into(),
     };
-    assert!(!rollback_parent_matches(&original, &changed));
-    let mut changed = original.clone();
-    changed.revision += 1;
-    assert!(!rollback_parent_matches(&original, &changed));
-    let mut changed = original.clone();
-    changed.runtime.as_mut().unwrap().bound_at = "other-time".into();
-    assert!(!rollback_parent_matches(&original, &changed));
-    let mut changed = original.clone();
-    changed.lifecycle.home.as_mut().unwrap().released = true;
-    assert!(!rollback_parent_matches(&original, &changed));
+    let changed_runtime = RuntimeBinding {
+        bound_at: "changed-time".into(),
+        ..runtime.clone()
+    };
+    let original = || CreateRollbackParent {
+        owner: "owner",
+        origin: Some(("lifecycle", "fixture")),
+        revision: 7,
+        runtime: Some(&runtime),
+        home: Some(&("fixture-request", "original-receipt")),
+    };
+    let same = |left: &(&str, &str), right: &(&str, &str)| left == right;
+    let unreachable = |_: &(&str, &str), _: &(&str, &str)| panic!("Home comparison was reached");
+
+    assert!(terminal_parent_matches(&original(), &original(), same));
+    for changed in [
+        CreateRollbackParent {
+            owner: "other-owner",
+            ..original()
+        },
+        CreateRollbackParent {
+            origin: Some(("trigger", "fixture")),
+            ..original()
+        },
+        CreateRollbackParent {
+            revision: 8,
+            ..original()
+        },
+        CreateRollbackParent {
+            runtime: Some(&changed_runtime),
+            ..original()
+        },
+        CreateRollbackParent {
+            home: None,
+            ..original()
+        },
+    ] {
+        assert!(!terminal_parent_matches(&original(), &changed, unreachable));
+    }
+    let changed = CreateRollbackParent {
+        home: Some(&("fixture-request", "changed-receipt")),
+        ..original()
+    };
+    assert!(!terminal_parent_matches(&original(), &changed, same));
+
+    let absent = CreateRollbackParent {
+        home: None,
+        ..original()
+    };
+    assert!(terminal_parent_matches(&absent, &absent, unreachable));
 }

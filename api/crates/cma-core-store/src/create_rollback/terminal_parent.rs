@@ -1,9 +1,7 @@
 //! Check the retained rollback parent before locking its original owner slot.
 
+use cma_sandbox_domain::runtime_binding::{same_runtime_binding, RuntimeBinding};
 use cma_sandbox_domain::status::SandboxStatus;
-use layer2_core::sandbox::{
-    observe_prepared_home, same_prepared_home_views, PreparedHome, RuntimeBinding, Sandbox,
-};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -49,37 +47,23 @@ pub fn terminal_parent_step<R>(observed: CreateRollbackSnapshot<R>) -> CreateRol
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct CreateRollbackParent<'a> {
+pub struct CreateRollbackParent<'a, H> {
     pub owner: &'a str,
     pub origin: Option<(&'static str, &'a str)>,
     pub revision: u64,
     pub runtime: Option<&'a RuntimeBinding>,
-    pub home: Option<PreparedHome<'a>>,
-}
-
-// formal: blocked — Borrow both actual parent records and observe their original Homes. | Provider collection traversal | terminal_parent_matches compares both exact input records. | create_rollback_parent::rollback_parent_keeps_owner_origin_revision_runtime_and_home
-pub fn rollback_parent_matches(original: &Sandbox, current: &Sandbox) -> bool {
-    terminal_parent_matches(&observe_parent(original), &observe_parent(current))
-}
-
-// formal: no decision — Borrow the owner, persisted origin identity, revision, runtime and Home of the same parent.
-fn observe_parent(parent: &Sandbox) -> CreateRollbackParent<'_> {
-    CreateRollbackParent {
-        owner: parent.owner.as_str(),
-        origin: parent.origin.replay_key(),
-        revision: parent.revision,
-        runtime: parent.runtime.as_ref(),
-        home: observe_prepared_home(parent.lifecycle.home.as_deref()),
-    }
+    pub home: Option<&'a H>,
 }
 
 /// Compare the exact rollback witnesses independently of the held lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(equal =>
-    ensures terminal_parent_matches_result(original, current, equal),
+    requires terminal_parent_home_one_answer(original, current, same_home),
+    ensures terminal_parent_matches_result(original, current, same_home, equal),
 ))]
-pub fn terminal_parent_matches(
-    original: &CreateRollbackParent<'_>,
-    current: &CreateRollbackParent<'_>,
+pub fn terminal_parent_matches<'a, H, F: FnOnce(&'a H, &'a H) -> bool>(
+    original: &CreateRollbackParent<'a, H>,
+    current: &CreateRollbackParent<'a, H>,
+    same_home: F,
 ) -> bool {
     original.owner == current.owner
         && match (original.origin, current.origin) {
@@ -92,10 +76,12 @@ pub fn terminal_parent_matches(
         && original.revision == current.revision
         && match (original.runtime, current.runtime) {
             (None, None) => true,
-            (Some(left), Some(right)) => {
-                cma_sandbox_domain::runtime_binding::same_runtime_binding(left, right)
-            }
+            (Some(left), Some(right)) => same_runtime_binding(left, right),
             _ => false,
         }
-        && same_prepared_home_views(original.home.as_ref(), current.home.as_ref())
+        && match (original.home, current.home) {
+            (None, None) => true,
+            (Some(left), Some(right)) => same_home(left, right),
+            _ => false,
+        }
 }

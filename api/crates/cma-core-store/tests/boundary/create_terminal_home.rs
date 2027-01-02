@@ -4,10 +4,6 @@ use cma_core_store::create_rollback::terminal_home::{
     TerminalHomeDispatch, TerminalHomeParent, TerminalHomeRead,
 };
 use cma_sandbox_domain::lease::MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
-use layer3_adapter::{
-    observe_prepared_volume_receipt, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest,
-};
 
 #[test]
 fn detached_terminal_home_rejects_missing_or_mixed_authority() {
@@ -84,18 +80,7 @@ fn detached_terminal_home_rejects_missing_or_mixed_authority() {
 
 #[test]
 fn terminal_home_requires_the_original_acknowledgement_or_dispatch() {
-    let request = HomeVolumeRequest {
-        sandbox_id: "sandbox".into(),
-        volume_id: "volume".into(),
-        scope: None,
-        policy: HomeVolumePolicy {
-            mode: HomeVolumeMode::LegacySnapshot,
-            storage_class: "standard".into(),
-            capacity_gib: 20,
-            template_name: "fixture".into(),
-            template_generation: "original".into(),
-        },
-    };
+    let request = ("fixture-sandbox", "fixture-volume");
     let unbound = || TerminalHomeParent {
         request: &request,
         released: false,
@@ -104,42 +89,58 @@ fn terminal_home_requires_the_original_acknowledgement_or_dispatch() {
     };
     assert!(matches!(
         terminal_home_read(ProvisionSandbox, Some(unbound()), true),
-        TerminalHomeRead::ReadAcknowledgement(original) if original == &request
+        TerminalHomeRead::ReadAcknowledgement(original) if std::ptr::eq(original, &request)
     ));
     assert!(matches!(
         terminal_home_read(ClaimPreparedSandbox, Some(unbound()), true),
-        TerminalHomeRead::CheckDispatch(original) if original == &request
+        TerminalHomeRead::CheckDispatch(original) if std::ptr::eq(original, &request)
     ));
     assert!(matches!(
-        terminal_home_read(ProvisionSandbox, None, false),
+        terminal_home_read::<(&str, &str)>(ProvisionSandbox, None, false),
         TerminalHomeRead::ConfirmAbsentDispatch
     ));
 
-    let receipt = HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: "volume".into(),
-        request_sha256: "a".repeat(64),
-        storage_reference: "storage".into(),
-        storage_generation: "generation-a".into(),
-    };
-    let changed = HomeVolumeReceipt {
-        storage_generation: "generation-b".into(),
-        ..receipt.clone()
-    };
-    let receipt = observe_prepared_volume_receipt(&receipt);
-    let changed = observe_prepared_volume_receipt(&changed);
-    assert!(terminal_home_ack_matches(TerminalHomeAck::Accepted {
-        retained: Some(&receipt),
-        observed: &receipt,
-    }));
-    assert!(!terminal_home_ack_matches(TerminalHomeAck::Accepted {
-        retained: Some(&receipt),
-        observed: &changed,
-    }));
-    assert!(terminal_home_ack_matches(TerminalHomeAck::Observe));
-    assert!(!terminal_home_ack_matches(TerminalHomeAck::Other {
-        has_retained_receipt: false,
-    }));
+    let receipt = ("fixture-volume", "generation-a");
+    let changed = ("fixture-volume", "generation-b");
+    let same = |left: &(&str, &str), right: &(&str, &str)| left == right;
+    let unreachable = |_: &(&str, &str), _: &(&str, &str)| panic!("Receipt comparison was reached");
+    assert!(terminal_home_ack_matches(
+        TerminalHomeAck::Accepted {
+            retained: Some(&receipt),
+            observed: &receipt
+        },
+        same,
+    ));
+    assert!(!terminal_home_ack_matches(
+        TerminalHomeAck::Accepted {
+            retained: Some(&receipt),
+            observed: &changed
+        },
+        same,
+    ));
+    assert!(!terminal_home_ack_matches(
+        TerminalHomeAck::Accepted {
+            retained: None,
+            observed: &receipt
+        },
+        unreachable,
+    ));
+    assert!(terminal_home_ack_matches(
+        TerminalHomeAck::Observe,
+        unreachable
+    ));
+    assert!(!terminal_home_ack_matches(
+        TerminalHomeAck::Other {
+            has_retained_receipt: false
+        },
+        unreachable,
+    ));
+    assert!(terminal_home_ack_matches(
+        TerminalHomeAck::Other {
+            has_retained_receipt: true
+        },
+        unreachable,
+    ));
     assert!(terminal_home_dispatch_matches(
         true,
         TerminalHomeDispatch::Exact
