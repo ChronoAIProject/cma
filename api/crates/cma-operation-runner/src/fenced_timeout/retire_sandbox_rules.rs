@@ -212,3 +212,60 @@ pub fn retirement_readback_matches(
         && observed.operation == expected.operation
         && observed.write_fence == expected.write_fence
 }
+
+/// Evidence known before reading the admitted fence of the retained receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetirementSealPrefix<'a> {
+    pub receipt: RetirementIdentity<'a>,
+    pub parent: RetirementIdentity<'a>,
+    pub kind: MajorOpKind,
+}
+
+/// Whether the stored receipt may be checked against its original fence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementSealAction {
+    Refused,
+    ReadOrigin,
+    ReadSlotRelease,
+    ReadExpectedDebts,
+}
+
+/// A retirement proof stage. The origin and slot observations are obtained
+/// only after all earlier identity and fence qualifications have passed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetirementSealObservation<'a> {
+    pub prefix: RetirementSealPrefix<'a>,
+    pub origin: Option<u64>,
+    pub slot_released: Option<Option<bool>>,
+}
+
+// Rule — Qualify the complete receipt lineage, nonzero original fence,
+// admitted origin and explicit slot release before validating expected debts.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retirement_seal_result(observed, action)))]
+pub fn retirement_seal_action(observed: RetirementSealObservation<'_>) -> RetirementSealAction {
+    let receipt = observed.prefix.receipt;
+    let parent = observed.prefix.parent;
+    if receipt.sandbox != parent.sandbox
+        || receipt.owner != parent.owner
+        || !matches!(observed.prefix.kind, MajorOpKind::RetireSandbox)
+        || receipt.operation != parent.operation
+        || receipt.write_fence == 0
+        || receipt.write_fence > parent.write_fence
+    {
+        return RetirementSealAction::Refused;
+    }
+    let Some(origin) = observed.origin else {
+        return RetirementSealAction::ReadOrigin;
+    };
+    if receipt.write_fence != origin {
+        return RetirementSealAction::Refused;
+    }
+    match observed.slot_released {
+        None => RetirementSealAction::ReadSlotRelease,
+        Some(Some(true)) => RetirementSealAction::ReadExpectedDebts,
+        _ => RetirementSealAction::Refused,
+    }
+}

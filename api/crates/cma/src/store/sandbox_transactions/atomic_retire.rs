@@ -7,8 +7,10 @@ use cma_am_mongo_primitives::guarded::{
 };
 use cma_am_mongo_primitives::guarded_update;
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_finality_action, retirement_publication_source, RetirementFence, RetirementFinality,
-    RetirementFinalityAction, RetirementPublicationSource,
+    retirement_finality_action, retirement_publication_source, retirement_seal_action,
+    RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity,
+    RetirementPublicationSource, RetirementSealAction, RetirementSealObservation,
+    RetirementSealPrefix,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -182,6 +184,7 @@ impl Seal {
         Ok((sandbox, lease, seal))
     }
 
+    // formal: blocked — Decode the stored seal and debt groups before checking lineage and original slot release. | BSON decoding and stored debt keys | retirement_seal_action orders the origin and slot reads before the exact group validator. | sandbox::worker_tests::native_suspension_tests::retirement_tests::b5_mongo_contracts::retirement_refuses_quarantined_and_inconsistent_parent_rows
     pub(in crate::store) fn read(
         row: &Document,
         sandbox_id: &SandboxId,
@@ -197,15 +200,38 @@ impl Seal {
             receipt: mongodb::bson::deserialize_from_document(receipt.clone()).map_err(corrupt)?,
             debts: mongodb::bson::deserialize_from_document(debts.clone()).map_err(corrupt)?,
         };
-        if seal.receipt.sandbox_id != *sandbox_id
-            || seal.receipt.owner != *owner
-            || lease.op_kind != MajorOpKind::RetireSandbox
-            || seal.receipt.op_id != lease.op_id
-            || !(1..=lease.op_fence).contains(&seal.receipt.op_fence)
-            || seal.receipt.op_fence != retirement_origin_fence(row, lease)?
-            || row.get_bool("owner_slot_released").ok() != Some(true)
-        {
-            return Err(corrupt("retirement seal lineage disagrees"));
+        let mut observed = RetirementSealObservation {
+            prefix: RetirementSealPrefix {
+                receipt: RetirementIdentity {
+                    sandbox: seal.receipt.sandbox_id.as_str(),
+                    owner: seal.receipt.owner.as_str(),
+                    operation: &seal.receipt.op_id,
+                    write_fence: seal.receipt.op_fence,
+                },
+                parent: RetirementIdentity {
+                    sandbox: sandbox_id.as_str(),
+                    owner: owner.as_str(),
+                    operation: &lease.op_id,
+                    write_fence: lease.op_fence,
+                },
+                kind: lease.op_kind,
+            },
+            origin: None,
+            slot_released: None,
+        };
+        loop {
+            match retirement_seal_action(observed) {
+                RetirementSealAction::Refused => {
+                    return Err(corrupt("retirement seal lineage disagrees"))
+                }
+                RetirementSealAction::ReadOrigin => {
+                    observed.origin = Some(retirement_origin_fence(row, lease)?);
+                }
+                RetirementSealAction::ReadSlotRelease => {
+                    observed.slot_released = Some(row.get_bool("owner_slot_released").ok());
+                }
+                RetirementSealAction::ReadExpectedDebts => break,
+            }
         }
         validate_expected_debts(&origin(&seal.receipt, lease.op_fence), &seal.debts)?;
         Ok(seal)

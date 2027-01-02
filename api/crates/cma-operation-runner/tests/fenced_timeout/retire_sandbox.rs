@@ -372,3 +372,92 @@ fn retirement_readback_requires_the_exact_postimage() {
         ));
     }
 }
+
+#[test]
+fn retirement_seal_preserves_origin_across_takeover() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_seal_action, RetirementIdentity, RetirementSealAction,
+        RetirementSealObservation, RetirementSealPrefix,
+    };
+    use RetirementSealAction::*;
+
+    let receipt = RetirementIdentity {
+        sandbox: "sandbox",
+        owner: "owner",
+        operation: "original",
+        write_fence: 4,
+    };
+    let prefix = RetirementSealPrefix {
+        receipt,
+        parent: RetirementIdentity {
+            write_fence: 9,
+            ..receipt
+        },
+        kind: MajorOpKind::RetireSandbox,
+    };
+    let observed = RetirementSealObservation {
+        prefix,
+        origin: None,
+        slot_released: None,
+    };
+    assert_eq!(retirement_seal_action(observed), ReadOrigin);
+    let origin = RetirementSealObservation {
+        origin: Some(4),
+        ..observed
+    };
+    assert_eq!(retirement_seal_action(origin), ReadSlotRelease);
+    let exact = RetirementSealObservation {
+        slot_released: Some(Some(true)),
+        ..origin
+    };
+    assert_eq!(retirement_seal_action(exact), ReadExpectedDebts);
+    for refused in [
+        RetirementSealObservation {
+            origin: Some(9),
+            ..exact
+        },
+        RetirementSealObservation {
+            slot_released: Some(None),
+            ..exact
+        },
+        RetirementSealObservation {
+            slot_released: Some(Some(false)),
+            ..exact
+        },
+    ] {
+        assert_eq!(retirement_seal_action(refused), Refused);
+    }
+    for foreign in [
+        RetirementIdentity {
+            sandbox: "other",
+            ..receipt
+        },
+        RetirementIdentity {
+            owner: "other",
+            ..receipt
+        },
+        RetirementIdentity {
+            operation: "other",
+            ..receipt
+        },
+        RetirementIdentity {
+            write_fence: 0,
+            ..receipt
+        },
+        RetirementIdentity {
+            write_fence: 10,
+            ..receipt
+        },
+    ] {
+        assert_eq!(
+            retirement_seal_action(RetirementSealObservation {
+                prefix: RetirementSealPrefix {
+                    receipt: foreign,
+                    ..prefix
+                },
+                ..observed
+            }),
+            Refused,
+        );
+    }
+}

@@ -6,7 +6,10 @@ use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
     retirement_finality_action, retirement_publication_source, retirement_readback_matches,
     RetirementFence, RetirementFinality, RetirementFinalityAction, RetirementIdentity, RetirementPublication,
 };
-use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+    retirement_seal_action, RetirementSealObservation, RetirementSealPrefix,
+};
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
@@ -114,6 +117,32 @@ pub fn check_retirement_readback(expected: RetirementIdentity<'_>, observed: Ret
     assert(answer == (status is Retired && observed.sandbox@ == expected.sandbox@
         && observed.owner@ == expected.owner@ && observed.operation@ == expected.operation@
         && observed.write_fence == expected.write_fence && stored is Some && stored->0@ == deadline@));
+}
+
+
+pub fn check_retirement_seal(observed: RetirementSealObservation<'_>) {
+    let action = retirement_seal_action(observed);
+    let receipt = RetirementIdentity { sandbox: "s", owner: "owner", operation: "op", write_fence: 4 };
+    let prefix = RetirementSealPrefix {
+        receipt, parent: RetirementIdentity { write_fence: 9, ..receipt },
+        kind: MajorOpKind::RetireSandbox,
+    };
+    let exact = RetirementSealObservation { prefix, origin: Some(4), slot_released: Some(Some(true)) };
+    let accepted = retirement_seal_action(exact);
+    let no_release = retirement_seal_action(RetirementSealObservation { slot_released: Some(None), ..exact });
+    let moved = retirement_seal_action(RetirementSealObservation { origin: Some(9), ..exact });
+    let waiting = retirement_seal_action(RetirementSealObservation { origin: None, ..exact });
+    assert(accepted is ReadExpectedDebts && no_release is Refused && moved is Refused && waiting is ReadOrigin); // checks retirement_seal_result with retire_sandbox_client::check_retirement_seal in fenced_timeout::retire_sandbox::retirement_seal_preserves_origin_across_takeover
+    let ghost receipt = observed.prefix.receipt;
+    let ghost parent = observed.prefix.parent;
+    let ghost same = observed.prefix.kind is RetireSandbox && receipt.sandbox@ == parent.sandbox@
+        && receipt.owner@ == parent.owner@ && receipt.operation@ == parent.operation@
+        && receipt.write_fence > 0 && receipt.write_fence <= parent.write_fence;
+    let ghost origin = observed.origin == Some(receipt.write_fence);
+    assert((action is ReadOrigin) == (same && observed.origin is None));
+    assert((action is ReadSlotRelease) == (same && origin && observed.slot_released is None));
+    assert((action is ReadExpectedDebts) == (same && origin && observed.slot_released == Some(Some(true))));
+    assert((action is Refused) == !(action is ReadOrigin || action is ReadSlotRelease || action is ReadExpectedDebts));
 }
 
 }
