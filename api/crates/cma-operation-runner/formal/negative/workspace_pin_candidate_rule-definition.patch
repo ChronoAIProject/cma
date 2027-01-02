@@ -1,0 +1,12 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -264,3 +264,3 @@
+ ) -> bool {
+-    selected <==> {
++    selected || !({
+         &&& (candidate.sandbox@, candidate.record_sandbox@) == (pinned.sandbox_id@, pinned.sandbox_id@)
+@@ -271,3 +271,3 @@
+         &&& same_workspace_runtime_rule(pinned, candidate.runtime, true)
+-    }
++    })
+ }

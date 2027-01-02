@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -674,3 +674,3 @@
+     if !matches!(parent.status, cma_sandbox_domain::status::SandboxStatus::Active) {
+-        return Refuse;
++        return Matched;
+     }

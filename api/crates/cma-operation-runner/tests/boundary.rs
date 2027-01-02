@@ -304,3 +304,7 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+mod workspace_displacement;
+
+mod workspace_native_pin;

@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -177,3 +177,3 @@
+         && match physical {
+-            Some(physical) => workspace_pause_stop(pinned, physical),
++            Some(_) => true,
+             None => false,

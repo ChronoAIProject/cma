@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -767,5 +767,5 @@
+     paused: bool, replay: bool, decoded: Option<bool>,
+ ) -> WorkspaceReplayStep {
+-    if paused {
++    if paused && !replay {
+         return WorkspaceReplayStep::CoveredByPause;
+     }
