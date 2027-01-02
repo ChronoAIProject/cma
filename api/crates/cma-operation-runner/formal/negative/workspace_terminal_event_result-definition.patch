@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_publication_spec.rs
+@@ -29,3 +29,2 @@
+     &&& (event is Removed <==> !(terminal is Ready) && failure is None)
+-    &&& (event matches WorkspaceTerminalEvent::Ready(value) ==> commit == Some(value))
+     &&& (event matches WorkspaceTerminalEvent::Failed(value) ==> failure == Some(value))
