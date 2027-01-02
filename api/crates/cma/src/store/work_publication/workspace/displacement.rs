@@ -6,13 +6,16 @@ use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_historical_pause, workspace_interruption_write, workspace_pause_stop,
-    workspace_pin_candidate, workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
-    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
-    workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
-    WorkspacePinCandidate, WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
-    WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
-    WorkspaceDisplacementClaim, WorkspaceInterruptionWrite, WorkspaceRuntimeLossSource, WorkspaceStopClaim, WorkspaceStopSource,
+    interruption_readback, workspace_capture_matches, workspace_displacement,
+    workspace_displacement_claim, workspace_historical_pause, workspace_interruption_write,
+    workspace_pause_stop, workspace_pin_candidate, workspace_pinned_capture,
+    workspace_pinned_stops, workspace_recorded_pause, workspace_replacement_stop,
+    workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
+    workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceDisplacementClaim,
+    WorkspaceInterruptionWrite, WorkspaceObservedParent, WorkspacePinCandidate, WorkspacePinnedCapture,
+    WorkspacePinnedStop, WorkspacePredecessorCapture, WorkspacePredecessorIdentity,
+    WorkspaceReplacementObservation, WorkspaceRuntimeLossSource, WorkspaceRuntimePin, WorkspaceStopClaim,
+    WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
