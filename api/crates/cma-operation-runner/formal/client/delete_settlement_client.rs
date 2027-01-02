@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{
     delete_agent_rules::DeleteClaimStore,
     delete_settlement_rules::*,
 };
+use cma_operation_runner::writer::lexically_before;
 use cma_sandbox_domain::{
     lease::{lease_facts, ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     status::{AgentStatus, WorktreeStatus},
@@ -38,6 +39,17 @@ pub fn memory_delete_claims_at_both_ready_and_lease_equality() {
         reveal_strlit("b");
         reveal_strlit("worker");
         reveal_strlit("unclaimed");
+        let at = vstd::utf8::encode_utf8("a"@);
+        let later = vstd::utf8::encode_utf8("b"@);
+        assert(vstd::utf8::encode_utf8(seq!['a']) == seq![97u8]) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['b']) == seq![98u8]) by (compute);
+        assert(at =~= seq![97u8]);
+        assert(later =~= seq![98u8]);
+        assert(!lexically_before(at, at));
+        assert(lexically_before(at, later)) by {
+            assert(at[0] < later[0]);
+            assert(forall|j: int| 0 <= j < 0 ==> #[trigger] at[j] == later[j]);
+        }
     }
     let held = LeaseObservation {
         id: "delete", kind: MajorOpKind::DeleteAgent, fence: 6, owner: "worker", until_ms: 5_000,
@@ -107,24 +119,20 @@ pub fn memory_delete_publication_requires_whole_record_equality_and_valid_conver
     let expected = (3u64, 4u64, 5u64, Some(6u64));
     let supplied = (3u64, 4u64, 5u64, Some(6u64));
     let wrong_event = (3u64, 4u64, 7u64, Some(6u64));
-    let exact = delete_memory_projection(&supplied, &expected,
+    let equal =
         |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
-        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (target.0 == 3) { target.0 == 3 },
-    );
-    let different = delete_memory_projection(&wrong_event, &expected,
-        |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
-        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (target.0 == 3) { target.0 == 3 },
-    );
-    let corrupt = delete_memory_projection(&supplied, &expected,
-        |actual: &(u64, u64, u64, Option<u64>), target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (actual.2 == target.2) { actual.2 == target.2 },
-        |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
-            ensures answer == (target.0 == 2) { target.0 == 2 },
-    );
+            ensures answer == (*actual == *target) { *actual == *target };
+    let valid = |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+        ensures answer == (target.0 == 3) { target.0 == 3 };
+    let invalid = |target: &(u64, u64, u64, Option<u64>)| -> (answer: bool)
+        ensures answer == (target.0 == 2) { target.0 == 2 };
+    assert(equal.ensures((&supplied, &expected), true));
+    assert(!equal.ensures((&wrong_event, &expected), true));
+    assert(valid.ensures((&expected,), true));
+    assert(!invalid.ensures((&expected,), true));
+    let exact = delete_memory_projection(&supplied, &expected, equal, valid);
+    let different = delete_memory_projection(&wrong_event, &expected, equal, valid);
+    let corrupt = delete_memory_projection(&supplied, &expected, equal, invalid);
     assert(exact && !different && !corrupt); // checks agent_delete_memory_projection_rule with delete_settlement_client::memory_delete_publication_requires_whole_record_equality_and_valid_conversation in delete_settlement_rules::memory_delete_publication_requires_whole_record_equality_and_valid_conversation
 }
 
