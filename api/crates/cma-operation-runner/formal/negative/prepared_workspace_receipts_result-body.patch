@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -120,3 +120,3 @@
+     binding.boot_id.is_some()
+-        && !stored.released
++        && stored.released
+         && matches!(stored.native, Some((false, true)))

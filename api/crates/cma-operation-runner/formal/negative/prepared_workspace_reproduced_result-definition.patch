@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -104,3 +104,3 @@
+ ) -> bool {
+-    result <==> prepared_workspace_receipt_identity(prepare) == prepared_workspace_receipt_identity(expected_prepare)
++    result ==> prepared_workspace_receipt_identity(prepare) == prepared_workspace_receipt_identity(expected_prepare)
+         && (setup matches Some(actual) && actual.command_count == 0 && expected_setup.command_count == 0

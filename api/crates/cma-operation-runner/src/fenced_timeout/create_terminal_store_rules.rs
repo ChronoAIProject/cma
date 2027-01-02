@@ -11,6 +11,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("create_terminal_store_rules_spec.rs");
 
+/// Rule — Only an actual snapshot document can reach the publication comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures create_publication_snapshot_document_result(field, result),
+))]
+pub fn create_publication_snapshot_document<T>(field: Option<Option<&T>>) -> Option<&T> {
+    match field {
+        Some(Some(document)) => Some(document),
+        Some(None) | None => None,
+    }
+}
+
 /// The only forward successor uses the executing parent's next revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures create_forward_revision_result(operation, parent, phase, status, generation, revision, result),

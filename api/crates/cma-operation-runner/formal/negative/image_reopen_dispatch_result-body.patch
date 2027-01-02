@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -604,3 +604,3 @@
+ pub fn image_reopen_dispatch(dispatch: Confirmed<()>) -> bool {
+-    matches!(dispatch, Confirmed::Applied(()) | Confirmed::Replayed(()))
++    matches!(dispatch, Confirmed::Applied(()))
+ }

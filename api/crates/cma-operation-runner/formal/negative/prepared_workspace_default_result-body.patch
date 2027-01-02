@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -49,3 +49,3 @@
+         && matches!(directory, Some(name) if name == "workspace")
+-        && command_count == 0
++        && command_count <= 1
+ }

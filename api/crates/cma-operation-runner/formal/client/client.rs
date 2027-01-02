@@ -36,6 +36,9 @@ mod turn_client;
 #[path = "create_terminal_store_client.rs"]
 mod create_terminal_store_client;
 
+#[path = "prepared_workspace_proof_client.rs"]
+mod prepared_workspace_proof_client;
+
 
 #[path = "remove_workspace_client.rs"]
 mod remove_workspace_client;
@@ -57,6 +60,9 @@ mod restart_agent_client;
 
 #[path = "restart_custody_client.rs"]
 mod restart_custody_client;
+
+#[path = "image_provider_client.rs"]
+mod image_provider_client;
 
 #[path = "image_update_client.rs"]
 mod image_update_client;

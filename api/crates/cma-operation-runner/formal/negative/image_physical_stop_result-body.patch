@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -412,3 +412,3 @@
+ pub fn image_physical_stop<E>(observed: Result<(), E>) -> bool {
+-    observed.is_ok()
++    observed.is_err()
+ }

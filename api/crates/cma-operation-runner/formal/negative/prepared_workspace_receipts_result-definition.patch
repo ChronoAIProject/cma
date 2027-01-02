@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -63,3 +63,3 @@
+     result <==> {
+-        &&& binding.boot_id is Some && !stored.released && stored.native == Some((false, true))
++        &&& binding.boot_id is Some && stored.native == Some((false, true))
+         &&& (receipt.operation@, receipt.digest@, receipt.workspace@, receipt.name@, receipt.path@)

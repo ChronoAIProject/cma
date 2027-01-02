@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    result <==> recorded_digest@ == observed_digest@
++    result ==> recorded_digest@ == observed_digest@
+         && (observed matches Some(runtime) && exact_runtime_binding_fields(runtime) == exact_runtime_binding_fields(recorded))

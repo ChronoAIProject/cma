@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -19,3 +19,3 @@
+         ImageProviderReplayRead::AnchorReservation { present } => {
+-            &&& (present ==> step is ReadAnchorPermit)
++            &&& (present ==> (step is ReadAnchorPermit || step is ReadRollbackTarget))
+             &&& (!present ==> step is ReadRollbackTarget)

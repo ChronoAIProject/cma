@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -92,3 +92,3 @@
+             == (setup.timeout_seconds, setup.total_timeout_seconds, setup.output_limit_bytes)
+-        &&& authority.response_fence == authority.request_fence
++        &&& authority.response_fence <= authority.request_fence
+         &&& response.rt_op_id@ == operation@

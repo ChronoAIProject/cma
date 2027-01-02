@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -29,3 +29,3 @@
+ ) -> PreparedWorkspaceInputs<'a, W, P> {
+-    if workspaces.len() != 1 {
++    if workspaces.len() != 2 {
+         return PreparedWorkspaceInputs::MissingWorkspace;

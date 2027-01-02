@@ -5,11 +5,21 @@ use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
     CreateReplayCustody, CreateReplayOutcome, CreateReplayRead, CreateReplayStart,
     CreateReservationRecovery, CreateRetryObservation, CreateRetryStep,
 };
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_publication_snapshot_document;
 use cma_operation_runner::fenced_timeout::OperationResource;
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::SandboxStatus,
 };
+
+#[test]
+fn only_a_snapshot_document_reaches_publication_comparison() {
+    let original = String::from("reservation");
+    assert!(create_publication_snapshot_document::<String>(None).is_none());
+    assert!(create_publication_snapshot_document::<String>(Some(None)).is_none());
+    let retained = create_publication_snapshot_document(Some(Some(&original))).unwrap();
+    assert!(std::ptr::eq(retained, &original));
+}
 
 #[test]
 fn forward_revision_is_checked_under_the_original_parent() {

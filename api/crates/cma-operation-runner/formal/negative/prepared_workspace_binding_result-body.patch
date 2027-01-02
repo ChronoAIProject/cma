@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    recorded_digest == observed_digest
++    recorded_digest.len() == observed_digest.len()
+         && match observed {

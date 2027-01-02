@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -75,3 +75,3 @@
+     } else if recovery_source {
+-        source is ReadRecovery
++        source is ReadRecovery || source is Refused
+     } else {

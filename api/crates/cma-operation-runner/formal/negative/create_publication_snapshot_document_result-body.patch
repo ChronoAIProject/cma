@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -18,5 +18,5 @@
+ pub fn create_publication_snapshot_document<T>(field: Option<Option<&T>>) -> Option<&T> {
+     match field {
+-        Some(Some(document)) => Some(document),
++        Some(Some(_)) => None,
+         Some(None) | None => None,
+     }

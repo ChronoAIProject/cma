@@ -4,11 +4,19 @@ use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
     create_slot_release_origin, CreatePublicationAttempt, CreateReplayCustody, CreateReplayRead,
     CreateRetryObservation,
 };
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_publication_snapshot_document;
 use cma_operation_runner::fenced_timeout::OperationResource;
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_create_publication_snapshot_document(document: &u64) {
+    let missing = create_publication_snapshot_document::<u64>(None);
+    let malformed = create_publication_snapshot_document::<u64>(Some(None));
+    let retained = create_publication_snapshot_document(Some(Some(document)));
+    assert(missing is None && malformed is None && retained == Some(document)); // checks create_publication_snapshot_document_result with create_terminal_store_client::check_create_publication_snapshot_document in fenced_timeout::create_terminal_store::only_a_snapshot_document_reaches_publication_comparison
+}
 
 pub fn check_create_forward_revision(
     actual: &str, expected: &str, phase: OpExecPhase, status: SandboxStatus,

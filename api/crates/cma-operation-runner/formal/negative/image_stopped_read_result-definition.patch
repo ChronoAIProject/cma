@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -217,3 +217,3 @@
+             if admission_matches {
+-                step == ImageStoppedStep::Done(Some(observed))
++                step == ImageStoppedStep::Done(Some(observed)) || step == ImageStoppedStep::Done(None)
+             } else {

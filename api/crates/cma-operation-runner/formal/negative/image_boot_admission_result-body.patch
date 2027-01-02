@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -227,3 +227,3 @@
+         OpExecPhase::Executing => ImageProviderReplayLeg::Target,
+-        OpExecPhase::FencingRollback => ImageProviderReplayLeg::Anchor,
++        OpExecPhase::FencingRollback => ImageProviderReplayLeg::Target,
+     };

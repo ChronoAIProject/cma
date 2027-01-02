@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -238,3 +238,3 @@
+ pub open spec fn image_physical_stop_result<E>(observed: Result<(), E>, stopped: bool) -> bool {
+-    stopped == (observed is Ok)
++    stopped ==> (observed is Ok)
+ }

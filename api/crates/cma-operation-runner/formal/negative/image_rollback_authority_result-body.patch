@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -431,3 +431,2 @@
+         && operation == final_operation
+-        && origin == final_origin
+         && generation == final_generation

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -43,3 +43,3 @@
+         Read::Start(OpExecPhase::Executing) => Step::ReadExecutingTarget,
+-        Read::Start(OpExecPhase::FencingRollback) => Step::ReadAnchorReservation,
++        Read::Start(OpExecPhase::FencingRollback) => Step::ReadRollbackTarget,
+         Read::AnchorReservation { present: true } => Step::ReadAnchorPermit,

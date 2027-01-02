@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn prepared_workspace_version_result(version: u16, has_initialization: bool, result: bool) -> bool {
+-    result <==> (version, has_initialization) == (1u16, false) || (version, has_initialization) == (2u16, true)
++    result ==> (version, has_initialization) == (1u16, false) || (version, has_initialization) == (2u16, true)
+ }

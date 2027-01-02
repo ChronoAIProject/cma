@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -218,3 +218,3 @@
+         && prepare.path == expected_prepare.path
+-        && prepare.commit == expected_prepare.commit
++        && prepare.commit.len() == expected_prepare.commit.len()
+         && match (prepare.source_commit, expected_prepare.source_commit) {

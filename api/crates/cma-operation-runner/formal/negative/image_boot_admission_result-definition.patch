@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -148,3 +148,3 @@
+         let leg = if phase is Executing { ImageProviderReplayLeg::Target } else { ImageProviderReplayLeg::Anchor };
+-        plan == Some((identity, pin, leg))
++        plan == Some((identity, pin, leg)) || plan is None
+     } else {

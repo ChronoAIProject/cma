@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -18,3 +18,3 @@
+     result <==> profile_name@ == "workspace"@
+-        && (directory matches Some(name) && name@ == "workspace"@) && command_count == 0
++        && (directory matches Some(name) && name@ == "workspace"@) && command_count <= 1
+ }

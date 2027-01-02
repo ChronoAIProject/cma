@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof.rs
++++ b/src/fenced_timeout/prepared_workspace_proof.rs
+@@ -57,3 +57,3 @@
+ pub fn prepared_workspace_version(version: u16, has_initialization: bool) -> bool {
+-    (version == 1 && !has_initialization) || (version == 2 && has_initialization)
++    (version == 1 && !has_initialization) || (version >= 2 && has_initialization)
+ }

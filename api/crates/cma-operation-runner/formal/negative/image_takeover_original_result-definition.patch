@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -56,3 +56,3 @@
+ ) -> bool {
+-    admitted == (live matches Some(binding)
++    admitted ==> (live matches Some(binding)
+         && exact_runtime_binding_fields(binding) == exact_runtime_binding_fields(original))

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -173,3 +173,3 @@
+                 && !matches!(&original.boot_id, Some(boot) if boot.as_str() == dispatch.boot)
+-                && generation == dispatch.generation =>
++                =>
+         {

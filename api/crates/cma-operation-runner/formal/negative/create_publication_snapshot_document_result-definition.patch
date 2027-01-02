@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -5,4 +5,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> field matches Some(Some(_)))
+-    &&& (field matches Some(Some(document)) ==> result == Some(document))
++    result is None || (field matches Some(Some(document)) && result == Some(document))
+ }

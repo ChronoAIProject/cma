@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn create_publication_snapshot_document_result<'a, T>(
+    field: Option<Option<&'a T>>, result: Option<&'a T>,
+) -> bool {
+    &&& (result is Some <==> field matches Some(Some(_)))
+    &&& (field matches Some(Some(document)) ==> result == Some(document))
+}
+
 pub open spec fn create_forward_revision_result(
     operation: &str, parent: &str, phase: OpExecPhase, status: SandboxStatus,
     generation: u64, revision: u64, result: Option<u64>,

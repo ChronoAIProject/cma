@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -105,3 +105,3 @@
+     } else if eligible {
+-        plan is Grant
++        plan is Grant || plan is Refused
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_workspace_proof_spec.rs
++++ b/src/fenced_timeout/prepared_workspace_proof_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (result is MissingWorkspace <==> workspaces@.len() != 1)
+-    &&& (result is MissingPlan <==> workspaces@.len() == 1 && plans@.len() != 1)
++    &&& (result is MissingPlan ==> workspaces@.len() == 1)
+     &&& (result matches PreparedWorkspaceInputs::Original(workspace, plan) ==> {

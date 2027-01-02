@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -111,3 +111,3 @@
+             Some(binding) if same_runtime_binding(binding, original) => {
+-                ImageTakeoverSource::ReadRecovery
++                ImageTakeoverSource::Refused
+             }

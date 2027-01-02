@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -85,3 +85,3 @@
+     match live {
+-        Some(binding) => same_runtime_binding(binding, original),
++        Some(_) => false,
+         None => false,

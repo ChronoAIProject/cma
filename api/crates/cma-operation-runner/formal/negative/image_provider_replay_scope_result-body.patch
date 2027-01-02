@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -62,3 +62,3 @@
+     match replay {
+-        Some((effect, permit)) if effect == expected => Some(permit),
++        Some((_effect, permit)) => Some(permit),
+         _ => None,

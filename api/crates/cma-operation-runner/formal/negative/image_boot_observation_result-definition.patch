@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -176,3 +176,3 @@
+         ImageBootObservation::Handle { requested, returned } => {
+-            if requested@ == returned@ { step is ReadStatus } else { step is Refused }
++            if requested@ == returned@ { step is ReadStatus || step is Refused } else { step is Refused }
+         },

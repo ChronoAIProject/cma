@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -115,6 +115,6 @@
+ ) -> bool {
+-    admitted == (
++    (
+         observed matches ImageTakeoverOriginalRead::Anchor(None)
+         || observed matches ImageTakeoverOriginalRead::Launch(Confirmed::Replayed(None))
+-    )
++    ) ==> admitted
+ }
