@@ -6,33 +6,45 @@ use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
 impl Sandbox {
     /// Refuse foreign observations; false identifies a replaced supervisor.
+    // formal: blocked — Validate the legacy Sandbox and attached Home, then execute the selected actual runtime request and process comparison. | Sandbox validation, Home identity and Wire observation | Exact persisted Sandbox, generation and attached Home bind the request before its validated boot is compared. | sandbox::runtime_health::tests::foreign_home_generation_and_malformed_status_cannot_authorize_a_process
     pub fn runtime_process_matches(
         &self,
         observed: &RuntimeStatus,
     ) -> Result<bool, SandboxModelError> {
-        self.validate()?;
-        if self.credential.delivered && !observed.credential_ready && observed.agent_processes != 0
-        {
-            return Err(invalid());
-        }
-        let binding = self.runtime.as_ref().ok_or_else(invalid)?;
-        let home = self
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or_else(invalid)?;
-        observed
-            .validate_for(&RuntimeStatusRequest {
-                sandbox_id: self.id.to_string(),
-                generation: binding.provision_generation.ok_or_else(invalid)?,
-                home_identity: home.identity().map_err(|_| invalid())?,
-            })
-            .map_err(|_| invalid())?;
-        Ok(binding
-            .boot_id
-            .as_ref()
-            .is_none_or(|boot| boot == &observed.boot_id))
+        use cma_operation_runner::fenced_timeout::create_workspace_process::{
+            workspace_process_home, workspace_process_match, workspace_process_open,
+            workspace_process_request, WorkspaceProcessError, WorkspaceProcessHome,
+        };
+        let binding = workspace_process_open(
+            self.validate(),
+            self.credential.delivered,
+            observed.credential_ready,
+            observed.agent_processes,
+            self.runtime.as_ref(),
+        )
+        .map_err(|error| match error {
+            WorkspaceProcessError::Model(error) => error,
+            WorkspaceProcessError::Invalid => invalid(),
+        })?;
+        let home = workspace_process_home(
+            self.id.as_str(),
+            binding.provision_generation,
+            self.lifecycle.home.as_ref().and_then(|home| home.attachment()),
+        )
+        .ok_or_else(invalid)?;
+        let request = workspace_process_request(WorkspaceProcessHome {
+            sandbox: home.sandbox,
+            generation: home.generation,
+            home: home.home.identity(),
+        })
+        .ok_or_else(invalid)?;
+        let validation = observed.validate_for(&RuntimeStatusRequest {
+            sandbox_id: request.sandbox.to_owned(),
+            generation: request.generation,
+            home_identity: request.home,
+        });
+        workspace_process_match(validation, binding.boot_id.as_deref(), &observed.boot_id)
+            .ok_or_else(invalid)
     }
 
     /// Adopt an initial observation once, under the caller's exact DB revision.

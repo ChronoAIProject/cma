@@ -440,10 +440,32 @@ async fn prepare_recovery_refuses_an_older_discard_at_the_same_timestamp() {
         .pin_workspace_effect_target(&claimed, &old_lease, &parent, &[])
         .await
         .unwrap();
+    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
     let discarded = store
         .publish_workspace_initialization_discard(&claimed, &parent, &old_lease, &at)
         .await
         .unwrap();
+
+    let failure = TypedFailure {
+        class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
+        detail: "runtime confirmed Workspace initialization was discarded".into(),
+    };
+    assert_eq!(discarded.status, WorkspaceStatus::Failed);
+    assert_eq!(discarded.failed, Some(failure.clone()));
+    assert_eq!(
+        store.lock().workspace_effects[&original.id].discarded_initialization,
+        Some((old_lease.op_id.clone(), old_lease.op_fence))
+    );
+    let published = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(&published[..events.len()], events.as_slice());
+    assert_eq!(published.len(), events.len() + 1);
+    assert_eq!(
+        published.last().unwrap().kind,
+        SandboxEventKind::WorkspaceFailed {
+            workspace_id: claimed.id.clone(),
+            failure,
+        }
+    );
 
     let caller = Caller::new(
         parent.owner.clone(),

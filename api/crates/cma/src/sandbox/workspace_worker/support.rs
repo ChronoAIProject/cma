@@ -19,14 +19,14 @@ use layer3_adapter::{
 };
 use std::time::{Duration, SystemTime};
 
-// formal: blocked — Sample the absolute effect budget through the standard clock after the Runner selects the admitted deadline. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
+// formal: blocked — Sample the absolute effect budget through the standard clock after the Runner selects the admitted deadline. | Platform clock | Only an executing numbered lease with a representable deadline takes the single clock sample. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
 pub(super) fn workspace_effect_budget(
     lease: &ActiveOpLease,
 ) -> Result<Duration, SandboxStoreError> {
     workspace_effect_budget_at(lease, SystemTime::now)
 }
 
-// formal: blocked — Check platform clock representability and sample Unix-relative time; the Runner selects and computes the exact signed remaining budget. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
+// formal: blocked — Check platform clock representability and sample Unix-relative time; the Runner selects and computes the exact signed remaining budget. | Platform SystemTime representation | Preserve before-epoch precision and exactly zero at deadline equality. | sandbox::workspace_worker::support::tests::workspace_effect_budget_accepts_equality_only_while_executing
 fn workspace_effect_budget_at(
     lease: &ActiveOpLease,
     now: impl FnOnce() -> SystemTime,
@@ -55,7 +55,7 @@ pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, 
         .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Resolve the planned retained Home identity and render exact receiver coordinates for the mutation. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
+// formal: blocked — Resolve the planned retained Home identity and render exact receiver coordinates for the mutation. | Legacy attached Home identity encoder | Only the admitted exact receiver can produce provenance, retaining its original operation fence and any identity error. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
 pub(super) fn workspace_mutation_provenance(
     workspace: &Workspace,
     parent: &Sandbox,

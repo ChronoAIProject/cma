@@ -216,7 +216,7 @@ impl Workspace {
         self.work.claim(holder, now, expires_at)
     }
 
-    // formal: core — Apply the exact hexadecimal commit normalization and install the resulting ASCII bytes. | create_workspace_setup::resolved_commit_normalizes_only_valid_hex
+    // formal: blocked — Render the verified normalized ASCII bytes into the legacy Workspace record. | Legacy Workspace aggregate | Only an exact valid hexadecimal input replaces the resolved commit; invalid input leaves the record unchanged. | sandbox::tests::resolved_workspace_commit_keeps_exact_normalization_and_refusal
     pub fn record_resolved_commit(&mut self, commit: String) -> Result<(), SandboxModelError> {
         let invalid = || SandboxModelError::invalid_value("workspace.resolved_commit");
         let resolved = cma_operation_runner::fenced_timeout::create_workspace_setup::workspace_resolved_commit(&commit)
@@ -226,7 +226,7 @@ impl Workspace {
         Ok(())
     }
 
-    // formal: blocked — Install the exact proved transition frame into the legacy aggregate, including original stamps. | sandbox::tests::transition_contract::workspace_lifecycle_matches_the_transition_contract
+    // formal: blocked — Install the exact proved transition frame into the legacy aggregate, including original stamps. | Legacy Workspace aggregate | Failure shape and lifecycle edge precede commit presence and revision; only selected fields are installed. | sandbox::tests::transition_contract::workspace_lifecycle_matches_the_transition_contract
     pub fn transition(
         &mut self,
         next: WorkspaceStatus,

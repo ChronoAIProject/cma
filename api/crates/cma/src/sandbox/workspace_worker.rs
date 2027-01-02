@@ -199,7 +199,7 @@ impl WorkspaceWorker {
         }
     }
 
-    // formal: blocked — Read the parent and current authority, then execute the proved parent-readiness disposition through the retained-runtime inspection port. | sandbox::worker_tests::workspace_retired_parent_tests::pre_retirement_claim_defers_and_fresh_post_retirement_claim_fails_terminally
+    // formal: blocked — Read the parent and current authority, then execute the proved parent-readiness disposition through the retained-runtime inspection port. | Async parent store, WorkAuthority and retained runtime adapter | A failed current authority read refuses before the complete parent roster is checked; only eligible unchanged custody reaches inspection. | sandbox::worker_tests::workspace_retired_parent_tests::pre_retirement_claim_defers_and_fresh_post_retirement_claim_fails_terminally
     async fn runtime(
         &self,
         workspace: &Workspace,

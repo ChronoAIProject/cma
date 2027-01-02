@@ -292,11 +292,188 @@ async fn create_workspace_claim_orders_through_memory_store() {
 }
 
 #[tokio::test]
+async fn create_workspace_memory_publication_refuses_candidate_drift() {
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    f.store
+        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .await
+        .unwrap();
+    let pin = f.store.lock().workspace_effects[&claimed.id].target.clone();
+    let events = f.events().await;
+    let mut initialized = claimed.clone();
+    initialized.resolved_commit = Some("b".repeat(40));
+    let mut wrong_name = initialized.clone();
+    wrong_name.name.push_str("-other");
+    let mut wrong_path = initialized.clone();
+    wrong_path.path.push_str("-other");
+    let mut wrong_revision = initialized.clone();
+    wrong_revision.revision += 1;
+    let mut missing_commit = initialized.clone();
+    missing_commit.resolved_commit = None;
+    for candidate in [wrong_name, wrong_path, wrong_revision, missing_commit] {
+        assert_eq!(
+            f.store
+                .publish_workspace_initialization(&claimed, &f.parent, &lease, candidate, &f.at(0))
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(f.row().await, claimed);
+        assert_eq!(f.operation(), lease);
+        assert!(f.store.lock().workspace_effects[&claimed.id].target == pin);
+        assert_eq!(f.events().await, events);
+    }
+    let ready = f
+        .store
+        .publish_workspace_initialization(&claimed, &f.parent, &lease, initialized, &f.at(0))
+        .await
+        .unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(ready.resolved_commit, Some("b".repeat(40)));
+    assert_eq!(f.row().await, ready);
+    let published = f.events().await;
+    assert_eq!(&published[..events.len()], events.as_slice());
+    assert_eq!(published.len(), events.len() + 1);
+    assert_eq!(
+        published.last().unwrap().kind,
+        SandboxEventKind::WorkspaceReady {
+            workspace_id: claimed.id,
+            resolved_commit: "b".repeat(40),
+        }
+    );
+}
+
+#[tokio::test]
+async fn create_workspace_memory_publication_preserves_target_refusal_order() {
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    f.store
+        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .await
+        .unwrap();
+    let pin = f.store.lock().workspace_effects[&claimed.id].target.clone();
+    let events = f.events().await;
+    let mut initialized = claimed.clone();
+    initialized.resolved_commit = Some("b".repeat(40));
+    let mut corrupt = f.parent.clone();
+    corrupt
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .request_sha256 = "foreign".into();
+    let Err(corrupt_error) = WorkspaceEffectTarget::from_parent(&claimed, &corrupt) else {
+        panic!("the stored Home receipt must refuse its mismatched request digest");
+    };
+    assert!(matches!(corrupt_error, SandboxStoreError::Corrupt(_)));
+    let mut changed_parent = f.parent.clone();
+    changed_parent.revision += 1;
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), corrupt.clone());
+    // A corrupt actual target wins before even a changed parent witness.
+    assert_eq!(
+        f.store
+            .publish_workspace_initialization(
+                &claimed,
+                &changed_parent,
+                &lease,
+                initialized.clone(),
+                &f.at(0)
+            )
+            .await,
+        Err(corrupt_error.clone())
+    );
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), f.parent.clone());
+    let mut changed_and_corrupt = corrupt.clone();
+    changed_and_corrupt.revision += 1;
+    // A changed parent now wins before attempting the supplied Home identity.
+    assert_eq!(
+        f.store
+            .publish_workspace_initialization(
+                &claimed,
+                &changed_and_corrupt,
+                &lease,
+                initialized.clone(),
+                &f.at(0)
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    // With matching parent custody, the supplied target's own error is retained.
+    assert_eq!(
+        f.store
+            .publish_workspace_initialization(
+                &claimed,
+                &corrupt,
+                &lease,
+                initialized.clone(),
+                &f.at(0)
+            )
+            .await,
+        Err(corrupt_error)
+    );
+    assert_eq!(f.row().await, claimed);
+    assert_eq!(f.operation(), lease);
+    assert!(f.store.lock().workspace_effects[&claimed.id].target == pin);
+    assert_eq!(f.events().await, events);
+}
+
+#[tokio::test]
+async fn create_workspace_memory_missing_child_precedes_missing_parent() {
+    let f = ClaimFixture::new(false).await;
+    let events = f.events().await;
+    let missing = WorkspaceId("wks_missing_claim".into());
+    f.store.lock().sandboxes.remove(&f.parent.id).unwrap();
+
+    assert_eq!(
+        f.store
+            .claim_workspace_work(
+                &missing,
+                "member-a",
+                "unreadable".into(),
+                "unreadable".into(),
+            )
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        f.store
+            .claim_workspace_work(
+                &f.proposed.id,
+                "member-a",
+                "unreadable".into(),
+                "unreadable".into(),
+            )
+            .await,
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(f.row().await, f.proposed);
+    let state = f.store.lock();
+    assert!(!state.workspace_effects.contains_key(&missing));
+    assert!(!state.workspace_effects.contains_key(&f.proposed.id));
+    drop(state);
+    assert_eq!(f.events().await, events);
+}
+
+#[tokio::test]
 async fn create_workspace_live_memory_claim_resumes_only_the_same_member() {
     let f = ClaimFixture::new(false).await;
     let initial = f.due(0).await.remove(0);
     let first = f.claim("member-a", &initial, 0, 2).await.unwrap().unwrap();
     let (lease, origin) = f.store.workspace_operation(&first).await.unwrap();
+    assert_eq!(lease.op_id, "workspace:wks_provisioning:create");
     assert_eq!(lease.op_fence, 1);
     assert_eq!(origin, 1);
     let due = f.due(2).await.remove(0);

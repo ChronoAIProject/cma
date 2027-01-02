@@ -49,7 +49,7 @@ pub(in crate::store) enum WorkspaceEffect {
     Removed,
 }
 
-// formal: core — Select the exact observed parent publication status through the Runner's whole eligible-parent decision. | create_workspace_runtime::workspace_effect_parent_status_requires_current_delivered_authority
+// formal: blocked — Render the parent status selected by the Runner into the legacy publication guard. | Legacy Sandbox and Workspace projection | Return the exact selected status; a refused retained parent cannot produce a publication guard. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
 pub(in crate::store) fn effect_parent_status(
     workspace: &Workspace,
     parent: &Sandbox,
@@ -61,7 +61,7 @@ pub(in crate::store) fn effect_parent_status(
     .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality under majority read concern. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_discard_commit_confirms_the_retained_lease_once
+// formal: blocked — Execute the transaction and exact terminal receipt readback selected by the Runner, decoding whole aggregate equality under majority read concern. | Mongo transaction, majority read, BSON and aggregate equality | Only confirmed commit or the exact terminal receipt and decoded aggregate can confirm publication. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_discard_commit_confirms_the_retained_lease_once
 pub(in crate::store) async fn commit_effect(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -153,7 +153,7 @@ pub(in crate::store) async fn fence_expired_effect(
     }
 }
 
-// formal: blocked — Execute the exact admitted rollback fence and paired phase write through Mongo server time, then confirm its matched count or fence miss. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
+// formal: blocked — Execute the exact admitted rollback fence and paired phase write through Mongo server time, then confirm its matched count or fence miss. | Mongo server time and guarded BSON write | One matching current lease at or after its deadline writes both rollback phase mirrors. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
 pub(in crate::store) async fn fence_expired_effect_outcome(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -211,7 +211,7 @@ pub(in crate::store) async fn fence_expired_effect_outcome(
         })
 }
 
-// formal: blocked — Read the guarded fence miss in the same Mongo session and map its exact observation. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
+// formal: blocked — Read the guarded fence miss in the same Mongo session and map its exact observation. | Mongo guarded fence read | Classify a stale fence as stale and a current or superseded fence on the failed guard as superseded without another phase write. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::workspace_expiry_classifies_stale_and_current_fences
 pub(in crate::store) async fn classify_guard_miss(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,
@@ -263,7 +263,7 @@ fn workspace_publication_fields(workspace: &Workspace) -> WorkspacePublicationFi
 
 /// Publish the verified Workspace effect while the runtime and operation
 /// that supplied it still have custody of this Workspace.
-// formal: blocked — Execute the ordinary publication plan under the existing guarded transaction, exact parent and target reads, and terminal row/event writes. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
+// formal: blocked — Execute the ordinary publication plan under the existing guarded transaction, exact parent and target reads, and terminal row/event writes. | Mongo transaction, retained Home and Workspace aggregate codecs | Live Ready or admitted discard retains exact parent, target and lease, writes the selected frame and appends only one terminal event after terminal row-write acknowledgement, before committing the transaction. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::mongo_publication::setup_and_prepared_completion_obey_parent_commit_order
 async fn publish_effect(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,

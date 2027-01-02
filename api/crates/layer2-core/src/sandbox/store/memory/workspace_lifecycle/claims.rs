@@ -7,9 +7,8 @@ use cma_operation_runner::fenced_timeout::create_workspace_memory_custody::{
     memory_workspace_target, MemoryClaimLookup, MemoryClaimNext, MemoryWorkspaceContent,
     MemoryWorkspaceCustodyError, MemoryWorkspaceExpiry,
 };
-use cma_operation_runner::memory_effect::{
-    apply_memory_effect, plan_memory_creation, MemoryPreparation,
-};
+use cma_operation_runner::fenced_timeout::create_workspace_memory_creation::memory_workspace_creation;
+use cma_operation_runner::memory_effect::{apply_memory_effect, MemoryPreparation};
 use cma_operation_runner::memory_write::{
     plan_memory_write, publication_records, MemoryWriteError, MemoryWriteRequest,
     PublicationLookupError,
@@ -22,7 +21,7 @@ use cma_operation_runner::writer::{
 use crate::sandbox::{SandboxModelError, WorkspaceWorkLease};
 
 impl InMemorySandboxStore {
-    // formal: blocked — The lock protects legacy aggregate reads and both inserts. | create_workspace_claim_orders_through_memory_store
+    // formal: blocked — Read and write both Workspace custody rows under the memory Store lock. | Locked Workspace and Sandbox aggregates, UTC codec and stored lease representation | Absent child precedes absent parent, then only the selected eligible operation writes the paired ordinary and numbered claims. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_missing_child_precedes_missing_parent
     pub(super) fn claim_workspace(
         &self,
         id: &WorkspaceId,
@@ -129,14 +128,15 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: blocked — The legacy Workspace and effect project the observed fields, with the operation ID formatted from the Workspace ID. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Project the retained Workspace and effect into the creation claim decision. | Legacy Workspace and locked effect representation | The exact Workspace-derived first operation key and incumbent lease plan retain all existing evidence through reacquisition. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_live_memory_claim_resumes_only_the_same_member
 fn claim_workspace_creation(
     workspace: &Workspace,
     effect: Option<&WorkspaceEffectState>,
     holder: &str,
     now_ms: i64,
 ) -> Result<Option<WorkspaceEffectState>, SandboxStoreError> {
-    let plan = plan_memory_creation(
+    let plan = memory_workspace_creation(
+        workspace.id.as_str(),
         MemoryPreparation {
             preparing: workspace.status == WorkspaceStatus::Preparing,
             resolved_commit_present: workspace.resolved_commit.is_some(),
@@ -146,7 +146,6 @@ fn claim_workspace_creation(
             next_work_fence: workspace.work.next_fence,
         },
         effect.map(|effect| &effect.lease),
-        format!("workspace:{}:create", workspace.id),
         ClaimRequest {
             holder: holder.to_owned(),
             now_ms,
@@ -163,7 +162,7 @@ pub(super) fn operation_expiry(lease: &ActiveOpLease) -> Result<String, SandboxS
     Ok(crate::rfc3339_at(until))
 }
 
-// formal: blocked — The state lock protects the effect and Workspace lookup, and the UTC parser projects ordinary expiry. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Resolve ordinary claim custody under the memory Store lock. | Locked aggregate equality and UTC parser | Effect and Workspace must exist, followed by matching work content before interpreting the ordinary expiry. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_claim<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -200,7 +199,7 @@ pub(super) fn check_memory_claim<'a>(
     Ok(effect)
 }
 
-// formal: blocked — Read the effect under the same lock before comparing the supplied authority. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Apply the Runner authority check to the admitted ordinary claim. | Locked Workspace effect and aggregate check | Only the exact numbered operation and its originating fence can advance after the ordinary claim succeeds. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_operation<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -212,7 +211,7 @@ pub(super) fn check_memory_operation<'a>(
         .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — The locked Sandbox lookup and retained home representation supply the target and parent snapshots. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Build the retained and supplied target against the locked Sandbox snapshot. | Locked Sandbox and legacy attached Home identity | The actual target error wins before parent drift, and only matching parent authority allows the supplied target check. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_publication_preserves_target_refusal_order
 pub(super) fn memory_target(
     state: &State,
     workspace: &Workspace,
@@ -238,7 +237,7 @@ pub(super) fn memory_target(
     Ok(target)
 }
 
-// formal: blocked — Resolve the locked operation and target before checking the pin. | create_workspace_claim_orders_through_memory_store
+// formal: blocked — Resolve publication custody and the exact Runtime target under the memory Store lock. | Locked Workspace effect, Sandbox and attached Home | Operation custody and target agreement must both hold before comparison to the retained target pin. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn authorize_memory_publication<'a>(
     state: &'a State,
     workspace: &Workspace,

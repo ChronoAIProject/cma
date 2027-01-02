@@ -17,11 +17,20 @@ use cma_core_store::workspace_worker_store::{
     compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
     numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence,
 };
-use cma_operation_runner::claim::{decode_removal_incumbent, workspace_probe};
+use cma_operation_runner::claim::decode_removal_incumbent;
 use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::fenced_timeout::create_workspace_claim_creation::{
+    workspace_mongo_creation, workspace_mongo_creation_read, WorkspaceCreationFailure,
+    WorkspaceCreationProbe, WorkspaceCreationRead, WorkspaceMongoCreation,
+};
+use cma_operation_runner::fenced_timeout::create_workspace_claim_entry::{
+    workspace_numbered_clock, workspace_numbered_row, workspace_ordinary_proposal,
+    WorkspaceNumberedReadError, WorkspaceNumberedRoute, WorkspaceOrdinaryProposalError,
+};
 use cma_operation_runner::fenced_timeout::create_workspace_claim_transaction::{
     workspace_claim_finish, workspace_claim_hydration, workspace_numbered_claim,
-    WorkspaceClaimFailure, WorkspaceClaimFinish, WorkspaceClaimStage, WorkspaceNumberedFault,
+    WorkspaceClaimFailure, WorkspaceClaimFinish, WorkspaceClaimHydration, WorkspaceClaimStage,
+    WorkspaceNumberedFault,
 };
 use cma_operation_runner::fenced_timeout::create_workspace_parent_read::{
     workspace_claim_parent_read, workspace_orphan_child_read, workspace_orphan_lease,
@@ -32,10 +41,10 @@ use cma_operation_runner::transaction::{
     stage_work, ClaimPlacement, ScopePermit, StagedClaim,
 };
 use cma_operation_runner::writer::{
-    binding, next_revision, paired_write, plan_creation, ClaimRequest, Commit,
-    CreationSnapshot, ObservedCustody, Page, ParentSnapshot,
+    binding, paired_write, ClaimRequest, Commit, ObservedCustody, Page, ParentSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::{SandboxModelError, WorkspaceWorkLease};
 use mongodb::bson::DateTime;
 
 // The orphan carries the child's exact op_lease from the parent-missing snapshot.
@@ -108,7 +117,8 @@ impl MongoSandboxStore {
         Ok(DuePage { candidates, next })
     }
 
-    // formal: blocked — The Mongo driver starts, commits or aborts the transaction and reads its terminal outcome. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
+    // Orphan custody also runs through orphan_deferral_preserves_custody_changed_after_the_snapshot.
+    // formal: blocked — Execute the selected scoped claim through the Mongo transaction and orphan retry. | Mongo ClientSession, Workspace BSON and active work authority | A staged numbered claim returns only after confirmed commit. A missing parent can defer only its exact orphan after abort. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     pub(super) async fn claim_scoped_workspace(
         &self,
         scope: &WorkScope<'_>,
@@ -132,17 +142,33 @@ impl MongoSandboxStore {
         ) else {
             return Ok(None);
         };
+        let proposal = workspace_ordinary_proposal(
+            expected.work_schedule(),
+            expected.revision,
+            expected.work.next_fence,
+            scope.member_instance_id.to_owned(),
+            &now,
+            lease_expires_at.clone(),
+        )
+        .map_err(|error| match error {
+            WorkspaceOrdinaryProposalError::InvalidLease => SandboxStoreError::Corrupt(
+                SandboxModelError::invalid_value("workspace.work.lease").to_string(),
+            ),
+            WorkspaceOrdinaryProposalError::FenceExhausted => SandboxStoreError::Corrupt(
+                SandboxModelError::invalid_value("workspace.work.next_fence").to_string(),
+            ),
+            WorkspaceOrdinaryProposalError::RevisionExhausted => SandboxStoreError::Conflict,
+        })?;
         let mut claimed = expected.clone();
         claimed.work.authority_protocol =
             Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-        claimed
-            .claim_work(
-                scope.member_instance_id.to_owned(),
-                &now,
-                lease_expires_at.clone(),
-            )
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        claimed.revision = next_revision(expected.revision).ok_or(SandboxStoreError::Conflict)?;
+        claimed.work.next_fence = proposal.next_fence;
+        claimed.work.lease = Some(WorkspaceWorkLease {
+            holder: proposal.holder,
+            fence: proposal.fence,
+            expires_at: proposal.expiry,
+        });
+        claimed.revision = proposal.revision;
         let filter = scoped_claim_filter(scope, candidate, &lease_expires_at)?;
         let update =
             crate::store::work_lease_update::acquisition(workspace_replacement_fields(&claimed)?);
@@ -181,7 +207,8 @@ impl MongoSandboxStore {
         }
     }
 
-    // formal: blocked — Mongo ClientSession runs the parent lock, writer-floor retain and staged claims in one transaction. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
+    // A missing parent also runs through scoped_orphan_claim_distinguishes_absent_and_malformed_custody.
+    // formal: blocked — Run the Runner-selected staged reads and writes through one Mongo snapshot. | Mongo ClientSession, BSON and writer floor | A missing parent reads the matching child before an orphan can be deferred. An admitted parent must lock and retain the writer floor before either paired claim stage. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     async fn apply_scoped_workspace_claim(
         &self,
         scope_permit: ScopePermit,
@@ -302,7 +329,7 @@ impl MongoSandboxStore {
 }
 
 /// Confirm or transfer the numbered lease in the transaction publishing worker custody.
-// formal: blocked — Mongo ClientSession, BSON and the guarded CAS execute the selected custody and expiry. | create_workspace_mongo_claim_orders_through_production_store
+// formal: blocked — Apply the selected ordinary and numbered custody through one guarded Workspace write. | Mongo ClientSession, BSON and server clock | Only the exact returned numbered fence hydrates both leases, with the ordinary expiry bounded by the admitted numbered lease. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_claim_orders_through_production_store
 async fn claim_operation(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -325,20 +352,20 @@ async fn claim_operation(
         operation_binding_matches(),
         fences,
     )
-    .await
-    .map_err(ApplyError::Driver)?;
-    let row = scoped_evidence::rules::claim_input(observed)
-        .map_err(|()| domain(SandboxStoreError::Conflict))?;
-    let now = row
-        .get_i64("claim_time_ms")
+    .await;
+    let row = workspace_numbered_row(observed).map_err(|error| match error {
+        WorkspaceNumberedReadError::Missing => domain(SandboxStoreError::Conflict),
+        WorkspaceNumberedReadError::Driver(error) => ApplyError::Driver(error),
+    })?;
+    let route = workspace_numbered_clock(workspace.status, row.get_i64("claim_time_ms"))
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    use scoped_evidence::rules::{claim_path, ClaimPath};
-    let Some(lease) = (match claim_path(workspace.status) {
-        ClaimPath::Creation(preparing) => {
-            claim_workspace_creation(preparing, workspace, &row, work.fence, holder, now)?
+    let lease = match route {
+        WorkspaceNumberedRoute::Creation(now) => {
+            claim_workspace_creation(workspace, &row, work.fence, holder, now)?
         }
-        ClaimPath::Removal => claim_workspace_removal(workspace, &row, holder, now)?,
-    }) else {
+        WorkspaceNumberedRoute::Removal(now) => claim_workspace_removal(workspace, &row, holder, now)?,
+    };
+    let Some(lease) = lease else {
         return Ok(false);
     };
     let operation_expiry =
@@ -365,7 +392,7 @@ async fn claim_operation(
         PreemptionOutcome::Applied { fence } => Some(fence),
         PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => None,
     };
-    let Some(hydration) = workspace_claim_hydration(
+    let Some(WorkspaceClaimHydration { ordinary, expiry, numbered }) = workspace_claim_hydration(
         returned,
         workspace.work.lease.as_mut(),
         lease,
@@ -375,66 +402,46 @@ async fn claim_operation(
     else {
         return Ok(false);
     };
-    hydration.ordinary.expires_at = hydration.expiry;
-    let numbered = hydration.numbered;
+    ordinary.expires_at = expiry;
     workspace.hydrate_operation_lease(Some(numbered));
     Ok(true)
 }
 
-// formal: blocked — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Runner proves creation_read and creation_result. This function decodes only the selected incumbent and renders the planned create identity. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: blocked — Project the raw Mongo binding before decoding any numbered lease. | BSON and Serde | The Runner declines mismatched custody before decoder execution, retains exact errors and selects the first or existing numbered lease. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn claim_workspace_creation(
-    preparing: scoped_evidence::rules::PreparingWorkspace,
     workspace: &Workspace,
     row: &Document,
     work_fence: u64,
     holder: &str,
     now: i64,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
-    let operation = row.get("op_lease");
-    let binding_matches = binding(
-        row.contains_key("workspace_operation_claim"),
-        row.get_bool("incumbent_matches_claim").ok(),
+    let action = workspace_mongo_creation_read(
+        WorkspaceCreationProbe {
+            workspace: workspace.id.as_str(),
+            status: workspace.status,
+            resolved_commit_present: workspace.resolved_commit.is_some(),
+            recovery_present: workspace.work.prepare_recovery.is_some(),
+            attempts: workspace.work.attempts,
+            staged_work_fence: work_fence,
+            binding_present: row.contains_key("workspace_operation_claim"),
+            binding_projection: row.get_bool("incumbent_matches_claim").ok(),
+        },
+        row.get("op_lease"),
     );
-    let probe = workspace_probe(scoped_evidence::rules::preparing_probe_input(
-        preparing,
-        operation.is_some(),
-        workspace.resolved_commit.is_some(),
-        workspace.work.prepare_recovery.is_some(),
-        workspace.work.attempts,
-        work_fence,
-        binding_matches,
-    ));
-    let request = ClaimRequest {
-        holder: holder.to_owned(),
-        now_ms: now,
+    let observed = match action {
+        WorkspaceCreationRead::Start(operation_id) => WorkspaceMongoCreation::First { operation_id },
+        WorkspaceCreationRead::Decode { raw, binding_matches } => WorkspaceMongoCreation::Incumbent {
+            decoded: decode_incumbent(raw),
+            binding_matches,
+            origin_key_present: scoped_evidence::admitted_origin_present(raw),
+        },
+        WorkspaceCreationRead::Decline => return Ok(None),
     };
-    use scoped_evidence::lease_choice::{self, CreationRead};
-    let outcome = match lease_choice::creation_read(probe, operation) {
-        CreationRead::Start => {
-            let id = lease_choice::creation_id(workspace.id.as_str());
-            let plan = plan_creation(
-                CreationSnapshot::First {
-                    operation_id: format!("{}{}{}", id.prefix, id.workspace, id.suffix),
-                },
-                request,
-            );
-            lease_choice::creation_result(plan, None)
-        }
-        CreationRead::Decode(value) => {
-            let incumbent = decode_incumbent(value)?;
-            let custody = mongo_custody(binding_matches, value);
-            let plan = plan_creation(
-                CreationSnapshot::Existing {
-                    lease: &incumbent,
-                    custody,
-                },
-                request,
-            );
-            lease_choice::creation_result(plan, Some(incumbent))
-        }
-        CreationRead::Decline => return Ok(None),
-    };
-    outcome.map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
+    workspace_mongo_creation(observed, ClaimRequest { holder: holder.to_owned(), now_ms: now })
+        .map_err(|error| match error {
+            WorkspaceCreationFailure::Decode(error) => error,
+            WorkspaceCreationFailure::Conflict => ApplyError::Domain(SandboxStoreError::Conflict),
+        })
 }
 
 // formal: blocked — Decode the exact numbered incumbent and pass it with the observed Workspace, target and server clock to the Core Store removal rule. | BSON | Keep a decoder error distinct from a refused write. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
@@ -483,7 +490,7 @@ fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     }
 }
 
-// formal: blocked — mongodb::bson::deserialize_from_bson preserves the codec's corruption error. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: blocked — mongodb::bson::deserialize_from_bson preserves the codec's corruption error. | BSON decoder | Only a selected actual raw numbered lease reaches decoding; an error preserves the original corruption detail. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn decode_incumbent(value: &Bson) -> Result<ActiveOpLease, ApplyError> {
     mongodb::bson::deserialize_from_bson(value.clone())
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
