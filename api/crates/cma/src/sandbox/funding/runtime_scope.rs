@@ -1,4 +1,8 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::provision_funding_identity_rules::{
+    provision_funding_owner, provision_funding_runtime, provision_funding_runtime_receipt,
+    FundingRuntimeIdentity,
+};
 
 pub(crate) struct FundingRuntime<'a> {
     sandbox: &'a Sandbox,
@@ -6,20 +10,22 @@ pub(crate) struct FundingRuntime<'a> {
 }
 
 impl<'a> FundingRuntime<'a> {
+    // formal: blocked — Qualify the original billing state and its bound runtime. | Concrete Sandbox and billing state | provision_funding_runtime selects the exact generation and the historical optional binding. | sandbox::funding::tests::runtime_controls::prospective_generation_never_authorizes_deadline_on_an_old_bound_runtime
     pub(super) fn for_state(
         state: &SandboxBillingState,
         sandbox: &'a Sandbox,
     ) -> Result<Option<Self>, FundingError> {
         require_identity(state, sandbox)?;
         let generation = generation(sandbox);
-        if generation != state.runtime_generation
-            || sandbox.runtime.as_ref().is_some_and(|binding| {
-                binding.provision_generation.map_or_else(
-                    || sandbox.lifecycle.runtime_provision.is_some(),
-                    |bound| bound != generation,
-                )
-            })
-        {
+        if !provision_funding_runtime(
+            generation,
+            state.runtime_generation,
+            sandbox
+                .runtime
+                .as_ref()
+                .map(|binding| binding.provision_generation),
+            sandbox.lifecycle.runtime_provision.is_some(),
+        ) {
             return Ok(None);
         }
         Ok(Some(Self {
@@ -36,21 +42,28 @@ impl<'a> FundingRuntime<'a> {
         self.generation
     }
 
+    // formal: blocked — Carry the original qualified runtime and provider cutoff. | Concrete billing window | provision_funding_runtime_receipt checks the exact owner, Sandbox and generation before releasing the original cutoff. | sandbox::funding::tests::runtime_controls::funded_cutoff_requires_exact_receipt_owner_sandbox_and_generation
     pub(super) fn confirmed(
         self,
         receipt: &FundingWindow,
     ) -> Result<FundedRuntime<'a>, FundingError> {
-        if receipt.sandbox_id != self.sandbox.id.as_str()
-            || receipt.owner_id != self.sandbox.owner.as_str()
-            || receipt.runtime_generation != self.generation
-        {
-            return Err(FundingError::Invalid(
-                "funding receipt targets another runtime".into(),
-            ));
-        }
+        let until = provision_funding_runtime_receipt(
+            FundingRuntimeIdentity {
+                sandbox: self.sandbox.id.as_str(),
+                owner: self.sandbox.owner.as_str(),
+                generation: self.generation,
+            },
+            FundingRuntimeIdentity {
+                sandbox: &receipt.sandbox_id,
+                owner: &receipt.owner_id,
+                generation: receipt.runtime_generation,
+            },
+            receipt.covered_until,
+        )
+        .ok_or_else(|| FundingError::Invalid("funding receipt targets another runtime".into()))?;
         Ok(FundedRuntime {
             target: self,
-            until: receipt.covered_until,
+            until,
         })
     }
 }
@@ -97,7 +110,10 @@ pub(super) fn require_identity(
     state: &SandboxBillingState,
     sandbox: &Sandbox,
 ) -> Result<(), FundingError> {
-    if state.sandbox_id != sandbox.id.as_str() || state.owner_id != sandbox.owner.as_str() {
+    if !provision_funding_owner(
+        (&state.owner_id, sandbox.owner.as_str()),
+        (&state.sandbox_id, sandbox.id.as_str()),
+    ) {
         return Err(FundingError::Invalid(
             "funding owner or Sandbox changed".into(),
         ));

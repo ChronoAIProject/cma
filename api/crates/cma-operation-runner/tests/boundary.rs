@@ -320,6 +320,9 @@ mod create_workspace_memory_custody;
 #[path = "boundary/agent_cleanup_retry.rs"]
 mod agent_cleanup_retry;
 
+#[path = "boundary/provider_handover.rs"]
+mod provider_handover;
+
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
 

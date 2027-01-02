@@ -620,8 +620,22 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
         .initial_runtime_release(&sandbox, &pooled_spec, 1, InitialRuntimePurpose::Provision)
         .await
         .unwrap();
-    assert_eq!(released, Some(admitted));
+    assert_eq!(released, Some(admitted.clone()));
     assert_eq!(version, qualified);
+
+    pooled_spec.runtime_image = Some(String::new());
+    let empty_image = worker
+        .initial_runtime_release(
+            &sandbox,
+            &pooled_spec,
+            1,
+            InitialRuntimePurpose::HomeReservation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(empty_image.released, Some(admitted));
+    assert_eq!(empty_image.version, qualified);
+    assert!(!empty_image.requires_current_release);
 
     // Plain Sandbox without admitted repository digest follows the advanced release.
     let mut plain = lifecycle_sandbox(None, None);
@@ -637,4 +651,15 @@ async fn initial_runtime_release_preserves_admitted_agent_digest_after_release_a
         .await
         .unwrap();
     assert_eq!(plain_selection.version, advanced);
+    let home_selection = pinned_worker
+        .initial_runtime_release(
+            &plain,
+            &plain_spec,
+            1,
+            InitialRuntimePurpose::HomeReservation,
+        )
+        .await
+        .unwrap();
+    assert_eq!(home_selection.version, advanced);
+    assert!(home_selection.requires_current_release);
 }

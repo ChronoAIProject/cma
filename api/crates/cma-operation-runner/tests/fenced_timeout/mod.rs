@@ -484,3 +484,13 @@ mod create_rollback_completion;
 mod prepared_child_publication;
 
 mod provision_publication_preparation;
+
+mod provision_coverage_quote;
+mod provision_missing_funding;
+
+mod provision_live_funding;
+mod provision_pending_recovery;
+
+mod provision_cold_entry;
+
+mod provision_pre_post;

@@ -499,18 +499,18 @@ pub open spec fn provision_home_prepare_result<Home, Storage, Plan, Error>(
     action: ProvisionHomePrepareAction<Home, Storage, Plan, Error>,
 ) -> bool {
     use ProvisionHomePrepareObservation as Observation;
-    match action {
-        ProvisionHomePrepareAction::CheckPlacement(home) => observed == Observation::Home(Some(home)),
-        ProvisionHomePrepareAction::ReadStorage(home) => observed == Observation::BeforePlan(home, Ok(())),
-        ProvisionHomePrepareAction::Plan(home, storage) => observed == Observation::Storage(home, Some(storage)),
-        ProvisionHomePrepareAction::RecheckPlacement(home, storage, plan) => observed == Observation::Plan(home, storage, Ok(plan)),
-        ProvisionHomePrepareAction::RequestGrant(home, storage, plan) => observed == Observation::BeforeGrant(home, storage, plan, Ok(())),
-        ProvisionHomePrepareAction::MissingHomeOrStorage => observed matches Observation::Home(None)
-            || observed matches Observation::Storage(_, None),
-        ProvisionHomePrepareAction::Refuse(error) =>
-            (observed matches Observation::BeforePlan(_, Err(original)) && error == original)
-            || (observed matches Observation::Plan(_, _, Err(original)) && error == original)
-            || (observed matches Observation::BeforeGrant(_, _, _, Err(original)) && error == original),
+    use ProvisionHomePrepareAction as Action;
+    match observed {
+        Observation::Home(Some(home)) => action == Action::CheckPlacement(home),
+        Observation::Home(None) => action is MissingHomeOrStorage,
+        Observation::BeforePlan(home, Ok(())) => action == Action::ReadStorage(home),
+        Observation::BeforePlan(_, Err(error)) => action == Action::Refuse(error),
+        Observation::Storage(home, Some(storage)) => action == Action::Plan(home, storage),
+        Observation::Storage(_, None) => action is MissingHomeOrStorage,
+        Observation::Plan(home, storage, Ok(plan)) => action == Action::RecheckPlacement(home, storage, plan),
+        Observation::Plan(_, _, Err(error)) => action == Action::Refuse(error),
+        Observation::BeforeGrant(home, storage, plan, Ok(())) => action == Action::RequestGrant(home, storage, plan),
+        Observation::BeforeGrant(_, _, _, Err(error)) => action == Action::Refuse(error),
     }
 }
 
@@ -571,24 +571,20 @@ pub open spec fn provision_bootstrap_send_result<Handle, Response, StoreError, P
     action: ProvisionBootstrapSendAction<'_, Handle, Response, StoreError, ProviderError>,
 ) -> bool {
     use ProvisionBootstrapSendObservation as Observation;
-    match action {
-        ProvisionBootstrapSendAction::Fresh(handle) =>
-            observed matches Observation::Binding(fresh, Some(binding))
-                && fresh && handle@ == binding.runtime_id@,
-        ProvisionBootstrapSendAction::Adopt =>
-            observed matches Observation::Binding(fresh, _) && !fresh,
-        ProvisionBootstrapSendAction::BindingMissing =>
-            observed matches Observation::Binding(fresh, None) && fresh,
-        ProvisionBootstrapSendAction::ConfirmReceiver(handle) => observed == Observation::Handle(Ok(handle)),
-        ProvisionBootstrapSendAction::ReceiverMissing => observed matches Observation::Reply(Ok(None)),
-        ProvisionBootstrapSendAction::ReceiverError(error) => observed == Observation::Reply(Err(error)),
-        ProvisionBootstrapSendAction::ValidateReceipt(response) => observed == Observation::Reply(Ok(Some(Ok(response)))),
-        ProvisionBootstrapSendAction::Complete(response) => observed == Observation::Receipt(response, Ok(())),
-        ProvisionBootstrapSendAction::Refuse(error) =>
-            observed == Observation::Handle(Err(error))
-                || (observed matches Observation::Receipt(_, Err(original)) && error == original),
-        ProvisionBootstrapSendAction::SendRefused(error) =>
-            observed == Observation::Reply(Ok(Some(Err(error)))),
+    use ProvisionBootstrapSendAction as Action;
+    match observed {
+        Observation::Binding(fresh, binding) =>
+            (!fresh && action is Adopt)
+                || (fresh && binding is None && action is BindingMissing)
+                || (fresh && (binding matches Some(original) && action == Action::Fresh(original))),
+        Observation::Handle(Ok(handle)) => action == Action::ConfirmReceiver(handle),
+        Observation::Handle(Err(error)) => action == Action::Refuse(error),
+        Observation::Reply(Err(error)) => action == Action::ReceiverError(error),
+        Observation::Reply(Ok(None)) => action is ReceiverMissing,
+        Observation::Reply(Ok(Some(Ok(response)))) => action == Action::ValidateReceipt(response),
+        Observation::Reply(Ok(Some(Err(error)))) => action == Action::SendRefused(error),
+        Observation::Receipt(response, Ok(())) => action == Action::Complete(response),
+        Observation::Receipt(_, Err(error)) => action == Action::Refuse(error),
     }
 }
 
@@ -643,6 +639,119 @@ pub open spec fn provision_retained_warm_home_result<Detached, Guard, Error>(
         Ok(Action::SelectFresh) => observed == Ok(None),
         Ok(Action::SaveDetached(authority)) => observed == Ok(Some(Retained::Detached(authority))),
         Ok(Action::ReuseGuard(pool)) => observed == Ok(Some(Retained::Guarded(pool))),
+    }
+}
+
+pub open spec fn provision_home_merge_compares<Parent>(
+    observed: ProvisionHomeMerge<'_, Parent>,
+) -> bool {
+    observed matches ProvisionHomeMerge::Order {
+        observed_revision, current_revision, observed_activity, current_activity,
+    } && current_revision >= observed_revision
+        && !crate::writer::lexically_before(current_activity.spec_bytes(), observed_activity.spec_bytes())
+}
+
+pub open spec fn provision_home_merge_result<Parent>(
+    observed: ProvisionHomeMerge<'_, Parent>,
+    action: ProvisionHomeMergeAction<Parent>,
+) -> bool {
+    let compares = provision_home_merge_compares(observed);
+    match action {
+        ProvisionHomeMergeAction::ComparePreimage => compares,
+        ProvisionHomeMergeAction::Retain(parent) =>
+            observed matches ProvisionHomeMerge::Preimage { current, unchanged }
+                && current == parent && unchanged,
+        ProvisionHomeMergeAction::Refuse => !compares
+            && (observed is Order
+                || (observed matches ProvisionHomeMerge::Preimage { unchanged, .. } && !unchanged)),
+    }
+}
+
+pub open spec fn provision_home_recheck_result<Parent, Error>(
+    observed: ProvisionHomeRecheck<Parent, Error>,
+    action: ProvisionHomeRecheckAction<Parent, Error>,
+) -> bool {
+    use ProvisionHomeRecheck as Observation;
+    use ProvisionHomeRecheckAction as Action;
+    match action {
+        Action::ReadParent(now_ms) => observed == Observation::Clock(Ok(now_ms)),
+        Action::RefuseRead(error) => observed == Observation::Clock(Err(error))
+            || (observed matches Observation::Parent(_, Err(original)) && original == error),
+        Action::LoseCustody =>
+            (observed matches Observation::Parent(_, Ok(None)))
+            || (observed matches Observation::Lease { ends, .. } && ends is None),
+        Action::Retry => observed matches Observation::Parent(_, Ok(Some((_, bound, same_home))))
+            && (bound || !same_home),
+        Action::ReadLease(parent, now_ms) =>
+            observed matches Observation::Parent(sample, Ok(Some((current, bound, same_home))))
+                && sample == now_ms && current == parent && !bound && same_home,
+        Action::SetTimer(timer) => observed matches Observation::Lease { now_ms, ends: Some((lease, deadline)) }
+            && ({
+                let end = if lease <= deadline { lease } else { deadline };
+                let ms = super::bounded_timestamp(end as int - now_ms as int);
+                &&& (timer is None <==> ms < 0)
+                &&& (timer matches Some(value) ==> value as int == ms)
+            }),
+    }
+}
+
+pub open spec fn provision_release_selection_result<Release>(
+    selection: ProvisionReleaseSelection<'_, Release>,
+    action: ProvisionReleaseAction<'_, Release>,
+) -> bool {
+    use ProvisionReleaseAction as Action;
+    let explicit = selection.explicit_image matches Some(image) && image@.len() > 0;
+    let matched = explicit && (selection.admitted matches Some((_, _, member)) && member);
+    let agent_fallback = !explicit && (selection.admitted matches Some((_, agent, _)) && agent@.len() > 0);
+    match action {
+        Action::Use(release, version) =>
+            (matched && (selection.admitted matches Some((original, _, _))
+                && release == Some(original) && version@ == selection.configured_version@))
+            || (agent_fallback && (selection.admitted matches Some((original, agent, _))
+                && release == Some(original) && version@ == agent@))
+            || (!matched && !agent_fallback
+                && (selection.explicit_image is Some
+                    || (selection.home_reservation && selection.configured is None)
+                    || (!selection.home_reservation && !selection.has_lane_revisions))
+                && release == selection.configured && version@ == selection.configured_version@),
+        Action::CheckCurrent(release, version) =>
+            !matched && !agent_fallback && selection.explicit_image is None && selection.home_reservation
+                && selection.configured == Some(release) && version@ == selection.configured_version@,
+        Action::ReserveLegacy =>
+            !matched && !agent_fallback && selection.explicit_image is None
+                && !selection.home_reservation && selection.has_lane_revisions,
+    }
+}
+
+pub open spec fn provision_native_home_retry_result<Failure, Delay, Class>(
+    observed: ProvisionNativeHomeRetry<Failure, Delay, Class>,
+    action: ProvisionNativeHomeRetryAction<Failure, Delay, Class>,
+) -> bool {
+    use ProvisionNativeHomeRetry as Observation;
+    use ProvisionNativeHomeRetryAction as Action;
+    match action {
+        Action::Return(failure) =>
+            (observed matches Observation::Classified { failure: original, retryable, .. }
+                && !retryable && original == failure)
+            || (observed matches Observation::Home { failure: original, unresolved_native, .. }
+                && !unresolved_native && original == failure),
+        Action::ReadHome(failure, pending) =>
+            observed matches Observation::Classified { failure: original, retryable, claim_pending }
+                && retryable && original == failure && claim_pending == pending,
+        Action::ReadClass =>
+            observed matches Observation::Home { unresolved_native, claim_pending, .. }
+                && unresolved_native && claim_pending,
+        Action::FromStart(delay) =>
+            (observed matches Observation::Home { unresolved_native, claim_pending, configured, .. }
+                && unresolved_native && !claim_pending && configured == delay)
+            || (observed matches Observation::Class { configured, class, .. }
+                && class is None && configured == delay),
+        Action::FromObservation(delay, class) =>
+            observed matches Observation::Class {
+                class: Some(original), configured, one_second, configured_below_cap,
+            } && original == class
+                && ((configured_below_cap && delay == configured)
+                    || (!configured_below_cap && delay == one_second)),
     }
 }
 

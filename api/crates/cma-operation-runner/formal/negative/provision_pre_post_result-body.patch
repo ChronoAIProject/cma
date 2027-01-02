@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_pre_post_rules.rs
++++ b/src/fenced_timeout/provision_pre_post_rules.rs
+@@ -124,1 +124,1 @@
+-        PrePostObservation::Provider(result) => PrePostAction::Returned(result),
++        PrePostObservation::Provider(result) => { let _ = result; PrePostAction::Fatal },

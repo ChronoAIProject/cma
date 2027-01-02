@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_coverage_quote_rules.rs
++++ b/src/fenced_timeout/provision_coverage_quote_rules.rs
+@@ -143,1 +143,1 @@
+-        QuoteAction::Save(offer)
++        QuoteAction::Invalid(quote_differs_text())

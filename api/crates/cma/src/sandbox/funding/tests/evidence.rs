@@ -155,9 +155,24 @@ async fn malformed_evidence_and_receipts_are_rejected_without_send() {
     let many: Vec<_> = (1..=1025).map(|r| event(&h.sandbox, r, 100, 100)).collect();
     assert!(super::super::evidence::intervals(&many, 0, &w, 400).is_err());
     let mut request = h.provider.requests.lock().unwrap()[0].clone();
+    let mut candidate = h.saved().await;
+    candidate.current = None;
+    candidate.windows.clear();
     request.seconds = 0;
-    assert!(validate_receipt(&request, &w, None).is_err());
+    candidate.pending = Some(request.clone());
+    let before = candidate.clone();
+    let invalid_receipt =
+        FundingError::Invalid("receipt differs from persisted request or coverage".into());
+    assert_eq!(
+        h.adapter
+            .adopt_pending(&mut candidate, &request, w.clone())
+            .await,
+        Err(invalid_receipt.clone())
+    );
+    assert_eq!(candidate, before);
     request.seconds = 300;
+    candidate.pending = Some(request.clone());
+    let before = candidate.clone();
     for changed in [
         "owner",
         "quote",
@@ -176,8 +191,28 @@ async fn malformed_evidence_and_receipts_are_rejected_without_send() {
             "identity" => wrong.request_id = "wrong".into(),
             _ => unreachable!(),
         }
-        assert!(validate_receipt(&request, &wrong, None).is_err());
+        assert_eq!(
+            h.adapter
+                .adopt_pending(&mut candidate, &request, wrong)
+                .await,
+            Err(invalid_receipt.clone())
+        );
+        assert_eq!(candidate, before);
     }
+    let mut duplicate = h.saved().await;
+    duplicate.pending = Some(request.clone());
+    let before = duplicate.clone();
+    let mut malformed = w.clone();
+    malformed.covered_until = malformed.covered_from;
+    assert_eq!(
+        h.adapter
+            .adopt_pending(&mut duplicate, &request, malformed)
+            .await,
+        Err(FundingError::Invalid(
+            "pending receipt is not a new retained window".into()
+        ))
+    );
+    assert_eq!(duplicate, before);
     assert!(h.provider.evidence.lock().unwrap().is_empty());
 }
 

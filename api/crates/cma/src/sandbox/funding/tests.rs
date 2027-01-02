@@ -8,7 +8,7 @@ use std::{
     },
 };
 mod evidence;
-mod fixture;
+pub(super) mod fixture;
 mod http;
 mod missing_http_tests;
 mod missing_tests;
@@ -345,6 +345,22 @@ async fn no_receipt_no_deadline_and_retry_after_is_durable() {
     assert!(h.control.deadlines.lock().unwrap().is_empty());
 }
 #[tokio::test]
+async fn live_funding_conflict_does_not_write_retry_or_pause() {
+    let h = Harness::new();
+    h.fund(100).await.unwrap();
+    let saved = h.saved().await;
+    let writes = h.state.writes.lock().unwrap().len();
+    let mut attempted = saved.clone();
+    h.adapter
+        .failure(&h.sandbox, &mut attempted, &FundingError::Conflict, at(200))
+        .await
+        .unwrap();
+    assert_eq!(attempted, saved);
+    assert_eq!(h.saved().await, saved);
+    assert_eq!(h.state.writes.lock().unwrap().len(), writes);
+    assert!(h.control.pauses.lock().unwrap().is_empty());
+}
+#[tokio::test]
 async fn expired_recovered_receipt_never_authorizes_runtime() {
     let h = Harness::new();
     h.provider.lose_reserve.store(true, Ordering::SeqCst);
@@ -352,6 +368,24 @@ async fn expired_recovered_receipt_never_authorizes_runtime() {
     assert!(matches!(h.fund(401).await, Err(FundingError::Unfunded(_))));
     assert_eq!(h.saved().await.windows.len(), 1);
     assert!(h.control.deadlines.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn successful_fund_with_future_coverage_never_sets_the_runtime_deadline() {
+    let h = Harness::new();
+    h.provider.now.store(400, Ordering::SeqCst);
+    assert_eq!(
+        h.fund(100).await,
+        Err(FundingError::Retryable(
+            "confirmed coverage is not live".into()
+        ))
+    );
+    let retained = h.saved().await;
+    assert!(retained.pending.is_none());
+    assert_eq!(retained.coverage_start, 400);
+    assert_eq!(retained.current.unwrap().covered_until, 700);
+    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
+    assert!(h.control.deadlines.lock().unwrap().is_empty());
+    assert!(h.control.pauses.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn failed_durable_intent_makes_no_provider_calls() {
