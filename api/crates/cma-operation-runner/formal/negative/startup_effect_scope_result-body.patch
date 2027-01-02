@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -872,1 +872,1 @@
+@@ -868,1 +868,1 @@
 -    scope_current && stopped.is_none() && matches!(watch, Some((now, until)) if now < until)
 +    scope_current && stopped.is_none() && matches!(watch, Some((now, until)) if now <= until)

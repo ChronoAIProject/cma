@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -521,1 +521,2 @@
+@@ -520,1 +520,2 @@
 -    result <==> current && (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
 +    &&& (current && (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch) ==> result)
 +    &&& (result ==> current && owner.agent_id@ == agent@ && claim_epoch == Some(owner.epoch))

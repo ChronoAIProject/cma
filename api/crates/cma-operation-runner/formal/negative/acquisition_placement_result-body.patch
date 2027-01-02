@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -324,3 +324,3 @@
+@@ -320,3 +320,3 @@
              requested.agent.as_str() == captured.agent.as_str()
 -                && requested.sandbox.as_str() == captured.sandbox.as_str()
 +                && requested.sandbox.as_str() != captured.sandbox.as_str()

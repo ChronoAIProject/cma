@@ -117,30 +117,27 @@ pub fn check_startup_open_request(expected: StartupOpenIdentity<'_>, submitted: 
     proof {
         reveal_strlit("base");
         reveal_strlit("foreign");
-        reveal_strlit("worktree-operation");
-        reveal_strlit("worktree-digest");
+        reveal_strlit("workspace");
+        reveal_strlit("tree");
     }
     let original = StartupOpenIdentity {
         key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree",
-        worktree_operation_id: "worktree-operation", worktree_request_sha256: "worktree-digest",
         base_commit: "base",
     };
     let wrong_base = StartupOpenIdentity { base_commit: "foreign", ..original };
-    let wrong_operation = StartupOpenIdentity { worktree_operation_id: "foreign", ..original };
-    let wrong_digest = StartupOpenIdentity { worktree_request_sha256: "foreign", ..original };
+    let wrong_workspace = StartupOpenIdentity { workspace: "foreign", ..original };
+    let wrong_worktree = StartupOpenIdentity { worktree: "foreign", ..original };
     let refused_base = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_base);
-    let refused_operation = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_operation);
-    let refused_digest = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_digest);
+    let refused_workspace = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_workspace);
+    let refused_worktree = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_worktree);
     let exact = StartupOpenIdentity { ..original };
     let accepted = startup_open_request_matches(original, exact);
     assert(accepted);
     let ghost same = expected.key@ == submitted.key@ && expected.agent_slot@ == submitted.agent_slot@
         && expected.workspace@ == submitted.workspace@ && expected.worktree@ == submitted.worktree@
-        && expected.worktree_operation_id@ == submitted.worktree_operation_id@
-        && expected.worktree_request_sha256@ == submitted.worktree_request_sha256@
         && expected.base_commit@ == submitted.base_commit@;
     let observed = startup_open_request_matches(expected, submitted);
-    assert(!refused_base && !refused_operation && !refused_digest && observed == same); // checks startup_open_request_result with check_startup_open_request in start_agent_rules::startup_open_request_requires_every_pinned_coordinate
+    assert(!refused_base && !refused_workspace && !refused_worktree && observed == same); // checks startup_open_request_result with check_startup_open_request in start_agent_rules::startup_open_request_requires_every_pinned_coordinate
 }
 
 pub fn check_startup_open_reply(
@@ -838,6 +835,69 @@ pub fn check_startup_owner_write_confirmation<E>(observed: StartupOwnerWrite<E>)
         && (outcome == Ok(Confirmed::Superseded) <==> (original is Conflict || (original matches StartupOwnerWrite::Written { authority_current } && !authority_current)));
     let ghost examples = applied == Ok(Confirmed::Applied(())) && displaced == Ok(Confirmed::Superseded) && conflict == Ok(Confirmed::Superseded) && failed == Err(41u8);
     assert(exact && examples); // checks startup_owner_write_confirmation_result with check_startup_owner_write_confirmation in start_agent_rules::startup_owner_write_requires_current_authority
+}
+
+pub fn check_memory_startup_due<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>, row: MemoryStartupDue<'_, Stop>,
+    now: &str, now_ms: i64,
+) {
+    let ghost expiry = row.lease_until_ms;
+    let ghost status = row.status;
+    let ghost revision = row.revision;
+    let ghost sandbox = row.sandbox;
+    let ghost stop = row.stop;
+    let ghost time_due = !cma_operation_runner::writer::lexically_before(now.spec_bytes(), row.ready_at.spec_bytes());
+    let ghost addressed = match candidate {
+        None => candidate is None,
+        Some(candidate) => candidate.sandbox@ == sandbox@
+            && (candidate.retry_revision is None || candidate.retry_revision == Some(revision)),
+    };
+    let due = memory_startup_due(candidate, row, now, now_ms);
+    assert(due ==> (expiry matches Some(until) && until <= now_ms)); // checks memory_startup_due_result with check_memory_startup_due in start_agent_rules::memory_startup_due_accepts_clock_equality_and_requires_original_placement
+    assert(due ==> status is Starting && stop is None && time_due);
+    assert((expiry matches Some(until) && until <= now_ms && addressed
+        && status is Starting && stop is None && time_due) ==> due);
+    assert(due ==> addressed);
+}
+
+pub fn check_memory_startup_lease(
+    stored: Option<&ActiveOpLease>, member: &str, sentinel: &str, base: &str,
+) {
+    let assigned = memory_startup_lease(stored, Some(3), Some(3), member, sentinel, base);
+    let older = memory_startup_lease(stored, Some(3), Some(2), member, sentinel, base);
+    let unsupplied = memory_startup_lease(stored, Some(3), None, member, sentinel, base);
+    let ghost fields = cma_sandbox_domain::lease::lease_facts(stored->Some_0);
+    let ghost exact = assigned matches MemoryStartupLease::Assign { previous, retained_deadline: Some(deadline) }
+        ==> stored == Some(previous) && deadline == fields.6;
+    assert(exact); // checks memory_startup_lease_result with check_memory_startup_lease in start_agent_rules::memory_startup_lease_keeps_epoch_and_first_budget_rules
+    assert(older is Refuse && unsupplied is Refuse);
+    assert(stored is None ==> assigned is Refuse);
+    assert((stored is Some && fields.4 == sentinel@) ==> assigned is Assign);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 == member@)
+        ==> assigned is Reacquire);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 != member@)
+        ==> (assigned matches MemoryStartupLease::TakeOver(previous) && stored == Some(previous)));
+    assert(assigned matches MemoryStartupLease::Assign { retained_deadline, .. } ==>
+        (retained_deadline is None <==> base@.len() == 0));
+}
+
+pub fn check_memory_startup_checkout(base: &str, revision: u64, resolved: &str) {
+    let checkout = memory_startup_checkout(base, revision, resolved);
+    let overflow = memory_startup_checkout(base, u64::MAX, resolved);
+    let ghost exact = checkout matches MemoryStartupCheckout::Materialize { base: actual, revision: next }
+        ==> next as int == revision as int + 1 && actual@ == resolved@;
+    assert(exact); // checks memory_startup_checkout_result with check_memory_startup_checkout in start_agent_rules::memory_startup_checkout_writes_only_the_first_exact_base
+    assert(overflow is Exhausted <==> base@.len() == 0);
+    assert(checkout is Retained <==> base@.len() != 0);
+}
+
+pub fn check_startup_open_lease(lease: &LeaseObservation<'_>) {
+    let selected = startup_open_lease(lease);
+    assert(selected matches StartupOpenLease::Executing(origin) ==> origin == lease.origin); // checks startup_open_lease_result with check_startup_open_lease in start_agent_rules::startup_open_material_refuses_invalid_origin_only_while_executing
+    assert(selected is Dormant <==> !(lease.phase is Executing));
+    assert(selected is InvalidOrigin <==> lease.phase is Executing
+        && (lease.origin == 0 || lease.fence < lease.origin));
+    assert((lease.phase is Executing && 0 < lease.origin <= lease.fence) ==> selected is Executing);
 }
 
 }

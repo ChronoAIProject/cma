@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -901,1 +901,1 @@
+@@ -897,1 +897,1 @@
 -    rollback.unwrap_or(executing)
 +    executing

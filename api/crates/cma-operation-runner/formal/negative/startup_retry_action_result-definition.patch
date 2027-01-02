@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -329,2 +329,2 @@
+@@ -328,2 +328,2 @@
 -    &&& (action == StartupRetryAction::ScheduleAt(ready_at) <==> hold is None && ready_at <= deadline)
 -    &&& (action is PastDeadline <==> hold is None && deadline < ready_at)
 +    &&& (action == StartupRetryAction::ScheduleAt(ready_at) ==> hold is None && ready_at <= deadline)

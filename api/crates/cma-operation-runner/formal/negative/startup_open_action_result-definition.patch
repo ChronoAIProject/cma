@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -281,3 +281,4 @@
+@@ -280,3 +280,4 @@
          (stop == Ok(Outcome::StaleFence) && observed is Err && observed->Err_0 is StaleFence)
 -        || (stop == Ok(Outcome::Superseded) && observed is Err && observed->Err_0 is Superseded)
 +        || (stop == Ok(Outcome::Superseded) && observed is Err

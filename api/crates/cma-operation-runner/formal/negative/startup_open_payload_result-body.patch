@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules.rs
 +++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -572,3 +572,3 @@
+@@ -568,3 +568,3 @@
          Some(payload) => StartupOpenPayload::Replay(payload),
 -        None => StartupOpenPayload::Build(retained_skills),
 +        None => StartupOpenPayload::Build(None),
