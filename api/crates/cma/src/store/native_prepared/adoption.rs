@@ -4,24 +4,24 @@ use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::{
+    create_workspace_prepared::{prepared_transfer_read, PreparedRead},
+    create_workspace_prepared_admission::{
+        prepared_completion_opening, prepared_receipt_admission, prepared_snapshot_matches,
+        PreparedAdmittedParent, PreparedAdmittedWorkspace, PreparedExecutionFields,
+        PreparedReceiptAdmission,
+    },
+};
 use cma_operation_runner::fenced_timeout::prepared_create_store_rules::prepared_owned_runtime_matches;
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::{
-    PreparedStartupSource, prepared_startup_receipt,
-};
-use cma_operation_runner::fenced_timeout::{
-    create_workspace_prepared::{PreparedRead, prepared_transfer_read},
-    create_workspace_prepared_admission::{
-        PreparedAdmittedParent, PreparedAdmittedWorkspace, PreparedExecutionFields,
-        PreparedReceiptAdmission, prepared_completion_opening, prepared_receipt_admission,
-        prepared_snapshot_matches,
-    },
+    prepared_startup_receipt, PreparedStartupSource,
 };
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
     WorkspaceOrigin, WorkspaceStatus,
 };
-use mongodb::{ClientSession, bson::doc};
+use mongodb::{bson::doc, ClientSession};
 
 #[path = "adoption_claim.rs"]
 mod claim;
@@ -293,15 +293,8 @@ pub(in crate::store) async fn completed_workspace(
         .session(&mut session)
         .await
         .map_err(unavailable)
-        .and_then(|row| {
-            row.as_ref()
-                .map(super::super::sandboxes::read_sandbox)
-                .transpose()
-        });
-    let parent = parent
-        .as_ref()
-        .map(|row| row.as_ref())
-        .map_err(Clone::clone);
+        .and_then(|row| row.as_ref().map(super::super::sandboxes::read_sandbox).transpose());
+    let parent = parent.as_ref().map(|row| row.as_ref()).map_err(Clone::clone);
     if !prepared_snapshot_matches(parent, sandbox, |actual, expected| {
         crate::store::work_lease_update::sandbox_matches(Some(actual), expected)
     })? {
@@ -313,11 +306,7 @@ pub(in crate::store) async fn completed_workspace(
         .session(&mut session)
         .await
         .map_err(unavailable)
-        .and_then(|row| {
-            row.as_ref()
-                .map(super::super::workspaces::read_workspace)
-                .transpose()
-        });
+        .and_then(|row| row.as_ref().map(super::super::workspaces::read_workspace).transpose());
     let child = child.as_ref().map(|row| row.as_ref()).map_err(Clone::clone);
     if !prepared_snapshot_matches(child, workspace, |actual, expected| {
         crate::store::work_lease_update::workspace_matches(Some(actual), expected)
@@ -340,8 +329,7 @@ pub(in crate::store) async fn completed_workspace(
         PreparedRead::Ordinary => return Ok(None),
         PreparedRead::Error(error) => return Err(error),
     };
-    let proof = match prepared_transfer_read(super::workspace_proof::read(&value, &record.payload))
-    {
+    let proof = match prepared_transfer_read(super::workspace_proof::read(&value, &record.payload)) {
         PreparedRead::Continue(proof) => proof,
         PreparedRead::Ordinary => return Ok(None),
         PreparedRead::Error(error) => return Err(error),
@@ -359,21 +347,19 @@ pub(super) fn workspace_completion(
 {
     let opening = prepared_completion_opening(
         proof.validate(&record.payload),
-        record
-            .ownership
-            .as_ref()
-            .ok_or_else(|| super::model::corrupt("workspace proof ownership missing")),
+        record.ownership.as_ref().ok_or_else(|| super::model::corrupt("workspace proof ownership missing")),
         proof.setup.as_ref(),
     )?;
     let Some((owned, setup)) = opening else {
         return Ok(None);
     };
-    let execution_fields =
-        |execution: layer2_core::sandbox::ProvisioningExecution| PreparedExecutionFields {
+    let execution_fields = |execution: layer2_core::sandbox::ProvisioningExecution| {
+        PreparedExecutionFields {
             depth: execution.clone_depth,
             command_seconds: execution.command_timeout_seconds,
             total_seconds: execution.total_timeout_seconds,
-        };
+        }
+    };
     if !prepared_receipt_admission(
         PreparedAdmittedParent {
             sandbox: sandbox.id.as_str(),
@@ -395,10 +381,7 @@ pub(super) fn workspace_completion(
             workspace: workspace.id.as_str(),
             name: &workspace.name,
             path: &workspace.path,
-            empty: matches!(
-                &workspace.source,
-                layer2_core::sandbox::WorkspaceSource::Empty
-            ),
+            empty: matches!(&workspace.source, layer2_core::sandbox::WorkspaceSource::Empty),
             execution: workspace.work.execution.map(execution_fields),
             status: workspace.status,
             has_work_lease: workspace.work.lease.is_some(),
@@ -419,15 +402,9 @@ pub(super) fn workspace_completion(
     }
     let exact_profiles_and_home = prepared_snapshot_matches(
         Ok::<_, SandboxStoreError>(Some((
-            &sandbox.profile,
-            &workspace.profile,
-            sandbox.lifecycle.home.as_ref(),
+            &sandbox.profile, &workspace.profile, sandbox.lifecycle.home.as_ref(),
         ))),
-        (
-            &owned.sandbox,
-            &owned.workspace,
-            record.payload.home.as_ref(),
-        ),
+        (&owned.sandbox, &owned.workspace, record.payload.home.as_ref()),
         |actual, expected| actual == expected,
     )?;
     if !exact_profiles_and_home {
