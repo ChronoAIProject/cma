@@ -35,15 +35,11 @@ pub open spec fn removed_agent_evidence_result(
     result: RemovedAgentMarker,
 ) -> bool {
     let same = qualified && agent.slot@ == slot@ && agent.sandbox@ == parent.0@ && agent.owner@ == parent.1@
-        && match workspace {
-            Some((id, sandbox, owner)) => id@ == agent.workspace@ && sandbox@ == parent.0@ && owner@ == parent.1@,
-            None => false,
-        }
-        && match worktree {
-            Some((id, workspace, sandbox, owner)) =>
-                id@ == agent.worktree@ && workspace@ == agent.workspace@ && sandbox@ == parent.0@ && owner@ == parent.1@,
-            None => false,
-        };
+        && (workspace matches Some((id, sandbox, owner))
+            && id@ == agent.workspace@ && sandbox@ == parent.0@ && owner@ == parent.1@)
+        && (worktree matches Some((id, workspace_id, sandbox, owner))
+            && id@ == agent.worktree@ && workspace_id@ == agent.workspace@
+            && sandbox@ == parent.0@ && owner@ == parent.1@);
     if !same {
         result is ConflictingAgent
     } else if kind.is_some() && kind.unwrap()@ == "offline"@ {
@@ -88,20 +84,20 @@ pub open spec fn retained_delete_fence_result(
     receiver: &StopReceiver<'_>,
     result: Option<(i64, bool)>,
 ) -> bool {
-    result == if delete_fence <= 0 {
-        None
+    if delete_fence <= 0 {
+        result is None
     } else {
         match previous {
-            None => Some((delete_fence, true)),
+            None => result matches Some((next, writes)) && next == delete_fence && writes,
             Some((fence, prior)) => if fence < delete_fence || prior.sandbox@ != receiver.sandbox@
                 || prior.home@ != receiver.home@ {
-                None
+                result is None
             } else if prior.boot@ == receiver.boot@ && prior.generation == receiver.generation {
-                Some((fence, false))
+                result matches Some((next, writes)) && next == fence && !writes
             } else if prior.boot@ != receiver.boot@ && prior.generation <= receiver.generation && fence < i64::MAX {
-                Some(((fence + 1) as i64, true))
+                result matches Some((next, writes)) && next == fence + 1 && writes
             } else {
-                None
+                result is None
             },
         }
     }
