@@ -31,7 +31,7 @@ pub fn check_sandbox_generation(
 }
 
 pub fn check_sandbox_capture_lease(lease: Option<CaptureLease<'_>>, next_fence: u64) {
-    let ghost at_fence = lease matches Some(value) && value.fence == next_fence;
+    let ghost at_fence = lease is Some && lease->0.fence == next_fence;
     let valid = sandbox_capture_lease(lease, next_fence);
     assert(at_fence ==> !valid); // checks sandbox_capture_lease_result with check_sandbox_capture_lease in sandbox_runtime_validation::sandbox_capture_keeps_exact_runtime_and_original_writer_hold
 }
