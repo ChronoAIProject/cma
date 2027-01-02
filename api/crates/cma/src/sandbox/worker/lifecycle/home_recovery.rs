@@ -97,7 +97,7 @@ impl RetainedRevivePort for RetainedReviveEffects<'_> {
             .map_err(super::support::retained_store_error)
     }
 
-    // formal: blocked — Inspect once and read status only when the exact observed runtime has none. | Provider awaits | fenced_timeout::revive_rules::revive_inspection_route selects absence, rejection, embedded status or a read of the observed handle. | sandbox::worker_tests::lifecycle_queue_tests::provider_replay_tests::registered_revive_refuses_contradictory_inspection_before_status_read
+    // formal: blocked — Inspect once and read status only when the exact observed runtime has none. | Provider awaits | fenced_timeout::revive_rules::revive_inspection_route selects absence, rejection, embedded status or a read of the observed handle. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_revive_refuses_contradictory_inspection_before_status_read
     async fn inspect_dispatched(
         &self,
         target: &Self::Target,
