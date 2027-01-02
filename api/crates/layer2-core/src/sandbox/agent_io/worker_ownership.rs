@@ -1,6 +1,6 @@
 use super::*;
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_ownership, OwnershipCheck, OwnershipStep,
+    turn_acquisition, turn_ownership, AcquisitionReply, AcquisitionStep, OwnershipCheck, OwnershipStep,
 };
 use crate::agent_ownership::{
     receiver_diagnostics::capture_acquisition_refusal, Authority, OwnershipCoordinator,
@@ -63,9 +63,11 @@ impl AgentCommandWorker {
             continuation: command.receipt.envelope.continuation.is_some(),
         };
         if turn_ownership(retry) == OwnershipStep::RetryOwned {
-            let Some(scope) = self.scope(command, true).await else {
+            let scope = self.scope(command, true).await;
+            if turn_ownership(OwnershipCheck::Refusal { available: scope.is_some() }) == OwnershipStep::Wait {
                 return Ok(UNCLAIMED_RECHECK_DELAY);
-            };
+            }
+            let scope = scope.ok_or(CommandLedgerError::StaleClaim)?;
             result = scope.run(bounded(self.store.reconcile_command(id))).await;
         }
         let readback = OwnershipCheck::Readback {
@@ -82,7 +84,7 @@ impl AgentCommandWorker {
         ))
     }
 
-    // formal: blocked — Refuse the original command only with its required scope. | Async ownership and guarded ledger write | turn_ownership selects the wait or revision-fenced refusal. | sandbox::agent_operation_tests::command_driver_tests::revocation_refuses_paused_or_busy_work_without_revive_or_dispatch
+    // formal: blocked — Refuse the original command only with its required scope. | Async ownership and guarded ledger write | turn_ownership selects the wait or revision-fenced refusal. | sandbox::agent_io::worker::renew::renew_tests::foreign_owner_waits_on_reconciliation_and_first_message_refusal
     pub(super) async fn reject_without_dispatch(
         &self,
         id: &AgentCommandId,
@@ -116,7 +118,7 @@ impl AgentCommandWorker {
         })
     }
 
-    // formal: blocked — Obtain custody only when the write needs the Agent. | Ownership coordinator and diagnostic receipt | turn_ownership selects the ledger or acquisition. | sandbox::agent_operation_tests::command_driver_tests::peer_without_agent_ownership_leaves_queued_command_for_the_owner
+    // formal: blocked — Obtain custody only when the write needs the Agent. | Ownership coordinator and diagnostic receipt | turn_ownership selects the ledger or acquisition, and turn_acquisition retains the observed diagnostic. | sandbox::agent_operation_tests::command_driver_tests::peer_without_agent_ownership_leaves_queued_command_for_the_owner
     pub(super) async fn scope(
         &self,
         command: &AdmittedAgentCommand,
@@ -133,19 +135,24 @@ impl AgentCommandWorker {
             ownership.acquire(&envelope.agent_id),
         ))
         .await;
-        let reason = match result {
-            Ok(Ok(Some(authority))) => return Some(WriteScope::Owned(authority)),
-            Err(_) => "ownership_timeout",
-            Ok(Ok(None)) => refusal.unwrap_or("no_local_owner"),
-            Ok(Err(error)) => refusal.unwrap_or(match error {
-                OwnershipError::Stale => "stale_authority",
-                OwnershipError::IncompatibleProtocol => "incompatible_protocol",
-                OwnershipError::Invalid(_) => "invalid_ownership_record",
-                OwnershipError::Unavailable(_) => "ownership_unavailable",
-            }),
+        let reply = match &result {
+            Ok(Ok(Some(_))) => AcquisitionReply::Granted,
+            Err(_) => AcquisitionReply::TimedOut,
+            Ok(Ok(None)) => AcquisitionReply::Missing,
+            Ok(Err(error)) => match error {
+                OwnershipError::Stale => AcquisitionReply::Stale,
+                OwnershipError::IncompatibleProtocol => AcquisitionReply::Incompatible,
+                OwnershipError::Invalid(_) => AcquisitionReply::Invalid,
+                OwnershipError::Unavailable(_) => AcquisitionReply::Unavailable,
+            },
         };
-        self.record_wait(command, reason);
-        None
+        match turn_acquisition(reply, refusal) {
+            AcquisitionStep::Owned => result.ok()?.ok()?.map(WriteScope::Owned),
+            AcquisitionStep::Wait(reason) => {
+                self.record_wait(command, reason);
+                None
+            }
+        }
     }
 
     pub(super) fn record_wait(&self, command: &AdmittedAgentCommand, reason: &'static str) {

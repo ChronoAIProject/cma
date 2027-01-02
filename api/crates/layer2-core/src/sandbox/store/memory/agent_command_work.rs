@@ -207,6 +207,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
                 sandbox_id: Some(agent.sandbox_id.clone()),
                 last_seq: agent.conversation.last_seq,
                 status: agent.status,
+                // formal: blocked — Qualify the working head using the retained external wait. | TurnTimeout approval lookup | turn_reconcile_head consumes the actual status and optional wait. | sandbox::agent_operation_tests::turn_timeout_tests::command_status_uses_the_same_external_wait_without_native_approval_actions
                 working_without_approval: turn_reconcile_head(
                     agent.status == AgentStatus::Working,
                     agent.conversation.turn_timeout.as_ref()

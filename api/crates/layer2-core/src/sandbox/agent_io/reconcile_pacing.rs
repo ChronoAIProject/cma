@@ -9,6 +9,7 @@ use crate::AgentId;
 
 pub const MAX_COMMAND_RECONCILE_HEADS: usize = 50;
 
+// formal: blocked — Use the configured delay only while the dispatched command remains nonterminal. | Layer 2 response status | turn_ownership selects terminal stop or pacing from the observed status. | sandbox::agent_io::worker::pacing_tests::dispatched_rechecks_stop_at_terminal_and_use_only_the_injected_delay
 pub(super) fn recheck_delay(
     status: AgentResponseStatus,
     configured: std::time::Duration,
