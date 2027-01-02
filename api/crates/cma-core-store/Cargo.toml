@@ -21,6 +21,14 @@ role = "adapter"
 draft = false
 
 [[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original Create rollback parent and Home before confirming terminal custody."
+items = [
+    "create_rollback::prepared_startup",
+    "create_rollback::prepared_startup::unpublished_prepared_startup",
+]
+
+[[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 
