@@ -8478,3 +8478,42 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read one stored field and keep a missing value apart from an unreadable one."
+items = [
+    "stored_value",
+    "stored_value::StoredNull",
+    "stored_value::StoredNull::IsAbsent",
+    "stored_value::StoredNull::IsMalformed",
+    "stored_value::StoredValue",
+    "stored_value::StoredValue::Absent",
+    "stored_value::StoredValue::Malformed",
+    "stored_value::StoredValue::Present",
+    "stored_value::StoredValue::Present::0",
+    "stored_value::boolean",
+    "stored_value::document",
+    "stored_value::int64",
+    "stored_value::integer",
+    "stored_value::readable",
+    "stored_value::stored_value",
+    "stored_value::text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "What one stored field says about its value."
+items = [
+    "stored_value::rules",
+    "stored_value::rules::StoredNull",
+    "stored_value::rules::StoredNull::IsAbsent",
+    "stored_value::rules::StoredNull::IsMalformed",
+    "stored_value::rules::StoredValue",
+    "stored_value::rules::StoredValue::Absent",
+    "stored_value::rules::StoredValue::Malformed",
+    "stored_value::rules::StoredValue::Present",
+    "stored_value::rules::StoredValue::Present::0",
+    "stored_value::rules::readable",
+    "stored_value::rules::stored_value",
+]
