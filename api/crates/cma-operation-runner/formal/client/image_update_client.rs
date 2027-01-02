@@ -29,7 +29,7 @@ pub fn replay_binds_the_original_permit<P, E>(read: Result<Option<P>, E>) {
     let retained = start_target::<u64, u64>(Ok(Some(73)));
     let missing = start_target::<u64, u64>(Ok(None));
     let refused = start_target::<u64, u64>(Err(19));
-    assert(exact && retained matches Ok(StartTarget::Replay(73)) && missing matches Ok(StartTarget::ReadOriginalStop)); // checks start_target_result with image_update_client::replay_binds_the_original_permit in fenced_timeout::image_update::boot_uses_the_retained_permit_or_confirms_original_stop
+    assert(exact && (retained matches Ok(StartTarget::Replay(73))) && missing matches Ok(StartTarget::ReadOriginalStop)); // checks start_target_result with image_update_client::replay_binds_the_original_permit in fenced_timeout::image_update::boot_uses_the_retained_permit_or_confirms_original_stop
     assert(refused == Err(19));
 }
 
@@ -65,7 +65,7 @@ pub fn only_the_closed_launch_can_stop_the_target<P, E>(
     let closed_target = target_stop(Some(73u64), Err(19u64));
     let unknown_target = target_stop(None::<u64>, Err(19u64));
     let still_keep_the_closed_launch = target_stop(Some(73u64), Ok::<(), u64>(()));
-    assert(exact && closed_target matches TargetStop::StopTarget { closed_launch: 73 } && unknown_target is StopOriginal); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
+    assert(exact && (closed_target matches TargetStop::StopTarget { closed_launch: 73 }) && unknown_target is StopOriginal); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
     assert(still_keep_the_closed_launch matches TargetStop::OriginalAlreadyStopped { closed_launch: Some(73) });
 }
 
@@ -86,9 +86,10 @@ pub fn custody_and_unverified_receipts_do_not_consult_the_clock<R, Delay, Wake>(
 ) {
     let ghost supplied = attempt;
     let next = anchor_after_attempt(attempt);
+    let ghost outcome = next;
     let ghost exact = (next is Yield <==> supplied matches Some(Err(PhaseBError::CustodyLost)))
         && (next is RetainedRuntimeUnverified <==> supplied matches Some(Err(PhaseBError::RetainedRuntimeUnverified)))
-        && (next matches AnchorNext::PublishReopen(receipt) ==> supplied == Some(Ok(receipt)))
+        && (outcome matches AnchorNext::PublishReopen(receipt) ==> supplied == Some(Ok(receipt)))
         && (next is ReadServerTime <==> supplied is None ||
             (supplied matches Some(Err(error)) && !(error is CustodyLost || error is RetainedRuntimeUnverified)));
     let lost = anchor_after_attempt::<u64, u64, u64>(Some(Err(PhaseBError::CustodyLost)));
@@ -126,9 +127,10 @@ pub fn displaced_reservation_cannot_reach_park<P, E>(observed: P, result: Result
     let ghost predecessor = observed;
     let ghost reread = result;
     let decision = park_decision(observed, result);
+    let ghost selected = decision;
     let ghost exact = (decision == ParkDecision::Park(predecessor) <==> reread == Ok(true))
         && (decision is Yield <==> reread == Ok(false))
-        && (decision matches ParkDecision::Refuse(error) ==> reread == Err(error));
+        && (selected matches ParkDecision::Refuse(error) ==> reread == Err(error));
     let displaced = park_decision::<u64, u64>(17, Ok(false));
     let current = park_decision::<u64, u64>(17, Ok(true));
     let failed = park_decision(17u64, Err(41u64));
@@ -229,7 +231,7 @@ pub fn check_refresh_guard(kind: ImagePermitKind, running: bool, recovery: Optio
     let ghost safe = (effects.anchor_launch ==> result is None)
         && (result matches Some(RefreshGuard::BeforeRollback) ==> !effects.rollback && kind is SuspendTarget)
         && (result matches Some(RefreshGuard::BeforeLaunch) ==> !effects.target_launch && !running && recovery == Some((false, true)));
-    assert(safe && open matches Some(RefreshGuard::BeforeRollback) && closed is None && quiescent matches Some(RefreshGuard::BeforeLaunch)); // checks refresh_guard_result with image_update_client::check_refresh_guard in fenced_timeout::image_update::only_unconsumed_suspend_slots_can_refresh
+    assert(safe && (open matches Some(RefreshGuard::BeforeRollback)) && closed is None && quiescent matches Some(RefreshGuard::BeforeLaunch)); // checks refresh_guard_result with image_update_client::check_refresh_guard in fenced_timeout::image_update::only_unconsumed_suspend_slots_can_refresh
 }
 
 pub fn check_reuse_permit(kind: ImagePermitKind, prior: Option<u64>) {
@@ -408,7 +410,7 @@ pub fn check_image_publication(rollback: bool, status: SandboxStatus) {
     let restored = image_publication(true, SandboxStatus::Active);
     let paused = image_publication(true, SandboxStatus::Paused);
     let refused = image_publication(false, SandboxStatus::Paused);
-    assert((selected is None <==> !(status is Active || rollback && status is Paused)) && forward matches Some(ImagePublication::Target) && restored matches Some(ImagePublication::Restored) && paused matches Some(ImagePublication::Paused) && refused is None); // checks image_publication_result with image_update_client::check_image_publication in fenced_timeout::image_update::only_rollback_can_publish_paused
+    assert((selected is None <==> !(status is Active || rollback && status is Paused)) && (forward matches Some(ImagePublication::Target)) && (restored matches Some(ImagePublication::Restored)) && (paused matches Some(ImagePublication::Paused)) && refused is None); // checks image_publication_result with image_update_client::check_image_publication in fenced_timeout::image_update::only_rollback_can_publish_paused
 }
 
 pub fn check_active_image_binding(
@@ -460,7 +462,7 @@ pub fn check_memory_image_binding(
             && current.bound_at@ == retained.bound_at@ && current.generation == retained.generation
             && (current.boot matches Some(a) && retained.boot matches Some(b) && a@ == b@))
             && retained.generation == Some(evidence.high_water));
-    assert(safe && bound_now matches MemoryImageWrite::Bind(8) && hold is Retain && missing is Refuse && busy is Refuse); // checks memory_image_binding_result with image_update_client::check_memory_image_binding in fenced_timeout::image_update::memory_publication_requires_the_pinned_generation
+    assert(safe && (bound_now matches MemoryImageWrite::Bind(8)) && hold is Retain && missing is Refuse && busy is Refuse); // checks memory_image_binding_result with image_update_client::check_memory_image_binding in fenced_timeout::image_update::memory_publication_requires_the_pinned_generation
 }
 
 pub fn check_dispatch_phase(phase: OpExecPhase, fields: RollbackFields) {
