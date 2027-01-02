@@ -8,7 +8,7 @@ use cma_sandbox_domain::{
 use cma_sandbox_contract::native_authority::{same_claim_fields, ClaimField};
 use cma_sandbox_contract::native_pool::NativePoolMember;
 
-use super::{Confirmed, OperationResource, ProviderObjectVersion, QuiescenceTarget};
+use super::{Confirmed, OperationResource, PhaseBError, ProviderObjectVersion, QuiescenceTarget};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -496,6 +496,37 @@ pub fn prepared_cleanup_checkpoint_matches(
 }
 
 
+/// Rule — A provider checkpoint confirms rollback only when it is exactly
+/// the stored checkpoint and contains the admitted member's name and UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_rollback_checkpoint_result(proved, stored, admitted, result)))]
+pub fn prepared_rollback_checkpoint_matches(
+    proved: PreparedCleanupCheckpoint<'_>,
+    stored: Option<PreparedCleanupCheckpoint<'_>>,
+    admitted: &NativePoolMember,
+) -> bool {
+    if !prepared_cleanup_checkpoint_matches(proved, stored) {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= proved.members.len(),
+            prepared_exact_checkpoint(proved, stored),
+            forall|i: int| 0 <= i < index ==> !prepared_admitted_checkpoint_member(proved.members@, admitted, i),
+        decreases proved.members.len() - index,
+    ))]
+    while index < proved.members.len() {
+        let member = &proved.members[index];
+        if member.name.as_str() == admitted.name.as_str()
+            && member.uid.as_str() == admitted.uid.as_str()
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// Rule — Prepared runtime inspection requires present status, completed
 /// installation and no pending restore.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_inspection_ready_result(status, result)))]
@@ -507,4 +538,31 @@ pub fn prepared_inspection_ready(status: Option<(bool, bool)>) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_publication_wakes_result(confirmation, result)))]
 pub fn prepared_publication_wakes(confirmation: Confirmed<()>) -> bool {
     matches!(confirmation, Confirmed::Applied(()) | Confirmed::Replayed(()))
+}
+
+
+/// Rule — Preserve the four existing Prepared Create retry delays. All
+/// attempts from three onward use the maximum delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(delay => ensures prepared_retry_delay_result(attempt, delay)))]
+pub fn prepared_retry_delay_ms(attempt: u32) -> u64 {
+    match attempt {
+        0 => 250,
+        1 => 500,
+        2 => 1_000,
+        _ => 2_000,
+    }
+}
+
+/// Rule — Keep the exact executing parent. An absent parent loses custody
+/// and an unavailable read returns the existing retry delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_parent_read_result(observed, delay, result)))]
+pub fn prepared_parent_read<T, E, D, W>(
+    observed: Result<Option<T>, E>,
+    delay: D,
+) -> Result<T, PhaseBError<D, W>> {
+    match observed {
+        Ok(Some(parent)) => Ok(parent),
+        Ok(None) => Err(PhaseBError::CustodyLost),
+        Err(_) => Err(PhaseBError::RetryAfter(delay)),
+    }
 }

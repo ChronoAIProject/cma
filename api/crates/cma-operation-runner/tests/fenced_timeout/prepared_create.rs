@@ -1141,3 +1141,78 @@ fn prepared_create_deadline_is_exclusive() {
         PhaseBAction::Superseded,
     );
 }
+
+#[test]
+fn prepared_create_keeps_the_bounded_retry_schedule() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::prepared_retry_delay_ms;
+
+    for (attempt, delay) in [
+        (0, 250),
+        (1, 500),
+        (2, 1_000),
+        (3, 2_000),
+        (4, 2_000),
+        (u32::MAX, 2_000),
+    ] {
+        assert_eq!(prepared_retry_delay_ms(attempt), delay);
+    }
+}
+
+#[test]
+fn parent_read_distinguishes_absence_and_unavailability() {
+    use cma_operation_runner::fenced_timeout::{
+        PhaseBError, create_prepared_rules::prepared_parent_read,
+    };
+
+    type Read = Result<Option<u8>, u8>;
+    for (read, expected) in [
+        (Read::Ok(Some(41)), Ok(41)),
+        (Read::Ok(None), Err(PhaseBError::CustodyLost)),
+        (Read::Err(3), Err(PhaseBError::RetryAfter(250))),
+    ] {
+        assert_eq!(prepared_parent_read::<_, _, _, ()>(read, 250), expected);
+    }
+}
+
+#[test]
+fn rollback_checkpoint_must_include_the_admitted_member() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+        PreparedCleanupCheckpoint, PreparedJournalClaim, prepared_rollback_checkpoint_matches,
+    };
+    use cma_sandbox_contract::native_authority::ClaimField::Text;
+    use cma_sandbox_contract::native_pool::NativePoolMember;
+
+    let target = NativePoolMember::new("member".into(), "pod".into(), Some("pvc".into()));
+    let original = NativePoolMember::new("member".into(), "pod".into(), None);
+    let replacement = NativePoolMember::new("member".into(), "other-pod".into(), None);
+    let members = [replacement.clone(), original];
+    let wrong = [replacement];
+    let request = [Text("home")];
+    let exact = PreparedCleanupCheckpoint {
+        authority: PreparedJournalClaim {
+            request: &request,
+            recorded: None,
+        },
+        members: &members,
+    };
+    let same_name = PreparedCleanupCheckpoint {
+        members: &wrong,
+        ..exact
+    };
+    assert!(prepared_rollback_checkpoint_matches(
+        exact,
+        Some(exact),
+        &target
+    ));
+    assert!(!prepared_rollback_checkpoint_matches(
+        exact,
+        Some(same_name),
+        &target
+    ));
+    assert!(!prepared_rollback_checkpoint_matches(
+        same_name,
+        Some(same_name),
+        &target
+    ));
+    assert!(!prepared_rollback_checkpoint_matches(exact, None, &target));
+}

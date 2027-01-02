@@ -257,12 +257,56 @@ pub open spec fn prepared_cleanup_checkpoint_result(
 }
 
 
+pub open spec fn prepared_admitted_checkpoint_member(
+    members: Seq<NativePoolMember>, admitted: &NativePoolMember, index: int,
+) -> bool {
+    &&& 0 <= index < members.len()
+    &&& members[index].name@ == admitted.name@
+    &&& members[index].uid@ == admitted.uid@
+}
+
+pub open spec fn prepared_exact_checkpoint(
+    proved: PreparedCleanupCheckpoint, stored: Option<PreparedCleanupCheckpoint>,
+) -> bool {
+    stored matches Some(stored)
+        && cma_sandbox_contract::native_authority::same_native_claim_fields(
+            proved.authority.request, stored.authority.request)
+        && journal_recorded_matches(proved.authority.recorded, stored.authority.recorded)
+        && prepared_checkpoint_roster(proved.members@, stored.members@)
+}
+
+pub open spec fn prepared_rollback_checkpoint_result(
+    proved: PreparedCleanupCheckpoint, stored: Option<PreparedCleanupCheckpoint>,
+    admitted: &NativePoolMember, result: bool,
+) -> bool {
+    let admitted_member = exists|i: int| #[trigger] prepared_admitted_checkpoint_member(
+        proved.members@, admitted, i,
+    );
+    result <==> (prepared_exact_checkpoint(proved, stored) && admitted_member)
+}
+
 pub open spec fn prepared_inspection_ready_result(status: Option<(bool, bool)>, result: bool) -> bool {
     result <==> (status matches Some((installed, restoring)) && installed && !restoring)
 }
 
 pub open spec fn prepared_publication_wakes_result(confirmation: Confirmed<()>, result: bool) -> bool {
     result <==> (confirmation is Applied || confirmation is Replayed)
+}
+
+
+pub open spec fn prepared_retry_delay_result(attempt: u32, delay: u64) -> bool {
+    &&& (delay == 250 <==> attempt == 0)
+    &&& (delay == 500 <==> attempt == 1)
+    &&& (delay == 1_000 <==> attempt == 2)
+    &&& (delay == 2_000 <==> attempt >= 3)
+}
+
+pub open spec fn prepared_parent_read_result<T, E, D, W>(
+    observed: Result<Option<T>, E>, delay: D, result: Result<T, PhaseBError<D, W>>,
+) -> bool {
+    &&& (result == Err(PhaseBError::RetryAfter(delay)) <==> observed is Err)
+    &&& (result == Err(PhaseBError::CustodyLost) <==> observed == Ok(None))
+    &&& (observed matches Ok(Some(parent)) ==> result == Ok(parent))
 }
 
 }

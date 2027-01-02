@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -279,3 +279,3 @@
+     &&& (result == Err(PhaseBError::RetryAfter(delay)) <==> observed is Err)
+-    &&& (result == Err(PhaseBError::CustodyLost) <==> observed == Ok(None))
++    &&& (result == Err(PhaseBError::CustodyLost) ==> observed == Ok(None))
+     &&& (observed matches Ok(Some(parent)) ==> result == Ok(parent))

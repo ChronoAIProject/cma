@@ -2,16 +2,16 @@ use cma_operation_runner::fenced_timeout::create_prepared_rules::{
     prepared_adoption_matches, prepared_create_executes, prepared_issuance_can_rule, prepared_issuance_disposition, prepared_member_index, prepared_parent_runtime_matches, prepared_resources_match, prepared_rollback_matches, prepared_runtime_matches,
     PreparedAdoption, PreparedBinding, PreparedParentRuntime, PreparedResources, PreparedRollbackBinding, PreparedRollbackTarget, PreparedWorkspace,
     prepared_member_at, prepared_only_child, prepared_rollback_pin, require_prepared_lineage, settle_prepared_reread,
-    prepared_cleanup_checkpoint_matches, prepared_journal_request_matches, prepared_member_assignment,
+    prepared_cleanup_checkpoint_matches, prepared_journal_request_matches, prepared_member_assignment, prepared_rollback_checkpoint_matches,
     MissingPreparedLineage, PreparedCleanupCheckpoint, PreparedJournalClaim, PreparedJournalRequest,
     prepared_credential_settlement, PreparedCredentialSettlement, PreparedRereadError,
 };
 use cma_operation_runner::fenced_timeout::{OperationResource, PhaseBError, ProviderObjectVersion, QuiescenceTarget};
-use cma_sandbox_contract::native_authority::ClaimField;
+use cma_sandbox_contract::{native_authority::ClaimField, native_pool::NativePoolMember};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
 use cma_operation_runner::fenced_timeout::{
     Confirmed,
-    create_prepared_rules::{prepared_inspection_ready, prepared_publication_wakes},
+    create_prepared_rules::{prepared_inspection_ready, prepared_parent_read, prepared_publication_wakes, prepared_retry_delay_ms},
 };
 use vstd::prelude::*;
 
@@ -378,6 +378,21 @@ pub fn check_prepared_cleanup_checkpoint(
 }
 
 
+pub fn check_prepared_rollback_checkpoint(
+    proved: PreparedCleanupCheckpoint, stored: Option<PreparedCleanupCheckpoint>,
+    admitted: &NativePoolMember,
+) {
+    let accepted = prepared_rollback_checkpoint_matches(proved, stored, admitted);
+    let missing = prepared_rollback_checkpoint_matches(proved, None, admitted);
+    let ghost member_present = exists|i: int| 0 <= i < proved.members@.len()
+        && (#[trigger] proved.members@[i]).name@ == admitted.name@
+        && proved.members@[i].uid@ == admitted.uid@;
+    let ghost index = choose|i: int| cma_operation_runner::fenced_timeout::create_prepared_rules::
+        prepared_admitted_checkpoint_member(proved.members@, admitted, i);
+    assert((accepted ==> stored is Some && member_present
+        && 0 <= index < proved.members@.len()) && !missing); // checks prepared_rollback_checkpoint_result with create_prepared_client::check_prepared_rollback_checkpoint in fenced_timeout::prepared_create::rollback_checkpoint_must_include_the_admitted_member
+}
+
 pub fn check_prepared_inspection_status(status: Option<(bool, bool)>) {
     let result = prepared_inspection_ready(status);
     let ready = prepared_inspection_ready(Some((true, false)));
@@ -396,4 +411,23 @@ pub fn check_prepared_publication_wake(confirmation: Confirmed<()>) {
     let superseded = prepared_publication_wakes(Confirmed::Superseded);
     assert((result <==> (confirmation is Applied || confirmation is Replayed)) && applied && replayed && !stale && !superseded); // checks prepared_publication_wakes_result with create_prepared_client::check_prepared_publication_wake in fenced_timeout::prepared_create::wakes_agents_only_after_confirmed_publication
 }
+
+pub fn check_prepared_retry_delay(attempt: u32) {
+    let delay = prepared_retry_delay_ms(attempt);
+    let first = prepared_retry_delay_ms(0);
+    let second = prepared_retry_delay_ms(1);
+    let last_increase = prepared_retry_delay_ms(2);
+    let capped = prepared_retry_delay_ms(3);
+    let max = prepared_retry_delay_ms(u32::MAX);
+    assert((attempt >= 3 ==> delay == 2_000) && (first, second, last_increase, capped, max) == (250, 500, 1_000, 2_000, 2_000)); // checks prepared_retry_delay_result with create_prepared_client::check_prepared_retry_delay in fenced_timeout::prepared_create::prepared_create_keeps_the_bounded_retry_schedule
+}
+
+pub fn check_prepared_parent_read(observed: Result<Option<u8>, u8>, delay: u8) {
+    let result = prepared_parent_read::<_, _, u8, u8>(observed, delay);
+    let parent = prepared_parent_read::<_, u8, u8, u8>(Ok(Some(41u8)), 7);
+    let absent = prepared_parent_read::<u8, u8, u8, u8>(Ok(None), 7);
+    let failed = prepared_parent_read::<u8, _, u8, u8>(Err(3u8), 7);
+    assert((observed is Err ==> result == Err(PhaseBError::RetryAfter(delay))) && parent == Ok(41u8) && absent == Err(PhaseBError::CustodyLost) && failed == Err(PhaseBError::RetryAfter(7u8))); // checks prepared_parent_read_result with create_prepared_client::check_prepared_parent_read in fenced_timeout::prepared_create::parent_read_distinguishes_absence_and_unavailability
+}
+
 }

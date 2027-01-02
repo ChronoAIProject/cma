@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -284,3 +284,3 @@
+     );
+-    result <==> (prepared_exact_checkpoint(proved, stored) && admitted_member)
++    result <==> (prepared_exact_checkpoint(proved, stored) && (admitted_member || result))
+ }
