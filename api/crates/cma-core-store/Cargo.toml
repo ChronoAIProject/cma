@@ -7328,6 +7328,19 @@ items = [
     "operation_rules::startup_readback_rules::ReadyReceiptRead::ForeignClaim",
     "operation_rules::startup_readback_rules::startup_ready_log_head",
     "operation_rules::startup_readback_rules::startup_ready_readback_step",
+    "operation_rules::startup_readback_rules::ReadyReadFence",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Current",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Stale",
+    "operation_rules::startup_readback_rules::ReadyReadFence::Superseded",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::CheckFence",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadReceipt",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadReceipt::0",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::ReadRow",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::StaleFence",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::Superseded",
+    "operation_rules::startup_readback_rules::ReadyReconcileStep::Unresolved",
+    "operation_rules::startup_readback_rules::startup_ready_reconcile_step",
 ]
 
 [[package.metadata.cma.does]]
