@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_task_matches, TaskPart};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
@@ -195,6 +196,60 @@ pub struct TaskAcceptanceSummary {
 }
 
 impl TaskAcceptance {
+    // formal: blocked — Compare the exact proposed task and its retained evidence. | Layer 2 TaskAcceptance records and ordered collections | turn_task_matches compares each field using the same requirement, step and delivery order. | sandbox::task_acceptance::task_delivery_verdict_tests::task_binding_compares_every_retained_task_field
+    pub(super) fn binding_matches(expected: Option<&Self>, proposed: Option<&Self>) -> bool {
+        let expected = expected.map(Self::binding_parts).unwrap_or_default();
+        let proposed = proposed.map(Self::binding_parts).unwrap_or_default();
+        turn_task_matches(&expected, &proposed)
+    }
+
+    // formal: no decision — Borrow the task header, requirements, completed steps and deliveries.
+    fn binding_parts(&self) -> Vec<TaskPart<'_>> {
+        let (verdict, reason) = match self.verdict {
+            TaskAcceptanceVerdict::InProgress => ("in_progress", None),
+            TaskAcceptanceVerdict::Succeeded => ("succeeded", None),
+            TaskAcceptanceVerdict::NeedsAttention(reason) => ("needs_attention", Some(reason)),
+            TaskAcceptanceVerdict::Indeterminate(reason) => ("indeterminate", Some(reason)),
+        };
+        let reason = reason.map(|reason| match reason {
+            TaskAcceptanceReason::RequiredStepsIncomplete => 0,
+            TaskAcceptanceReason::RequiredDeliverablesMissing => 1,
+            TaskAcceptanceReason::Interrupted => 2,
+            TaskAcceptanceReason::ExecutionFailed => 3,
+            TaskAcceptanceReason::HistoryIncomplete => 4,
+        });
+        let mut parts = Vec::with_capacity(
+            1 + self.requirements.len() + self.completed_steps.len() + self.deliveries.len(),
+        );
+        parts.push(TaskPart::Header {
+            task: self.task_id.as_str(),
+            version: self.version,
+            turn: self.turn_sequence,
+            verdict,
+            reason,
+            history_incomplete: self.history_incomplete,
+        });
+        parts.extend(self.requirements.iter().map(|requirement| {
+            let (kind, value, revision) = match &requirement.evidence {
+                TaskRequirementEvidence::PlanStep { title } => ("step", title.as_str(), None),
+                TaskRequirementEvidence::Deliverable { resource } => match resource {
+                    DeliverableResource::LiveFile { path } => ("file", path.as_str(), None),
+                    DeliverableResource::AgentArtifact { id } => ("artifact", id.as_str(), None),
+                    DeliverableResource::Document { id, revision } => ("document", id.as_str(), Some(*revision)),
+                },
+            };
+            TaskPart::Requirement { id: &requirement.id, required: requirement.required, kind, value, revision }
+        }));
+        parts.extend(self.completed_steps.iter().map(|id| TaskPart::Step { id }));
+        parts.extend(self.deliveries.iter().map(|(id, record)| TaskPart::Delivery {
+            id,
+            answer: &record.answer_id,
+            delivery: &record.delivery_id,
+            verified_at: &record.verified_at,
+        }));
+        parts
+    }
+
     pub fn summary(&self) -> TaskAcceptanceSummary {
         TaskAcceptanceSummary {
             task_id: self.task_id.clone(),
