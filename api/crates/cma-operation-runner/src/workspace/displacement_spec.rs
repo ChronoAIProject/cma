@@ -352,8 +352,8 @@ pub open spec fn workspace_replay_step_rule(
 ) -> bool {
     &&& (step is CoveredByPause <==> paused)
     &&& (step is Decode <==> !paused && replay && decoded is None)
-    &&& (step is CheckLoss <==> !paused && replay && decoded == Some(true))
-    &&& (step is Missing <==> !paused && (!replay || decoded == Some(false)))
+    &&& (step is CheckLoss <==> !paused && replay && (decoded matches Some(accepted) && accepted))
+    &&& (step is Missing <==> !paused && (!replay || (decoded matches Some(accepted) && !accepted)))
 }
 
 pub open spec fn workspace_observation_rule(
@@ -422,8 +422,8 @@ pub open spec fn workspace_physical_action_rule(
         WorkspacePhysicalEvidence::Replacement { captured, stored, verified } => {
             let exact = exact_workspace_pod(captured, stored);
             &&& (action is CheckReplacement <==> exact && verified is None)
-            &&& (action is Accept <==> exact && verified == Some(true))
-            &&& (action is Conflict <==> !exact || verified == Some(false))
+            &&& (action is Accept <==> exact && (verified matches Some(accepted) && accepted))
+            &&& (action is Conflict <==> !exact || (verified matches Some(accepted) && !accepted))
         }
         WorkspacePhysicalEvidence::Loss {
             captured, stored, revive_operation, originating_fence, member,
@@ -434,8 +434,8 @@ pub open spec fn workspace_physical_action_rule(
                 predecessor, stopped_version, permit_version,
             );
             &&& (action is CheckPermit <==> exact && permit is None)
-            &&& (action is Accept <==> exact && permit == Some(true))
-            &&& (action is Conflict <==> !exact || permit == Some(false))
+            &&& (action is Accept <==> exact && (permit matches Some(accepted) && accepted))
+            &&& (action is Conflict <==> !exact || (permit matches Some(accepted) && !accepted))
         }
     }
 }

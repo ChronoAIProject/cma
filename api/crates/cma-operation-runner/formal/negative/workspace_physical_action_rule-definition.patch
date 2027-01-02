@@ -1,11 +1,9 @@
 --- a/src/workspace/displacement_spec.rs
 +++ b/src/workspace/displacement_spec.rs
-@@ -435,6 +435,6 @@
-             );
+@@ -436,4 +436,4 @@
              &&& (action is CheckPermit <==> exact && permit is None)
--            &&& (action is Accept <==> exact && permit == Some(true))
--            &&& (action is Conflict <==> !exact || permit == Some(false))
-+            &&& (action is Accept <==> (exact && permit == Some(true)) || (!exact && permit == Some(true) && !(action is Conflict)))
-+            &&& (action is Conflict ==> !exact || permit == Some(false))
+-            &&& (action is Accept <==> exact && (permit matches Some(accepted) && accepted))
+-            &&& (action is Conflict <==> !exact || (permit matches Some(accepted) && !accepted))
++            &&& (action is Accept <==> (exact && (permit matches Some(accepted) && accepted)) || (!exact && (permit matches Some(accepted) && accepted) && !(action is Conflict)))
++            &&& (action is Conflict ==> !exact || (permit matches Some(accepted) && !accepted))
          }
-     }
