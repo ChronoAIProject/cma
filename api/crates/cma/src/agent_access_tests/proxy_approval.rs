@@ -26,6 +26,8 @@ mod direct_tests;
 mod nyxbot_tests;
 #[path = "proxy_approval/owner_tests.rs"]
 mod owner_tests;
+#[path = "proxy_approval/personal_access_tests.rs"]
+mod personal_access_tests;
 
 fn reader(base: &str, store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
     AuthState::with_store(
@@ -40,6 +42,7 @@ fn reader(base: &str, store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
         store,
     )
     .with_agent_key_service(Some("cma-service".into()))
+    .with_oauth_api_resource(Some(personal_access_tests::RESOURCE.into()))
     .with_identity_proxy(
         true,
         Some("https://nyx.example".into()),
@@ -164,6 +167,7 @@ struct Fixture {
     pending: crate::store::agent_access_requests::AgentAccessRecord,
     path: String,
     active: Arc<AtomicBool>,
+    mints: Arc<std::sync::atomic::AtomicUsize>,
     detail: Arc<std::sync::Mutex<Value>>,
     base: String,
     server: tokio::task::JoinHandle<()>,
@@ -227,10 +231,11 @@ async fn make_fixture(retain: bool, scoped: bool, requested: &str) -> Fixture {
     ));
     let key = detail.clone();
     let mints = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let issued = mints.clone();
     let provider=Router::new()
         .route("/token",post(||async{Json(json!({"access_token":"renewed-owner","expires_in":3600}))}))
         .route("/api/v1/api-keys",post(move |Json(body):Json<Value>|{
-            let n = mints.fetch_add(1, Ordering::SeqCst)+1;
+            let n = issued.fetch_add(1, Ordering::SeqCst)+1;
             async move { Json(json!({"id":format!("replacement-{n}"),"full_key":format!("synthetic-{n}"),
                 "scopes":"proxy read","state_version":n,"allowed_service_ids":body["allowed_service_ids"],
                 "allowed_node_ids":body["allowed_node_ids"],"allow_all_services":false,"allow_all_nodes":false})) }
@@ -252,7 +257,9 @@ async fn make_fixture(retain: bool, scoped: bool, requested: &str) -> Fixture {
                         evidence["api_key_id"]=json!("outside");
                     }
                     Json(evidence)
-                }else{Json(json!({"active":true,"sub":"owner","permissions":["cma:sandbox:use"]}))}
+                } else if let Some(reply) = personal_access_tests::introspection(&form) {
+                    Json(reply)
+                } else {Json(json!({"active":true,"sub":"owner","permissions":["cma:sandbox:use"]}))}
             }
         }))
         .route("/api/v1/user-services",get(||async{Json(json!([
@@ -328,6 +335,7 @@ async fn make_fixture(retain: bool, scoped: bool, requested: &str) -> Fixture {
         app,
         auth,
         detail,
+        mints,
     }
 }
 
