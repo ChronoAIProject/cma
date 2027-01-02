@@ -884,3 +884,122 @@ fn each_runtime_transition_keeps_its_permit_action() {
         PermitAction::Suspend
     ));
 }
+
+#[test]
+fn settled_loss_rollback_decodes_dispatch_before_permit() {
+    use cma_core_store::retained_provider_readback::{settled_loss_rollback, ReviveBatchDispatch};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use mongodb::bson;
+
+    let mut sandbox = retained_source();
+    let mut runtime = sandbox.runtime.take().unwrap();
+    runtime.boot_id = None;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    sandbox.lifecycle.runtime_generation_high_water = 8;
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "settled",
+        "op_rollback_cause": "deadline",
+        "runtime_image": "image",
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+    let mut missing_permit = unlaunched.clone();
+    missing_permit.insert("op_revive_dispatch", Bson::Int32(1));
+    assert!(!settled_loss_rollback(&sandbox, &missing_permit).unwrap());
+
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(8);
+    let recovery = sandbox.lifecycle.home_recovery.as_mut().unwrap();
+    recovery.source_generation = 8;
+    let dispatch = doc! {
+        "runtime_id": "runtime", "boot_id": "replacement", "home_identity": &recovery.home_identity,
+        "payload_sha256": "dispatch",
+    };
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("runtime".into()),
+        generation: 7,
+        controller_uid: "controller".into(),
+        resource_version: "version".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let mut dispatched = unlaunched;
+    dispatched.insert("op_revive_dispatch", dispatch);
+    dispatched.insert(
+        "op_runtime_transition_permit",
+        bson::serialize_to_bson(&permit).unwrap(),
+    );
+    assert!(settled_loss_rollback(&sandbox, &dispatched).unwrap());
+
+    let broken_dispatch = Bson::Int32(1);
+    let expected = bson::deserialize_from_bson::<ReviveBatchDispatch>(broken_dispatch.clone())
+        .unwrap_err()
+        .to_string();
+    dispatched.insert("op_revive_dispatch", broken_dispatch);
+    dispatched.insert("op_runtime_transition_permit", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &dispatched),
+        Err(SandboxStoreError::Corrupt(message)) if message == expected,
+    ));
+}
+
+#[test]
+fn settled_loss_rollback_distinguishes_missing_and_malformed_text() {
+    use cma_core_store::retained_provider_readback::settled_loss_rollback;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let mut sandbox = retained_source();
+    let mut runtime = sandbox.runtime.take().unwrap();
+    runtime.boot_id = None;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    sandbox.lifecycle.runtime_generation_high_water = 8;
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "settled",
+        "op_rollback_cause": "deadline",
+        "runtime_image": "image",
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+
+    for field in [
+        "op_committed_phase",
+        "op_revive_rollback_sha256",
+        "op_rollback_cause",
+        "runtime_image",
+    ] {
+        let mut row = unlaunched.clone();
+        row.remove(field);
+        assert!(!settled_loss_rollback(&sandbox, &row).unwrap(), "{field}");
+
+        let expected = format!("{field} must be a string");
+        for malformed in [Bson::Int32(7), Bson::Null] {
+            row.insert(field, malformed);
+            assert!(matches!(
+                settled_loss_rollback(&sandbox, &row),
+                Err(SandboxStoreError::Corrupt(message)) if message == expected,
+            ));
+        }
+    }
+
+    let mut refused = unlaunched;
+    refused.insert("op_rollback_cause", Bson::Null);
+    refused.insert("runtime_image", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &refused),
+        Err(SandboxStoreError::Corrupt(message)) if message == "op_rollback_cause must be a string",
+    ));
+    refused.insert("op_committed_phase", "executing");
+    assert!(!settled_loss_rollback(&sandbox, &refused).unwrap());
+
+    refused.insert("op_committed_phase", Bson::Null);
+    refused.insert("op_revive_rollback_sha256", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &refused),
+        Err(SandboxStoreError::Corrupt(message)) if message == "op_committed_phase must be a string",
+    ));
+}

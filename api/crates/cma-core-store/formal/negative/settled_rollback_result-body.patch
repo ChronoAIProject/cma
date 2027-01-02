@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -287,3 +287,3 @@
+         LossRollbackEvidence::Incomplete => Ok(false),
+-        LossRollbackEvidence::Unlaunched { source, home } => unlaunched((source, home)),
++        LossRollbackEvidence::Unlaunched { source, home } => unlaunched((source, home)).or(Ok(false)),
+         LossRollbackEvidence::Dispatched {
