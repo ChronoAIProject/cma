@@ -20,6 +20,9 @@ mod create_prepared_client;
 
 include!("prepared_create_store_client.rs");
 
+#[path = "provision_sandbox_client.rs"]
+mod provision_sandbox_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

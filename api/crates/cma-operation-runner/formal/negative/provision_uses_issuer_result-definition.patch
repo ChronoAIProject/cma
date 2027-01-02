@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    !result <==> (source is Provided || source is Binding)
++    !(source is Provided || source is Binding) ==> result
+ }

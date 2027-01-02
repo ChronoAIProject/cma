@@ -437,4 +437,5 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
 mod retained_pause;
 mod prepared_create;
 mod prepared_create_store;
+mod provision_sandbox;
 mod retained_revive;

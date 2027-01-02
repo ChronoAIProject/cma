@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -147,3 +147,3 @@
+                 }
+-                return ProvisionHomeSelection::Duplicate;
++                return ProvisionHomeSelection::Missing;
+             }
