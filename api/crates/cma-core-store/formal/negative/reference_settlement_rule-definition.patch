@@ -3,5 +3,5 @@
 @@ -28,3 +28,3 @@
          ReferenceSettlementStage::SourceLinked(linked) =>
 -            if (linked matches Some(valid) && valid) { action is ReadResolution } else { action is Pending },
-+            if !(linked matches Some(valid) && !valid) { action is ReadResolution } else { action is Pending },
++            if (linked matches Some(valid) && valid) { action is ReadResolution } else { action is Pending || action is ReadResolution },
          ReferenceSettlementStage::Resolution(resolution) => match resolution {

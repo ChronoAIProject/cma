@@ -1,7 +1,7 @@
 --- a/src/outbox_settlement_rules_spec.rs
 +++ b/src/outbox_settlement_rules_spec.rs
-@@ -95,3 +95,3 @@
+@@ -96,3 +96,3 @@
          PoolDebtCursorObservation::Checked(Ok(settled)) =>
 -            if settled { action is ReadNext } else { action is Pending },
-+            if settled { action is ReadNext } else { action is ReadNext },
++            if settled { action is ReadNext } else { action is Pending || action is ReadNext },
          PoolDebtCursorObservation::Next(Err(reason)) | PoolDebtCursorObservation::Checked(Err(reason)) =>

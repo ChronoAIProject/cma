@@ -75,12 +75,13 @@ pub open spec fn transferred_debt_authority_rule(
     requested: Option<(SettlementAuthority<'_>, bool)>,
     valid: bool,
 ) -> bool {
-    valid <==> (destination matches Some(to) && to.fence == recorded.fence
+    let eligible = destination matches Some(to) && to.fence == recorded.fence
         && to.op_id@ == recorded.op_id@
         && (requested matches Some((wanted, same_resource)) ==> (
             wanted.fence == recorded.fence && wanted.op_id@ == recorded.op_id@
                 && same_resource && wanted.owner_id@ == to.owner_id@ && wanted.sandbox_id@ == to.sandbox_id@
-        )))
+        ));
+    valid <==> eligible
 }
 
 pub open spec fn retirement_pool_debt_cursor_rule<T, E>(
