@@ -3,16 +3,24 @@ verus! {
 pub open spec fn refusal_answer_rule(
     status: u16, code: &str, fields: IssuanceFields, link: bool, result: Option<FetchAnswer>,
 ) -> bool {
-    let named = if fields.binding_id || fields.access_token { None } else { Some(code) };
-    let application = named.is_some() && status == 403 && code@ =~= "exchange_not_allowed"@;
-    let consent = named.is_some() && status == 409 && code@ =~= "consent_required"@;
-    let metadata = fields.refresh_token || fields.token_type || fields.issued_token_type || fields.expires_in;
+    let named = |of: u16, name: &str| !fields.binding_id && !fields.access_token
+        && status == of && code@ =~= name@;
+    let application = named(403, "exchange_not_allowed");
+    let consent = named(409, "consent_required");
+    let metadata = !fields.readable || fields.refresh_token || fields.token_type
+        || fields.issued_token_type || fields.expires_in;
     if application && metadata {
         result == Some(FetchAnswer::Unclear)
     } else if consent && !link {
         result.is_none()
     } else {
-        result.is_some() && crate::person_access::fetch_answer_rule(status, named, false, None, result.unwrap())
+        result == Some(if application { FetchAnswer::NotOffered }
+            else if consent { FetchAnswer::ConsentNeeded }
+            else if named(403, "person_required") { FetchAnswer::PersonNeeded }
+            else if named(409, "account_inactive") { FetchAnswer::AccountClosed }
+            else if named(409, "proof_used") || named(400, "invalid_proof") { FetchAnswer::ProofRefused }
+            else if status == 404 || status == 405 { FetchAnswer::NotKnown }
+            else { FetchAnswer::Unclear })
     }
 }
 
@@ -40,10 +48,10 @@ pub open spec fn offer_step_rule(event: OfferEvent, result: OfferStep) -> bool {
             &&& result is Permit <==> provider
             &&& result is Skip <==> !provider
         }
-        OfferEvent::Interval(sample) => match result {
-            OfferStep::SleepMillis(ms) => 295_155 <= ms <= 300_000 && ms + sample * 19 == 300_000,
-            _ => false,
-        },
+        OfferEvent::Interval(sample) => {
+            result matches OfferStep::SleepMillis(ms)
+                && 295_155 <= ms <= 300_000 && ms + sample * 19 == 300_000
+        }
         OfferEvent::Probe { off, configured } => {
             &&& result == OfferStep::SendSeconds(2) <==> !off && configured
             &&& result == OfferStep::ProbeResult(BindingOffer::Off, None) <==> off || !configured
@@ -67,10 +75,8 @@ pub open spec fn offer_step_rule(event: OfferEvent, result: OfferStep) -> bool {
             &&& result is ReadBinding <==> binding
             &&& result is ReadRefusal <==> refusal
             &&& result is ReadToken <==> token
-            &&& !(probe || binding || refusal || token) ==> match result {
-                OfferStep::StatusOnly(a) => crate::person_access::fetch_answer_rule(status, None, false, None, a),
-                _ => false,
-            }
+            &&& !(probe || binding || refusal || token) ==> result == OfferStep::StatusOnly(
+                if status == 404 || status == 405 { FetchAnswer::NotKnown } else { FetchAnswer::Unclear })
         }
         OfferEvent::Buffer { renewal, length, range, link, multipart, buffered, incoming } => {
             let limit: int = if renewal { 65536 } else { 16384 };
@@ -90,17 +96,16 @@ pub open spec fn offer_step_rule(event: OfferEvent, result: OfferStep) -> bool {
             &&& result is Permit <==> first == Some(123u8)
             &&& result is Skip <==> first != Some(123u8)
         }
-        OfferEvent::Probed(status, code) => match result {
-            OfferStep::ProbeResult(offer, update) => {
-                let refused = status == Some(404u16) || status == Some(405u16)
-                    || (status == Some(403u16) && code.is_some() && code.unwrap()@ =~= "exchange_not_allowed"@);
+        OfferEvent::Probed(status, code) => {
+            let refused = status == Some(404u16) || status == Some(405u16)
+                || (status == Some(403u16) && code.is_some() && code.unwrap()@ =~= "exchange_not_allowed"@);
+            result matches OfferStep::ProbeResult(offer, update) && {
                 &&& crate::access_gap::binding_offer_rule(status, code, offer)
                 &&& update == Some(OfferState::Offered) <==> offer is Offered
                 &&& update == Some(OfferState::Off) <==> refused
                 &&& update.is_none() <==> !(offer is Offered) && !refused
             }
-            _ => false,
-        },
+        }
         OfferEvent::Finished { answer, unused } => {
             let positive = answer == Some(FetchAnswer::Fetched);
             let negative = answer == Some(FetchAnswer::NotOffered) || answer == Some(FetchAnswer::NotKnown);
@@ -110,10 +115,10 @@ pub open spec fn offer_step_rule(event: OfferEvent, result: OfferStep) -> bool {
             &&& result == OfferStep::Record(OfferState::Off) <==> !unused && negative
             &&& result is Skip <==> !unused && answer.is_some() && !positive && !negative
         }
-        OfferEvent::Renewed { status, code, token } => match result {
-            OfferStep::Handle(a) => crate::person_access::handle_answer_rule(status, code, token, a),
-            _ => false,
-        },
+        OfferEvent::Renewed { status, code, token } => {
+            result matches OfferStep::Handle(answer)
+                && crate::person_access::handle_answer_rule(status, code, token, answer)
+        }
     }
 }
 

@@ -94,7 +94,7 @@ impl AuthState {
     }
 
     /// Start the application-only question once, independently of foreground admission.
-    // formal: core — Start immediately in provider mode and schedule each question from the start of the previous round. | access_offer::offer_step
+    // formal: blocked — Register one worker, ask immediately, schedule from each round start and cancel on drop. | async, HTTP and timer | Decided by access_offer::offer_step. | auth::person_access::tests::availability_tests::one_server_probes_immediately_then_once_per_round_even_after_a_fault
     pub fn start_access_probe(self: &Arc<Self>) {
         if offer_step(OfferEvent::Start {
             provider: self.requires_credential(),

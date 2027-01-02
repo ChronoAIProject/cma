@@ -11,12 +11,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_offer_spec.rs");
 
-/// Non-null members of the issuer's reply. No token or binding bytes are needed.
+/// Non-null members of the issuer's reply and whether its extra issuance fields decoded.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IssuanceFields {
     pub binding_id: bool,
     pub access_token: bool,
+    pub readable: bool,
     pub refresh_token: bool,
     pub token_type: bool,
     pub issued_token_type: bool,
@@ -41,7 +42,8 @@ pub fn refusal_answer(
     let answer = fetch_answer(status, named, false, None);
     match answer {
         FetchAnswer::NotOffered
-            if fields.refresh_token
+            if !fields.readable
+                || fields.refresh_token
                 || fields.token_type
                 || fields.issued_token_type
                 || fields.expires_in =>
