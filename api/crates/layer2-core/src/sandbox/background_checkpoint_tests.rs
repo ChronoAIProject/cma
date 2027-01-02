@@ -479,9 +479,18 @@ fn retained_background_checkpoint_checks_each_original_progress_record() {
         .bound_volume = None;
     assert_eq!(missing_volume.validate(&sandbox), Err(invalid.clone()));
 
-    let mut pending_job = original.clone();
-    pending_job.progress.job.as_mut().unwrap().phase = HomeSnapshotExportJobPhase::Pending;
-    assert_eq!(pending_job.validate(&sandbox), Err(invalid.clone()));
+    for phase in [
+        HomeSnapshotExportJobPhase::Pending,
+        HomeSnapshotExportJobPhase::Exporting,
+        HomeSnapshotExportJobPhase::Failed,
+    ] {
+        let mut not_ready = original.clone();
+        not_ready.progress.job.as_mut().unwrap().phase = phase;
+        assert_eq!(not_ready.validate(&sandbox), Err(invalid.clone()));
+        not_ready.progress.uploaded = None;
+        not_ready.progress.job.as_mut().unwrap().view.bound_volume = None;
+        assert_eq!(not_ready.validate(&sandbox), Ok(()));
+    }
 
     let mut wrong_upload = original.clone();
     wrong_upload

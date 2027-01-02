@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_job_spec.rs
++++ b/src/home_snapshot_job_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn home_snapshot_job_ready(phase: HomeSnapshotExportJobPhase, ready: bool) -> bool {
+-    ready <==> phase is Ready
++    ready ==> phase is Ready
+ }

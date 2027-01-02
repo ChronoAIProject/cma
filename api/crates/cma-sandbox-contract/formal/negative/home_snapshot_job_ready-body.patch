@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_job.rs
++++ b/src/home_snapshot_job.rs
+@@ -25,3 +25,3 @@
+     pub fn is_ready(&self) -> bool {
+-        matches!(self, Self::Ready)
++        matches!(self, Self::Ready | Self::Exporting)
+     }
