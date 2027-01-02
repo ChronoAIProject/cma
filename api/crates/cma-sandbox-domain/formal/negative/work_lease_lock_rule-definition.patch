@@ -1,0 +1,7 @@
+--- a/src/work_lease_authority_spec.rs
++++ b/src/work_lease_authority_spec.rs
+@@ -23,3 +23,3 @@
+         Ok(guard) => resolved == Ok(guard),
+-        Err(_) => resolved == Err(conflict),
++        Err(_) => resolved is Err,
+     }

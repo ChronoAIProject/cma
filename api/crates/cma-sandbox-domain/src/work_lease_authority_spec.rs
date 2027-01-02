@@ -16,6 +16,15 @@ pub open spec fn work_lease_read_rule<T, E>(
     }
 }
 
+pub open spec fn work_lease_lock_rule<T, Poison, E>(
+    observed: Result<T, Poison>, conflict: E, resolved: Result<T, E>,
+) -> bool {
+    match observed {
+        Ok(guard) => resolved == Ok(guard),
+        Err(_) => resolved == Err(conflict),
+    }
+}
+
 pub open spec fn work_parent_binding_rule(
     workspace_parent: Option<WorkParentIdentity<'_>>,
     observed: WorkParentIdentity<'_>,
@@ -44,32 +53,37 @@ pub open spec fn work_renewal_cutoff_rule(current_remaining_ns: u128, request_wi
 }
 
 #[verifier::prophetic]
-pub open spec fn work_chain_live_prefix<T, E, Check: Fn(&T) -> Result<(), E>>(
-    entries: Seq<T>, check: Check, end: int,
+pub open spec fn work_chain_live_prefix<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    entries: &Vec<T>, check: Check, end: usize,
 ) -> bool {
-    forall |i: int| 0 <= i < end ==> #[trigger] check.ensures((&entries[i],), Ok(()))
+    forall |i: usize| i < end ==> #[trigger] check.ensures((entries, i), Ok(()))
 }
 
 #[verifier::prophetic]
-pub open spec fn work_chain_checks_available<T, E, Check: Fn(&T) -> Result<(), E>>(
-    chain: Option<Vec<T>>, check: Check,
+pub open spec fn work_chain_checks_available<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    chain: &Option<Vec<T>>, check: Check,
 ) -> bool {
-    let present = chain is Some;
-    !present || forall |i: int| 0 <= i < chain.unwrap()@.len() ==>
-        #[trigger] check.requires((&chain.unwrap()@[i],))
+    match chain {
+        None => chain is None,
+        Some(entries) => forall |i: usize| i < entries@.len() ==> #[trigger] check.requires((entries, i)),
+    }
 }
 
 #[verifier::prophetic]
-pub open spec fn work_chain_result_rule<T, E, Check: Fn(&T) -> Result<(), E>>(
-    chain: Option<Vec<T>>, check: Check, result: Result<Vec<T>, E>,
+pub open spec fn work_chain_result_rule<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
+    chain: &Option<Vec<T>>, check: Check, result: Result<Vec<T>, (usize, E)>,
 ) -> bool {
-    match (chain, result) {
-        (None, result) => result matches Ok(checked) && checked@.len() == 0,
-        (Some(entries), Ok(checked)) =>
-            checked@ == entries@ && work_chain_live_prefix(entries@, check, entries@.len() as int),
-        (Some(entries), Err(error)) => exists |i: int| 0 <= i < entries@.len()
-            && work_chain_live_prefix(entries@, check, i)
-            && #[trigger] check.ensures((&entries@[i],), Err(error)),
+    match chain {
+        None => result matches Ok(checked) && checked@.len() == 0,
+        Some(entries) => match result {
+            Ok(checked) => checked@ == entries@
+                && work_chain_live_prefix(entries, check, entries@.len() as usize),
+            Err((index, error)) => {
+                &&& index < entries@.len()
+                &&& work_chain_live_prefix(entries, check, index)
+                &&& check.ensures((entries, index), Err(error))
+            },
+        },
     }
 }
 

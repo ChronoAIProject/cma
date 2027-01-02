@@ -323,3 +323,25 @@ async fn current_work_chain_refuses_an_expired_ancestor_with_a_live_child() {
         .await;
     assert!(WorkAuthority::current().unwrap().is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn deadline_refuses_closed_live_scope_and_a_poisoned_lock() {
+    let closed = authority();
+    let stored = *closed.validity.until.lock().unwrap();
+    assert!(stored > Instant::now());
+    closed.validity.closed.store(true, Ordering::Release);
+    assert_eq!(closed.deadline(), Err(SandboxStoreError::Conflict));
+    assert_eq!(*closed.validity.until.lock().unwrap(), stored);
+
+    let poisoned = authority();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = poisoned.validity.until.lock().unwrap();
+        panic!("poison the authority deadline lock");
+    }));
+    assert!(result.is_err());
+    assert_eq!(poisoned.deadline(), Err(SandboxStoreError::Conflict));
+    assert_eq!(
+        poisoned.accept(Instant::now(), grant().unwrap().unwrap()),
+        Err(SandboxStoreError::Conflict),
+    );
+}

@@ -1,6 +1,6 @@
 use cma_sandbox_domain::work_lease_authority::{
-    resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
-    work_parent_matches, work_renewal_uses_request_window, WorkParentIdentity,
+    resolve_work_lease_lock, resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
+    work_chain_live_prefix, work_parent_matches, work_renewal_uses_request_window, WorkParentIdentity,
 };
 use vstd::prelude::*;
 
@@ -18,6 +18,13 @@ pub fn check_work_lease_read(observed: Option<Result<Option<u64>, u8>>, timed_ou
     assert(observed matches Some(Err(error)) ==> result == Err(error));
     assert(observed is None ==> result == Err(timed_out));
     assert(observed == Some(Ok(None)) ==> result == Err(missing));
+}
+
+pub fn check_work_lease_lock(observed: Result<u64, u8>, conflict: u16) {
+    let guard = resolve_work_lease_lock::<u64, u8, u16>(Ok(37), 19);
+    let poison = resolve_work_lease_lock::<u64, u8, u16>(Err(11), 19);
+    let result = resolve_work_lease_lock(observed, conflict);
+    assert(guard == Ok(37u64) && poison == Err(19u16) && ((observed matches Ok(held) && result == Ok(held)) || (observed is Err && result == Err(conflict)))); // checks work_lease_lock_rule with check_work_lease_lock in work_lease_authority_cases::poisoned_work_lease_lock_returns_only_the_authority_refusal
 }
 
 pub fn check_work_parent_binding(
@@ -71,10 +78,13 @@ pub fn check_work_renewal_cutoff(remaining: u128) {
 }
 
 pub fn check_work_chain_result() {
-    let check = |entry: &u8| -> (result: Result<(), u8>)
-        ensures ((*entry == 0) <==> result.is_ok()), *entry != 0 ==> result == Err(*entry)
+    let check = |entries: &Vec<u8>, index: usize| -> (result: Result<(), u8>)
+        requires index < entries@.len(),
+        ensures (entries@[index as int] == 0 <==> result.is_ok()),
+            entries@[index as int] != 0 ==> result == Err(entries@[index as int]),
     {
-        if *entry == 0 { Ok(()) } else { Err(*entry) }
+        let entry = entries[index];
+        if entry == 0 { Ok(()) } else { Err(entry) }
     };
     let empty = validate_work_chain::<u8, u8, _>(None, check);
     let mut live = Vec::new();
@@ -84,10 +94,19 @@ pub fn check_work_chain_result() {
     failed.push(0u8);
     failed.push(17u8);
     failed.push(23u8);
+    let ghost original = failed;
     let refused = validate_work_chain(Some(failed), check);
+    assert(original@ == seq![0u8, 17u8, 23u8]);
+    assert forall |error: u8| #[trigger] check.ensures((&original, 0usize), Err(error)) implies false by {
+        assert(original@[0] == 0u8);
+    }
+    assert forall |error: u8| #[trigger] check.ensures((&original, 1usize), Err(error)) implies error == 17u8 by {
+        assert(original@[1] == 17u8);
+    }
+    assert(check.ensures((&original, 1usize), Ok::<(),u8>(())) ==> original@[1] == 0u8);
     assert(empty matches Ok(entries) && entries@.len() == 0);
     assert(accepted matches Ok(entries) && entries@ == seq![0u8]);
-    assert((empty matches Ok(entries) && entries@.len() == 0) && (accepted matches Ok(entries) && entries@ == seq![0u8]) && refused == Err(17u8)); // checks work_chain_result_rule with check_work_chain_result in work_lease_authority_cases::work_chain_defaults_to_empty_and_stops_on_the_first_failed_entry
+    assert((empty matches Ok(entries) && entries@.len() == 0) && (accepted matches Ok(entries) && entries@ == seq![0u8]) && refused == Err((1usize, 17u8))); // checks work_chain_result_rule with check_work_chain_result in work_lease_authority_cases::work_chain_defaults_to_empty_and_stops_on_the_first_failed_entry
 }
 
 }

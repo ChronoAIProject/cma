@@ -1,8 +1,9 @@
 //! Captured ordinary-work authority shared by renewal and publication adapters.
 
 use cma_sandbox_domain::work_lease_authority::{
-    resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
-    work_parent_matches, work_renewal_uses_request_window, WorkParentIdentity,
+    resolve_work_lease_lock, resolve_work_lease_read, validate_work_chain, work_deadline_is_live,
+    work_lease_grant_accepted, work_parent_matches, work_renewal_uses_request_window,
+    WorkParentIdentity,
 };
 use std::future::Future;
 use std::sync::{
@@ -72,7 +73,7 @@ impl WorkAuthority {
         }
     }
 
-    // formal: no decision — Forward the claimed Workspace coordinates and the actual parent to cma_sandbox_domain::work_lease_authority::work_parent_matches. | work_authority_binds_only_the_exact_workspace_parent
+    // formal: no decision — Forward the claimed Workspace coordinates and the actual parent to cma_sandbox_domain::work_lease_authority::work_parent_matches. Case work_authority_binds_only_the_exact_workspace_parent
     pub fn with_parent(mut self, parent: Sandbox) -> Result<Self, SandboxStoreError> {
         let workspace_parent = match &self.claimed {
             ClaimedWork::Workspace(row) => Some(WorkParentIdentity {
@@ -100,13 +101,10 @@ impl WorkAuthority {
         &self.claimed
     }
 
-    // formal: no decision — Read the stored deadline and closed flag, then forward the sampled remaining time to cma_sandbox_domain::work_lease_authority::work_deadline_is_live. | request_start_bounds_even_a_successful_delayed_receipt
+    // formal: no decision — Read the stored deadline through cma_sandbox_domain::work_lease_authority::resolve_work_lease_lock and pass the closed flag and sampled remaining time to cma_sandbox_domain::work_lease_authority::work_deadline_is_live. Case deadline_refuses_closed_live_scope_and_a_poisoned_lock
     pub fn deadline(&self) -> Result<Instant, SandboxStoreError> {
-        let until = *self
-            .validity
-            .until
-            .lock()
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        let until =
+            *resolve_work_lease_lock(self.validity.until.lock(), SandboxStoreError::Conflict)?;
         let closed = self.validity.closed.load(Ordering::Acquire);
         let remaining_ns = until.saturating_duration_since(Instant::now()).as_nanos();
         if !work_deadline_is_live(closed, remaining_ns) {
@@ -115,18 +113,19 @@ impl WorkAuthority {
         Ok(until)
     }
 
-    // formal: no decision — Forward the original task-local chain and each actual deadline check to cma_sandbox_domain::work_lease_authority::validate_work_chain. | current_work_chain_refuses_an_expired_ancestor_with_a_live_child
+    // formal: no decision — Forward the original task-local chain and each actual deadline check to cma_sandbox_domain::work_lease_authority::validate_work_chain. Case current_work_chain_refuses_an_expired_ancestor_with_a_live_child
     pub fn current() -> Result<Vec<Self>, SandboxStoreError> {
-        validate_work_chain(CURRENT.try_with(Clone::clone).ok(), |authority| {
-            authority.deadline().map(|_| ())
+        validate_work_chain(CURRENT.try_with(Clone::clone).ok(), |chain, index| {
+            chain[index].deadline().map(|_| ())
         })
+        .map_err(|(_, error)| error)
     }
 
     pub fn active() -> bool {
         CURRENT.try_with(|chain| !chain.is_empty()).unwrap_or(false)
     }
 
-    // formal: no decision — Check the existing deadline and pass the exact request-start grant and remaining time to cma_sandbox_domain::work_lease_authority::work_lease_grant_accepted before storing that deadline. | request_start_bounds_even_a_successful_delayed_receipt
+    // formal: no decision — Check the existing deadline and pass the exact request-start grant and remaining time to cma_sandbox_domain::work_lease_authority::work_lease_grant_accepted before storing that deadline through cma_sandbox_domain::work_lease_authority::resolve_work_lease_lock. Cases deadline_refuses_closed_live_scope_and_a_poisoned_lock and request_start_bounds_even_a_successful_delayed_receipt
     fn accept(&self, start: Instant, grant: WorkLeaseGrant) -> Result<(), SandboxStoreError> {
         self.deadline()?;
         let until = start + grant.valid_for;
@@ -134,11 +133,7 @@ impl WorkAuthority {
         if !work_lease_grant_accepted(grant.valid_for.as_nanos(), remaining_ns) {
             return Err(SandboxStoreError::Conflict);
         }
-        *self
-            .validity
-            .until
-            .lock()
-            .map_err(|_| SandboxStoreError::Conflict)? = until;
+        *resolve_work_lease_lock(self.validity.until.lock(), SandboxStoreError::Conflict)? = until;
         Ok(())
     }
 
