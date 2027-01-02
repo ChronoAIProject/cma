@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_rollback_rules.rs
 +++ b/src/operation_rules/restart_rollback_rules.rs
-@@ -29,5 +29,5 @@
+@@ -34,5 +34,5 @@
  pub fn guard_fields(guard: RollbackGuard) -> GuardFields {
      let (deadline_alternative, cutoff) = match guard {
 -        RollbackGuard::Deadline => (Some("$gte"), Some(("$lte", "$subtract", 4_000))),
