@@ -1,0 +1,7 @@
+--- a/src/delete_publication/claim_terminal.rs
++++ b/src/delete_publication/claim_terminal.rs
+@@ -97,3 +97,3 @@
+                 Some(DeleteTerminalFence::Current) => ReadSnapshot,
+-                Some(DeleteTerminalFence::StaleFence) => StaleFence,
++                Some(DeleteTerminalFence::StaleFence) => Superseded,
+                 Some(DeleteTerminalFence::Superseded) => Superseded,

@@ -3,8 +3,9 @@ use cma_core_store::delete_publication::terminal::{
     DeleteTerminalTarget, DeleteTerminalWrite,
 };
 use cma_core_store::delete_publication::terminal_receipt::{
-    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
-    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+    delete_readback_frame, delete_receipt_marker, delete_receipt_next, delete_receipt_subject,
+    DeleteReadback, DeleteReceiptEvidence, DeleteReceiptIdentity, DeleteReceiptMarker,
+    DeleteReceiptNext,
 };
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
@@ -120,6 +121,40 @@ fn delete_receipt_requires_exact_subject_and_valid_time() {
             workspace: Some("workspace-b"),
             ..row
         },
+    ));
+}
+
+#[test]
+fn delete_readback_binds_the_successor_before_starting_the_snapshot() {
+    let subject = DeleteReceiptIdentity {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+    };
+    let lease = ("delete-a", 46000, 12);
+    let receipt = (12, "purge-a", "agent-a");
+    let below_limit = delete_readback_frame(i64::MAX as u64 - 1, subject, &lease, receipt);
+    let DeleteReadback::Read(frame) = below_limit else {
+        panic!("last representable successor must be selected")
+    };
+    assert_eq!(frame.subject.agent, subject.agent);
+    assert_eq!(frame.subject.owner, subject.owner);
+    assert_eq!(frame.subject.sandbox, subject.sandbox);
+    assert_eq!(frame.subject.workspace, subject.workspace);
+    assert_eq!(frame.subject.worktree, subject.worktree);
+    assert_eq!(frame.status, AgentStatus::Deleted);
+    assert_eq!(frame.revision, i64::MAX);
+    assert!(std::ptr::eq(frame.lease, &lease));
+    assert_eq!(frame.finality, receipt);
+    assert!(matches!(
+        delete_readback_frame(i64::MAX as u64, subject, &lease, receipt),
+        DeleteReadback::RevisionOutsideBson,
+    ));
+    assert!(matches!(
+        delete_readback_frame(u64::MAX, subject, &lease, receipt),
+        DeleteReadback::RevisionExhausted,
     ));
 }
 
@@ -412,4 +447,272 @@ fn delete_purge_binds_the_original_operation_and_current_writer() {
     ] {
         assert!(!delete_purge_matches(authority, request, different_receipt));
     }
+}
+
+#[test]
+fn claimed_receipt_requires_the_observed_journal_or_exact_key() {
+    use cma_core_store::delete_publication::receipt_route::{
+        check_claimed_delete_receipt, AgentRuntimeEffects, DeleteReceiptAction,
+        DeleteReceiptCompletion, DeleteReceiptRead, DeleteReceiptStored, DeleteReceiptSubject,
+    };
+    use DeleteReceiptAction::*;
+
+    let subject = DeleteReceiptSubject {
+        status: AgentStatus::Deleted,
+        deleted_at: Some(1),
+        expected: DeleteReceiptIdentity {
+            agent: "agent",
+            owner: "owner",
+            sandbox: "sandbox",
+            workspace: "workspace",
+            worktree: "worktree",
+        },
+        row: DeleteReceiptIdentity {
+            agent: Some("agent"),
+            owner: Some("owner"),
+            sandbox: Some("sandbox"),
+            workspace: Some("workspace"),
+            worktree: Some("worktree"),
+        },
+    };
+    let lease = LeaseObservation {
+        id: "delete",
+        kind: MajorOpKind::DeleteAgent,
+        fence: 5,
+        origin: 2,
+        owner: "worker",
+        until_ms: 450,
+        deadline_ms: 400,
+        phase: OpExecPhase::Executing,
+    };
+    let marker = DeleteReceiptMarker {
+        row_revision: Some(7),
+        operation: Some("delete"),
+        write_fence: Some(5),
+        settled_revision: Some(7),
+    };
+    let stored = DeleteReceiptStored {
+        lease: Some(&lease),
+        marker: Some(marker),
+        revision: 7,
+        kind: Some(Some("offline")),
+    };
+    for (kind, expected) in [
+        (None, Refuse),
+        (Some(None), DecodePurge),
+        (Some(Some("other")), DecodePurge),
+        (Some(Some("offline")), ReadOffline),
+        (Some(Some("undispatched")), ReadUndispatched),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Stored(DeleteReceiptStored {
+                kind,
+                ..stored
+            })),
+            expected
+        );
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Stored(DeleteReceiptStored {
+                kind,
+                revision: 8,
+                ..stored
+            })),
+            Refuse
+        );
+    }
+    let offline = DeleteReceiptEvidence::Offline {
+        fields: 2,
+        sandbox_fence: Some(1),
+    };
+    assert_eq!(
+        check_claimed_delete_receipt(DeleteReceiptRead::Finality {
+            evidence: Some(offline),
+            agent: "agent",
+            fence: 5
+        }),
+        CheckOffline
+    );
+    for (status, revision, expected) in [
+        (AgentStatus::Deleted, 7, Accept),
+        (AgentStatus::Deleting, 7, Refuse),
+        (AgentStatus::Deleted, 8, Refuse),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject: DeleteReceiptSubject { status, ..subject },
+                stored: DeleteReceiptStored { revision, ..stored },
+                evidence: offline,
+                completion: DeleteReceiptCompletion::Offline,
+            }),
+            expected
+        );
+    }
+    let runtime = AgentRuntimeEffects {
+        work_receipts: false,
+        cleanup_debt: false,
+        resolved_skills: false,
+        warm_conversation_id: false,
+        live_skills: false,
+        conversation_id: false,
+        runtime_generation: false,
+        active_turn: false,
+        operation: false,
+        queued_messages: false,
+        ready_at: false,
+    };
+    for (origin, markers, arrays, expected) in [
+        (true, [false], [Some(0), Some(0)], Accept),
+        (false, [false], [Some(0), Some(0)], Refuse),
+        (true, [true], [Some(0), Some(0)], Refuse),
+        (true, [false], [Some(0), None], Refuse),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject,
+                stored: DeleteReceiptStored {
+                    kind: Some(Some("undispatched")),
+                    ..stored
+                },
+                evidence: DeleteReceiptEvidence::Undispatched { fields: 1 },
+                completion: DeleteReceiptCompletion::Journal {
+                    lifecycle_origin: origin,
+                    runtime,
+                    markers: &markers,
+                    arrays: &arrays
+                },
+            }),
+            expected
+        );
+    }
+    for (operation, kind, expected) in [
+        ("purge-key", Some(None), Accept),
+        ("foreign-key", Some(None), Refuse),
+        ("purge-key", Some(Some("offline")), Refuse),
+    ] {
+        assert_eq!(
+            check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+                subject,
+                stored: DeleteReceiptStored { kind, ..stored },
+                evidence: DeleteReceiptEvidence::Purged {
+                    fence: 5,
+                    slot: "agent",
+                    operation
+                },
+                completion: DeleteReceiptCompletion::PurgeKey {
+                    expected: "purge-key"
+                },
+            }),
+            expected
+        );
+    }
+}
+
+#[test]
+fn claimed_terminal_preserves_first_refusal_and_guarded_row() {
+    use cma_core_store::delete_publication::claim_terminal::{
+        claimed_delete_terminal, DeleteTerminalAction, DeleteTerminalFence, DeleteTerminalRead,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+    use DeleteTerminalAction::*;
+
+    for (kind, phase, at, fence, expected) in [
+        (
+            MajorOpKind::StopAgent,
+            OpExecPhase::Executing,
+            Some(0),
+            Some(DeleteTerminalFence::StaleFence),
+            Conflict,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::FencingRollback,
+            Some(0),
+            Some(DeleteTerminalFence::StaleFence),
+            Conflict,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            None,
+            Some(DeleteTerminalFence::StaleFence),
+            Conflict,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            Some(0),
+            None,
+            ReadFence,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            Some(0),
+            Some(DeleteTerminalFence::Current),
+            ReadSnapshot,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            Some(0),
+            Some(DeleteTerminalFence::StaleFence),
+            StaleFence,
+        ),
+        (
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            Some(0),
+            Some(DeleteTerminalFence::Superseded),
+            Superseded,
+        ),
+    ] {
+        assert_eq!(
+            claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+                kind,
+                phase,
+                at,
+                fence
+            }),
+            expected
+        );
+    }
+    for (revision, bound, expected) in [
+        (7, Some("agent"), PrepareGuard),
+        (6, Some("agent"), Superseded),
+        (7, Some("other"), Superseded),
+    ] {
+        assert_eq!(
+            claimed_delete_terminal(DeleteTerminalRead::Predecessor {
+                revision,
+                expected_revision: 7,
+                status: "deleting",
+                has_turn: false,
+                has_stop: false,
+                agent: "agent",
+                worktree_agent: bound,
+            }),
+            expected
+        );
+    }
+    for (parent, has_runtime, expected) in [
+        (SandboxStatus::Paused, false, EncodeFinality),
+        (SandboxStatus::Paused, true, Superseded),
+        (SandboxStatus::Active, false, Superseded),
+    ] {
+        assert_eq!(
+            claimed_delete_terminal(DeleteTerminalRead::Offline {
+                parent,
+                has_runtime
+            }),
+            expected
+        );
+    }
+    assert_eq!(
+        claimed_delete_terminal(DeleteTerminalRead::GuardedRow { found: false }),
+        Superseded
+    );
+    assert_eq!(
+        claimed_delete_terminal(DeleteTerminalRead::GuardedRow { found: true }),
+        BuildFrame
+    );
 }
