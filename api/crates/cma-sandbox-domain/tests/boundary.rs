@@ -947,3 +947,6 @@ mod first_message_validation;
 
 #[path = "boundary/first_message_failure.rs"]
 mod first_message_failure;
+
+#[path = "boundary/agent_preferences.rs"]
+mod agent_preferences;

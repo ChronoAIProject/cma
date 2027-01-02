@@ -1509,3 +1509,25 @@ items = [
     "first_message_failure::unattempted_runtime_loss",
     "first_message_failure::unattempted_startup_failure",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve exact Agent preference creation, validation and admission."
+items = [
+    "agent_preferences",
+    "agent_preferences::AgentPreferenceOrigin",
+    "agent_preferences::AgentPreferenceOrigin::Lifecycle",
+    "agent_preferences::AgentPreferenceOrigin::Manual",
+    "agent_preferences::AgentPreferenceOrigin::Trigger",
+    "agent_preferences::AgentPreferenceOrigin::WorkspaceProfile",
+    "agent_preferences::AgentPreferencesView",
+    "agent_preferences::AgentPreferencesView::revision",
+    "agent_preferences::AgentPreferencesView::title",
+    "agent_preferences::InitialAgentPreferences",
+    "agent_preferences::InitialAgentPreferences::preferences",
+    "agent_preferences::InitialAgentPreferences::stored_title",
+    "agent_preferences::agent_preferences_are_empty",
+    "agent_preferences::agent_preferences_for_creation",
+    "agent_preferences::agent_preferences_valid_at_admission",
+    "agent_preferences::valid_agent_preferences",
+]

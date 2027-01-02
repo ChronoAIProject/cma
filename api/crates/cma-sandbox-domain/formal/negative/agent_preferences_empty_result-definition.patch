@@ -1,0 +1,8 @@
+--- a/src/agent_preferences_spec.rs
++++ b/src/agent_preferences_spec.rs
+@@ -11,3 +11,4 @@
+ ) -> bool {
+-    empty <==> agent_preferences_are_default(preferences)
++    &&& (agent_preferences_are_default(preferences) ==> empty)
++    &&& (empty ==> preferences.title is None)
+ }

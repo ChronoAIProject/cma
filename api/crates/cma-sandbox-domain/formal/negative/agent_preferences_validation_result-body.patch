@@ -1,0 +1,7 @@
+--- a/src/agent_preferences.rs
++++ b/src/agent_preferences.rs
+@@ -43,3 +43,3 @@
+     match preferences.title {
+-        None => true,
++        None => false,
+         Some(title) => valid_title(title),

@@ -258,3 +258,5 @@ mod startup_parents_client;
 mod first_message_validation_client;
 
 mod first_message_failure_client;
+
+mod agent_preferences_client;
