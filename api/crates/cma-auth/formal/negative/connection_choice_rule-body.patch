@@ -1,0 +1,7 @@
+--- a/src/access_consent.rs
++++ b/src/access_consent.rs
+@@ -146,3 +146,3 @@
+     }
+-    if catalog.is_none() {
++    if catalog.is_some() {
+         return Lookup::ReadCatalog;

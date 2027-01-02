@@ -3,9 +3,7 @@ use futures_util::StreamExt as _;
 use layer2_core::ServiceId;
 
 use super::{KeyIssuer, KeyIssuerError, ServiceListing, ServiceRow, SERVICES_PATH};
-use crate::account_access_rules::service_connection::{
-    select_service_connection, ConnectionCandidate, ConnectionSource,
-};
+use crate::access_consent::{connection_plan, GrantStop, ListedService};
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_ROWS: usize = 1000;
@@ -42,7 +40,7 @@ pub(super) struct ServiceSelection<'a> {
 }
 
 impl KeyIssuer {
-    // formal: core — The issuer checks organization authority in its key scope plan. | account_access_rules::service_connection::select_service_connection
+    // formal: core — Use key mode so the provider scope plan checks organization authority. | access_consent::connection_plan
     pub(super) async fn resolve_service_rows<'a>(
         &self,
         owner_token: &str,
@@ -52,7 +50,8 @@ impl KeyIssuer {
         self.selections(owner_token, rows, wanted, true).await
     }
 
-    // formal: core — A consent link needs a usable listed connection, including organization permission. | account_access_rules::service_connection::select_service_connection
+    // HTTP order is recorded by only_the_first_unresolved_alias_loads_the_catalog.
+    // formal: core — Use consent mode for organization permission on the listed connections. | access_consent::connection_plan
     pub(in crate::auth) async fn consent_connections(
         &self,
         token: &str,
@@ -67,7 +66,8 @@ impl KeyIssuer {
             .collect())
     }
 
-    // formal: core — Select a direct match before resolving a catalog alias. | account_access_rules::service_connection::select_service_connection
+    // HTTP order is recorded by only_the_first_unresolved_alias_loads_the_catalog.
+    // formal: core — Load the catalog on demand and execute the ordered grant or its first refusal. | access_consent::connection_plan
     async fn selections<'a>(
         &self,
         owner_token: &str,
@@ -75,86 +75,47 @@ impl KeyIssuer {
         wanted: &'a [ServiceId],
         scope_plan: bool,
     ) -> Result<Vec<ServiceSelection<'a>>, KeyIssuerError> {
-        let mut catalog = None;
-        let mut resolved = Vec::with_capacity(wanted.len());
-        for service in wanted {
-            let slug = service.as_str();
-            let (matching, candidates): (Vec<_>, Vec<_>) = rows
-                .iter()
-                .filter(|row| row.id == slug || row.slug.as_deref() == Some(slug))
-                .map(|row| (row, candidate(row, slug)))
-                .unzip();
-            // An inactive direct match must never fall through to a catalog alias.
-            let (row, route_slug) = if matching.is_empty()
-                && rows.iter().any(|row| catalog_alias(row, slug))
-            {
-                let entries = match &catalog {
-                    Some(entries) => entries,
-                    None => catalog.insert(self.service_rows(SERVICES_PATH, owner_token).await?),
-                };
-                let row = resolve_alias(entries, rows, slug)
-                    .filter(|row| {
-                        select_service_connection(&[candidate(row, slug)], scope_plan).is_some()
-                    })
-                    .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
-                (row, Some(slug))
-            } else {
-                // NyxID's scope plan checks organization authority for the selected ID.
-                let index = select_service_connection(&candidates, scope_plan)
-                    .ok_or_else(|| KeyIssuerError::ServiceNotGranted(service.clone()))?;
-                let row = matching[index];
-                (row, row.slug.as_deref())
-            };
-            if !resolved
-                .iter()
-                .any(|selected: &ServiceSelection<'_>| selected.row.id == row.id)
-            {
-                resolved.push(ServiceSelection { row, route_slug });
+        let listed: Vec<_> = rows.iter().map(listing).collect();
+        let names: Vec<_> = wanted.iter().map(|service| service.as_str()).collect();
+        let mut catalog: Option<Vec<ServiceRow>> = None;
+        loop {
+            let entries = catalog
+                .as_deref()
+                .map(|items: &[ServiceRow]| items.iter().map(listing).collect::<Vec<_>>());
+            match connection_plan(&listed, &names, entries.as_deref(), scope_plan) {
+                Err(GrantStop::ReadCatalog) => {
+                    catalog = Some(self.service_rows(SERVICES_PATH, owner_token).await?);
+                }
+                Err(GrantStop::Refused(i)) => {
+                    return Err(KeyIssuerError::ServiceNotGranted(wanted[i].clone()));
+                }
+                Err(GrantStop::Empty) => return Err(KeyIssuerError::EmptyGrant),
+                Ok(routes) => {
+                    return Ok(routes
+                        .into_iter()
+                        .map(|(index, route_slug)| ServiceSelection {
+                            row: &rows[index],
+                            route_slug,
+                        })
+                        .collect());
+                }
             }
         }
-        if resolved.is_empty() {
-            return Err(KeyIssuerError::EmptyGrant);
-        }
-        Ok(resolved)
     }
 }
 
-fn catalog_alias(row: &ServiceRow, slug: &str) -> bool {
-    row.catalog_service_id.is_some() && row.catalog_service_slug.as_deref() == Some(slug)
-}
-
-fn resolve_alias<'a>(
-    catalog: &[ServiceRow],
-    rows: &'a [ServiceRow],
-    slug: &str,
-) -> Option<&'a ServiceRow> {
-    let mut identities = catalog
-        .iter()
-        .filter(|row| row.slug.as_deref() == Some(slug));
-    let identity = identities.next()?;
-    if identity.id.is_empty() || identity.is_active != Some(true) || identities.next().is_some() {
-        return None;
-    }
-    let mut matching = rows.iter().filter(|row| {
-        catalog_alias(row, slug) && row.catalog_service_id.as_deref() == Some(identity.id.as_str())
-    });
-    let row = matching.next()?;
-    matching.next().is_none().then_some(row)
-}
-
-// formal: no decision — Translate a listed provider row into the shared selection inputs.
-fn candidate(row: &ServiceRow, slug: &str) -> ConnectionCandidate {
-    let source = &row.credential_source;
-    let source = match source["type"].as_str() {
-        Some("personal") => ConnectionSource::Personal,
-        Some("org") => ConnectionSource::Organization {
-            allowed: source["allowed"].as_bool().unwrap_or(false),
-        },
-        _ => ConnectionSource::Unspecified,
-    };
-    ConnectionCandidate {
-        exact_id: row.id == slug,
-        source,
-        active: row.is_active == Some(true),
+// formal: no decision — Borrow the two optional source fields and the listed identity, aliases and activity without defaults.
+fn listing(row: &ServiceRow) -> ListedService<'_> {
+    ListedService {
+        id: &row.id,
+        slug: row.slug.as_deref(),
+        catalog_id: row.catalog_service_id.as_deref(),
+        catalog_slug: row.catalog_service_slug.as_deref(),
+        source: row.credential_source["type"].as_str(),
+        allowed: row.credential_source["allowed"].as_bool(),
+        active: row.is_active,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -7,6 +7,9 @@ mod account_access_client;
 mod notification_credential_client;
 mod credit_hint_client;
 
+#[path = "access_consent_client.rs"]
+mod access_consent_client;
+
 #[path = "service_connection_client.rs"]
 mod service_connection_client;
 
