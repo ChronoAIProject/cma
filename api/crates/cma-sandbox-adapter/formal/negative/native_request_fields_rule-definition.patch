@@ -1,0 +1,7 @@
+--- a/src/retained_native_request_spec.rs
++++ b/src/retained_native_request_spec.rs
+@@ -8,3 +8,3 @@
+     let binding = seq![
+-        Number(header.runtime_generation), Text(header.name), Text(header.uid),
++        Number(header.generation), Text(header.name), Text(header.uid),
+         Text(header.template_name), Text(header.template_uid), Text(header.config_sha256),

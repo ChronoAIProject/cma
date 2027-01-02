@@ -2,6 +2,9 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/retained_native_identity.rs"]
+mod retained_native_identity;
+
 #[path = "boundary/prompt_permission.rs"]
 mod prompt_permission;
 #[path = "boundary/sandbox_contract_compatibility.rs"]
@@ -227,3 +230,6 @@ fn retained_settings_debug_reports_instruction_presence_without_content() {
     );
     assert!(!present.contains("private fixture instruction"));
 }
+
+#[path = "boundary/prepared_volume_receipt_boundary.rs"]
+mod prepared_volume_receipt_boundary;

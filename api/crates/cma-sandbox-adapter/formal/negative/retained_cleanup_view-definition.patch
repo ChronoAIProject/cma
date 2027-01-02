@@ -1,0 +1,7 @@
+--- a/src/retained_native_identity_spec.rs
++++ b/src/retained_native_identity_spec.rs
+@@ -67,3 +67,3 @@
+     &&& recorded_slice_fields(view.recorded) == recorded_vector_fields(&observation.recorded)
+-    &&& view.members == observation.members
++    &&& (view.members == observation.members || view.members@.len() == 0)
+ }

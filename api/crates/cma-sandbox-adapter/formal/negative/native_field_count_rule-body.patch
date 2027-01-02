@@ -1,0 +1,7 @@
+--- a/src/retained_native_request.rs
++++ b/src/retained_native_request.rs
+@@ -18,3 +18,3 @@
+ pub fn append_native_field_count(fields: &mut Vec<ClaimField<'_>>, count: usize) {
+-    fields.push(Count(count));
++    fields.push(Count(0));
+ }
