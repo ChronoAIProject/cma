@@ -251,3 +251,41 @@ impl Workspace {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profiles::WorkspaceProfileRef;
+
+    #[test]
+    fn origin_matches_sandbox_profile_uses_the_stored_slot() {
+        let mut parent = crate::sandbox::tests::sandbox();
+        let mut child = crate::sandbox::tests::workspace();
+        assert!(child.origin_matches_sandbox_profile(&parent));
+
+        child.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+        assert!(!child.origin_matches_sandbox_profile(&parent));
+
+        let first_id = child.profile.id.clone();
+        let first_revision = child.profile.revision;
+        parent.profile.content.workspace_profiles = vec![
+            WorkspaceProfileRef::new(first_id.clone(), first_revision),
+            WorkspaceProfileRef::new(crate::WorkspaceProfileId("wkp_second".into()), 9),
+        ];
+        assert!(child.origin_matches_sandbox_profile(&parent));
+
+        child.profile.id = crate::WorkspaceProfileId("wkp_second".into());
+        assert!(!child.origin_matches_sandbox_profile(&parent));
+
+        child.profile.id = first_id;
+        child.profile.revision = 9;
+        assert!(!child.origin_matches_sandbox_profile(&parent));
+
+        child.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+        child.profile.id = crate::WorkspaceProfileId("wkp_second".into());
+        assert!(child.origin_matches_sandbox_profile(&parent));
+
+        child.origin = WorkspaceOrigin::SandboxProfile { index: 2 };
+        assert!(!child.origin_matches_sandbox_profile(&parent));
+    }
+}

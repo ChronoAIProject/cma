@@ -113,3 +113,60 @@ impl WorkspaceWorkState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claim_installs_a_later_expiry_and_refuses_blank_or_exhausted_input() {
+        let mut work = WorkspaceWorkState::new("2026-01-02T00:00:00Z".into());
+        let fence = work
+            .claim(
+                "worker".into(),
+                "2026-01-02T00:00:00Z",
+                "2026-01-02T00:00:01Z".into(),
+            )
+            .unwrap();
+        assert_eq!(fence, 1);
+        assert_eq!(work.next_fence, 2);
+        let lease = work.lease.unwrap();
+        assert_eq!(lease.holder, "worker");
+        assert_eq!(lease.fence, 1);
+        assert_eq!(lease.expires_at, "2026-01-02T00:00:01Z");
+
+        let mut reversed = WorkspaceWorkState::new("2026-01-02T00:00:00Z".into());
+        assert!(reversed
+            .claim(
+                "worker".into(),
+                "2026-01-02T00:00:01Z",
+                "2026-01-02T00:00:00Z".into(),
+            )
+            .is_err());
+        assert!(reversed.lease.is_none());
+        assert_eq!(reversed.next_fence, 1);
+
+        let mut blank = WorkspaceWorkState::new("2026-01-02T00:00:00Z".into());
+        assert!(blank
+            .claim(
+                " ".into(),
+                "2026-01-02T00:00:00Z",
+                "2026-01-02T00:00:01Z".into(),
+            )
+            .is_err());
+        assert!(blank.lease.is_none());
+        assert_eq!(blank.next_fence, 1);
+
+        let mut exhausted = WorkspaceWorkState::new("2026-01-02T00:00:00Z".into());
+        exhausted.next_fence = u64::MAX;
+        assert!(exhausted
+            .claim(
+                "worker".into(),
+                "2026-01-02T00:00:00Z",
+                "2026-01-02T00:00:01Z".into(),
+            )
+            .is_err());
+        assert!(exhausted.lease.is_none());
+        assert_eq!(exhausted.next_fence, u64::MAX);
+    }
+}

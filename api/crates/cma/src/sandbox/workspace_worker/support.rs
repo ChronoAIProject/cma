@@ -428,6 +428,32 @@ mod tests {
         receipt.commands[0].index = 1;
         assert!(!valid_setup_receipt(&request, &receipt));
     }
+
+    #[test]
+    fn workspace_effect_budget_samples_only_an_executing_future_deadline() {
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "workspace:sample:create".into(),
+            MajorOpKind::CreateWorkspace,
+            "member".into(),
+            1000,
+        )
+        .unwrap();
+        lease.phase = OpExecPhase::FencingRollback;
+        assert!(workspace_effect_budget(&lease).is_err());
+        lease.phase = OpExecPhase::Executing;
+        lease.deadline_at_ms = -1;
+        assert!(workspace_effect_budget(&lease).is_err());
+        let now_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        lease.deadline_at_ms = now_ms + 60_000;
+        let budget = workspace_effect_budget(&lease).unwrap();
+        assert!(budget > Duration::ZERO);
+        assert!(budget < Duration::from_secs(120));
+    }
 }
 
 #[cfg(test)]
