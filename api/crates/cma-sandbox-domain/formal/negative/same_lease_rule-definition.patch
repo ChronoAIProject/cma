@@ -1,0 +1,9 @@
+--- a/src/lease/startup_custody_spec.rs
++++ b/src/lease/startup_custody_spec.rs
+@@ -28,5 +28,5 @@
+ 
+ pub open spec fn same_lease_rule(left: &ActiveOpLease, right: &ActiveOpLease, same: bool) -> bool {
+-    same == (lease_facts(left) == lease_facts(right))
++    same == (lease_facts(left).0 == lease_facts(right).0)
+ }
+ 

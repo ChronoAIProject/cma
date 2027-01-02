@@ -1,0 +1,9 @@
+--- a/src/lease/startup_custody.rs
++++ b/src/lease/startup_custody.rs
+@@ -62,5 +62,5 @@
+     match incumbent {
+         Some(incumbent) => CustodyRequest::Renew(incumbent),
+-        None if recovery => CustodyRequest::Recover,
++        None if !recovery => CustodyRequest::Recover,
+         None => CustodyRequest::Read,
+     }

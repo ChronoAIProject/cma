@@ -1,0 +1,8 @@
+--- a/src/lease/startup_custody.rs
++++ b/src/lease/startup_custody.rs
+@@ -90,4 +90,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_lease_rule(left, right, same)))]
+ pub fn same_lease(left: &ActiveOpLease, right: &ActiveOpLease) -> bool {
+-    left.lease_until_ms == right.lease_until_ms && right.renews(left)
++    left.lease_until_ms <= right.lease_until_ms && right.renews(left)
+ }

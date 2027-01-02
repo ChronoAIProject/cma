@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules.rs
++++ b/src/operation_rules/displaced_lease_rules.rs
+@@ -61,5 +61,5 @@
+         phases.push(OpExecPhase::Executing);
+     }
+-    phases.push(OpExecPhase::FencingRollback);
++    phases.push(phase);
+     phases
+ }

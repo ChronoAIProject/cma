@@ -1,0 +1,9 @@
+--- a/src/lease/startup_custody.rs
++++ b/src/lease/startup_custody.rs
+@@ -74,5 +74,5 @@
+         && stored.op_id.as_str() == claimed.op_id.as_str()
+         && stored.op_fence == claimed.op_fence
+-        && stored.originating_fence() == claimed.originating_fence()
++        && stored.originating_fence() <= claimed.originating_fence()
+         && stored.owner_member.as_str() == claimed.owner_member.as_str()
+         && stored.phase as u8 == claimed.phase as u8

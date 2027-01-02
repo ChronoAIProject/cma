@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules.rs
++++ b/src/operation_rules/startup_custody_rules.rs
+@@ -77,5 +77,5 @@
+     if renews {
+         match facts.parents_pinned {
+-            None => return HoldStep::PinParents(parents),
++            None => return HoldStep::JudgeLease(claim),
+             Some(false) => return HoldStep::Refused,
+             Some(true) => {}

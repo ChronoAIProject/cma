@@ -1,0 +1,11 @@
+--- a/src/operation_rules/startup_claim_rules.rs
++++ b/src/operation_rules/startup_claim_rules.rs
+@@ -398,6 +398,6 @@
+         Some(false) => ClaimStep::Refused,
+         None => match facts.custody {
+-            ClaimCustody::First | ClaimCustody::Waited => ClaimStep::AssignMember(startup, lease),
+-            ClaimCustody::Own | ClaimCustody::Other => ClaimStep::ReplaceLease(startup, lease),
++            ClaimCustody::First => ClaimStep::AssignMember(startup, lease),
++            _ => ClaimStep::ReplaceLease(startup, lease),
+         },
+     }

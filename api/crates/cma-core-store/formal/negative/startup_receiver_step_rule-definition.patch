@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules_spec.rs
++++ b/src/operation_rules/startup_custody_rules_spec.rs
+@@ -78,5 +78,5 @@
+         match still_served {
+             None => step == ReceiverStep::<F, A>::AskAgain(served->Some_0),
+-            Some(still) => step == ReceiverStep::<F, A>::Answer(still),
++            Some(still) => step is Answer,
+         }
+     }

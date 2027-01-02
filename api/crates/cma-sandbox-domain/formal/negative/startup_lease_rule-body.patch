@@ -1,0 +1,9 @@
+--- a/src/lease/startup_custody.rs
++++ b/src/lease/startup_custody.rs
+@@ -53,5 +53,5 @@
+     match stored.renew(now_ms) {
+         Some(renewed) => StartupCustody::Renewed(renewed),
+-        None => StartupCustody::Refused,
++        None => StartupCustody::Held,
+     }
+ }

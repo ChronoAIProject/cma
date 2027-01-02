@@ -1,0 +1,9 @@
+--- a/src/operation_rules/displaced_lease_rules.rs
++++ b/src/operation_rules/displaced_lease_rules.rs
+@@ -84,5 +84,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(held => ensures displaced_lease_rule(row, lease, fence, held)))]
+ pub fn held_lease<'a>(row: &'a str, lease: &LeaseObservation<'a>, fence: i64) -> HeldLease<'a> {
+-    let phases = released_phases(lease.phase);
++    let phases = released_phases(OpExecPhase::Executing);
+     #[cfg(verus_keep_ghost)]
+     ::vstd::prelude::proof! {

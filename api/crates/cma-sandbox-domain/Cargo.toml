@@ -1386,3 +1386,25 @@ items = [
     "lease::runtime_loss",
     "lease::runtime_loss::runtime_loss_revive",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a claimed startup still holds its stored lease, and what its renewal writes."
+items = [
+    "lease::startup_custody",
+    "lease::startup_custody::CustodyRequest",
+    "lease::startup_custody::CustodyRequest::Read",
+    "lease::startup_custody::CustodyRequest::Recover",
+    "lease::startup_custody::CustodyRequest::Renew",
+    "lease::startup_custody::CustodyRequest::Renew::0",
+    "lease::startup_custody::StartupCustody",
+    "lease::startup_custody::StartupCustody::Held",
+    "lease::startup_custody::StartupCustody::Refused",
+    "lease::startup_custody::StartupCustody::Renewed",
+    "lease::startup_custody::StartupCustody::Renewed::0",
+    "lease::startup_custody::custody_request",
+    "lease::startup_custody::same_lease",
+    "lease::startup_custody::same_start",
+    "lease::startup_custody::start_is_live",
+    "lease::startup_custody::startup_custody",
+]

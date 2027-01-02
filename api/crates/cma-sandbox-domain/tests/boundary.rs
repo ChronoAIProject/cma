@@ -335,6 +335,7 @@ mod pause_cases;
 mod owner_pause;
 mod placement_cases;
 mod profile_roster_cases;
+mod startup_custody;
 
 #[test]
 fn backup_expiry_uses_an_inclusive_deadline() {
