@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_child_finality/rules.rs
++++ b/src/workspace_removal_child_finality/rules.rs
+@@ -89,3 +89,3 @@
+     match route {
+-        ChildDeletePath::Refuse => false,
++        ChildDeletePath::Refuse => true,
+         ChildDeletePath::Numbered | ChildDeletePath::Historical => read(route),

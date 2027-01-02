@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_child_finality/rules_spec.rs
++++ b/src/workspace_removal_child_finality/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn child_evidence_result<F: FnOnce(ChildDeletePath) -> bool>(route: ChildDeletePath, read: F, result: bool) -> bool {
+-    if route is Refuse { !result } else { read.ensures((route,), result) }
++    if route is Refuse { result } else { read.ensures((route,), result) }
+ }

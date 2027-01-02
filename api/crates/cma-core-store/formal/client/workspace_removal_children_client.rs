@@ -1,5 +1,6 @@
 use cma_core_store::workspace_removal_children::rules::*;
 use cma_core_store::workspaces::rules::{cell_matches, StoredCell};
+use cma_operation_runner::removal::RemovalChildScope;
 use vstd::prelude::*;
 
 verus! {
@@ -80,6 +81,30 @@ verus! {
         let live = victim_verdict(true, Live, || -> (r: bool) requires false { false });
         assert(foreign is Foreign && broken is Foreign && open is Unsettled && settled is Accepted && live is Accepted); // checks victim_verdict_rule as workspace-removal-verdict with workspace_removal_children_client::a_deleted_agent_is_accepted_only_settled in joined_evidence::an_agent_of_a_removal_needs_its_scope_and_its_settled_delete
     }
+
+    pub fn parser_keeps_scope_pair_and_original_delete_order() {
+        let own = RemovalChildScope { workspace_id: "wks_1", sandbox_id: "sbx_1", owner: "owner" };
+        let foreign = RemovalChildScope { workspace_id: "wks_1", sandbox_id: "sbx_1", owner: "other" };
+        let deleted = VictimAgent { id: "agt_1", worktree: "wkt_1", status: "deleted" };
+        let live = VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" };
+        let same = Some(VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "removed" });
+        let moved = Some(VictimWorktree { id: "wkt_2", agent: Some("agt_1"), status: "ready" });
+        let foreign_deleted = parse_victim_agent(own, foreign, deleted, same, || -> (result: bool) requires false { true });
+        let broken_live = parse_victim_agent(own, own, live, moved, || -> (result: bool) requires false { true });
+        let settled = parse_victim_agent(own, own, deleted, same, || -> (result: bool) ensures result { true });
+        let unsettled = parse_victim_agent(own, own, deleted, same, || -> (result: bool) ensures !result { false });
+        assert(foreign_deleted is Foreign && broken_live is Foreign && settled is Accepted && unsettled is Unsettled); // checks victim_observation_result as victim_observation_result with workspace_removal_children_client::parser_keeps_scope_pair_and_original_delete_order in workspace_removal_children::removal_children_keep_the_original_refusals_and_order
+    }
+
+    proof fn an_original_victim_observation_has_one_answer<F: FnOnce() -> bool>(
+        workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>, agent: VictimAgent<'_>,
+        worktree: Option<VictimWorktree<'_>>, settled: F, first: VictimVerdict, second: VictimVerdict,
+    )
+        requires victim_observation_answers(workspace, scope, agent, worktree, settled),
+            victim_observation_result(workspace, scope, agent, worktree, settled, first),
+            victim_observation_result(workspace, scope, agent, worktree, settled, second),
+        ensures first == second,
+    {}
 
     /// The same Agent with the same settled Delete has one verdict.
     proof fn a_victim_has_one_verdict<F: FnOnce() -> bool>(

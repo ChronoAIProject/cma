@@ -1,5 +1,7 @@
 //! Decide lineage and finality over the exact Workspace removal victims.
 
+use cma_operation_runner::removal::{removal_child_belongs, RemovalChildScope};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -78,6 +80,26 @@ pub fn victim_verdict<F: FnOnce() -> bool>(
         return VictimVerdict::Unsettled;
     }
     VictimVerdict::Accepted
+}
+
+// Rule — Qualify the actual Agent scope and linked Worktree before calling
+// the original child's Delete reader. A foreign or live row never asks it.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
+    requires victim_observation_answers(workspace, scope, agent, worktree, settled),
+    ensures victim_observation_result(workspace, scope, agent, worktree, settled, verdict),
+))]
+pub fn parse_victim_agent<F: FnOnce() -> bool>(
+    workspace: RemovalChildScope<'_>,
+    scope: RemovalChildScope<'_>,
+    agent: VictimAgent<'_>,
+    worktree: Option<VictimWorktree<'_>>,
+    settled: F,
+) -> VictimVerdict {
+    victim_verdict(
+        removal_child_belongs(workspace, scope),
+        victim_agent_admission(agent, worktree),
+        settled,
+    )
 }
 
 // Rule — Every Agent that a Worktree names must be among the victims and name that Worktree.

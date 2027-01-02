@@ -83,4 +83,27 @@ pub open spec fn victim_verdict_rule<F: FnOnce() -> bool>(
     &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled.ensures((), true))
 }
 
+#[verifier::prophetic]
+pub open spec fn victim_observation_answers<F: FnOnce() -> bool>(
+    workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>, agent: VictimAgent<'_>,
+    worktree: Option<VictimWorktree<'_>>, settled: F,
+) -> bool {
+    let belongs = cma_operation_runner::removal::child_scope_result(workspace, scope, true);
+    belongs && agent.status@ == "deleted"@ ==> crate::rules::answers_one_result(settled)
+}
+
+#[verifier::prophetic]
+pub open spec fn victim_observation_result<F: FnOnce() -> bool>(
+    workspace: RemovalChildScope<'_>, scope: RemovalChildScope<'_>, agent: VictimAgent<'_>,
+    worktree: Option<VictimWorktree<'_>>, settled: F, result: VictimVerdict,
+) -> bool {
+    let belongs = cma_operation_runner::removal::child_scope_result(workspace, scope, true);
+    let deleted = agent.status@ == "deleted"@;
+    let paired = worktree matches Some(tree) && names_each_other(agent, tree);
+    let foreign = !belongs || (!deleted && !paired);
+    &&& (result is Foreign <==> foreign)
+    &&& (result is Unsettled ==> deleted && settled.ensures((), false))
+    &&& (result is Accepted && deleted ==> settled.ensures((), true))
+}
+
 }
