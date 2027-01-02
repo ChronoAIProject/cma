@@ -17,6 +17,59 @@ fn retained_reopen_dispatch_requires_both_fields() {
 }
 
 #[test]
+fn retained_reopen_publication_boot_requires_a_ready_exact_boot() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_retained_reopen_publication_boot, ReviveSuccessorRefusal,
+    };
+
+    let ready = ReviveBoot {
+        id: "dispatched",
+        installation_ready: true,
+        restore_pending: false,
+    };
+    let replaced = ReviveBoot {
+        id: "replaced",
+        ..ready
+    };
+    for (observed, credentials) in [
+        (replaced, true),
+        (
+            ReviveBoot {
+                installation_ready: false,
+                ..ready
+            },
+            true,
+        ),
+        (
+            ReviveBoot {
+                restore_pending: true,
+                ..ready
+            },
+            true,
+        ),
+        (ready, false),
+    ] {
+        assert_eq!(
+            qualify_retained_reopen_publication_boot::<&str>(Ok(()), ready.id, observed, credentials),
+            Err(ReviveSuccessorRefusal::Boot),
+        );
+    }
+    assert_eq!(
+        qualify_retained_reopen_publication_boot(
+            Err("original status error"),
+            ready.id,
+            replaced,
+            false,
+        ),
+        Err(ReviveSuccessorRefusal::Status("original status error")),
+    );
+    assert_eq!(
+        qualify_retained_reopen_publication_boot::<&str>(Ok(()), ready.id, ready, true),
+        Ok(()),
+    );
+}
+
+#[test]
 fn revive_start_refuses_in_original_order() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         qualify_revive_start_admission, revive_start_source, ReviveStartAdmissionError,

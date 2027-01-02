@@ -752,4 +752,19 @@ pub open spec fn retained_reopen_dispatch_rule(
     &&& (accepted ==> same_runtime && same_payload)
 }
 
+pub open spec fn retained_reopen_publication_boot_rule<E>(
+    status: Result<(), E>, dispatched_boot: &str, observed: ReviveBoot, credentials_ready: bool,
+    result: Result<(), ReviveSuccessorRefusal<E>>,
+) -> bool {
+    match status {
+        Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
+        Ok(()) => {
+            let boot_ready = observed.id@ == dispatched_boot@ && observed.installation_ready && !observed.restore_pending;
+            &&& (boot_ready && credentials_ready ==> result == Ok(()))
+            &&& (result == Ok(()) ==> boot_ready && credentials_ready)
+            &&& (result != Ok(()) ==> result == Err(ReviveSuccessorRefusal::Boot))
+        }
+    }
+}
+
 }

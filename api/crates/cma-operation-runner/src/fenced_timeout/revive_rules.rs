@@ -1452,3 +1452,27 @@ pub fn retained_reopen_dispatch_matches(computed: (&str, &str), admitted: (&str,
     let same_payload = computed.1 == admitted.1;
     same_runtime && same_payload
 }
+
+/// Rule — Keep the exact status refusal, then require the dispatched boot to be ready for publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_reopen_publication_boot_rule(status, dispatched_boot, observed, credentials_ready, result),
+))]
+pub fn qualify_retained_reopen_publication_boot<E>(
+    status: Result<(), E>,
+    dispatched_boot: &str,
+    observed: ReviveBoot<'_>,
+    credentials_ready: bool,
+) -> Result<(), ReviveSuccessorRefusal<E>> {
+    if let Err(error) = status {
+        return Err(ReviveSuccessorRefusal::Status(error));
+    }
+    if observed.id == dispatched_boot
+        && observed.installation_ready
+        && credentials_ready
+        && !observed.restore_pending
+    {
+        Ok(())
+    } else {
+        Err(ReviveSuccessorRefusal::Boot)
+    }
+}

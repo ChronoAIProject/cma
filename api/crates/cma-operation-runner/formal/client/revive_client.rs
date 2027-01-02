@@ -1043,4 +1043,33 @@ pub fn retained_reopen_dispatch_requires_both_fields(
     assert(equal && !wrong_runtime && !wrong_payload); // checks retained_reopen_dispatch_rule with revive_client::retained_reopen_dispatch_requires_both_fields in fenced_timeout::retained_revive::retained_reopen_dispatch_requires_both_fields
 }
 
+pub fn retained_reopen_publication_boot_requires_a_ready_exact_boot(
+    dispatched: &str, replaced: &str, status_error: u8,
+)
+    requires dispatched@ != replaced@,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_retained_reopen_publication_boot, ReviveSuccessorRefusal,
+    };
+
+    let ready = ReviveBoot { id: dispatched, installation_ready: true, restore_pending: false };
+    let wrong_boot = ReviveBoot { id: replaced, ..ready };
+    let installing = ReviveBoot { installation_ready: false, ..ready };
+    let restoring = ReviveBoot { restore_pending: true, ..ready };
+    let status_first = qualify_retained_reopen_publication_boot(
+        Err(status_error), dispatched, wrong_boot, false,
+    );
+    let accepted = qualify_retained_reopen_publication_boot::<u8>(Ok(()), dispatched, ready, true);
+    let replaced = qualify_retained_reopen_publication_boot::<u8>(Ok(()), dispatched, wrong_boot, true);
+    let no_install = qualify_retained_reopen_publication_boot::<u8>(Ok(()), dispatched, installing, true);
+    let no_credential = qualify_retained_reopen_publication_boot::<u8>(Ok(()), dispatched, ready, false);
+    let pending = qualify_retained_reopen_publication_boot::<u8>(Ok(()), dispatched, restoring, true);
+    let ghost exact = status_first == Err(ReviveSuccessorRefusal::Status(status_error))
+        && accepted == Ok(()) && replaced == Err(ReviveSuccessorRefusal::Boot)
+        && no_install == Err(ReviveSuccessorRefusal::Boot)
+        && no_credential == Err(ReviveSuccessorRefusal::Boot)
+        && pending == Err(ReviveSuccessorRefusal::Boot);
+    assert(exact); // checks retained_reopen_publication_boot_rule with revive_client::retained_reopen_publication_boot_requires_a_ready_exact_boot in fenced_timeout::retained_revive::retained_reopen_publication_boot_requires_a_ready_exact_boot
+}
+
 }
