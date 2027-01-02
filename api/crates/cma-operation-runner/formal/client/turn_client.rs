@@ -1316,12 +1316,16 @@ pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
     let pending = ApprovalWait { started_at_ms: Some(4), resolved: false };
     let rows = [registered, done, pending];
     let active = turn_approval_wait(true, &rows);
+    let single = [pending];
+    let singleton = turn_approval_wait(true, &single);
     let closed = turn_approval_wait(false, &rows);
     let empty = turn_approval_wait(true, &[]);
     let prior = [registered, done];
     let resolved = turn_approval_wait(true, &prior);
     proof {
         assert(turn_waiting_at(rows@, 2));
+        assert(turn_waiting_at(single@, 0));
+        assert(exists |i: int| 0 <= i < single@.len() && #[trigger] turn_waiting_at(single@, i));
         assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i));
         assert forall |i: int| 0 <= i < prior@.len() implies !#[trigger] turn_waiting_at(prior@, i) by {
             assert(i == 0 || i == 1);
@@ -1335,7 +1339,9 @@ pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
     }
     let ghost exact = (waiting ==> open && (exists |i: int| 0 <= i < operations@.len()
         && (#[trigger] operations@[i]).started_at_ms is Some && !operations@[i].resolved))
-        && active && !closed && !empty && !resolved;
+        && (open && (exists |i: int| 0 <= i < operations@.len() && #[trigger] turn_waiting_at(operations@, i))
+            ==> waiting)
+        && active && singleton && !closed && !empty && !resolved;
     assert(exact); // checks turn_approval_wait_result with turn_client::check_turn_approval_wait in fenced_timeout::turn::approval_wait_requires_an_open_turn_and_unresolved_started_work
 }
 

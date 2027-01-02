@@ -1769,6 +1769,7 @@ fn approval_wait_requires_an_open_turn_and_unresolved_started_work() {
     let pending = ApprovalWait { started_at_ms: Some(4), resolved: false };
     assert!(!turn_approval_wait(true, &[]));
     assert!(!turn_approval_wait(true, &[registered, done]));
+    assert!(turn_approval_wait(true, &[pending]));
     assert!(turn_approval_wait(true, &[registered, done, pending]));
     assert!(turn_approval_wait(true, &[pending, done]));
     assert!(!turn_approval_wait(false, &[pending, done]));
