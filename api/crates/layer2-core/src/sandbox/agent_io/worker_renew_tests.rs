@@ -37,6 +37,7 @@ pub(super) struct HarnessState {
     outcomes: VecDeque<RenewOutcome>,
     pub(super) renew_starts: Vec<Instant>,
     pub(super) reconciles: usize,
+    reconcile_error: Option<CommandLedgerError>,
     pub(super) releases: usize,
     read_unavailable: bool,
     joined_owners: bool,
@@ -111,6 +112,7 @@ impl ScriptedHarness {
                 outcomes: outcomes.into_iter().collect(),
                 renew_starts: Vec::new(),
                 reconciles: 0,
+                reconcile_error: None,
                 releases: 0,
                 read_unavailable: false,
                 joined_owners: true,
@@ -230,6 +232,9 @@ impl AgentCommandWorkerStore for ScriptedHarness {
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
         let mut s = self.state.lock().unwrap();
         s.reconciles += 1;
+        if let Some(error) = s.reconcile_error.take() {
+            return Err(error);
+        }
         Ok(s.command.clone())
     }
     async fn claim_next_command(
@@ -353,6 +358,94 @@ impl AgentCommandExecution for ScriptedHarness {
         s.completed = true;
         tracker.0 = true;
         CommandAttempt::Finished
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_continuation_reconciles_again_only_with_owner_custody() {
+    use crate::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+
+    for (configured, continuation, error) in [
+        (true, true, CommandLedgerError::StaleClaim),
+        (false, true, CommandLedgerError::StaleClaim),
+        (true, false, CommandLedgerError::StaleClaim),
+        (true, true, CommandLedgerError::NotFound),
+        (true, true, CommandLedgerError::Unavailable),
+    ] {
+        let store = ScriptedHarness::new(Duration::ZERO, [], RenewOutcome::Ok, None);
+        let worker = AgentCommandWorker::with_recheck_delay(
+            store.clone(), store.clone(), "worker".into(), secs(1),
+        ).unwrap();
+        let worker = if configured {
+            let owner = OwnershipCoordinator::register(
+                Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
+                Member {
+                    instance_id: "owner".into(),
+                    protocol: PROTOCOL_VERSION,
+                    relay_address: "http://owner.invalid".into(),
+                    expires_at_ms: 30_000,
+                    draining: false,
+                    owned_agents: 0,
+                    max_owned_agents: 1,
+                },
+            ).await.unwrap();
+            worker.with_ownership(Some(owner))
+        } else {
+            worker
+        };
+        let command = {
+            let mut state = store.state.lock().unwrap();
+            state.reconcile_error = Some(error.clone());
+            let command = &mut state.command;
+            let envelope = &mut command.receipt.envelope;
+            if continuation {
+                envelope.authorization.authority_id = "binding:fixture".into();
+                envelope.authorization.grant_revision = Some(1);
+                envelope.continuation = Some(ExternalEventContinuation {
+                    parent_command_id: AgentCommandId::generate(),
+                    parent_response_id: AgentResponseId::generate(),
+                    parent_fingerprint: "a".repeat(64),
+                    binding_generation: 1,
+                    source_generation: None,
+                    source_expires_at: crate::seconds_from_rfc3339(&command.queue_deadline).unwrap() as i64,
+                    artifact_id: "artifact".into(),
+                    source_proof: serde_json::json!({"source": "fixture"}),
+                });
+            }
+            command.status = AgentResponseStatus::InProgress;
+            command.work.dispatch = Some(CommandDispatch {
+                claim: CommandClaim {
+                    agent_id: envelope.agent_id.clone(),
+                    command_id: envelope.command_id.clone(),
+                    holder: "original".into(),
+                    fence: 1,
+                },
+                operation_sequence: 1,
+                turn_sequence: 2,
+                runtime_generation: 1,
+                fenced_at: now_rfc3339(),
+                delivery: AgentOperationDelivery::DispatchFenced,
+            });
+            command.validate().unwrap();
+            command.clone()
+        };
+        let result = worker.reconcile_dispatched(&store.command_id(), &command).await;
+        let state = store.state.lock().unwrap();
+        if configured && continuation && error == CommandLedgerError::StaleClaim {
+            assert_eq!(result, Ok(secs(1)));
+            assert_eq!(state.reconciles, 2);
+        } else {
+            assert_eq!(state.reconciles, 1);
+            if error == CommandLedgerError::NotFound {
+                assert_eq!(result, Ok(Duration::ZERO));
+            } else {
+                assert_eq!(result, Err(error));
+            }
+        }
+        assert_eq!(state.command, command);
+        assert_eq!((state.started, state.releases), (0, 0));
     }
 }
 

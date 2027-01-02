@@ -2,7 +2,7 @@
 //! reconciliation still validates the authoritative snapshot and complete log.
 use super::{AdmittedAgentCommand, AgentCommand, AgentResponseStatus};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_reconcile_hint, ReconcileHint, ReconcileHintStep,
+    turn_ownership, turn_reconcile_hint, OwnershipCheck, OwnershipStep, ReconcileHint, ReconcileHintStep,
 };
 use crate::sandbox::AgentStatus;
 use crate::AgentId;
@@ -13,7 +13,8 @@ pub(super) fn recheck_delay(
     status: AgentResponseStatus,
     configured: std::time::Duration,
 ) -> std::time::Duration {
-    if status.is_terminal() {
+    let readback = OwnershipCheck::Readback { missing: false, terminal: status.is_terminal() };
+    if turn_ownership(readback) == OwnershipStep::Stop {
         std::time::Duration::ZERO
     } else {
         configured
