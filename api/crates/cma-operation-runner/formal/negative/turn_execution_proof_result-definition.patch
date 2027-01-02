@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1125,3 +1125,3 @@
+             let authority = sandbox || (api && binding && binding_only);
+-            allowed <==> valid && principal && (api || ui) && authority
++            allowed ==> valid && principal && (api || ui) && authority
+                 && (delegated ==> api && delegation_authority)

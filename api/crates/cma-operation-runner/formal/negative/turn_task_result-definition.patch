@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -935,4 +935,3 @@
+ pub open spec fn turn_task_result(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>], equal: bool) -> bool {
+-    equal <==> expected@.len() == proposed@.len()
+-        && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i))
++    equal ==> expected@.len() == proposed@.len()
+ }
