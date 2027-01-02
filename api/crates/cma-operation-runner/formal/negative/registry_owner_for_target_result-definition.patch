@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -8,5 +8,4 @@
+ ) -> bool {
+     let matching = configured && (observed matches Some((agent, _)) && agent@ == target@);
+     &&& (selected is Some <==> matching)
+-    &&& (selected is Some ==> (observed matches Some((_, owner)) && selected == Some(owner)))
+ }

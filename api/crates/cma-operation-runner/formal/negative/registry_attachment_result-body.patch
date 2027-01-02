@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -209,2 +209,2 @@
+-        && expected_nonce == observed_nonce
+-}
++        && expected_nonce != observed_nonce
++}

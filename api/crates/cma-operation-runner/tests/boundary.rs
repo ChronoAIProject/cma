@@ -339,3 +339,9 @@ mod create_workspace_memory_creation;
 
 #[path = "boundary/restart_store.rs"]
 mod restart_store;
+
+mod start_agent_publication;
+
+mod start_agent_registry;
+
+mod start_agent_staged;

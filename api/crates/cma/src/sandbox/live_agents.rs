@@ -261,22 +261,23 @@ impl LiveAgentRegistry {
 
 #[async_trait::async_trait]
 impl AgentRuntimeRegistry for LiveAgentRegistry {
-    // formal: blocked — Astra, local owner scope. Pass the task-local and target Agent IDs to sandbox::live_agents::input_rule::scoped_owner_applies before the exact input lookup. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    // formal: no decision — Pass the configured registry and task-local Agent to cma_operation_runner::fenced_timeout::start_agent_registry::registry_owner_for_target before the exact input lookup.
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,
     ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
-        let authority = self
-            .ownership
-            .get()
-            .and_then(|_| layer2_core::agent_ownership::execution_authority())
-            .filter(|authority| {
-                input_rule::scoped_owner_applies(
-                    authority.token.agent_id.as_str(),
-                    target.agent_id.as_str(),
-                )
-            });
-        self.resolve_target(target, authority.as_ref().map(|authority| &authority.token))
+        let configured = self.ownership.get();
+        let authority =
+            configured.and_then(|_| layer2_core::agent_ownership::execution_authority());
+        let owner =
+            cma_operation_runner::fenced_timeout::start_agent_registry::registry_owner_for_target(
+                configured.is_some(),
+                target.agent_id.as_str(),
+                authority
+                    .as_ref()
+                    .map(|scope| (scope.token.agent_id.as_str(), &scope.token)),
+            );
+        self.resolve_target(target, owner)
     }
 
     async fn resolve_for_settings(
@@ -343,15 +344,29 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
     }
 }
 
+// formal: no decision — Project the indexed record and receipt for cma_operation_runner::fenced_timeout::start_agent_registry::registry_attachment_matches.
 fn exact_entry<'a>(
     entries: &'a HashMap<AgentId, RegistryEntry>,
     attachment: &LiveAgentAttachment,
 ) -> Option<&'a RegistryEntry> {
+    use cma_operation_runner::fenced_timeout::start_agent_registry::{
+        registry_attachment_matches, RegistryAttachmentTarget,
+    };
     entries.get(&attachment.agent_id).filter(|entry| {
-        entry.conversation_id == attachment.conversation_id
-            && entry.runtime_generation == attachment.runtime_generation
-            && entry.authority_fence == attachment.authority_fence
-            && entry.nonce == attachment.nonce
+        registry_attachment_matches(
+            RegistryAttachmentTarget {
+                conversation: &attachment.conversation_id,
+                generation: attachment.runtime_generation,
+                fence: attachment.authority_fence,
+            },
+            RegistryAttachmentTarget {
+                conversation: &entry.conversation_id,
+                generation: entry.runtime_generation,
+                fence: entry.authority_fence,
+            },
+            attachment.nonce,
+            entry.nonce,
+        )
     })
 }
 

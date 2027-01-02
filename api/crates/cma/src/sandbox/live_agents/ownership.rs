@@ -208,18 +208,34 @@ impl LiveAgentRegistry {
         &self,
         id: &AgentId,
     ) -> Result<Option<Arc<Authority>>, LiveAgentRegistryError> {
-        let Some(coordinator) = self.ownership.get() else {
-            return Ok(None);
+        use cma_operation_runner::fenced_timeout::start_agent_registry::{
+            registry_attach_owner, RegistryAttachOwner,
         };
-        execution_authority()
-            .filter(|owner| {
-                owner.token.agent_id == *id
-                    && owner.token.instance_id == coordinator.instance_id
-                    && owner.is_current()
-                    && coordinator.is_ready()
-            })
-            .map(Some)
-            .ok_or(LiveAgentRegistryError::StaleGeneration)
+        let coordinator = self.ownership.get();
+        let member = coordinator.map(|coordinator| coordinator.instance_id.as_str());
+        let (mut owner, mut current, mut ready) = (None, None, None);
+        loop {
+            let observed = owner.as_ref().map(|owner: &Option<Arc<Authority>>| {
+                owner
+                    .as_ref()
+                    .map(|owner| super::authority::registry_owner_identity(&owner.token))
+            });
+            match registry_attach_owner(member, id.as_str(), observed, current, ready) {
+                RegistryAttachOwner::Unowned => return Ok(None),
+                RegistryAttachOwner::ReadAuthority => owner = Some(execution_authority()),
+                RegistryAttachOwner::ReadCurrent => {
+                    current = owner
+                        .as_ref()
+                        .and_then(Option::as_ref)
+                        .map(|owner| owner.is_current());
+                }
+                RegistryAttachOwner::ReadCoordinator => {
+                    ready = coordinator.map(|coordinator| coordinator.is_ready());
+                }
+                RegistryAttachOwner::Owned => return Ok(owner.flatten()),
+                RegistryAttachOwner::Stale => return Err(LiveAgentRegistryError::StaleGeneration),
+            }
+        }
     }
 
     /// Local cancellation does not publish a durable disconnect for a successor.

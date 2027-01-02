@@ -204,6 +204,25 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
         .unwrap();
     assert!(cross_scope.input.same_channel(&writer));
 
+    let retained = registry
+        .lock()
+        .entries
+        .get_mut(&target.agent_id)
+        .unwrap()
+        .manager_authority
+        .replace(other_owner.clone());
+    let scoped = owner
+        .run(AgentRuntimeRegistry::resolve(registry.as_ref(), &target))
+        .await
+        .unwrap();
+    assert!(matches!(scoped, Err(AgentRuntimeError::StaleGeneration)));
+    registry
+        .lock()
+        .entries
+        .get_mut(&target.agent_id)
+        .unwrap()
+        .manager_authority = retained;
+
     assert!(matches!(
         registry.retained_input_action(&target, &owner.token, 7, None, Some(1), None),
         RetainedInputAction::Reuse
@@ -265,7 +284,11 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
     ));
     {
         let mut state = registry.lock();
-        state.watermarks.get_mut(&target.agent_id).unwrap().authority_fence = 10;
+        state
+            .watermarks
+            .get_mut(&target.agent_id)
+            .unwrap()
+            .authority_fence = 10;
     }
     assert!(matches!(
         registry.capacity_input_action(&target, 9, Some(1), Some(1)),
@@ -273,7 +296,11 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
     ));
     {
         let mut state = registry.lock();
-        state.watermarks.get_mut(&target.agent_id).unwrap().authority_fence = 7;
+        state
+            .watermarks
+            .get_mut(&target.agent_id)
+            .unwrap()
+            .authority_fence = 7;
     }
     let (replacement_output, updates) = mpsc::channel(1);
     let replacement = owner
@@ -301,4 +328,35 @@ async fn closed_input_is_not_usable_while_the_recorder_lives() {
         .resolve_target(&target, Some(&owner.token))
         .unwrap();
     rebound.input.send(ConversationInput::Cancel).await.unwrap();
+}
+
+#[tokio::test]
+async fn published_attachment_binds_the_exact_conversation_and_generation() {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let target = target();
+    let (attached, _updates) = staged(&registry, &target, 17);
+    assert!(!registry.has_published_entry(&target.agent_id));
+    assert!(registry.published_attachment(&target).is_none());
+    registry.publish_and_activate(&attached).unwrap();
+    assert!(registry.has_published_entry(&target.agent_id));
+    assert_eq!(
+        registry.published_attachment(&target).unwrap().identity(),
+        attached.identity()
+    );
+    for different in [
+        LiveAgentTarget {
+            conversation_id: "changed".into(),
+            ..target.clone()
+        },
+        LiveAgentTarget {
+            runtime_generation: 8,
+            ..target.clone()
+        },
+        LiveAgentTarget {
+            agent_id: AgentId::generate(),
+            ..target.clone()
+        },
+    ] {
+        assert!(registry.published_attachment(&different).is_none());
+    }
 }

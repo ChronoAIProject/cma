@@ -918,3 +918,9 @@ mod create_workspace_memory_terminal_client;
 mod create_workspace_memory_creation_client;
 
 mod restart_store_client;
+
+#[path = "start_agent_registry_client.rs"]
+mod start_agent_registry_client;
+
+#[path = "start_agent_staged_client.rs"]
+mod start_agent_staged_client;

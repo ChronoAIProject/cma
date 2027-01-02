@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -15,7 +15,7 @@
+     observed: Option<(&str, &'a Owner)>,
+ ) -> Option<&'a Owner> {
+     match observed {
+-        Some((agent, owner)) if configured && agent == target => Some(owner),
++        Some((agent, _owner)) if configured && agent == target => None,
+         _ => None,
+     }
+ }
