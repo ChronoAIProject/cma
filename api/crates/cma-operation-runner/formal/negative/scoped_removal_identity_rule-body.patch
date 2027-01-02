@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/remove_workspace_identity.rs
++++ b/src/fenced_timeout/remove_workspace_identity.rs
+@@ -48,3 +48,3 @@
+     Some(if predecessor {
+-        RemovalIdentity::PredecessorFence(number)
++        RemovalIdentity::Revision(number)
+     } else {
