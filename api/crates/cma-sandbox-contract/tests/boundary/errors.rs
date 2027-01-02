@@ -319,6 +319,15 @@ fn metrics_adapter_errors_keep_the_category_and_diagnostic() {
     use cma_sandbox_contract::sandbox_metrics::MetricsExportError;
 
     assert_eq!(
+        MetricsExportError::InvalidSelection.to_string(),
+        "invalid bounded monitoring selection",
+    );
+    assert_eq!(
+        MetricsExportError::InvalidResponse.to_string(),
+        "monitoring response is incomplete, ambiguous or invalid",
+    );
+
+    assert_eq!(
         AdapterError::from(MetricsExportError::InvalidSelection),
         AdapterError::Rejected("invalid bounded monitoring selection".into()),
     );

@@ -1,3 +1,4 @@
+use super::failure::diagnostic_owner;
 use super::diagnostic_text::{diagnostic_or_empty, format_within_capacity, measure};
 use std::{fmt, future::Future};
 
@@ -7,12 +8,13 @@ use super::{
 };
 use crate::AdapterError;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum OperationError {
-    #[error(transparent)]
-    Local(#[from] AdapterError),
-    #[error(transparent)]
-    Source(#[from] AdmittedError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Local(#[cfg_attr(not(verus_keep_ghost), from)] AdapterError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Source(#[cfg_attr(not(verus_keep_ghost), from)] AdmittedError),
 }
 
 struct Context {
@@ -37,22 +39,24 @@ pub fn scope_entry_plan() -> Result<AllocationPlan, AdmissionRefusal> {
 impl<F: Future<Output = bool>> OwnedWork<F> {
     /// A boolean result cannot retain a heap-owning error beyond the operation.
     /// Keep diagnostic text admitted while polling without an unused error Arc.
+    // formal: core — Check the original diagnostic owner before polling. | Tokio task-local scope | Preserve the existing diagnostic operation and original result. | ingress_budget::failure::diagnostic_owner
     pub async fn resolve_diagnostic_bool(
         self,
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
     ) -> Result<bool, AdmissionRefusal> {
-        if !self.belongs_to(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "diagnostic operation ownership",
-            });
-        }
+        let admitted = self.belongs_to(policy);
+        let owner = diagnostic_owner(
+            self,
+            admitted,
+            AdmissionRefusal::InvalidPlan { phase: "diagnostic operation ownership" },
+        )?;
         let context = Context {
-            scope: self.work_scope().expect("validated operation owner"),
+            scope: owner.work_scope().expect("validated operation owner"),
             policy: policy.clone(),
             class,
         };
-        Ok(*CURRENT.scope(context, self.resolve()).await)
+        Ok(*CURRENT.scope(context, owner.resolve()).await)
     }
 }
 
@@ -64,6 +68,7 @@ where
     /// tasks must install their own context; task locals are not inherited.
     /// The work plan must cover its other allocations and returned payloads;
     /// wrapping an already allocated error does not establish pre-admission.
+    // formal: core — Forward the original local result through the checked source path. | Tokio task-local scope | Preserve the existing diagnostic operation and original result. | ingress_budget::failure::diagnostic_owner
     pub async fn resolve_admitted_result(
         self,
         policy: &IngressOwnershipPolicy,
@@ -78,6 +83,7 @@ where
 impl<F> OwnedWork<F> {
     /// Local allocations belong to this scope; source errors already carry
     /// their own custody. Both must survive the final result's consumers.
+    // formal: core — Use the exact operation and source error custody gates in order. | Tokio task-local scope | Preserve the existing diagnostic operation and original result. | ingress_budget::failure::diagnostic_owner
     pub async fn resolve_source_result<T>(
         self,
         policy: &IngressOwnershipPolicy,
@@ -86,13 +92,13 @@ impl<F> OwnedWork<F> {
     where
         F: Future<Output = Result<T, OperationError>>,
     {
-        if !self.belongs_to(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "diagnostic operation ownership",
-            }
-            .into());
-        }
-        let scope = self.work_scope().expect("validated operation owner");
+        let admitted = self.belongs_to(policy);
+        let owner = diagnostic_owner(
+            self,
+            admitted,
+            AdmissionRefusal::InvalidPlan { phase: "diagnostic operation ownership" },
+        )?;
+        let scope = owner.work_scope().expect("validated operation owner");
         // The existing scope already owns its reservation Arc. The returned
         // error can add one payload Arc, including counters and alignment.
         scope.admit_extra(
@@ -108,7 +114,7 @@ impl<F> OwnedWork<F> {
             policy: policy.clone(),
             class,
         };
-        let result = CURRENT.scope(context, self.resolve()).await;
+        let result = CURRENT.scope(context, owner.resolve()).await;
         match result.transpose() {
             Ok(value) => Ok(value),
             Err(error) => match error
@@ -121,13 +127,12 @@ impl<F> OwnedWork<F> {
                 Ok(local) => Err(local.into_shared_admitted()?.into()),
                 Err(source) => {
                     let source = source.into_admitted_error();
-                    if !source.belongs_to(policy) {
-                        return Err(AdmissionRefusal::InvalidPlan {
-                            phase: "diagnostic source error ownership",
-                        }
-                        .into());
-                    }
-                    Err(source)
+                    let admitted = source.belongs_to(policy);
+                    Err(diagnostic_owner(
+                        source,
+                        admitted,
+                        AdmissionRefusal::InvalidPlan { phase: "diagnostic source error ownership" },
+                    )?)
                 }
             },
         }

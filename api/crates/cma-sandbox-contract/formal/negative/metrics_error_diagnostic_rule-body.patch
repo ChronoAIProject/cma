@@ -1,0 +1,7 @@
+--- a/src/error/metrics_category.rs
++++ b/src/error/metrics_category.rs
+@@ -21,3 +21,3 @@
+     match error {
+-        MetricsExportError::InvalidSelection => "invalid bounded monitoring selection",
++        MetricsExportError::InvalidSelection => "monitoring response is incomplete, ambiguous or invalid",
+         MetricsExportError::InvalidResponse => "monitoring response is incomplete, ambiguous or invalid",

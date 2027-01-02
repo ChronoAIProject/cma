@@ -248,3 +248,15 @@ pub fn attachment_limit(requested: usize) -> Option<usize> {
 pub fn resident_bootstrap_capacity(metadata: usize, classes: usize) -> usize {
     metadata - classes
 }
+
+// Rule — Charge the original working bytes, future layout, and scope owner in the original phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_operation_storage_rule(phase, working, future, scope, result)))]
+pub fn source_operation_storage(
+    phase: &'static str,
+    working: usize,
+    future: usize,
+    scope: usize,
+) -> Result<usize, &'static str> {
+    let subtotal = component_owner_capacity(working, future).ok_or(phase)?;
+    component_owner_capacity(subtotal, scope).ok_or(phase)
+}

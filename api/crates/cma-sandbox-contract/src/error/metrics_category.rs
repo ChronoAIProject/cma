@@ -14,3 +14,12 @@ pub fn metrics_error_category(error: MetricsExportError) -> ContextCategory {
         MetricsExportError::InvalidResponse => ContextCategory::Unavailable,
     }
 }
+
+// Rule — Retain the original diagnostic text of each metrics refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(message => ensures metrics_error_diagnostic_rule(error, message)))]
+pub fn metrics_error_diagnostic(error: MetricsExportError) -> &'static str {
+    match error {
+        MetricsExportError::InvalidSelection => "invalid bounded monitoring selection",
+        MetricsExportError::InvalidResponse => "monitoring response is incomplete, ambiguous or invalid",
+    }
+}

@@ -328,3 +328,50 @@ fn attachment_limit_refuses_zero_and_preserves_the_supplied_maximum() {
     assert_eq!(limited.data_bytes(), bounds.data_bytes());
     assert_eq!(limited.with_attachment_limit(1).unwrap().maximum_attachments(), Some(1));
 }
+
+#[tokio::test]
+async fn source_future_charge_covers_work_box_and_scope() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::{shared_owner_bytes, ClassBounds},
+        sizing_rules::source_operation_storage,
+        AdmittedOperation, AdmissionRefusal, AllocationPlan, IngressBudget, IngressClass,
+        IngressOwnershipPolicy,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    assert_eq!(source_operation_storage("source fixture", 11, 23, 47), Ok(81));
+    let limit = u32::MAX as usize;
+    assert_eq!(source_operation_storage("limit", limit - 2, 1, 1), Ok(limit));
+    assert_eq!(source_operation_storage("overflow", limit - 2, 1, 2), Err("overflow"));
+
+    let root = IngressBudget::new(32 * 1024);
+    let working = AllocationPlan::checked("source fixture", &[1024]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), working, working).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let invoked = AtomicBool::new(false);
+    let overflow = AllocationPlan::checked("original operation phase", &[limit]).unwrap();
+    let refusal = AdmittedOperation::<u8>::new(&policy, IngressClass::Data, overflow, |_| {
+        invoked.store(true, Ordering::Relaxed);
+        async { Ok(17) }
+    })
+    .unwrap_err();
+    assert_eq!(
+        refusal.refusal(),
+        Some(AdmissionRefusal::InvalidPlan { phase: "original operation phase" }),
+    );
+    assert!(!invoked.load(Ordering::Relaxed));
+
+    let baseline = root.available_bytes();
+    let operation = AdmittedOperation::new(&policy, IngressClass::Data, working, |_| async {
+        std::future::ready(()).await;
+        Ok(17u8)
+    })
+    .unwrap();
+    let charged = operation.requested_bytes();
+    assert_eq!(root.available_bytes(), baseline - charged);
+    assert!(charged > working.requested_bytes() + shared_owner_bytes::<()>());
+    let result = operation.await.unwrap();
+    assert_eq!(*result, 17);
+    drop(result);
+    assert_eq!(root.available_bytes(), baseline);
+}

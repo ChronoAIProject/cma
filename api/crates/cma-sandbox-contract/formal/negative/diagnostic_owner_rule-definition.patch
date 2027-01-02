@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    if admitted { result == Ok(value) } else { result == Err(refusal) }
++    if admitted { result == Ok(value) } else { result is Err }
+ }
