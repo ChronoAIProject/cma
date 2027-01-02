@@ -1,4 +1,7 @@
-use cma_core_store::delete_publication::{checkout::CheckoutIdentity, removed_checkout::*};
+use cma_core_store::delete_publication::{
+    checkout::{CheckoutIdentity, offline_checkout_identity_rule},
+    removed_checkout::*,
+};
 use cma_sandbox_domain::status::WorktreeStatus;
 use vstd::prelude::*;
 
@@ -26,15 +29,30 @@ verus! {
         let entry = OpeningEntry { agent: "agent", opened: Some(("conversation", 7)) };
         let creating = CheckoutStage { status: WorktreeStatus::Creating, branch: "cma/wt-1", base_commit: "", identity };
         let ready = CheckoutStage { status: WorktreeStatus::Ready, branch: "cma/wt-1-key", base_commit: "commit", identity };
+        let unbound_creating = CheckoutStage { identity: unbound, ..creating };
+        let unbound_ready = CheckoutStage { identity: unbound, ..ready };
+        proof {
+            assert(exists |same: bool| #[trigger] offline_checkout_identity_rule(identity, identity, same) && same) by {
+                assert(offline_checkout_identity_rule(identity, identity, true));
+            };
+            assert forall |same: bool| #[trigger] offline_checkout_identity_rule(unbound, identity, same) implies !same by {
+                assert(unbound.agent is None && identity.agent is Some);
+            };
+            assert(removed_checkout_stage(&now, &creating, now.original_branch));
+            assert(removed_checkout_stage(&now, &ready, now.opened_branch));
+            assert(!removed_checkout_stage(&now, &unbound_creating, now.original_branch));
+            assert(!removed_checkout_stage(&now, &unbound_ready, now.opened_branch));
+        }
         let proved = removed_checkout_opened(&now, &receipt, &process, &entry, &creating, &ready);
         let swapped = removed_checkout_opened(&now, &receipt, &process, &entry, &ready, &creating);
         let fenced = removed_checkout_opened(&now, &StartupReceipt { fence: Some(4), ..receipt }, &process, &entry, &creating, &ready);
         let reopened = removed_checkout_opened(&now, &StartupReceipt { kept_open: Some(false), ..receipt }, &process, &entry, &creating, &ready);
         let foreign = removed_checkout_opened(&now, &receipt, &OpenedProcess { agent: "other", ..process }, &entry, &creating, &ready);
         let another = removed_checkout_opened(&now, &receipt, &process, &OpeningEntry { opened: Some(("other", 7)), ..entry }, &creating, &ready);
-        let first = removed_checkout_opened(&now, &receipt, &process, &entry, &CheckoutStage { identity: unbound, ..creating }, &ready);
-        let last = removed_checkout_opened(&now, &receipt, &process, &entry, &creating, &CheckoutStage { identity: unbound, ..ready });
-        assert(proved && !swapped && !fenced && !reopened && !foreign && !another && !first && !last); // checks removed_checkout_opened_rule with removed_checkout_client::removed in removed_checkout::a_removed_checkout_needs_every_part_of_its_own_startup
+        let first = removed_checkout_opened(&now, &receipt, &process, &entry, &unbound_creating, &ready);
+        let last = removed_checkout_opened(&now, &receipt, &process, &entry, &creating, &unbound_ready);
+        assert(!fenced && !reopened && !foreign);
+        assert(proved && !swapped && !another && !first && !last); // checks removed_checkout_opened_rule with removed_checkout_client::removed in removed_checkout::a_removed_checkout_needs_every_part_of_its_own_startup
     }
 
     fn provenance() {
