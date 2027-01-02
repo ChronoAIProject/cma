@@ -31,14 +31,33 @@ pub fn check_create_publication_guard(held: bool, expected: &u64, retained: &u64
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    let snapshot = CreatePublicationGuard::InSnapshot { expected, observed: Some(retained) };
+    let exact_snapshot = CreatePublicationGuard::InSnapshot { expected, observed: Some(expected) };
     proof {
+        assert(same.requires((expected, retained)));
+        assert(same.requires((expected, expected)));
         assert(same.ensures((expected, retained), *expected == *retained));
         assert(same.ensures((expected, expected), *expected == *expected));
+        assert(forall |one: bool, other: bool|
+            #[trigger] same.ensures((expected, retained), one)
+                && #[trigger] same.ensures((expected, retained), other) ==> one == other);
+        assert(forall |one: bool, other: bool|
+            #[trigger] same.ensures((expected, expected), one)
+                && #[trigger] same.ensures((expected, expected), other) ==> one == other);
+        assert(publication_reservation_one_answer(snapshot, same));
+        assert(publication_reservation_one_answer(exact_snapshot, same));
     }
     let first = create_publication_guard(CreatePublicationGuard::BeforeStart { held_under_live_custody: held }, same);
-    let second = create_publication_guard(CreatePublicationGuard::InSnapshot { expected, observed: Some(retained) }, same);
+    let second = create_publication_guard(snapshot, same);
     let missing = create_publication_guard(CreatePublicationGuard::InSnapshot { expected, observed: None }, same);
-    let exact = create_publication_guard(CreatePublicationGuard::InSnapshot { expected, observed: Some(expected) }, same);
+    let exact = create_publication_guard(exact_snapshot, same);
+    proof {
+        assert(create_publication_guard_result(snapshot, same, second));
+        assert(create_publication_guard_result(exact_snapshot, same, exact));
+        assert((exists |answer: bool| #[trigger] same.ensures((expected, retained), answer) && answer)
+            <==> *expected == *retained);
+        assert(exists |answer: bool| #[trigger] same.ensures((expected, expected), answer) && answer);
+    }
     assert((first is Start <==> held) && (second is Stage <==> *expected == *retained) && missing is Refuse && exact is Stage); // checks create_publication_guard_result with create_terminal_store_client::check_create_publication_guard in fenced_timeout::create_terminal_store::publication_checks_the_same_reservation_before_start_and_staging
 }
 
