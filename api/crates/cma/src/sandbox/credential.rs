@@ -14,6 +14,7 @@ mod contracts;
 #[cfg(test)]
 pub(crate) use between_renewals::BetweenRenewals;
 mod issuance;
+mod key_scope;
 mod maintenance_rules;
 #[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;

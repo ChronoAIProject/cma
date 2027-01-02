@@ -79,7 +79,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         }
     }
 
-    // formal: blocked — Read the selected Sandbox before returning the managed services visible to its owner. | async, MongoDB | Decided by consent_targets::target_action. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
+    // formal: blocked — Read the selected Sandbox before returning the managed services visible to its owner. | async, MongoDB | Decided by consent_targets::target_action and consent_targets::key_scope. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
     async fn current(&self, owner: &SubjectId, id: SandboxId) -> Option<Vec<ServiceId>> {
         let sandbox = self.model.get_sandbox(&id).await.ok().flatten();
         let action = target_action(TargetPoint::Sandbox {
@@ -91,7 +91,9 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
             }),
         });
         match (action, sandbox) {
-            (TargetAction::Reaches, Some(sandbox)) => Some(sandbox.credential.effective_reaches()),
+            (TargetAction::Reaches, Some(sandbox)) => {
+                Some(crate::sandbox::credential_key_scope(&sandbox).services)
+            }
             _ => None,
         }
     }

@@ -269,8 +269,18 @@ async fn cleared_connection_uses_only_revised_services_for_consent_and_mint() {
         runtime_services: paused.credential.reaches.clone(),
     });
     paused.credential.current.as_mut().unwrap().expires_at = layer2_core::now_rfc3339();
+    paused.revision = 3;
     paused.validate().unwrap();
-    store.insert_retained_paused_fixture(&paused).await;
+    // Restore an already revised row. Creation cannot include grants or revisions.
+    store
+        .sandboxes
+        .insert_one(crate::store::sandboxes::sandbox_document(&paused, 0).unwrap())
+        .await
+        .unwrap();
+    crate::dependency_test_support::owner_epoch_contract::seed_owner_epoch(
+        &client, &db, &paused, 1,
+    )
+    .await;
 
     let memory = Arc::new(MemoryAuthStore::default());
     let claims = json!({"allow_all_services":false,"allowed_service_ids":["current"]});
