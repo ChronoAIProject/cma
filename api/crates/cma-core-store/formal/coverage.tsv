@@ -3465,6 +3465,21 @@ retirement_child_rules::child_known_fence	retirement_child_rules.rs	#[cfg_attr(v
 retirement_child_rules::retirement_child_status_fields	retirement_child_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures child_status_fields_result(&observed, owner, sandbox, status, &result)
 ))]"	proved	Contract: child_status_fields_result	child_status_fields_result	retirement_child_status_client::mirrored_child_fields	child_status_fields_result	proof	cma-core-store	retirement_child_status::retirement_keeps_lineage_refusal_and_mirrors_the_next_revision	deciding
+retirement_evidence_reads::first_matching_evidence	retirement_evidence_reads.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall|row: &T| matches_row.requires((row,)),
+        crate::lifecycle_execution::agent_rules::single_result(matches_row),
+    ensures first_matching_evidence_result(rows@, matches_row, result),
+))]"	proved	Contract: first_matching_evidence_result	first_matching_evidence_result	retirement_evidence_reads_client::the_first_qualifying_evidence_or_refusal_wins	first_matching_evidence_result	proof	cma-core-store	retirement_evidence_reads::only_the_first_reached_evidence_or_error_wins	deciding
+retirement_evidence_reads::retirement_child_fence_number	retirement_evidence_reads.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_child_fence_number_result(observed, invalid, result),
+))]"	proved	Contract: retirement_child_fence_number_result	retirement_child_fence_number_result	retirement_evidence_reads_client::a_negative_fence_does_not_request_a_reread	retirement_child_fence_number_result	proof	cma-core-store	retirement_evidence_reads::missing_zero_and_negative_fences_are_distinct	deciding
+retirement_evidence_reads::retirement_cleanup_start	retirement_evidence_reads.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_cleanup_start_result(observed, has_retry, result),
+))]"	proved	Contract: retirement_cleanup_start_result	retirement_cleanup_start_result	retirement_evidence_reads_client::a_final_start_error_is_returned_with_its_original_value	retirement_cleanup_start_result	proof	cma-core-store	retirement_evidence_reads::a_start_error_survives_the_final_attempt	deciding
+retirement_evidence_reads::retirement_pool_claim_adoption	retirement_evidence_reads.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_pool_claim_adoption_result(observed, adopted, result),
+))]"	proved	Contract: retirement_pool_claim_adoption_result	retirement_pool_claim_adoption_result	retirement_evidence_reads_client::only_exact_adoption_evidence_counts	retirement_pool_claim_adoption_result	proof	cma-core-store	retirement_evidence_reads::adoption_requires_its_exact_evidence	deciding
 rules::adds_cleanup_obligation	rules.rs	A new cleanup obligation has no exact match among the entire previous list.	proved	Contract: cleanup_obligation_added	cleanup_obligation_added	check_cleanup_obligation_added	cleanup_obligation_added	proof	cma-core-store	retained_decisions::cleanup_obligation_requires_an_exact_previous_match	deciding
 rules::admission_delay	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => requires attempt > 0, ensures admission_delay_rule(attempt, seed, result)))]	proved	Contract: admission_delay_rule	admission_delay_rule	retry_caps_even_with_jitter	retry-cap	proof	cma-core-store	admission_backoff_caps_without_wrapping_the_attempt	deciding
 rules::archive_identity	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures archive_identity_rule(bytes@, valid)))]	proved	Contract: archive_identity_rule	archive_identity_rule	archive_request_rejects_identity_controls_and_root_overflow	archive-identity	proof	cma-core-store	archive_request_binds_its_operation_and_exclusion_authority	deciding
