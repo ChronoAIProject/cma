@@ -2917,6 +2917,12 @@ pub fn check_baseline_accounting(sources: &[DocumentSourceReservation])
     assert(result is Ok && result->Ok_0.owners.deep_view().contains_key(owner@) && result->Ok_0.owners.deep_view()[owner@] == expected); // checks baseline_accounting_result with check_baseline_accounting in inventory_counts_two_digests_for_one_document_and_refuses_duplicate_objects
 }
 
+proof fn baseline_example_source_size(source: DocumentSourceReservation)
+    requires checked_source_result(source, Ok(())),
+    ensures 1 <= source.bytes <= 1_048_576,
+{
+}
+
 proof fn baseline_example_prefix(sources: Seq<DocumentSourceReservation>)
     requires
         sources.len() == 3,
@@ -2932,7 +2938,53 @@ proof fn baseline_example_prefix(sources: Seq<DocumentSourceReservation>)
         baseline_prefix(sources, 3)->Ok_0.owners[sources[2].owner_hash@]
             == seq![1u64, sources[2].bytes, 1u64],
 {
-    reveal_with_fuel(baseline_prefix, 4);
+    // Keep source validation and recursive expansion out of the prefix summaries.
+    hide(baseline_prefix);
+    hide(checked_source_result);
+    let first = sources[0];
+    let second = sources[1];
+    let third = sources[2];
+    assert(checked_source_result(first, Ok(())));
+    assert(checked_source_result(second, Ok(())));
+    assert(checked_source_result(third, Ok(())));
+    baseline_example_source_size(first);
+    baseline_example_source_size(second);
+    baseline_example_source_size(third);
+
+    let empty = baseline_prefix(sources, 0);
+    assert(empty is Ok
+        && empty->Ok_0.objects =~= Set::empty()
+        && empty->Ok_0.documents =~= Set::empty()
+        && empty->Ok_0.owners =~= Map::empty()) by {
+        reveal(baseline_prefix);
+    }
+
+    let first_key = (first.owner_hash@, first.document_id@);
+    let first_object = (first.owner_hash@, first.document_id@, first.sha256@);
+    let one = baseline_prefix(sources, 1);
+    assert(one is Ok
+        && one->Ok_0.objects =~= set![first_object]
+        && one->Ok_0.documents =~= set![first_key]
+        && one->Ok_0.owners =~= Map::empty().insert(first.owner_hash@, seq![1u64, first.bytes, 1u64])) by {
+        reveal(baseline_prefix);
+    }
+
+    let second_object = (second.owner_hash@, second.document_id@, second.sha256@);
+    let combined = seq![1u64, (first.bytes as int + second.bytes as int) as u64, 2u64];
+    let two = baseline_prefix(sources, 2);
+    assert(two is Ok
+        && two->Ok_0.objects =~= set![first_object, second_object]
+        && two->Ok_0.documents =~= set![first_key]
+        && two->Ok_0.owners =~= Map::empty().insert(first.owner_hash@, combined)) by {
+        reveal(baseline_prefix);
+    }
+
+    let three = baseline_prefix(sources, 3);
+    assert(three is Ok
+        && three->Ok_0.owners[first.owner_hash@] == combined
+        && three->Ok_0.owners[third.owner_hash@] == seq![1u64, third.bytes, 1u64]) by {
+        reveal(baseline_prefix);
+    }
     assert forall|i: int| 0 <= i <= 3 implies #[trigger] baseline_prefix(sources, i) is Ok by {
         assert(i == 0 || i == 1 || i == 2 || i == 3);
     }
