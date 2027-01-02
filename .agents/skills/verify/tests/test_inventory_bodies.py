@@ -18,6 +18,7 @@ SOURCE = """#![allow(dead_code)]
 struct Sample(u8);
 impl Sample {
     fn value(&self) -> u8 { self.0 }
+    async fn async_core_method(&self) -> u8 { identity(self.0) }
 }
 struct Owned(Sample);
 impl Drop for Owned {
@@ -54,6 +55,39 @@ impl std::ops::Not for Flag {
 async fn async_implicit(input: Flag) -> bool { !input }
 fn identity(input: u8) -> u8 { input }
 fn forwards(input: u8) -> u8 { identity(input) }
+async fn async_core(input: u8) -> u8 { identity(input) }
+async fn async_core_after_await(input: u8) -> u8 {
+    let value = std::future::ready(input).await;
+    identity(value)
+}
+async fn await_only(future: std::future::Ready<u8>) -> u8 { future.await }
+async fn loop_after_await(future: std::future::Ready<u8>) -> u8 {
+    let value = future.await;
+    loop { break value; }
+}
+async fn loop_in_await_operand(future: std::future::Ready<u8>) -> u8 {
+    (loop { break future; }).await
+}
+async fn match_after_await(future: std::future::Ready<u8>) -> u8 {
+    match future.await { 0 => 1, _ => 2 }
+}
+async fn async_unused_closure(input: u8) -> u8 { let _ = || identity(input); input }
+async fn async_unused_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
+fn unused_async_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
+fn unpolled_async_core(input: u8) -> u8 { let _ = async_core(input); input }
+async fn awaited_async_core(input: u8) -> u8 { async_core(input).await }
+async fn awaited_async_method(input: &Sample) -> u8 { input.async_core_method().await }
+async fn await_unrelated_future(input: u8) -> u8 {
+    let _ = async_core(input);
+    std::future::ready(input).await
+}
+async fn await_wrapped_future(input: u8) -> u8 {
+    std::future::IntoFuture::into_future(async_core(input)).await
+}
+async fn nested_async_await(input: u8) -> u8 {
+    let _ = async { async_core(input).await };
+    input
+}
 mod decoy {
     pub fn identity(input: u8) -> u8 { input }
 }
@@ -81,11 +115,11 @@ class InventoryBodyTests(unittest.TestCase):
         (cls.src / "lib.rs").write_text(SOURCE)
         original = inventory.expanded
 
-        def capture(hir, typed, src, docs, derive_spans, *, drop_free, mir_calls):
+        def capture(hir, typed, src, docs, derive_spans, *, drop_free, mir_calls, library_crate):
             cls.hir, cls.typed = hir.read(), typed.read()
             cls.docs, cls.derive_spans, cls.drop_free = docs, derive_spans, drop_free
             return original(StringIO(cls.hir), StringIO(cls.typed), src, docs, derive_spans,
-                            drop_free=drop_free, mir_calls=mir_calls)
+                            drop_free=drop_free, mir_calls=mir_calls, library_crate=library_crate)
 
         with patch.object(inventory, "expanded", capture):
             cls.complete = inventory.compile_inventory(
@@ -301,6 +335,50 @@ class InventoryBodyTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.check_link(self.complete, name, refused=True)
 
+    def test_async_core_uses_only_the_function_coroutine_for_direct_calls(self):
+        for name in ("async_core", "async_core_after_await", "Sample::async_core_method"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name)
+        for name in ("async_unused_closure", "async_unused_block", "unused_async_block"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name, refused=True)
+
+        core_body = self.record("async_core::{closure#0}")
+        self.check_link(self.replay(self.typed.replace(core_body, "")), "async_core", refused=True)
+
+    def test_await_polling_is_not_a_source_loop_or_match(self):
+        items = inventory.hir_items(StringIO(self.hir))
+        self.assertFalse(items["await_only"].choice)
+        self.assertEqual(items["await_only"].matches, 0)
+        self.assertFalse(self.complete.functions["await_only"].decision)
+        self.check_exemption(self.complete, "await_only", "needs call evidence")
+        for name in ("loop_after_await", "loop_in_await_operand"):
+            with self.subTest(name=name):
+                self.assertEqual(self.complete.functions[name].decision, "loop")
+        self.assertEqual(self.complete.functions["match_after_await"].decision, "match")
+
+    def test_awaited_async_function_and_method_supply_an_indirect_proof(self):
+        self.check_link(self.complete, "awaited_async_core", via="async_core")
+        self.check_link(self.complete, "awaited_async_method", via="Sample::async_core_method")
+
+    def test_await_proof_edge_requires_the_actual_call_operand(self):
+        for name in ("await_unrelated_future", "await_wrapped_future", "nested_async_await"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name, refused=True, via="async_core")
+
+    def test_await_proof_edge_requires_the_compiler_match_and_callee_coroutine(self):
+        body = self.record("awaited_async_core::{closure#0}")
+        without_await = body.replace("match_source: AwaitDesugar", "match_source: Normal")
+        self.assertNotEqual(body, without_await)
+        self.check_link(self.replay(self.typed.replace(body, without_await)),
+                        "awaited_async_core", refused=True, via="async_core")
+        body = self.record("async_core::{closure#0}")
+        self.check_link(self.replay(self.typed.replace(body, "")),
+                        "awaited_async_core", refused=True, via="async_core")
+
+    def test_unpolled_async_function_cannot_supply_an_indirect_proof(self):
+        self.check_link(self.complete, "unpolled_async_core", refused=True, via="async_core")
+
     def test_missing_or_ambiguous_intermediate_body_breaks_the_link(self):
         record = self.record("forwards")
         for typed in (self.typed.replace(record, ""), self.typed + record):
@@ -312,11 +390,13 @@ class InventoryBodyTests(unittest.TestCase):
             self.check_link(self.complete, "through", refused=True,
                             intermediate=replace(functions["forwards"], **changed))
 
-    def check_link(self, result, caller, refused=False, intermediate=None):
+    def check_link(self, result, caller, refused=False, intermediate=None, *, via=None):
         core = replace(result.functions["identity"], statement="keeps(value)", predicate="keeps")
         functions = {caller: result.functions[caller], "identity": core}
         if caller == "through":
-            functions["forwards"] = intermediate or result.functions["forwards"]
+            via = "forwards"
+        if via:
+            functions[via] = intermediate or result.functions[via]
         shared = dict(file="lib.rs", reason="Preserve the input", decision="Return the input",
                       kind="deciding", client="verify_input", boundary="input_preserved")
         rows = [dict(shared, function="identity", status="proved", control="kept", predicate="keeps")]
