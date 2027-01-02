@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -355,3 +355,3 @@
+         && parent_covers
+-        && claim_held
++        && !claim_held
+         && matches!(access, Some(StoredAccess::Absent | StoredAccess::UsedUp))

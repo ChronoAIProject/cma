@@ -17,7 +17,7 @@ const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 #[path = "refresh_lease.rs"]
 mod lease;
 
-// formal: core — At most one handover can follow the first lease, and only from sign-in to a due binding. | person_access::ended_source
+// formal: core — Check the resulting row after the first lease, including a concurrent handover. | person_access::renew_again
 pub async fn refresh_if_needed(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -25,13 +25,8 @@ pub async fn refresh_if_needed(
     if !due(state) || !auth.requires_credential() {
         return Ok(());
     }
-    let source = state.renewal();
     refresh(auth, state, false).await?;
-    if crate::person_access::ended_source(source, state.access_handle.is_some())
-        == crate::person_access::EndedSource::UseHandle
-        && state.renewal() == crate::person_access::Renewal::Handle
-        && due(state)
-    {
+    if crate::person_access::renew_again(state.renewal(), due(state)) {
         refresh(auth, state, false).await?;
     }
     Ok(())

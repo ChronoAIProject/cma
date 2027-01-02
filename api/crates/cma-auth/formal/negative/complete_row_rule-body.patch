@@ -1,0 +1,7 @@
+--- a/src/person_access.rs
++++ b/src/person_access.rs
+@@ -362,3 +362,3 @@
+ pub fn complete_row(handle: bool, token: bool) -> bool {
+-    !handle || token
++    !handle && token
+ }

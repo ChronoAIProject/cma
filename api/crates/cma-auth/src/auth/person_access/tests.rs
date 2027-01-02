@@ -1,4 +1,4 @@
-use super::fetch::{ask, Evidence};
+use super::fetch::{self, Evidence};
 use super::publish::Fetched;
 use crate::{
     auth::{
@@ -32,6 +32,11 @@ use std::{
 const RESOURCE: &str = "https://issuer.example.test/api/v1/proxy/s/cma";
 const ISSUER: &str = "https://issuer.example.test";
 const LINK: &str = "https://issuer.example.test/oauth-consent?app=client&service=one%2Btwo";
+
+async fn ask(auth: &AuthState, owner: &SubjectId, evidence: Evidence<'_>) -> fetch::Reply {
+    let mark = auth.store.access_mark(owner).await.unwrap().unwrap();
+    fetch::ask(auth, owner, evidence, mark).await
+}
 
 fn success(id: &str) -> Value {
     json!({"binding_id":id, "access_token":personal_token(), "token_type":"Bearer",
@@ -329,6 +334,27 @@ async fn ten_initial_fetches_publish_one_complete_row_and_return_nine_distinct_b
 }
 
 #[tokio::test]
+async fn an_expired_mark_returns_the_unused_binding_and_a_new_mark_works() {
+    let f = Fixture::new(vec![]).await;
+    let pending = f.fetch().await;
+    let mark = pending.mark.clone();
+    f.store.remove_subject(&request().subject).await;
+    let fresh = f.fetch().await;
+    assert_ne!(mark, fresh.mark);
+    assert!(f
+        .auth
+        .publish_access(&request(), None, pending)
+        .await
+        .is_err());
+    f.check_returns(1);
+    f.auth
+        .publish_access(&request(), None, fresh)
+        .await
+        .unwrap();
+    f.check_returns(1);
+}
+
+#[tokio::test]
 async fn sign_in_wins_before_or_after_binding_publication() {
     for sign_in_first in [false, true] {
         let f = Fixture::new(vec![]).await;
@@ -450,6 +476,8 @@ async fn an_unusable_created_binding_is_returned_without_publishing() {
         ("access_token", json!("a b")),
         ("scope", json!("openid profile email roles offline_access")),
         ("scope", json!("openid profile email roles roles")),
+        ("scope", json!("openid profile email roles proxy proxy")),
+        ("services", json!(["active", "  "])),
     ] {
         let mut body = success("opaque-id");
         body[field] = value;
@@ -1016,6 +1044,53 @@ async fn expire(f: &Fixture) -> SubjectAuthState {
 }
 
 #[tokio::test]
+async fn a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover() {
+    use crate::person_access::StoredAccess;
+    let f = Fixture::new(vec![]).await;
+    let owner = request().subject;
+    assert_eq!(
+        f.auth.retirement_access(&owner).await,
+        Some(StoredAccess::Absent)
+    );
+    f.auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    let mut reader = expire(&f).await;
+    f.sign_in().await;
+    let mut between = expire(&f).await;
+    between.tokens.as_mut().unwrap().refresh_token = None;
+    between.revision += 1;
+    between.token_generation += 1;
+    f.store.put_subject(between.clone()).await.unwrap();
+    assert_eq!(
+        f.auth.retirement_access(&owner).await,
+        Some(StoredAccess::Working)
+    );
+    crate::auth::refresh::refresh_if_needed(&f.auth, &mut reader)
+        .await
+        .unwrap();
+    assert_eq!(reader.incarnation, between.incarnation);
+    assert_eq!(reader.token_generation, between.token_generation + 1);
+    assert!(reader.usable_tokens(SystemTime::now()).is_some());
+    let mut used = expire(&f).await;
+    used.access_handle = None;
+    f.store.put_subject(used.clone()).await.unwrap();
+    assert_eq!(
+        f.auth.retirement_access(&owner).await,
+        Some(StoredAccess::UsedUp)
+    );
+    used.refresh_lease = Some(crate::SubjectRefreshLease {
+        holder: "active".to_owned(),
+        expires_at: SystemTime::UNIX_EPOCH + Duration::from_secs(4_102_444_800),
+    });
+    f.store.put_subject(used).await.unwrap();
+    assert_eq!(f.auth.retirement_access(&owner).await, None);
+    f.observed.fail_subject_read.store(true, Ordering::SeqCst);
+    assert_eq!(f.auth.retirement_access(&owner).await, None);
+}
+
+#[tokio::test]
 async fn a_worker_can_keep_using_the_lost_acknowledgement_binding_after_browser_sign_in_ends() {
     let f = Fixture::new(vec![]).await;
     let fetched = f.fetch().await;
@@ -1107,7 +1182,10 @@ async fn erasure_returns_only_the_selected_owners_binding_even_beside_a_sign_in(
         .await
         .unwrap();
     f.check_returns(0);
-    f.auth.return_access_for_erasure(&request().subject).await.unwrap();
+    f.auth
+        .return_access_for_erasure(&request().subject)
+        .await
+        .unwrap();
     f.check_returns(1);
 }
 
@@ -1115,7 +1193,10 @@ async fn erasure_returns_only_the_selected_owners_binding_even_beside_a_sign_in(
 async fn erasure_retries_a_local_read_but_finishes_after_a_failed_delete() {
     let f = Fixture::new(vec![]).await;
     let owner = request().subject;
-    f.auth.publish_access(&request(), None, f.fetch().await).await.unwrap();
+    f.auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
     f.observed.fail_subject_read.store(true, Ordering::SeqCst);
     assert!(f.auth.return_access_for_erasure(&owner).await.is_err());
     f.check_returns(0);

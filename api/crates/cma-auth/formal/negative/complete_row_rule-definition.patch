@@ -1,0 +1,7 @@
+--- a/src/person_access_spec.rs
++++ b/src/person_access_spec.rs
+@@ -163,3 +163,3 @@
+ pub open spec fn complete_row_rule(handle: bool, token: bool, result: bool) -> bool {
+-    result <==> (handle ==> token)
++    result <== (handle ==> token)
+ }

@@ -95,4 +95,66 @@ pub fn check_ended_source() {
     assert(kept is UseHandle); // checks ended_source_rule with person_access_client::check_ended_source in person_access::only_an_ended_sign_in_can_hand_over
 }
 
+pub fn check_may_publish() {
+    let kept = may_publish("mark", Some("mark"), false);
+    let active = may_publish("mark", Some("mark"), true);
+    let gone = may_publish("mark", None, false);
+    assert(kept && !gone);
+    assert(!active); // checks may_publish_rule with person_access_client::check_may_publish in person_access::publication_needs_the_same_live_mark
+}
+
+pub fn check_app_may_end_key() {
+    let allowed = app_may_end_key(true, true, true, true, true, Some(StoredAccess::Absent));
+    let unread = app_may_end_key(true, true, true, true, true, None);
+    let renewable = app_may_end_key(true, true, true, true, true, Some(StoredAccess::Working));
+    let lost = app_may_end_key(true, true, true, true, false, Some(StoredAccess::UsedUp));
+    assert(allowed && !unread && !lost);
+    assert(!renewable); // checks app_may_end_key_rule with person_access_client::check_app_may_end_key in person_access::application_retirement_needs_every_fact_and_conclusive_owner_state
+}
+
+pub fn check_complete_row() {
+    let complete = complete_row(true, true);
+    let incomplete = complete_row(true, false);
+    assert(complete);
+    assert(!incomplete); // checks complete_row_rule with person_access_client::check_complete_row in person_access::only_a_handle_without_its_token_is_incomplete
+}
+
+pub fn check_renew_again() {
+    let current = renew_again(Renewal::Handle, false);
+    let due = renew_again(Renewal::Handle, true);
+    let other = renew_again(Renewal::SignIn, true);
+    assert(!current && !other);
+    assert(due); // checks renew_again_rule with person_access_client::check_renew_again in person_access::only_a_due_handle_takes_a_second_pass
+}
+
+pub fn check_complete_access() {
+    let exact = complete_access(false, false, true, 300, true, 5, [true; 5], true);
+    let missing = complete_access(false, false, true, 300, true, 5, [true, true, true, true, false], true);
+    let long = complete_access(false, false, true, 301, true, 5, [true; 5], true);
+    assert(exact && !long);
+    assert(!missing); // checks complete_access_rule with person_access_client::check_complete_access in person_access::the_whole_access_response_is_required
+}
+
+pub fn check_token_evidence() {
+    let success = token_evidence(200, Some(true), Some(true), None, Some(300), false);
+    let empty = token_evidence(400, None, None, None, None, false);
+    let contradiction = token_evidence(400, Some(false), None, None, None, false);
+    assert(success && !empty);
+    assert(contradiction); // checks token_evidence_rule with person_access_client::check_token_evidence in person_access::even_an_invalid_token_field_contradicts_a_refusal
+}
+
+pub fn check_same_access() {
+    let first = [1u8];
+    let second = [2u8];
+    let binding = AccessIdentity::Binding { id: &first, key: &second };
+    let other = AccessIdentity::Binding { id: &first, key: &first };
+    let token = AccessIdentity::Token { generation: 1, access: &first };
+    let later = AccessIdentity::Token { generation: 2, access: &first };
+    let kept = same_access("owner", "owner", "row", "row", binding, binding);
+    let changed = same_access("owner", "owner", "row", "row", binding, other);
+    let rotated = same_access("owner", "owner", "row", "row", token, later);
+    assert(kept && !changed);
+    assert(!rotated); // checks same_access_rule with person_access_client::check_same_access in person_access::startup_keeps_the_binding_pair_or_the_exact_token_generation
+}
+
 }

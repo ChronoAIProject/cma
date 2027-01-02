@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use super::{proof, publish::Fetched};
 use crate::{
     auth::{AuthMode, AuthState},
-    person_access::{fetch_answer, FetchAnswer},
+    person_access::{complete_access, fetch_answer, FetchAnswer},
     provider::identity_throttle::RetryAfter,
     AccessHandle, DurableSubjectTokens, SecretValue,
 };
@@ -80,11 +80,16 @@ pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result
 }
 
 // formal: core — Reuse only the provider's applicable short refusal. One POST gets a fresh proof and a fresh key. | person_access::may_ask
-pub(super) async fn ask(auth: &AuthState, subject: &SubjectId, evidence: Evidence<'_>) -> Reply {
+pub(super) async fn ask(
+    auth: &AuthState,
+    subject: &SubjectId,
+    evidence: Evidence<'_>,
+    mark: String,
+) -> Reply {
     if let Some(answer) = auth.access_refusals.get() {
         return Reply::empty(answer);
     }
-    let reply = match timeout(DEADLINE, request(auth, evidence)).await {
+    let reply = match timeout(DEADLINE, request(auth, evidence, mark)).await {
         Ok(Some((reply, unwanted))) => {
             if let Some(handle) = unwanted {
                 let _ = auth.return_if_displaced(subject, &handle, None).await;
@@ -101,6 +106,7 @@ pub(super) async fn ask(auth: &AuthState, subject: &SubjectId, evidence: Evidenc
 async fn request(
     auth: &AuthState,
     evidence: Evidence<'_>,
+    mark: String,
 ) -> Option<(Reply, Option<AccessHandle>)> {
     let AuthMode::Provider {
         base_url,
@@ -143,7 +149,7 @@ async fn request(
         return None;
     }
     if status == 201 {
-        return decode_binding(&bytes, key);
+        return decode_binding(&bytes, key, mark);
     }
     let refusal: Refusal = serde_json::from_slice(&bytes).ok()?;
     let code = if refusal.binding_id.is_none() && refusal.access_token.is_none() {
@@ -197,8 +203,12 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     serde::de::IgnoredAny::deserialize(d).map(|_| true)
 }
 
-// formal: core — Require the whole agreed access including its service list. Preserve a known binding for return on unusable replies. | person_access::fetch_answer
-fn decode_binding(bytes: &[u8], key: SecretValue) -> Option<(Reply, Option<AccessHandle>)> {
+// formal: core — Decode the HTTP 201 JSON fields and normalize token bytes, scope names and service text. | person_access::complete_access
+fn decode_binding(
+    bytes: &[u8],
+    key: SecretValue,
+    mark: String,
+) -> Option<(Reply, Option<AccessHandle>)> {
     let Binding { binding_id } = serde_json::from_slice(bytes).ok()?;
     if matches!(binding_id.as_str(), "" | "." | "..")
         || !binding_id.bytes().all(|b| b.is_ascii_graphic())
@@ -212,17 +222,17 @@ fn decode_binding(bytes: &[u8], key: SecretValue) -> Option<(Reply, Option<Acces
     let issued = serde_json::from_slice::<Issued>(bytes).ok();
     let limited = issued.as_ref().and_then(|body| body.limited);
     let complete = issued.as_ref().is_some_and(|body| {
-        !body.error
-            && body.refresh_token.is_none()
-            && body.token_type.eq_ignore_ascii_case("Bearer")
-            && (1..=300).contains(&body.expires_in)
-            && !body.access_token.is_empty()
-            && body.access_token.bytes().all(|b| b.is_ascii_graphic())
-            && body.scope.split(' ').count() == SCOPES.len()
-            && SCOPES
-                .iter()
-                .all(|scope| body.scope.split(' ').any(|s| s == *scope))
-            && body.services.iter().all(|id| !id.trim().is_empty())
+        complete_access(
+            body.error,
+            body.refresh_token.is_some(),
+            body.token_type.eq_ignore_ascii_case("Bearer"),
+            body.expires_in,
+            !body.access_token.is_empty()
+                && body.access_token.bytes().all(|b| b.is_ascii_graphic()),
+            body.scope.split(' ').count(),
+            SCOPES.map(|scope| body.scope.split(' ').any(|s| s == scope)),
+            body.services.iter().all(|id| !id.trim().is_empty()),
+        )
     });
     let answer = fetch_answer(201, None, complete, limited);
     let mut reply = Reply::empty(answer);
@@ -232,6 +242,7 @@ fn decode_binding(bytes: &[u8], key: SecretValue) -> Option<(Reply, Option<Acces
     let issued = issued?;
     let expires_at = SystemTime::now().checked_add(Duration::from_secs(issued.expires_in))?;
     reply.access = Some(Fetched {
+        mark,
         handle,
         tokens: DurableSubjectTokens {
             access_token: SecretValue::new(issued.access_token),

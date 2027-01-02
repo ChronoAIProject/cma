@@ -140,7 +140,18 @@ impl AuthStore for ObservedAuthStore {
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError> {
         self.inner.delete_browser_login(id).await
     }
-    async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
+    // formal: no decision — Forward the fixture's shared mark.
+    async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
+        self.inner.access_mark(owner).await
+    }
+
+    // formal: no decision — Inject delayed and lost acknowledgements at the marked write.
+    async fn publish_fetched_access(
+        &self,
+        mark: &str,
+        previous: crate::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
         if self.refuse_subject_insert.swap(false, Ordering::SeqCst) {
             return Ok(false);
         }
@@ -148,11 +159,17 @@ impl AuthStore for ObservedAuthStore {
             *self.pending_subject.lock().unwrap() = Some(state);
             return Err(StoreError::Unavailable("pending subject write".into()));
         }
-        let stored = self.inner.insert_subject(state).await?;
+        let stored = self
+            .inner
+            .publish_fetched_access(mark, previous, state)
+            .await?;
         if self.lose_subject_ack.swap(false, Ordering::SeqCst) {
             return Err(StoreError::Unavailable("lost write acknowledgement".into()));
         }
         Ok(stored)
+    }
+    async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
+        self.inner.insert_subject(state).await
     }
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.inner.replace_unfenced_subject(state).await
@@ -163,13 +180,8 @@ impl AuthStore for ObservedAuthStore {
         revision: u64,
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
-        let stored = self
-            .inner
+        self.inner
             .replace_subject(incarnation, revision, state)
-            .await?;
-        if self.lose_subject_ack.swap(false, Ordering::SeqCst) {
-            return Err(StoreError::Unavailable("lost write acknowledgement".into()));
-        }
-        Ok(stored)
+            .await
     }
 }

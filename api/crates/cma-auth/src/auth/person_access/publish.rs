@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub(super) struct Fetched {
+    pub mark: String,
     pub handle: AccessHandle,
     pub tokens: DurableSubjectTokens,
 }
@@ -33,6 +34,24 @@ fn unavailable() -> StoreError {
 }
 
 impl AuthState {
+    /// A running lease or unreadable row leaves retirement with the owner.
+    // formal: core — Read fresh owner state without starting another renewal. | person_access::stored_access
+    pub async fn retirement_access(&self, owner: &SubjectId) -> Option<StoredAccess> {
+        let row = self.store.subject(owner).await.ok()?;
+        if let Some(row) = &row {
+            row.validate().ok()?;
+            if row.subject != *owner
+                || row
+                    .refresh_lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.expires_at > SystemTime::now())
+            {
+                return None;
+            }
+        }
+        Some(stored(row.as_ref()))
+    }
+
     // formal: core — A write may arrive after readback unless its exact condition has been displaced. | person_access::unconfirmed_write
     pub(in crate::auth) async fn return_if_displaced(
         &self,
@@ -115,8 +134,13 @@ impl AuthState {
         // Only a write error can leave a compare-and-swap still in flight.
         let pending = match previous {
             None => None,
-            Some(expected) => match self.publish_sign_in(expected, next).await {
+            Some(expected) => match self
+                .store
+                .publish_fetched_access(&fetched.mark, expected, next)
+                .await
+            {
                 Ok(true) => {
+                    self.notify_retirement_wake();
                     self.wake_for_access(subject).await;
                     return self.current_access(subject).await;
                 }

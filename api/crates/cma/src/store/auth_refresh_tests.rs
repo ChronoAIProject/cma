@@ -49,7 +49,12 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
         binding_id: SecretValue::new("fixture-binding-id".into()),
         signing_key: SecretValue::new("fixture-proof-material".into()),
     });
-    assert!(first.insert_subject(original.clone()).await.unwrap());
+    assert!(!first.insert_subject(original.clone()).await.unwrap());
+    let mark = first.access_mark(&original.subject).await.unwrap().unwrap();
+    assert!(first
+        .publish_fetched_access(&mark, cma_auth::SignInSubject::Absent, original.clone())
+        .await
+        .unwrap());
     let rows = client.database(&name).collection::<Document>(SUBJECTS);
     let filter = doc! { "_id": original.subject.as_str() };
     let raw = rows.find_one(filter.clone()).await.unwrap().unwrap();
@@ -89,17 +94,34 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     assert_eq!(current.renewal(), cma_auth::person_access::Renewal::SignIn);
 
     let filter = doc! { "_id": original.subject.as_str() };
-    rows.update_one(filter.clone(), doc! { "$set": { "profile": 42 } }).await.unwrap();
+    rows.update_one(filter.clone(), doc! { "$set": { "profile": 42 } })
+        .await
+        .unwrap();
     assert!(first.subject(&original.subject).await.is_err());
-    assert_eq!(first.erasure_binding(&original.subject).await.unwrap(), original.access_handle);
+    assert_eq!(
+        first.erasure_binding(&original.subject).await.unwrap(),
+        original.access_handle
+    );
     let other = MongoAuthStore::handles(
-        &client.database(&name), "unavailable-deployment",
+        &client.database(&name),
+        "unavailable-deployment",
         &AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap(),
-    ).unwrap();
-    assert!(matches!(other.erasure_binding(&original.subject).await, Err(StoreError::Unavailable(_))));
-    rows.update_one(filter, doc! { "$unset": { "access_signing_key": 1 } }).await.unwrap();
-    assert!(matches!(second.erasure_binding(&original.subject).await, Err(StoreError::Malformed(_))));
-    auth.return_access_for_erasure(&original.subject).await.unwrap();
+    )
+    .unwrap();
+    assert!(matches!(
+        other.erasure_binding(&original.subject).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    rows.update_one(filter, doc! { "$unset": { "access_signing_key": 1 } })
+        .await
+        .unwrap();
+    assert!(matches!(
+        second.erasure_binding(&original.subject).await,
+        Err(StoreError::Malformed(_))
+    ));
+    auth.return_access_for_erasure(&original.subject)
+        .await
+        .unwrap();
     client.database(&name).drop().await.unwrap();
 }
 
