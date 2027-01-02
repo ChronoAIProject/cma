@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -597,3 +597,3 @@
+         };
+-        if matches!((check.now, check.deadline), (Some(next), Some(end)) if next >= end) {
++        if matches!((check.now, check.deadline), (Some(next), Some(end)) if next > end) {
+             return MissedStep::RecheckControl;

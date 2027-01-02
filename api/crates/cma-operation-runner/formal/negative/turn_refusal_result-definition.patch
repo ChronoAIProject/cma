@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -438,3 +438,3 @@
+                 || (step matches RefusalStep::Write { revision: next, precise: keep, warn }
+-                    && allowed && next as int == revision as int + 1 && keep == precise && warn == legacy_differs)
++                    && allowed && next as int == revision as int + 1 && warn == legacy_differs)
+         }

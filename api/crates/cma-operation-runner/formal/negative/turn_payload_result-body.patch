@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1677,3 +1677,3 @@
+                 && (match (expected.decision, observed.decision) {
+-                (Some(a), Some(b)) => a == b,
++                (Some(a), Some(b)) => a != b,
+                 (None, None) => true,

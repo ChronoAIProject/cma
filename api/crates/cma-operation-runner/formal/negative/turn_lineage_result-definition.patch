@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -720,3 +720,3 @@
+ ) -> bool {
+-    equal <==> (original matches Some(left) && observed matches Some(right)
++    equal ==> (original matches Some(left) && observed matches Some(right)
+         && left.agent@ == right.agent@ && left.created@ == right.created@ && left.owner@ == right.owner@
