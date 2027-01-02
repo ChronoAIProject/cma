@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_rollback_rules.rs
++++ b/src/operation_rules/restart_rollback_rules.rs
+@@ -102,5 +102,5 @@
+         stopped_at: at,
+         updated_at: at,
+-        authority,
++        authority: 0,
+         revision: revision.checked_add(1)?,
+         clear_debt: true,

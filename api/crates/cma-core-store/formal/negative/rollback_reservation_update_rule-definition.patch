@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -24,7 +24,5 @@
+         &&& (initial && server is Some ==> {
+             &&& until >= expiry
+-            &&& until as int >= server->Some_0 as int + 5_000 || until == i64::MAX
+-            &&& until == expiry || until as int == server->Some_0 as int + 5_000
+-                || until == i64::MAX && server->Some_0 as int + 5_000 > i64::MAX as int
++            &&& until >= server->Some_0
+         })
+     })

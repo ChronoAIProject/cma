@@ -1,0 +1,11 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -83,6 +83,6 @@
+ ) -> bool {
+     &&& (step is Read <==> found is None)
+-    &&& (step is Unconfirmed <==> found == Some(false))
+-    &&& (step is DecodeLease <==> found == Some(true) && lease is None)
++    &&& (step is Unconfirmed ==> found is Some)
++    &&& (step is DecodeLease ==> found == Some(true) && lease is None)
+     &&& (step is Applied <==> found == Some(true) && lease is Some)
+     &&& (step matches ReservationRead::Applied(held) ==> lease == Some(held))

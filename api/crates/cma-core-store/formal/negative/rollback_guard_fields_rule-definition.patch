@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_rollback_rules_spec.rs
++++ b/src/operation_rules/restart_rollback_rules_spec.rs
+@@ -9,5 +9,5 @@
+     &&& (fields.deadline_alternative is Some <==> guard is Deadline)
+     &&& (fields.deadline_alternative matches Some(op) ==> op@ == "$gte"@)
+-    &&& (fields.cutoff is Some <==> guard is Deadline)
++    &&& (fields.cutoff is Some ==> guard is Deadline)
+     &&& (fields.cutoff matches Some((op, calculation, headroom)) ==>
+         op@ == "$lte"@ && calculation@ == "$subtract"@ && headroom == 4_000)

@@ -9,3 +9,5 @@ pub mod startup_failure_rules;
 pub mod restart_ready_rules;
 
 pub mod restart_pin_rules;
+
+pub mod restart_rollback_rules;

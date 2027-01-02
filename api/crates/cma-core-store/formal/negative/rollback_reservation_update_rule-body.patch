@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_rollback_rules.rs
++++ b/src/operation_rules/restart_rollback_rules.rs
+@@ -61,5 +61,5 @@
+             return ReservationUpdate::ReadClock;
+         };
+-        let candidate = i128::from(now) + 5_000;
++        let candidate = i128::from(now) + 4_000;
+         if candidate > i128::from(i64::MAX) {
+             i64::MAX
