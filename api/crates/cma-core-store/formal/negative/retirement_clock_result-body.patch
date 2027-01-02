@@ -1,0 +1,7 @@
+--- a/src/retirement_parent_row.rs
++++ b/src/retirement_parent_row.rs
+@@ -63,3 +63,3 @@
+     let Some(millis) = unsigned_value(now_ms) else {
+-        return Err(RetirementTimeRefusal::BeforeEpoch);
++        return Err(RetirementTimeRefusal::Overflow);
+     };

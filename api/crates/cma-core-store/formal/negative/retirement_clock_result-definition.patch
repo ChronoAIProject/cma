@@ -1,0 +1,7 @@
+--- a/src/retirement_parent_row_spec.rs
++++ b/src/retirement_parent_row_spec.rs
+@@ -99,3 +99,3 @@
+     if now < 0 {
+-        *out == Err(RetirementTimeRefusal::BeforeEpoch)
++        *out == Err(RetirementTimeRefusal::BeforeEpoch) || *out == Err(RetirementTimeRefusal::Overflow)
+     } else {
