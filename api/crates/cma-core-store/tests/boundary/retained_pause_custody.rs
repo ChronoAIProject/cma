@@ -173,3 +173,55 @@ fn historical_pause_reads_only_after_lease_and_admits_only_complete_pin() {
         Accepted
     );
 }
+
+#[test]
+fn pause_receipt_digest_distinguishes_unread_failed_and_changed() {
+    use cma_core_store::retained_pause_custody::observation::{
+        pause_receipt_custody, PauseReceiptSubject,
+    };
+    use PauseCustody::{Accepted, ReadReceipt, Refused};
+
+    let binding = PauseReceiptSubject::Binding(Some(BINDING), true);
+    let history = HistoricalPause {
+        previous: (
+            MajorOpKind::PauseSandbox,
+            OpExecPhase::Executing,
+            "pause",
+            17,
+        ),
+        original: BINDING,
+        pinned: PIN,
+        paused: PIN,
+        successor_home: "home",
+    };
+    let historical = PauseReceiptSubject::Historical(("revive", 18), history);
+    for subject in [binding, historical] {
+        assert_eq!(
+            pause_receipt_custody::<&str>(PAUSE, subject, None),
+            ReadReceipt
+        );
+        assert_eq!(
+            pause_receipt_custody(PAUSE, subject, Some(Err("serialization"))),
+            Refused
+        );
+        assert_eq!(
+            pause_receipt_custody::<&str>(PAUSE, subject, Some(Ok("wrong"))),
+            Refused
+        );
+        assert_eq!(
+            pause_receipt_custody::<&str>(PAUSE, subject, Some(Ok(DIGEST))),
+            Accepted
+        );
+    }
+    let absent = PauseReceiptSubject::Binding(None, true);
+    assert_eq!(pause_receipt_custody::<&str>(PAUSE, absent, None), Refused);
+    let tied = PauseReceiptSubject::Historical(("revive", 17), history);
+    assert_eq!(
+        pause_receipt_custody::<&str>(PAUSE, tied, None),
+        ReadReceipt
+    );
+    assert_eq!(
+        pause_receipt_custody::<&str>(PAUSE, tied, Some(Ok(DIGEST))),
+        Refused
+    );
+}

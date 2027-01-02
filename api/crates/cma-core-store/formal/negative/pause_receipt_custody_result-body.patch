@@ -1,0 +1,7 @@
+--- a/src/retained_pause_custody/observation.rs
++++ b/src/retained_pause_custody/observation.rs
+@@ -29,3 +29,3 @@
+         Some(Ok(digest)) => PauseReceipt::Observed(Some(digest)),
+-        Some(Err(_)) => PauseReceipt::Observed(None),
++        Some(Err(_)) => PauseReceipt::Unread,
+     };

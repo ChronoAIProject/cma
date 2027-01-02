@@ -1,0 +1,8 @@
+--- a/src/retained_pause_custody/observation_spec.rs
++++ b/src/retained_pause_custody/observation_spec.rs
+@@ -15,3 +15,4 @@
+         PauseReceiptSubject::Binding(binding, recorded_stop) =>
+-            pause_binding_custody_result(pause, binding, recorded_stop, receipt, answer),
++            pause_binding_custody_result(pause, binding, recorded_stop, receipt, answer)
++                || (answer is Refused && (digest matches Some(Ok(_)))),
+         PauseReceiptSubject::Historical(revive, history) =>

@@ -3,6 +3,8 @@
 use cma_operation_runner::workspace::displacement::{workspace_pause_stop, WorkspaceRuntimePin};
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
+pub mod observation;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
