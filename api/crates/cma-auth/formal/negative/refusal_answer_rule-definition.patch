@@ -1,7 +1,7 @@
 --- a/src/access_offer_spec.rs
 +++ b/src/access_offer_spec.rs
-@@ -10,3 +10,3 @@
+@@ -12,3 +12,3 @@
      if application && metadata {
 -        result == Some(FetchAnswer::Unclear)
-+        result.is_some()
++        fields.readable ==> result == Some(FetchAnswer::Unclear)
      } else if consent && !link {

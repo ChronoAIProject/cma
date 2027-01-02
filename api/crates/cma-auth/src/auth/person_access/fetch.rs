@@ -277,7 +277,7 @@ struct Issuance {
     expires_in: Option<serde::de::IgnoredAny>,
 }
 
-// formal: core — Report non-null or unreadable issuance fields separately from the original refusal. | access_offer::refusal_answer
+// formal: core — Pass the extra decoder result separately from each non-null field of the refusal. | access_offer::refusal_answer
 pub(in crate::auth) fn read_refusal(status: u16, bytes: &[u8], link: bool) -> Option<FetchAnswer> {
     let body: Refusal = serde_json::from_slice(bytes).ok()?;
     let issuance = serde_json::from_slice::<Issuance>(bytes).ok();
@@ -287,12 +287,13 @@ pub(in crate::auth) fn read_refusal(status: u16, bytes: &[u8], link: bool) -> Op
         crate::access_offer::IssuanceFields {
             binding_id: body.binding_id.is_some(),
             access_token: body.access_token.is_some(),
-            refresh_token: issuance.as_ref().is_none_or(|v| v.refresh_token.is_some()),
-            token_type: issuance.as_ref().is_none_or(|v| v.token_type.is_some()),
+            readable: issuance.is_some(),
+            refresh_token: issuance.as_ref().is_some_and(|v| v.refresh_token.is_some()),
+            token_type: issuance.as_ref().is_some_and(|v| v.token_type.is_some()),
             issued_token_type: issuance
                 .as_ref()
-                .is_none_or(|v| v.issued_token_type.is_some()),
-            expires_in: issuance.as_ref().is_none_or(|v| v.expires_in.is_some()),
+                .is_some_and(|v| v.issued_token_type.is_some()),
+            expires_in: issuance.as_ref().is_some_and(|v| v.expires_in.is_some()),
         },
         link,
     )

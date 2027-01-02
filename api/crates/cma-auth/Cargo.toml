@@ -875,6 +875,7 @@ items = [
     "access_offer::IssuanceFields::binding_id",
     "access_offer::IssuanceFields::expires_in",
     "access_offer::IssuanceFields::issued_token_type",
+    "access_offer::IssuanceFields::readable",
     "access_offer::IssuanceFields::refresh_token",
     "access_offer::IssuanceFields::token_type",
     "access_offer::OfferEvent",
