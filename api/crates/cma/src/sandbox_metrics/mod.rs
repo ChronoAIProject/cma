@@ -4,6 +4,7 @@ mod allocation_maintenance;
 mod diagnostics;
 mod measured;
 mod observer;
+#[path = "projection_ports.rs"]
 mod projection;
 mod report;
 #[cfg(test)]

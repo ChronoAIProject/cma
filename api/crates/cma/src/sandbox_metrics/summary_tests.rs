@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    sandbox_metrics::projection::{add_summary, Accumulator},
+    sandbox_metrics::projection::{add_summary, row as projected_row, Accumulator},
     store::{sandbox_metric_rollups::LiveReading, usage_reports::inventory::Inventory},
 };
 use layer2_core::{
@@ -211,7 +211,7 @@ fn fresh_and_stale_rows_keep_fresh_observed_at_and_partial_state() {
         ] {
             let acc = acc_with(covered(vals, rollup_ts, Some(avail as f64)), 60.0);
             let lr = live(owner, live_at, vals, f64::from(disk) * GIB);
-            let r = acc.row(&inventory(id, owner, true, disk), Some(&lr), &report);
+            let r = projected_row(&acc, &inventory(id, owner, true, disk), Some(&lr), &report);
             add_summary(&mut summary, &r, &mut fleet, &acc);
         }
 
@@ -227,7 +227,8 @@ fn fresh_and_stale_rows_keep_fresh_observed_at_and_partial_state() {
             acc_with(Default::default(), 60.0)
         };
         let stale_live = live("owner-3", stale_ts, stale_vals, 50.0 * GIB);
-        let stale_row = stale_acc.row(
+        let stale_row = projected_row(
+            &stale_acc,
             &inventory("sbx_stale", "owner-3", true, 50),
             Some(&stale_live),
             &report,
@@ -282,7 +283,8 @@ fn fresh_and_paused_rows_ignore_paused_stale_timestamp() {
         60.0,
     );
     let lr = live("owner-1", fresh, vals, 10.0 * GIB);
-    let r = acc.row(
+    let r = projected_row(
+        &acc,
         &inventory("sbx_active", "owner-1", true, 10),
         Some(&lr),
         &report,
@@ -291,7 +293,8 @@ fn fresh_and_paused_rows_ignore_paused_stale_timestamp() {
 
     let p_acc = acc_with(Default::default(), 0.0);
     let p_lr = live("owner-2", paused, [2.0, 3.0 * GIB, 4.0 * GIB], 20.0 * GIB);
-    let p_row = p_acc.row(
+    let p_row = projected_row(
+        &p_acc,
         &inventory("sbx_paused", "owner-2", false, 20),
         Some(&p_lr),
         &report,
@@ -336,7 +339,7 @@ fn all_stale_rows_return_stale_with_null_latest_and_retained_last_observed() {
     ] {
         let acc = acc_with(Default::default(), 60.0);
         let lr = live(owner, ts, vals, 10.0 * GIB);
-        let r = acc.row(&inventory(id, owner, true, 10), Some(&lr), &report);
+        let r = projected_row(&acc, &inventory(id, owner, true, 10), Some(&lr), &report);
         assert_eq!(r.measured.cpu.state, Stale);
         add_summary(&mut summary, &r, &mut fleet, &acc);
     }

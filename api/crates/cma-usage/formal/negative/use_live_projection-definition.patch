@@ -1,0 +1,5 @@
+--- a/src/report_projection_rules_spec.rs
++++ b/src/report_projection_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    use_live <==> owner_matches && newer && inside_cutoff
++    owner_matches && newer && inside_cutoff ==> use_live

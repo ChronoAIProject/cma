@@ -1,8 +1,17 @@
-use crate::store::{sandbox_metric_rollups::LiveReading, usage_reports::inventory::{authoritative_sandbox, Inventory}};
-use layer2_core::sandbox_metrics::*;
+//! Assemble observational Sandbox usage rows and fleet counters.
+use crate::{
+    fleet_summary::Fleet,
+    metric_rollups::LiveReading,
+    report_inventory_rules::report_inventory_owner,
+    report_projection_rules::{
+        fleet_row_count, keep_report_bucket, use_live_projection, FleetRowFacts,
+    },
+    sandbox_metrics::*,
+    sandbox_usage::SandboxUsage,
+};
 use std::collections::BTreeMap;
 
-pub(super) struct Accumulator {
+pub struct Accumulator {
     pub allocation: AllocatedPeriod,
     continuity: Option<allocation::Continuity>,
     pub expectations: Vec<allocation::Expectation>,
@@ -10,6 +19,7 @@ pub(super) struct Accumulator {
     pub buckets: [BTreeMap<u64, series::Bucket>; 3],
 }
 impl Default for Accumulator {
+    // formal: no decision — Initialize the accumulator with the original empty counters and complete allocation coverage.
     fn default() -> Self {
         Self {
             allocation: AllocatedPeriod {
@@ -24,6 +34,7 @@ impl Default for Accumulator {
     }
 }
 impl Accumulator {
+    // formal: core — Delegate the original coverage and continuity fold with the actual retained allocation. | sandbox_metrics::allocation::midnight::Continuity::merge_slice
     pub fn add_allocation(&mut self, projection: allocation::Projection) {
         projection.merge_into(
             &mut self.allocation,
@@ -31,6 +42,7 @@ impl Accumulator {
             &mut self.expectations,
         );
     }
+    // formal: core — Apply the original sample sums and retain buckets with actual coverage or expectation. | report_projection_rules::keep_report_bucket
     pub fn add(&mut self, minutes: &[Minute], query: &ReportQuery, range: Range) {
         for (metric, total) in [Metric::Cpu, Metric::Memory, Metric::Disk]
             .into_iter()
@@ -40,7 +52,7 @@ impl Accumulator {
                 total.merge(&minute.metrics[metric.index()]);
             }
             for b in series::buckets(minutes, metric, range, query.step_seconds) {
-                if b.covered_seconds == 0. && b.expected_seconds == 0. {
+                if !keep_report_bucket(b.covered_seconds == 0., b.expected_seconds == 0.) {
                     continue;
                 }
                 self.buckets[metric.index()]
@@ -50,8 +62,14 @@ impl Accumulator {
             }
         }
     }
-    pub fn row(&self, item: &Inventory, live: Option<&LiveReading>, report: &Report) -> Row {
-        let state = &item.state;
+    // formal: core — Admit live evidence using the row's actual owner, retained timestamp and report cutoff. | report_projection_rules::use_live_projection
+    pub fn row(
+        &self,
+        state: &SandboxUsage,
+        live: Option<&LiveReading>,
+        report: &Report,
+        metadata: RowMetadata,
+    ) -> Row {
         let allocation = state.current_allocation();
         let measurements = [Metric::Cpu, Metric::Memory, Metric::Disk].map(|metric| {
             let mut a = self.metrics[metric.index()].clone();
@@ -63,13 +81,15 @@ impl Accumulator {
             let unknown =
                 (expected - a.expected_seconds).max(0.) + self.allocation.unknown_seconds as f64;
             a.expected_seconds = a.expected_seconds.max(expected);
-            if let Some(live) = live.filter(|l| l.owner == state.owner.as_str()) {
+            if let Some(live) = live {
                 let current = &live.metrics[metric.index()];
-                if current.observed_at > a.observed_at
-                    && current
+                if use_live_projection(
+                    report_inventory_owner(state.owner.as_str(), &live.owner),
+                    current.observed_at > a.observed_at,
+                    current
                         .observed_at
-                        .is_some_and(|t| t <= report.as_of as f64)
-                {
+                        .is_some_and(|t| t <= report.as_of as f64),
+                ) {
                     a.observed_at = current.observed_at;
                     a.latest = current.latest;
                     a.latest_capacity = current.latest_capacity;
@@ -78,9 +98,6 @@ impl Accumulator {
             Measurement::project(&a, metric, report.as_of, allocation.running, unknown)
         });
         let [cpu, memory, disk] = measurements;
-        let status = authoritative_sandbox(item)
-            .map(|sandbox| sandbox.status.name().to_string())
-            .unwrap_or_else(|| state.status.clone());
         Row {
             sandbox_id: state.sandbox_id.to_string(),
             name: state.name.clone(),
@@ -88,18 +105,11 @@ impl Accumulator {
                 subject: state.owner.to_string(),
                 display_name: None,
             },
-            status,
+            status: metadata.status,
             lifecycle: None,
-            runtime_version: authoritative_sandbox(item)
-                .and_then(|s| {
-                    s.runtime
-                        .as_ref()
-                        .or(s.lifecycle.suspended_runtime.as_deref())
-                })
-                .map(|r| r.runtime_version.clone()),
-            agent_count: item.agent_count,
-            last_activity_at: authoritative_sandbox(item)
-                .and_then(|s| layer2_core::seconds_from_rfc3339(&s.last_activity_at)),
+            runtime_version: metadata.runtime_version,
+            agent_count: metadata.agent_count,
+            last_activity_at: metadata.last_activity_at,
             allocation: Capacity {
                 cpu_cores: allocation.cpu_millis as f64 / 1000.,
                 memory_bytes: allocation.memory_mib as f64 * 1_048_576.,
@@ -112,31 +122,43 @@ impl Accumulator {
         }
     }
 }
-pub(super) fn add_summary(
-    summary: &mut Summary,
-    row: &Row,
-    aggregate: &mut super::summary::Fleet,
-    value: &Accumulator,
-) {
+pub struct RowMetadata {
+    pub status: String,
+    pub runtime_version: Option<String>,
+    pub agent_count: u64,
+    pub last_activity_at: Option<u64>,
+}
+
+// formal: core — Select fleet running, coverage and exclusion from the original measurement fields. | report_projection_rules::fleet_row_count
+pub fn add_summary(summary: &mut Summary, row: &Row, aggregate: &mut Fleet, value: &Accumulator) {
+    let metric_incomplete = |metric: &Measurement| {
+        metric.coverage_ratio.is_none_or(|value| value < 0.999)
+            || metric.unknown_mapping_seconds > 0.0
+    };
+    let count = fleet_row_count(&FleetRowFacts {
+        stopped: row.measured.cpu.state == MetricState::NotRunning,
+        cpu: row.measured.cpu.latest.is_some(),
+        memory: row.measured.memory.latest.is_some(),
+        disk: row.measured.disk.latest.is_some(),
+        cpu_incomplete: metric_incomplete(&row.measured.cpu),
+        memory_incomplete: metric_incomplete(&row.measured.memory),
+        disk_incomplete: metric_incomplete(&row.measured.disk),
+    });
     summary.sandbox_count += 1;
-    summary.running_count += u64::from(row.measured.cpu.state != MetricState::NotRunning);
+    summary.running_count += count.running;
     summary.allocated_period.merge(&row.allocated_period);
     summary.total_allocated_capacity.cpu_cores += row.allocation.cpu_cores;
     summary.total_allocated_capacity.memory_bytes += row.allocation.memory_bytes;
     summary.total_allocated_capacity.disk_bytes += row.allocation.disk_bytes;
-    if row.measured.cpu.latest.is_some() {
+    if count.covered_cpu {
         summary.covered_allocated_capacity.cpu_cores += row.allocation.cpu_cores;
     }
-    if row.measured.memory.latest.is_some() {
+    if count.covered_memory {
         summary.covered_allocated_capacity.memory_bytes += row.allocation.memory_bytes;
     }
-    if row.measured.disk.latest.is_some() {
+    if count.covered_disk {
         summary.covered_allocated_capacity.disk_bytes += row.allocation.disk_bytes;
     }
-    summary.excluded_count += u64::from(
-        [&row.measured.cpu, &row.measured.memory, &row.measured.disk]
-            .iter()
-            .any(|m| m.coverage_ratio.is_none_or(|v| v < 0.999) || m.unknown_mapping_seconds > 0.),
-    );
+    summary.excluded_count += count.excluded;
     aggregate.add(row, &value.metrics);
 }

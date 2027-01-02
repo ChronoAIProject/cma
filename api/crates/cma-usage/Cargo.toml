@@ -7472,3 +7472,42 @@ items = [
     "fleet_summary::Fleet::measured",
     "fleet_summary::Fleet::totals",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project Sandbox usage report rows and sum measured fleet coverage."
+items = [
+    "report_projection",
+    "report_projection::Accumulator",
+    "report_projection::Accumulator::add",
+    "report_projection::Accumulator::add_allocation",
+    "report_projection::Accumulator::allocation",
+    "report_projection::Accumulator::buckets",
+    "report_projection::Accumulator::expectations",
+    "report_projection::Accumulator::metrics",
+    "report_projection::Accumulator::row",
+    "report_projection::RowMetadata",
+    "report_projection::RowMetadata::agent_count",
+    "report_projection::RowMetadata::last_activity_at",
+    "report_projection::RowMetadata::runtime_version",
+    "report_projection::RowMetadata::status",
+    "report_projection::add_summary",
+    "report_projection_rules",
+    "report_projection_rules::FleetRowCount",
+    "report_projection_rules::FleetRowCount::covered_cpu",
+    "report_projection_rules::FleetRowCount::covered_disk",
+    "report_projection_rules::FleetRowCount::covered_memory",
+    "report_projection_rules::FleetRowCount::excluded",
+    "report_projection_rules::FleetRowCount::running",
+    "report_projection_rules::FleetRowFacts",
+    "report_projection_rules::FleetRowFacts::cpu",
+    "report_projection_rules::FleetRowFacts::cpu_incomplete",
+    "report_projection_rules::FleetRowFacts::disk",
+    "report_projection_rules::FleetRowFacts::disk_incomplete",
+    "report_projection_rules::FleetRowFacts::memory",
+    "report_projection_rules::FleetRowFacts::memory_incomplete",
+    "report_projection_rules::FleetRowFacts::stopped",
+    "report_projection_rules::fleet_row_count",
+    "report_projection_rules::keep_report_bucket",
+    "report_projection_rules::use_live_projection",
+]

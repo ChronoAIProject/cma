@@ -1,4 +1,4 @@
-use super::projection::{add_summary, Accumulator};
+use super::projection::{add_summary, row as projected_row, Accumulator};
 use cma_usage::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
 use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
@@ -357,7 +357,12 @@ impl MetricsWorkers {
                 let a = accum
                     .remove(item.state.sandbox_id.as_str())
                     .ok_or(MetricsError::Unavailable)?;
-                let row = a.row(item, live.get(item.state.sandbox_id.as_str()), &report);
+                let row = projected_row(
+                    &a,
+                    item,
+                    live.get(item.state.sandbox_id.as_str()),
+                    &report,
+                );
                 if let Some(totals) = &mut totals {
                     totals.add_member(&report, &row.sandbox_id, &a.buckets, &a.expectations)?;
                 }

@@ -467,3 +467,7 @@ pub mod source_metric_wire;
 
 pub mod fleet_display;
 pub mod fleet_summary;
+
+#[cfg(feature = "reporting")]
+pub mod report_projection;
+pub mod report_projection_rules;
