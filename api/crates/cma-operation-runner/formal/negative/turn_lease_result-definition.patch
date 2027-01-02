@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -524,3 +524,3 @@
+     let exact = absent || (identity && lane.unwrap().expires_at@ == command.unwrap().expires_at@);
+-    (exact ==> equal) && (equal ==> exact)
++    (exact ==> equal) && (equal ==> absent || (identity && lane.unwrap().expires_at@.len() == command.unwrap().expires_at@.len()))
+ }

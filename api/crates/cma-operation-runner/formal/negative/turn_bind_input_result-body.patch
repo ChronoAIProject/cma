@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1158,3 +1158,3 @@
+             };
+-            if !log {
++            if log {
+                 return BindInputStep::Conflict;

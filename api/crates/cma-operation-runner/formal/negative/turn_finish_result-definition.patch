@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -514,3 +514,3 @@
+         FinishStep::RetainFailure => accepted && retained is Some,
+-        FinishStep::Apply => accepted && retained is None,
++        FinishStep::Apply => accepted,
+     }
