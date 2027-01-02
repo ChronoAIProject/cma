@@ -1075,3 +1075,16 @@ mod start_agent_memory_records_client;
 mod agent_model_validation_client;
 
 mod prepared_workspace_proof_client;
+#[path = "restart_credit_client.rs"]
+mod restart_credit_client;
+
+#[path = "workspace_displacement_client.rs"]
+mod workspace_displacement_client;
+
+mod workspace_native_pin_client;
+
+#[path = "receiver_claim_rules_client.rs"]
+mod receiver_claim_rules;
+
+#[path = "receiver_custody_rules_client.rs"]
+mod receiver_custody_rules;

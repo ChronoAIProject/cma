@@ -1,4 +1,5 @@
-use cma_sandbox_domain::placement::bucket_assignment_result;
+use cma_sandbox_domain::{ownership::compatible_member, placement::bucket_assignment_result};
+use cma_types::content_digest::order::ordered_permutation;
 
 verus! {
 
@@ -101,6 +102,56 @@ pub open spec fn routing_members_result<'a>(ordered: Seq<&'a Member>, now_ms: i6
         result is Some && result->Some_0@ == selected_prefix(ordered, now_ms, ordered.len())
     } else {
         result is None
+    }
+}
+
+pub open spec fn routing_pairs_match(members: Seq<Member>, pairs: Seq<(&str, &Member)>) -> bool {
+    &&& pairs.len() <= members.len()
+    &&& forall |i: int| 0 <= i < pairs.len()
+        ==> (#[trigger] pairs[i]).0@ == members[i].instance_id@
+            && *pairs[i].1 == members[i]
+}
+
+pub open spec fn routing_projection_matches(pairs: Seq<(&str, &Member)>, ordered: Seq<&Member>) -> bool {
+    &&& ordered.len() <= pairs.len()
+    &&& forall |i: int| 0 <= i < ordered.len() ==> #[trigger] ordered[i] == pairs[i].1
+}
+
+pub open spec fn routing_protocol_compatible(membership: &Membership) -> bool {
+    forall |i: int| 0 <= i < membership.members@.len()
+        ==> compatible_member(#[trigger] membership.members@[i], membership.now_ms)
+}
+
+pub open spec fn ordered_routing_answer<'a>(
+    membership: &Membership,
+    input: Seq<(&str, &'a Member)>,
+    sorted: Seq<(&str, &'a Member)>,
+    ordered: Seq<&'a Member>,
+    result: Result<Vec<&'a Member>, OwnershipError>,
+) -> bool {
+    &&& input.len() == membership.members@.len()
+    &&& routing_pairs_match(membership.members@, input)
+    &&& ordered.len() == sorted.len()
+    &&& routing_projection_matches(sorted, ordered)
+    &&& match result {
+        Ok(selected) => routing_members_result(ordered, membership.now_ms, Some(selected)),
+        Err(OwnershipError::Invalid(message)) =>
+            message@ == "invalid or duplicate membership identity"@
+                && routing_members_result(ordered, membership.now_ms, None),
+        _ => false,
+    }
+}
+
+pub open spec fn eligible_members_result<'a>(
+    membership: &Membership,
+    result: Result<Vec<&'a Member>, OwnershipError>,
+) -> bool {
+    if routing_protocol_compatible(membership) {
+        exists |input: Seq<(&str, &'a Member)>, sorted: Seq<(&str, &'a Member)>, ordered: Seq<&'a Member>|
+            #[trigger] ordered_routing_answer(membership, input, sorted, ordered, result)
+                && ordered_permutation(input, sorted)
+    } else {
+        result is Err && result->Err_0 is IncompatibleProtocol
     }
 }
 
