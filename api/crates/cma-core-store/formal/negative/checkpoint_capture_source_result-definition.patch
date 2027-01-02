@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -45,3 +45,3 @@
+         Some((next, StoredValue::Present(capture))) => result == Ok(Some((next, capture))),
+-        Some((_, StoredValue::Malformed)) => result matches Err(error) && error@ == "invalid historical checkpoint capture authority"@,
++        Some((_, StoredValue::Malformed)) => (result matches Err(error) && error@ == "invalid historical checkpoint capture authority"@) || result == Ok(None),
+         Some((_, StoredValue::Absent)) | None => result == Ok(None),

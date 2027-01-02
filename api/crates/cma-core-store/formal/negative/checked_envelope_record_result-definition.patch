@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -111,3 +111,3 @@
+         Ok(EnvelopeReading::WriterDisagrees) => result matches Err(error) && error@ == "ordinary-work writer floor disagrees with envelope"@,
+-        Err(error) => result matches Err(actual) && actual@ == error@,
++        Err(error) => (result matches Err(actual) && actual@ == error@) || result == Ok(record),
+     }

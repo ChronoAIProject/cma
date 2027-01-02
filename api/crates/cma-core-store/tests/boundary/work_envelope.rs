@@ -293,3 +293,53 @@ fn a_stored_lease_reports_its_first_defect() {
         );
     }
 }
+
+#[test]
+fn work_envelope_does_not_interpret_malformed_lifecycle_as_missing() {
+    use cma_core_store::work_schema::envelope::{read, take_record};
+    use mongodb::bson::{doc, Bson, Document};
+
+    for original in [doc! { "work": {} }, doc! { "work": {}, "lifecycle": {} }] {
+        let mut row = doc! { "document_schema_version": 1, "record": original.clone() };
+        assert_eq!(read::<Document>(&row), Ok(original.clone()));
+        assert_eq!(take_record::<Document>(&mut row), Ok(original));
+        assert_eq!(row.get_document("record").unwrap(), &doc! {});
+    }
+    for invalid in [
+        Bson::Null,
+        Bson::Boolean(false),
+        Bson::Int64(7),
+        Bson::String("foreign".into()),
+        Bson::Array(vec![]),
+    ] {
+        let original = doc! { "document_schema_version": 1, "record": {"work": {}, "lifecycle": invalid.clone()} };
+        let mut row = original.clone();
+        assert_eq!(read::<Document>(&row), Err("invalid work lifecycle".into()));
+        assert_eq!(
+            take_record::<Document>(&mut row),
+            Err("invalid work lifecycle".into())
+        );
+        assert_eq!(row, original);
+        let unknown_version = doc! { "document_schema_version": 2, "record": {"work": {}, "lifecycle": invalid.clone()} };
+        assert_eq!(
+            read::<Document>(&unknown_version),
+            Err("unsupported ordinary-work envelope".into())
+        );
+        let missing_work = doc! { "document_schema_version": 1, "record": {"lifecycle": invalid} };
+        assert_eq!(
+            read::<Document>(&missing_work),
+            Err("missing work state".into())
+        );
+    }
+
+    let origin = doc! { "document_schema_version": 1, "record": { "work": {}, "lifecycle": { "runtime_image_origin": "managed_desktop" } } };
+    assert_eq!(
+        read::<Document>(&origin),
+        Err("runtime image origin disagrees with ordinary-work envelope".into())
+    );
+    let writer = doc! { "document_schema_version": 1, "record": { "work": {"authority_protocol": "renewed_v1"}, "lifecycle": {} } };
+    assert_eq!(
+        read::<Document>(&writer),
+        Err("ordinary-work writer floor disagrees with envelope".into())
+    );
+}

@@ -35,4 +35,12 @@ verus! {
                 && #[trigger] historical_unit_tags()[found]@ == kind@
         }
     }
+
+    pub open spec fn historical_work_document_result<T>(observed: Option<StoredValue<T>>, result: Result<Option<T>, &'static str>) -> bool {
+        match observed {
+            Some(StoredValue::Present(work)) => result == Ok(Some(work)),
+            Some(StoredValue::Malformed) => result matches Err(error) && error@ == "invalid historical sandbox work step"@,
+            Some(StoredValue::Absent) | None => result == Ok(None),
+        }
+    }
 }

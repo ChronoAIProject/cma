@@ -3,6 +3,7 @@
 use super::settled_rollback::{bson_i64, is_settled_rollback_update};
 use super::{normalize_checkpoint_capture, strip_historical_sandbox_work_step};
 use crate::sandbox_storage::operation_readback::PersistedStatus;
+use crate::stored_value::{document as stored_document, readable, StoredNull};
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
@@ -14,7 +15,7 @@ use rules::{
     collection_has_envelope, envelope_reading, generation_agrees, generation_column,
     lease_identity_is_complete, names_kind_and_phase, sandbox_writer_version,
     stored_fence_is_valid, stored_flag_value, stored_origin, stored_protocol, stored_text_is_kept,
-    version_is_supported, version_is_widened, work_version, EnvelopeReading, GenerationColumn,
+    version_is_supported, version_is_widened, work_version, GenerationColumn,
     StoredEnvelope, StoredFlag, StoredGeneration, StoredOrigin, StoredProtocol, StoredText,
     WriterFields, ORDINARY_VERSION,
 };
@@ -221,7 +222,7 @@ pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, St
     decode(std::mem::take(record))
 }
 
-// formal: core — Return the record when its markers agree with the stored version. | BSON Document | Report the version, the protocol, the origin and the presence of the installation proof and of the migration fields. Also decided by work_schema::envelope::rules::stored_protocol, work_schema::envelope::rules::stored_origin, work_schema::envelope::rules::envelope_reading. | work_schema::envelope::rules::version_is_supported
+// formal: core — Return the record when its markers agree with the stored version. | BSON Document | Report the version, the protocol, the origin and the presence of the installation proof and of the migration fields. Reject a malformed lifecycle before deciding the envelope. Also decided by work_schema::envelope::rules::version_is_supported, work_schema::envelope::rules::stored_protocol, work_schema::envelope::rules::stored_origin, work_schema::envelope::rules::envelope_reading, stored_value::rules::readable. | work_schema::envelope::rules::checked_envelope_record
 fn checked_record(document: &Document) -> Result<&Document, String> {
     let version = supported_version(document)?;
     let record = document
@@ -230,32 +231,29 @@ fn checked_record(document: &Document) -> Result<&Document, String> {
     let work = record
         .get_document("work")
         .map_err(|_| "missing work state")?;
-    let lifecycle = record.get_document("lifecycle").ok();
-    let reading = envelope_reading(StoredEnvelope {
-        version,
-        protocol: work
-            .get("authority_protocol")
-            .map_or(StoredProtocol::Absent, |value| {
-                stored_protocol(value.as_str())
+    let reading = readable(
+        stored_document(record.get("lifecycle"), StoredNull::IsMalformed),
+        "invalid work lifecycle",
+    )
+    .map(|lifecycle| {
+        envelope_reading(StoredEnvelope {
+            version,
+            protocol: work
+                .get("authority_protocol")
+                .map_or(StoredProtocol::Absent, |value| {
+                    stored_protocol(value.as_str())
+                }),
+            origin: lifecycle
+                .and_then(|lifecycle| lifecycle.get("runtime_image_origin"))
+                .map_or(StoredOrigin::Absent, |value| stored_origin(value.as_str())),
+            prepared: work.contains_key("prepared_installation_digest"),
+            migration: lifecycle.is_some_and(|lifecycle| {
+                lifecycle.contains_key("custom_runtime")
+                    || lifecycle.contains_key("runtime_migration_admission")
             }),
-        origin: lifecycle
-            .and_then(|lifecycle| lifecycle.get("runtime_image_origin"))
-            .map_or(StoredOrigin::Absent, |value| stored_origin(value.as_str())),
-        prepared: work.contains_key("prepared_installation_digest"),
-        migration: lifecycle.is_some_and(|lifecycle| {
-            lifecycle.contains_key("custom_runtime")
-                || lifecycle.contains_key("runtime_migration_admission")
-        }),
+        })
     });
-    match reading {
-        EnvelopeReading::Accepted => Ok(record),
-        EnvelopeReading::OriginDisagrees => {
-            Err("runtime image origin disagrees with ordinary-work envelope".into())
-        }
-        EnvelopeReading::WriterDisagrees => {
-            Err("ordinary-work writer floor disagrees with envelope".into())
-        }
-    }
+    rules::checked_envelope_record(reading, record).map_err(str::to_owned)
 }
 
 // formal: core — Apply the two retained record corrections and decode the record. | BSON Document and Serde | Pass a refusal on. Also decided by work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle. | work_schema::checkpoint_capture::rules::retained_checkpoint_generation

@@ -1,3 +1,4 @@
+use cma_core_store::stored_value::rules::StoredValue;
 use cma_core_store::work_schema::checkpoint_capture_rules::*;
 use vstd::prelude::*;
 
@@ -41,5 +42,14 @@ verus! {
         let exact = checkpoint_identity_matches("capture", "capture");
         let other = checkpoint_identity_matches("capture ", "capture");
         assert(exact && !other); // checks checkpoint_identity_rule as checkpoint-capture-identity with checkpoint_capture_client::check_text_identity in checkpoint_capture::historical_capture_requires_exact_authority
+    }
+
+    pub fn malformed_checkpoint_capture_is_a_refusal() {
+        let missing_lifecycle = checkpoint_capture_source::<u64>(None);
+        let missing_capture = checkpoint_capture_source::<u64>(Some((Some(13), StoredValue::Absent)));
+        let malformed = checkpoint_capture_source::<u64>(Some((Some(13), StoredValue::Malformed)));
+        let unknown_bound = checkpoint_capture_source(Some((None, StoredValue::Present(17u64))));
+        let present = checkpoint_capture_source(Some((Some(13), StoredValue::Present(19u64))));
+        assert(missing_lifecycle == Ok(None) && missing_capture == Ok(None) && (malformed matches Err(error) && error@ == "invalid historical checkpoint capture authority"@) && unknown_bound == Ok(Some((None,17))) && present == Ok(Some((Some(13),19)))); // checks checkpoint_capture_source_result with checkpoint_capture_client::malformed_checkpoint_capture_is_a_refusal in checkpoint_capture::checkpoint_capture_distinguishes_absence_from_malformed_documents
     }
 }

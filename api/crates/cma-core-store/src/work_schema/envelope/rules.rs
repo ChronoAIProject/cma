@@ -300,3 +300,21 @@ pub fn version_is_widened(version: Option<i64>) -> bool {
 pub fn collection_has_envelope(collection: &str) -> bool {
     collection == "sandboxes" || collection == "workspaces"
 }
+
+// Rule — An envelope whose lifecycle cannot be read keeps the original error. A matching envelope returns the exact checked record; origin and writer discrepancies retain their own refusal reasons.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checked_envelope_record_result(reading, record, result)))]
+pub fn checked_envelope_record<T>(
+    reading: Result<EnvelopeReading, &'static str>,
+    record: T,
+) -> Result<T, &'static str> {
+    match reading {
+        Ok(EnvelopeReading::Accepted) => Ok(record),
+        Ok(EnvelopeReading::OriginDisagrees) => {
+            Err("runtime image origin disagrees with ordinary-work envelope")
+        }
+        Ok(EnvelopeReading::WriterDisagrees) => {
+            Err("ordinary-work writer floor disagrees with envelope")
+        }
+        Err(error) => Err(error),
+    }
+}

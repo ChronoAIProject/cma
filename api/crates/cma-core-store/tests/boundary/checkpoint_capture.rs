@@ -42,3 +42,45 @@ fn historical_capture_requires_exact_authority() {
     assert!(normalize_checkpoint_capture(&mut collision).is_err());
     assert_eq!(collision, record(doc! {"started_at": Bson::Null}));
 }
+
+#[test]
+fn checkpoint_capture_distinguishes_absence_from_malformed_documents() {
+    for original in [
+        doc! { "id": "sandbox" },
+        doc! { "id": "sandbox", "lifecycle": {} },
+        doc! { "id": "sandbox", "lifecycle": { "next_authority": 4_i64, "checkpoint_capture": Bson::Null } },
+        doc! { "id": "sandbox", "lifecycle": { "checkpoint_capture": {"capture_id": "already-normalized", "started_at": "retained stamp"} } },
+    ] {
+        let mut actual = original.clone();
+        assert_eq!(normalize_checkpoint_capture(&mut actual), Ok(()));
+        assert_eq!(actual, original);
+    }
+    for invalid in [
+        Bson::Null,
+        Bson::Boolean(false),
+        Bson::String("foreign".into()),
+        Bson::Array(vec![]),
+    ] {
+        let original = doc! { "id": "sandbox", "lifecycle": invalid };
+        let mut actual = original.clone();
+        assert_eq!(
+            normalize_checkpoint_capture(&mut actual),
+            Err("invalid historical checkpoint capture authority".into())
+        );
+        assert_eq!(actual, original);
+    }
+    for invalid in [
+        Bson::Int64(7),
+        Bson::Boolean(false),
+        Bson::String("foreign".into()),
+        Bson::Array(vec![]),
+    ] {
+        let original = doc! { "id": "sandbox", "lifecycle": { "next_authority": 4_i64, "checkpoint_capture": invalid } };
+        let mut actual = original.clone();
+        assert_eq!(
+            normalize_checkpoint_capture(&mut actual),
+            Err("invalid historical checkpoint capture authority".into())
+        );
+        assert_eq!(actual, original);
+    }
+}

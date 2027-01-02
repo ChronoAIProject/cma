@@ -1,5 +1,7 @@
 //! Exact shapes accepted from pre-numbered Sandbox work records.
 
+use crate::stored_value::rules::StoredValue;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -66,4 +68,16 @@ pub fn historical_step_is_valid(kind: &str, fields: usize, index: Option<i64>) -
         scanned += 1;
     }
     false
+}
+
+// Rule — Only a Sandbox with a present, readable work document can strip a historical step. Absent work skips the strip and malformed work refuses.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_work_document_result(observed, result)))]
+pub fn historical_work_document<T>(
+    observed: Option<StoredValue<T>>,
+) -> Result<Option<T>, &'static str> {
+    match observed {
+        Some(StoredValue::Present(work)) => Ok(Some(work)),
+        Some(StoredValue::Malformed) => Err("invalid historical sandbox work step"),
+        Some(StoredValue::Absent) | None => Ok(None),
+    }
 }

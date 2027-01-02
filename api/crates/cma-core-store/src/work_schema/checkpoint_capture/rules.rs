@@ -1,5 +1,7 @@
 //! Admission and identity checks for the predecessor's checkpoint record.
 
+use crate::stored_value::rules::StoredValue;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -66,4 +68,18 @@ pub fn checkpoint_identity_matches(observed: &str, expected: &str) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_suffix_rule(generation, result)))]
 pub fn checkpoint_has_writer_hold(generation: u64) -> bool {
     generation != 0
+}
+
+// Rule — Normalize only a present checkpoint document, with its exact stored next authority. Missing capture skips normalization and malformed capture refuses it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_capture_source_result(observed, result)))]
+pub fn checkpoint_capture_source<T>(
+    observed: Option<(Option<u64>, StoredValue<T>)>,
+) -> Result<Option<(Option<u64>, T)>, &'static str> {
+    match observed {
+        Some((next_authority, StoredValue::Present(capture))) => {
+            Ok(Some((next_authority, capture)))
+        }
+        Some((_, StoredValue::Malformed)) => Err("invalid historical checkpoint capture authority"),
+        Some((_, StoredValue::Absent)) | None => Ok(None),
+    }
 }

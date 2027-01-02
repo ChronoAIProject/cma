@@ -103,4 +103,14 @@ pub open spec fn lease_fields_rule(kind: bool, phase: bool, named: bool) -> bool
     named <==> kind && phase
 }
 
+
+pub open spec fn checked_envelope_record_result<T>(reading: Result<EnvelopeReading, &'static str>, record: T, result: Result<T, &'static str>) -> bool {
+    match reading {
+        Ok(EnvelopeReading::Accepted) => result == Ok(record),
+        Ok(EnvelopeReading::OriginDisagrees) => result matches Err(error) && error@ == "runtime image origin disagrees with ordinary-work envelope"@,
+        Ok(EnvelopeReading::WriterDisagrees) => result matches Err(error) && error@ == "ordinary-work writer floor disagrees with envelope"@,
+        Err(error) => result matches Err(actual) && actual@ == error@,
+    }
+}
+
 }
