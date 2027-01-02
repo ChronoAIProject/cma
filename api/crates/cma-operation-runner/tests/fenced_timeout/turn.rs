@@ -1632,3 +1632,31 @@ fn claim_access_excludes_foreign_actors_and_previously_dispatched_work() {
     assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: true }), Execute);
     assert_eq!(turn_claim_access(ClaimAccess::Effective { valid: false }), Conflict);
 }
+
+#[test]
+fn interrupt_preserves_status_first_send_and_dispatch_refusal_order() {
+    use InterruptStep::*;
+    let status = |mode, turn| turn_interrupt_gate(InterruptCheck::Status { mode, turn });
+    assert_eq!(status(InterruptMode::Other, None), StatusConflict);
+    assert_eq!(status(InterruptMode::Working, Some(0)), NoActiveTurn);
+    assert_eq!(status(InterruptMode::WaitingApproval, None), NoActiveTurn);
+    assert_eq!(status(InterruptMode::Working, Some(1)), RequestProof);
+    assert_eq!(status(InterruptMode::WaitingApproval, Some(9)), RequestProof);
+    let first = |delivery| turn_interrupt_gate(InterruptCheck::First { delivery });
+    for state in [FirstSend::Queued, FirstSend::DispatchFenced, FirstSend::RecoveryRequired] {
+        assert_eq!(first(Some(state)), FirstReserved);
+    }
+    for state in [FirstSend::WriteConfirmed, FirstSend::ExecutionObserved, FirstSend::Completed, FirstSend::Failed] {
+        assert_eq!(first(Some(state)), CheckOperation);
+    }
+    assert_eq!(first(None), CheckOperation);
+    let operation = |installing, dispatch| turn_interrupt_gate(InterruptCheck::Operation { installing, dispatch });
+    let fenced = Some((LedgerDelivery::DispatchFenced, 4));
+    let uncertain = Some((LedgerDelivery::RecoveryRequired, 7));
+    assert_eq!(operation(true, fenced), StatusConflict);
+    assert_eq!(operation(true, uncertain), StatusConflict);
+    assert_eq!(operation(false, fenced), InProgress(4));
+    assert_eq!(operation(false, uncertain), RecoveryRequired(7));
+    assert_eq!(operation(false, None), CheckParent);
+    assert_eq!(operation(false, Some((LedgerDelivery::WriteConfirmed, 9))), CheckParent);
+}

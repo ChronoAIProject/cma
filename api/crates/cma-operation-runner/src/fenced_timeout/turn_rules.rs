@@ -2419,3 +2419,75 @@ pub fn turn_claim_access(check: ClaimAccess<'_>) -> ClaimAccessStep {
         ClaimAccess::Effective { valid } => if valid { Execute } else { Conflict },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptMode {
+    Working,
+    WaitingApproval,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FirstSend {
+    Queued,
+    DispatchFenced,
+    RecoveryRequired,
+    WriteConfirmed,
+    ExecutionObserved,
+    Completed,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptCheck {
+    Status { mode: InterruptMode, turn: Option<u64> },
+    First { delivery: Option<FirstSend> },
+    Operation { installing: bool, dispatch: Option<(LedgerDelivery, u64)> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptStep {
+    StatusConflict,
+    NoActiveTurn,
+    RequestProof,
+    FirstReserved,
+    CheckOperation,
+    InProgress(u64),
+    RecoveryRequired(u64),
+    CheckParent,
+}
+
+// Rule — Require an active turn before asking for send proof, then preserve dispatch refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_interrupt_gate_result(check, step),
+))]
+pub fn turn_interrupt_gate(check: InterruptCheck) -> InterruptStep {
+    use InterruptStep::*;
+    match check {
+        InterruptCheck::Status { mode, turn } => {
+            if matches!(mode, InterruptMode::Other) {
+                return StatusConflict;
+            }
+            if matches!(turn, Some(active) if active > 0) { RequestProof } else { NoActiveTurn }
+        }
+        InterruptCheck::First { delivery } => match delivery {
+            Some(FirstSend::Queued | FirstSend::DispatchFenced | FirstSend::RecoveryRequired) =>
+                FirstReserved,
+            _ => CheckOperation,
+        },
+        InterruptCheck::Operation { installing, dispatch } => {
+            if installing {
+                return StatusConflict;
+            }
+            match dispatch {
+                Some((LedgerDelivery::DispatchFenced, sequence)) => InProgress(sequence),
+                Some((LedgerDelivery::RecoveryRequired, sequence)) => RecoveryRequired(sequence),
+                _ => CheckParent,
+            }
+        }
+    }
+}

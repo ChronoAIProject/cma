@@ -1061,6 +1061,15 @@ pub fn check_turn_claim_access(check: ClaimAccess<'_>) {
     let other = turn_claim_access(ClaimAccess::Personal {
         caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("b"), continuation: false,
     });
+    let foreign = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("b"), direct_subject: Some("a"), continuation: false,
+    });
+    let indirect = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: None, continuation: false,
+    });
+    let continuation = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("a"), continuation: true,
+    });
     let org = turn_claim_access(ClaimAccess::Personal {
         caller: "a", owner: TurnOwner::Organization("a"), direct_subject: Some("a"), continuation: false,
     });
@@ -1079,9 +1088,41 @@ pub fn check_turn_claim_access(check: ClaimAccess<'_>) {
     let changed = turn_claim_access(ClaimAccess::Effective { valid: false });
     let ghost exact = (step is Fund ==> (check matches ClaimAccess::Held { valid, dispatched }
         && valid && !dispatched)) && personal is ReadLease && other is Forbidden && org is Forbidden
+        && foreign is Forbidden && indirect is Forbidden && continuation is Forbidden
         && authorized is ValidateLedger && unguarded is Forbidden && corrupt is Corrupt && checked is CheckAuthority
         && denied is Forbidden && allowed is ReadLease && missing is Conflict && present is CheckLease
         && retained is Conflict && stale is Conflict && live is Fund && effective is Execute && changed is Conflict;
     assert(exact); // checks turn_claim_access_result with turn_client::check_turn_claim_access in fenced_timeout::turn::claim_access_excludes_foreign_actors_and_previously_dispatched_work
+}
+
+pub fn check_turn_interrupt_gate(check: InterruptCheck) {
+    let step = turn_interrupt_gate(check);
+    let refused = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Other, turn: None });
+    let zero = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(0) });
+    let absent = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::WaitingApproval, turn: None });
+    let active = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(1) });
+    let approval = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::WaitingApproval, turn: Some(3) });
+    let first = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Queued) });
+    let fenced = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::DispatchFenced) });
+    let pending = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::RecoveryRequired) });
+    let confirmed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::WriteConfirmed) });
+    let busy = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: true, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
+    });
+    let running = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
+    });
+    let recovery = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::RecoveryRequired, 7)),
+    });
+    let clear = turn_interrupt_gate(InterruptCheck::Operation { installing: false, dispatch: None });
+    let ghost exact = (step is RequestProof ==> (check matches InterruptCheck::Status { mode, turn }
+        && !(mode is Other) && (turn matches Some(seq) && seq > 0)))
+        && refused is StatusConflict && zero is NoActiveTurn && absent is NoActiveTurn
+        && active is RequestProof && approval is RequestProof && first is FirstReserved
+        && fenced is FirstReserved && pending is FirstReserved && confirmed is CheckOperation
+        && busy is StatusConflict && running == InterruptStep::InProgress(4)
+        && recovery == InterruptStep::RecoveryRequired(7) && clear is CheckParent;
+    assert(exact); // checks turn_interrupt_gate_result with turn_client::check_turn_interrupt_gate in fenced_timeout::turn::interrupt_preserves_status_first_send_and_dispatch_refusal_order
 }
 }

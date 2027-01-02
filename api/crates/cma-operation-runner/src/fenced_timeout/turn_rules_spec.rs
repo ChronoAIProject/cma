@@ -774,4 +774,28 @@ pub open spec fn turn_claim_access_result(check: ClaimAccess<'_>, step: ClaimAcc
         ClaimAccess::Effective { valid } => (step is Execute && valid) || (step is Conflict && !valid),
     }
 }
+
+pub open spec fn turn_interrupt_gate_result(check: InterruptCheck, step: InterruptStep) -> bool {
+    match check {
+        InterruptCheck::Status { mode, turn } => {
+            let active = turn matches Some(sequence) && sequence > 0;
+            (step is StatusConflict && mode is Other)
+                || (step is NoActiveTurn && !(mode is Other) && !active)
+                || (step is RequestProof && !(mode is Other) && active)
+        }
+        InterruptCheck::First { delivery } => {
+            let blocked = delivery matches Some(state)
+                && (state is Queued || state is DispatchFenced || state is RecoveryRequired);
+            (step is FirstReserved && blocked) || (step is CheckOperation && !blocked)
+        }
+        InterruptCheck::Operation { installing, dispatch } => {
+            let fenced = dispatch matches Some((state, _)) && state is DispatchFenced;
+            let recovery = dispatch matches Some((state, _)) && state is RecoveryRequired;
+            (step is StatusConflict && installing)
+                || (!installing && ((step matches InterruptStep::InProgress(seq) && fenced && seq == dispatch.unwrap().1)
+                    || (step matches InterruptStep::RecoveryRequired(seq) && recovery && seq == dispatch.unwrap().1)
+                    || (step is CheckParent && !fenced && !recovery)))
+        }
+    }
+}
 }
