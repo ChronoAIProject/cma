@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -345,3 +345,3 @@
+     match stage {
+-        RunningStep::Running => Some(observed),
++        RunningStep::Conflict => Some(observed),
+         _ => None,
