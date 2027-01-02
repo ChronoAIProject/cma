@@ -15,7 +15,7 @@ use cma_core_store::rules::{
 #[cfg(test)]
 use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lifecycle::{ActiveOpLease, MajorOpKind},
     retirement_archive::RetirementArchiveReceipt,
     Sandbox, SandboxStatus,
 };
@@ -422,18 +422,18 @@ fn binary(bytes: &[u8]) -> Bson {
     })
 }
 
+// formal: no decision — Decode the original lease and pass its fields and the exact slot lookup to cma_core_store::retirement_archive::seal_rules::archive_original_fence.
 fn retirement_fence(row: &Document) -> Result<u64> {
     let lease: ActiveOpLease =
         mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or(REFUSED)?.clone())
             .map_err(|_| REFUSED)?;
-    if lease.op_kind != MajorOpKind::RetireSandbox
-        || lease.phase != OpExecPhase::Executing
-        || lease.op_fence == 0
-        || row.get_bool("owner_slot_released").ok() != Some(true)
-    {
-        return Err(REFUSED);
-    }
-    Ok(lease.op_fence)
+    cma_core_store::retirement_archive::seal_rules::archive_original_fence(
+        lease.op_kind,
+        lease.phase,
+        lease.op_fence,
+        row.get_bool("owner_slot_released"),
+    )
+    .ok_or(REFUSED)
 }
 
 /// Old checkpoint tombstones retain only the content key. Resolve its existing

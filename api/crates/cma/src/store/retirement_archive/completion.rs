@@ -310,7 +310,7 @@ pub(in crate::store) async fn retirement_allows_removal(
     seal.is_settled(store, tx, target.write_fence).await
 }
 
-// formal: open — Pass the original row to cma_core_store::retirement_archive::evidence::pending with the existing original-seal validator.
+// formal: open — Pass the original row to the archive gate with the ordered accepted-source and original-seal validators. | cma_core_store::retirement_archive::evidence::pending
 pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
     pending(row, |row, request, bytes| {
         accepted(row, request, bytes)?;
@@ -318,69 +318,98 @@ pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
     })
 }
 
+// formal: open — Retain the original BSON, Sandbox, event and Home decoders before qualifying either seal form. | cma_core_store::retirement_archive::seal_rules::archive_original_route
 fn verify_original_seal(row: &Document, request: &Request) -> Result<()> {
+    use cma_core_store::retirement_archive::seal_rules::{
+        archive_evidence_text_matches, archive_numbered_seal, archive_original_route,
+        historical_archive_seal, ArchiveLeaseField, HistoricalArchiveSeal, NumberedArchiveSeal,
+        OriginalArchiveLease,
+    };
+
     let evidence = row.get_document(ORIGINAL).map_err(|_| REFUSED)?;
     let source = evidence.get_binary_generic("source").map_err(|_| REFUSED)?;
-    if digest(source) != request.source_sha256 {
+    if !archive_evidence_text_matches(Ok::<_, ()>(&digest(source)), &request.source_sha256) {
         return Err(REFUSED);
     }
     let original: Document = mongodb::bson::deserialize_from_slice(source).map_err(|_| REFUSED)?;
-    if original.get_str("_id").ok() != Some(request.sandbox_id.as_str())
-        || original.get("owner") != row.get("owner")
-    {
-        return Err(REFUSED);
-    }
-    if original
-        .get("op_lease")
-        .is_none_or(|lease| *lease == Bson::Null)
-    {
-        let intent = evidence.get_binary_generic("intent").map_err(|_| REFUSED)?;
-        let source_parent = read_sandbox(&original).map_err(|_| REFUSED)?;
-        let intent_row: Document =
-            mongodb::bson::deserialize_from_slice(intent).map_err(|_| REFUSED)?;
-        let event = crate::store::sandbox_events::read_event(&intent_row).map_err(|_| REFUSED)?;
-        let home = source_parent
-            .lifecycle
-            .home
-            .as_deref()
-            .and_then(SandboxHome::attachment)
-            .ok_or(REFUSED)?;
-        if source_parent.status != SandboxStatus::Retiring
-            || source_parent.revision != request.expected_revision
-            || home.identity().map_err(|_| REFUSED)? != request.home_identity
-            || digest(intent) != request.retirement_intent_sha256
-            || event.sandbox_id != source_parent.id
-            || !matches!(
-                event.kind,
-                layer2_core::sandbox::SandboxEventKind::StatusChanged {
-                    to: SandboxStatus::Retiring,
-                    ..
-                }
-            )
-        {
-            return Err(REFUSED);
+    let stored_lease = match original.get("op_lease") {
+        None => ArchiveLeaseField::Missing,
+        Some(Bson::Null) => ArchiveLeaseField::Null,
+        Some(value) => ArchiveLeaseField::Stored(value),
+    };
+    match archive_original_route(
+        original.get_str("_id"),
+        &request.sandbox_id,
+        (original.get("owner"), row.get("owner")),
+        stored_lease,
+        |original, retained| original == retained,
+    ) {
+        OriginalArchiveLease::Refused => Err(REFUSED),
+        OriginalArchiveLease::Historical => {
+            let intent = evidence.get_binary_generic("intent").map_err(|_| REFUSED)?;
+            let source_parent = read_sandbox(&original).map_err(|_| REFUSED)?;
+            let intent_row: Document =
+                mongodb::bson::deserialize_from_slice(intent).map_err(|_| REFUSED)?;
+            let event =
+                crate::store::sandbox_events::read_event(&intent_row).map_err(|_| REFUSED)?;
+            let home = source_parent
+                .lifecycle
+                .home
+                .as_deref()
+                .and_then(SandboxHome::attachment)
+                .ok_or(REFUSED)?;
+            if !historical_archive_seal(HistoricalArchiveSeal::Parent {
+                status: source_parent.status,
+                revision: source_parent.revision,
+                expected: request.expected_revision,
+            }) {
+                return Err(REFUSED);
+            }
+            let identity = home.identity();
+            if !archive_evidence_text_matches(identity.as_deref(), &request.home_identity) {
+                return Err(REFUSED);
+            }
+            let transition = match event.kind {
+                layer2_core::sandbox::SandboxEventKind::StatusChanged { to, .. } => Some(to),
+                _ => None,
+            };
+            if !historical_archive_seal(HistoricalArchiveSeal::Intent {
+                digest: &digest(intent),
+                expected_digest: &request.retirement_intent_sha256,
+                sandbox: event.sandbox_id.as_str(),
+                expected_sandbox: source_parent.id.as_str(),
+                transition,
+            }) {
+                return Err(REFUSED);
+            }
+            Ok(())
         }
-        return Ok(());
+        OriginalArchiveLease::Numbered(admitted) => {
+            let decode_lease = |value: &Bson| {
+                mongodb::bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
+                    .map_err(|_| REFUSED)
+            };
+            let admitted = decode_lease(admitted)?;
+            let current = decode_lease(row.get("op_lease").ok_or(REFUSED)?)?;
+            if !archive_numbered_seal(NumberedArchiveSeal::Lease {
+                original: retirement_fence(&original),
+                admitted_id: &admitted.op_id,
+                current_id: &current.op_id,
+            }) {
+                return Err(REFUSED);
+            }
+            let originating_fence = |document: &Document, lease: &ActiveOpLease| {
+                crate::store::native_retirement_action::retirement_origin_fence(document, lease)
+                    .map_err(|_| REFUSED)
+            };
+            let admitted = originating_fence(&original, &admitted)?;
+            let current = originating_fence(row, &current)?;
+            if !archive_numbered_seal::<()>(NumberedArchiveSeal::Fences { admitted, current }) {
+                return Err(REFUSED);
+            }
+            Ok(())
+        }
     }
-    let decode_lease = |document: &Document| {
-        mongodb::bson::deserialize_from_bson::<ActiveOpLease>(
-            document.get("op_lease").ok_or(REFUSED)?.clone(),
-        )
-        .map_err(|_| REFUSED)
-    };
-    let admitted = decode_lease(&original)?;
-    let current = decode_lease(row)?;
-    let originating_fence = |document: &Document, lease: &ActiveOpLease| {
-        crate::store::native_retirement_action::retirement_origin_fence(document, lease)
-            .map_err(|_| REFUSED)
-    };
-    if retirement_fence(&original).is_err()
-        || admitted.op_id != current.op_id
-        || originating_fence(&original, &admitted)? != originating_fence(row, &current)?
-    {
-        return Err(REFUSED);
-    }
-    Ok(())
 }
 
 async fn require_exclusion_at_release(
@@ -436,3 +465,70 @@ fn release_filter(
 #[cfg(test)]
 #[path = "completion_guard_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod original_seal_tests {
+    use super::*;
+
+    #[test]
+    fn numbered_archive_keeps_the_exact_owner_origin_and_slot_evidence() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "archive-retirement".into(),
+            MajorOpKind::RetireSandbox,
+            "archive-worker".into(),
+            1_000,
+        )
+        .unwrap();
+        lease.op_fence = 3;
+        let original_lease = mongodb::bson::serialize_to_document(&lease).unwrap();
+        lease.op_fence = 8;
+        let mut retained_lease = mongodb::bson::serialize_to_document(&lease).unwrap();
+        retained_lease.insert("admitted_fence", 3_i64);
+        let original = doc! {
+            "_id": "archive-retirement-parent",
+            "owner": "archive-owner",
+            "op_lease": original_lease,
+            "owner_slot_released": true,
+        };
+        let mut request = Request {
+            format: 1,
+            operation_id: "archive-fixture".into(),
+            sandbox_id: "archive-retirement-parent".into(),
+            expected_revision: 7,
+            source_sha256: String::new(),
+            retirement_intent_sha256: String::new(),
+            home_identity: String::new(),
+            cohort_sha256: String::new(),
+            epoch: 1,
+            roots: Vec::new(),
+            exclusion_receipt: std::path::PathBuf::new(),
+            exclusion_sha256: String::new(),
+        };
+        let source = mongodb::bson::serialize_to_vec(&original).unwrap();
+        request.source_sha256 = digest(&source);
+        let current = doc! {
+            "owner": "archive-owner",
+            "op_lease": &retained_lease,
+            (ORIGINAL): { "source": binary(&source) },
+        };
+        assert_eq!(verify_original_seal(&current, &request), Ok(()));
+
+        let mut foreign = current.clone();
+        foreign.insert("owner", "other-owner");
+        assert_eq!(verify_original_seal(&foreign, &request), Err(REFUSED));
+
+        let mut foreign = current.clone();
+        retained_lease.insert("admitted_fence", 4_i64);
+        foreign.insert("op_lease", retained_lease);
+        assert_eq!(verify_original_seal(&foreign, &request), Err(REFUSED));
+
+        let mut unreleased = original;
+        unreleased.insert("owner_slot_released", Bson::Int32(1));
+        let malformed = mongodb::bson::serialize_to_vec(&unreleased).unwrap();
+        request.source_sha256 = digest(&malformed);
+        let mut wrong_slot = current;
+        wrong_slot.insert(ORIGINAL, doc! {"source": binary(&malformed)});
+        assert_eq!(verify_original_seal(&wrong_slot, &request), Err(REFUSED));
+    }
+}
