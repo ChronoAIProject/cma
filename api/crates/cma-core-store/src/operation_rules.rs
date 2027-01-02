@@ -2,3 +2,4 @@
 pub mod displaced_lease_rules;
 pub mod startup_claim_rules;
 pub mod startup_custody_rules;
+pub mod startup_ready_rules;

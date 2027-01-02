@@ -1591,3 +1591,5 @@ mod checkpoint_publication_replay;
 mod agent_tool_attachment_admission;
 #[path = "boundary/legacy_prefix_admission.rs"]
 mod legacy_prefix_admission;
+#[path = "boundary/startup_ready_rules.rs"]
+mod startup_ready_rules;
