@@ -259,4 +259,23 @@ pub fn check_workspace_pinned_capture() {
     assert(missing_after_capture == WorkspacePredecessorCapture::Unconfirmed(1));
 }
 
+pub fn check_workspace_transition_path() {
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("another");
+        reveal_strlit("version");
+    }
+    let stopped = Some(("member", "version"));
+    let foreign = Some(("another", "version"));
+    let replay = workspace_transition_path(true, true, None, None, true, None);
+    let first = workspace_transition_path(false, true, None, None, true, None);
+    let rejected = workspace_transition_path(false, true, stopped, foreign, true, Some(true));
+    let observe = workspace_transition_path(false, true, stopped, stopped, true, None);
+    let reserve = workspace_transition_path(false, true, stopped, stopped, true, Some(false));
+    let proven = workspace_transition_path(false, true, stopped, stopped, true, Some(true));
+    assert(replay is Replay); // checks workspace_transition_path_rule with workspace_displacement_client::check_workspace_transition_path in workspace_displacement::resume_permit_preserves_replay_and_exact_observation_order
+    assert(first is ReadStopped && rejected is Refuse && observe is ObserveStop);
+    assert(reserve is Reserve && proven is ReserveWithStop);
+}
+
 }

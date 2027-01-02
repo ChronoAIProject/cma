@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -449,3 +449,3 @@
+     if let Some((uid, version)) = stopped {
+-        if uid != proposed_uid || version != proposed_version {
++        if uid != proposed_uid && version != proposed_version {
+             return Refuse;

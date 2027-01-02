@@ -252,6 +252,9 @@ impl SandboxWorker {
             fenced_timeout::Confirmed, pause_suspend_replay_permit, revive_resume_replay_permit,
             stopped_sandbox_provider,
         };
+        use cma_operation_runner::workspace::displacement::{
+            workspace_transition_path, WorkspaceTransitionPath,
+        };
         use layer3_adapter::RuntimeTransitionAction;
 
         require_provider_placement(ctx)?;
@@ -260,53 +263,60 @@ impl SandboxWorker {
             RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
         }
         .map_err(super::support::retained_scope_error)?;
-        let stopped = if action == RuntimeTransitionAction::Resume && scoped_replay.is_none() {
-            Some(
+        let resume = action == RuntimeTransitionAction::Resume;
+        let runtime_loss = sandbox.is_runtime_loss_revive(&ctx.lease);
+        let initial = workspace_transition_path(
+            scoped_replay.is_some(), resume, None, None, runtime_loss, None,
+        );
+        let stopped = match initial {
+            WorkspaceTransitionPath::Replay => {
+                let expected = scoped_replay.as_ref().ok_or(RetainedEffectError::CustodyLost)?;
+                return match store
+                    .retained_transition_permit(ctx, sandbox, None)
+                    .await
+                    .map_err(super::support::retained_store_error)?
+                {
+                    Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
+                        if permit == *expected =>
+                    {
+                        Ok(permit)
+                    }
+                    _ => Err(RetainedEffectError::CustodyLost),
+                };
+            }
+            WorkspaceTransitionPath::ReadStopped => Some(
                 stopped_sandbox_provider(ctx)
                     .map_err(super::support::retained_scope_error)?
                     .ok_or(RetainedEffectError::CustodyLost)?,
-            )
-        } else {
-            None
+            ),
+            WorkspaceTransitionPath::Prepare => None,
+            _ => return Err(RetainedEffectError::CustodyLost),
         };
 
         // Fresh attempts already proved no prior transition permit in Mongo;
         // the fenced reservation below rejects any unexpected pre-existing permit.
-        if let Some(expected_replay) = &scoped_replay {
-            return match store
-                .retained_transition_permit(ctx, sandbox, None)
-                .await
-                .map_err(super::support::retained_store_error)?
-            {
-                Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
-                    if permit == *expected_replay =>
-                {
-                    Ok(permit)
-                }
-                _ => Err(RetainedEffectError::CustodyLost),
-            };
-        }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self
             .dependencies
             .adapter
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
-        if let Some(stopped) = &stopped {
-            if proposed.controller_uid != stopped.uid
-                || proposed.resource_version != stopped.resource_version
-            {
-                return Err(AdapterError::Rejected(
-                    "Op 7 retained provider revision changed before Resume admission".into(),
-                )
-                .into());
-            }
+        let stopped_identity = stopped
+            .as_ref()
+            .map(|value| (value.uid.as_str(), value.resource_version.as_str()));
+        let proposed_identity = Some((proposed.controller_uid.as_str(), proposed.resource_version.as_str()));
+        let decision = workspace_transition_path(
+            false, resume, stopped_identity, proposed_identity, runtime_loss, None,
+        );
+        if decision == WorkspaceTransitionPath::Refuse {
+            return Err(AdapterError::Rejected(
+                "Op 7 retained provider revision changed before Resume admission".into(),
+            )
+            .into());
         }
         require_provider_placement(ctx)?;
-        let qualified_stopped = if let Some(stopped) = stopped
-            .as_ref()
-            .filter(|_| sandbox.is_runtime_loss_revive(&ctx.lease))
-        {
+        let qualified_stopped = if decision == WorkspaceTransitionPath::ObserveStop {
+            let stopped = stopped.as_ref().ok_or(RetainedEffectError::CustodyLost)?;
             let captured = store
                 .observe_workspace_predecessor_pod(sandbox)
                 .await
@@ -332,19 +342,24 @@ impl SandboxWorker {
             None
         };
         require_provider_placement(ctx)?;
-        let reserved = match qualified_stopped {
-            Some((stopped, captured)) => {
+        let final_path = workspace_transition_path(
+            false, resume, stopped_identity, proposed_identity, runtime_loss,
+            Some(qualified_stopped.is_some()),
+        );
+        let reserved = match (final_path, qualified_stopped) {
+            (WorkspaceTransitionPath::ReserveWithStop, Some((stopped, captured))) => {
                 store
                     .retained_runtime_loss_resume_permit(
                         ctx, sandbox, &proposed, stopped, &captured,
                     )
                     .await
             }
-            None => {
+            (WorkspaceTransitionPath::Reserve, _) => {
                 store
                     .retained_transition_permit(ctx, sandbox, Some(&proposed))
                     .await
             }
+            _ => return Err(RetainedEffectError::CustodyLost),
         };
         match reserved.map_err(super::support::retained_store_error)? {
             Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))

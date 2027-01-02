@@ -413,3 +413,50 @@ pub fn workspace_pinned_capture(
     }
     result
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceTransitionPath {
+    Replay,
+    ReadStopped,
+    Prepare,
+    Refuse,
+    ObserveStop,
+    Reserve,
+    ReserveWithStop,
+}
+
+// Rule — Replay uses the stored permit. A fresh Resume uses the exact stopped provider and attaches qualified Workspace stop evidence when available.
+#[cfg_attr(verus_keep_ghost, verus_spec(path => ensures workspace_transition_path_rule(replay, resume, stopped, proposal, runtime_loss, observed_stop, path)))]
+pub fn workspace_transition_path(
+    replay: bool,
+    resume: bool,
+    stopped: Option<(&str, &str)>,
+    proposal: Option<(&str, &str)>,
+    runtime_loss: bool,
+    observed_stop: Option<bool>,
+) -> WorkspaceTransitionPath {
+    use WorkspaceTransitionPath::{ObserveStop, Prepare, ReadStopped, Refuse, Replay, Reserve, ReserveWithStop};
+    if replay {
+        return Replay;
+    }
+    if resume && stopped.is_none() {
+        return ReadStopped;
+    }
+    let Some((proposed_uid, proposed_version)) = proposal else {
+        return Prepare;
+    };
+    if let Some((uid, version)) = stopped {
+        if uid != proposed_uid || version != proposed_version {
+            return Refuse;
+        }
+        if resume && runtime_loss {
+            return match observed_stop {
+                None => ObserveStop,
+                Some(false) => Reserve,
+                Some(true) => ReserveWithStop,
+            };
+        }
+    }
+    Reserve
+}

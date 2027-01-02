@@ -194,4 +194,31 @@ pub open spec fn workspace_pinned_capture_rule(
     result == predecessor_capture_prefix(pins@, pins@.len())
 }
 
+pub open spec fn workspace_transition_path_rule(
+    replay: bool, resume: bool, stopped: Option<(&str, &str)>, proposal: Option<(&str, &str)>,
+    runtime_loss: bool, observed_stop: Option<bool>, path: WorkspaceTransitionPath,
+) -> bool {
+    if replay {
+        path is Replay
+    } else if resume && stopped is None {
+        path is ReadStopped
+    } else {
+        match (stopped, proposal) {
+            (_, None) => path is Prepare,
+            (Some((uid, version)), Some((proposed_uid, proposed_version))) => {
+                if (uid@, version@) != (proposed_uid@, proposed_version@) {
+                    path is Refuse
+                } else if resume && runtime_loss {
+                    &&& (path is ObserveStop <==> observed_stop is None)
+                    &&& (path is Reserve <==> observed_stop == Some(false))
+                    &&& (path is ReserveWithStop <==> observed_stop == Some(true))
+                } else {
+                    path is Reserve
+                }
+            },
+            (None, Some(_)) => path is Reserve,
+        }
+    }
+}
+
 }

@@ -574,3 +574,24 @@ fn resume_observes_every_unstopped_capture() {
         WorkspacePredecessorCapture::Use(1)
     );
 }
+
+#[test]
+fn resume_permit_preserves_replay_and_exact_observation_order() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_transition_path, WorkspaceTransitionPath::*,
+    };
+    let stopped = Some(("member", "version"));
+    let foreign = Some(("another", "version"));
+    let moved = Some(("member", "next-version"));
+    assert_eq!(workspace_transition_path(true, true, None, None, true, None), Replay);
+    assert_eq!(workspace_transition_path(false, true, None, None, true, None), ReadStopped);
+    assert_eq!(workspace_transition_path(false, true, stopped, None, true, None), Prepare);
+    assert_eq!(workspace_transition_path(false, false, None, None, false, None), Prepare);
+    assert_eq!(workspace_transition_path(false, false, None, stopped, false, None), Reserve);
+    assert_eq!(workspace_transition_path(false, true, stopped, foreign, true, Some(true)), Refuse);
+    assert_eq!(workspace_transition_path(false, true, stopped, moved, false, None), Refuse);
+    assert_eq!(workspace_transition_path(false, true, stopped, stopped, false, None), Reserve);
+    assert_eq!(workspace_transition_path(false, true, stopped, stopped, true, None), ObserveStop);
+    assert_eq!(workspace_transition_path(false, true, stopped, stopped, true, Some(false)), Reserve);
+    assert_eq!(workspace_transition_path(false, true, stopped, stopped, true, Some(true)), ReserveWithStop);
+}
