@@ -303,3 +303,24 @@ pub fn turn_binding_reconcile(observation: DeferredBinding) -> DeferredBindingSt
         DeferredBinding::ParentFence { matched: false } | DeferredBinding::AgentFence(_) => Conflict,
     }
 }
+
+/// Rule — A provider conversation overrides the original event conversation
+/// only when present. Only an undelegated API actor supplies a subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures turn_binding_context_result(event, api, result),
+))]
+pub fn turn_binding_context<'a>(
+    event: Option<(&'a str, Option<&'a str>)>,
+    api: Option<(&'a str, Option<&'a str>)>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let conversation = match event {
+        Some((_, Some(provider))) => Some(provider),
+        Some((original, None)) => Some(original),
+        None => None,
+    };
+    let subject = match api {
+        Some((subject, None)) => Some(subject),
+        _ => None,
+    };
+    (conversation, subject)
+}

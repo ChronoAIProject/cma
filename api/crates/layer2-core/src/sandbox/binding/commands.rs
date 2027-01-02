@@ -8,7 +8,8 @@ use crate::sandbox::agent_io::{
 };
 use crate::sandbox::store::SandboxStoreError;
 use cma_operation_runner::fenced_timeout::turn_binding_authority::{
-    turn_binding_ancestry, turn_binding_check, turn_binding_source, BindingAncestry, BindingCheck,
+    turn_binding_ancestry, turn_binding_check, turn_binding_context, turn_binding_source,
+    BindingAncestry, BindingCheck,
     BindingCoordinates, BindingDecision, BindingPhase, BindingRoute, BindingSource,
 };
 use cma_sandbox_domain::command_parent::{BindingAdmission, BindingCommandIdentity};
@@ -78,7 +79,7 @@ impl BindingConversationAuthority {
         }
     }
 
-    // formal: no decision — Supply the current authority and original command fields to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_check.
+    // formal: no decision — Supply the original event and actor to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_context and the resulting command fields to cma_operation_runner::fenced_timeout::turn_binding_authority::turn_binding_check.
     pub fn require_command(
         &self,
         envelope: &AgentCommandEnvelope,
@@ -93,25 +94,24 @@ impl BindingConversationAuthority {
             agent_id: self.conversation.agent_id.as_str(),
             subject: self.binding.owner.as_str(),
         };
+        let event = envelope.command.external_event().map(|context| {
+            (context.conversation_id.as_str(), context.provider_conversation_id.as_deref())
+        });
+        let api = match &envelope.actor {
+            AgentActor::Api { subject, delegation_id } => {
+                Some((subject.as_str(), delegation_id.as_deref()))
+            }
+            _ => None,
+        };
+        let (provider_conversation, api_actor_without_delegation) = turn_binding_context(event, api);
         let observed = BindingCommandIdentity {
-            provider_conversation: envelope.command.external_event().map(|context| {
-                context
-                    .provider_conversation_id
-                    .as_deref()
-                    .unwrap_or(&context.conversation_id)
-            }),
+            provider_conversation,
             authority_id: &envelope.authorization.authority_id,
             grant_revision: envelope.authorization.grant_revision,
             policy_revision: envelope.authorization.policy_revision,
             has_replay_principal: envelope.authorization.replay_principal.is_some(),
             agent_id: envelope.agent_id.as_str(),
-            api_actor_without_delegation: match &envelope.actor {
-                AgentActor::Api {
-                    subject,
-                    delegation_id: None,
-                } => Some(subject.as_str()),
-                _ => None,
-            },
+            api_actor_without_delegation,
             api_source: envelope.source.kind == AgentSourceKind::Api,
         };
         match turn_binding_check::<String>(BindingCheck::Command(

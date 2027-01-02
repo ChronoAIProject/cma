@@ -5573,6 +5573,7 @@ items = [
     "fenced_timeout::turn_binding_authority::DeferredBindingStep::Publish",
     "fenced_timeout::turn_binding_authority::turn_binding_ancestry",
     "fenced_timeout::turn_binding_authority::turn_binding_check",
+    "fenced_timeout::turn_binding_authority::turn_binding_context",
     "fenced_timeout::turn_binding_authority::turn_binding_source",
     "fenced_timeout::turn_binding_authority::turn_binding_first",
     "fenced_timeout::turn_binding_authority::turn_binding_read",
