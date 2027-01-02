@@ -2,7 +2,7 @@ use cma_operation_runner::fenced_timeout::{
     delete_agent_rules::DeleteClaimStore, delete_settlement_rules::*,
 };
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind},
+    lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     status::{AgentStatus, WorktreeStatus},
 };
 
@@ -50,6 +50,47 @@ fn claim_keeps_the_original_deadline_and_effect_fence() {
         assert_eq!(replaced.deadline_at_ms, deadline);
         assert_eq!(replaced.op_id, lease.op_id);
     }
+}
+
+#[test]
+fn memory_delete_claims_at_both_ready_and_lease_equality() {
+    let held = LeaseObservation {
+        id: "delete",
+        kind: MajorOpKind::DeleteAgent,
+        fence: 6,
+        owner: "worker",
+        until_ms: 5_000,
+        deadline_ms: 45_000,
+        phase: OpExecPhase::Executing,
+        origin: 3,
+    };
+    let due = delete_memory_due(AgentStatus::Deleting, 6, "a", &held, "a", 5_000);
+    let held_live = delete_memory_due(AgentStatus::Deleting, 6, "a", &held, "a", 4_999);
+    let future_ready = delete_memory_due(AgentStatus::Deleting, 6, "b", &held, "a", 5_000);
+    let newer_fence = delete_memory_due(AgentStatus::Deleting, 7, "a", &held, "a", 5_000);
+    let wrong_status = delete_memory_due(AgentStatus::Deleted, 6, "a", &held, "a", 5_000);
+    let fresh = LeaseObservation {
+        owner: "unclaimed",
+        origin: 6,
+        ..held
+    };
+    let acquired = delete_memory_due(AgentStatus::Deleting, 6, "a", &fresh, "a", 1);
+    let displaced = LeaseObservation { origin: 3, ..fresh };
+    let wrong_origin = delete_memory_due(AgentStatus::Deleting, 6, "a", &displaced, "a", 5_000);
+    let rollback = LeaseObservation {
+        phase: OpExecPhase::FencingRollback,
+        ..fresh
+    };
+    let wrong_phase = delete_memory_due(AgentStatus::Deleting, 6, "a", &rollback, "a", 5_000);
+    assert!(
+        due && !held_live
+            && !future_ready
+            && !newer_fence
+            && !wrong_status
+            && acquired
+            && !wrong_origin
+            && !wrong_phase
+    );
 }
 
 #[test]

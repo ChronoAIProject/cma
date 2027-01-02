@@ -35,6 +35,20 @@ pub open spec fn agent_delete_lease_write_rule(
     }
 }
 
+pub open spec fn agent_delete_memory_due_rule(
+    status: AgentStatus, fence: u64, ready: &str, lease: &LeaseObservation<'_>,
+    now: &str, now_ms: i64, due: bool,
+) -> bool {
+    let fresh = lease.owner@ == "unclaimed"@;
+    let timing = (fresh && lease.phase is Executing && lease.origin == fence)
+        || (!fresh && now_ms >= lease.until_ms);
+    let ready_stamp = !crate::writer::lexically_before(
+        vstd::utf8::encode_utf8(now@), vstd::utf8::encode_utf8(ready@),
+    );
+    due == (status is Deleting && lease.kind is DeleteAgent
+        && fence > 0 && lease.fence == fence && ready_stamp && timing)
+}
+
 pub open spec fn agent_delete_memory_custody_rule(
     custody: DeleteMemoryCustody<'_>, result: Result<&ActiveOpLease, DeleteMemoryRefusal>,
 ) -> bool {

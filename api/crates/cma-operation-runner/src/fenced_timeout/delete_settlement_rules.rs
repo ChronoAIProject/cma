@@ -1,7 +1,9 @@
 //! Apply the Delete claim to its original lease and validate memory publication.
 
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind, OpExecPhase, startup_custody::same_lease},
+    lease::{
+        ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase, startup_custody::same_lease,
+    },
     status::{AgentStatus, WorktreeStatus},
 };
 
@@ -53,6 +55,28 @@ pub fn delete_lease_write<'a>(
         Some(lease) => DeleteLeaseWrite::Replace(lease),
         None => DeleteLeaseWrite::Hold,
     }
+}
+
+// Rule — A matching, ready memory Delete is claimable at its lease end, or on unassigned executing custody with its original fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(due => ensures agent_delete_memory_due_rule(status, fence, ready, lease, now, now_ms, due)))]
+pub fn delete_memory_due(
+    status: AgentStatus,
+    fence: u64,
+    ready: &str,
+    lease: &LeaseObservation<'_>,
+    now: &str,
+    now_ms: i64,
+) -> bool {
+    matches!(status, AgentStatus::Deleting)
+        && matches!(lease.kind, MajorOpKind::DeleteAgent)
+        && lease.fence == fence
+        && fence > 0
+        && !crate::writer::numbered_expiry_first(ready.as_bytes(), now.as_bytes())
+        && if lease.owner == "unclaimed" {
+            matches!(lease.phase, OpExecPhase::Executing) && lease.origin == fence
+        } else {
+            lease.until_ms <= now_ms
+        }
 }
 
 /// Agent and Worktree identities read under the same memory lock.
