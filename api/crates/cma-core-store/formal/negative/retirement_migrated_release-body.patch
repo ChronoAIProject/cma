@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -42,3 +42,3 @@
+     if matches!(slot_released, Some(true))
+-        && matches!(status, SandboxStatus::Failed)
++        && matches!(status, SandboxStatus::Active)
+         && matches!(

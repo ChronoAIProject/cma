@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -21,3 +21,3 @@
+         None => RetirementInventoryRead::Fetch,
+-        Some(observed) => RetirementInventoryRead::Prefetched(observed),
++        Some(_) => RetirementInventoryRead::Fetch,
+     }

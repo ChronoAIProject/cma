@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -338,3 +338,3 @@
+         if keys[index] == expected {
+-            return true;
++            return false;
+         }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -4,3 +4,3 @@
+             RetirementInventoryRead::Fetch => prefetch is None,
+-            RetirementInventoryRead::Prefetched(data) => prefetch == Some(data),
++            RetirementInventoryRead::Prefetched(data) => prefetch is Some,
+         }

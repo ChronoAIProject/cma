@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -203,3 +203,3 @@
+     } else {
+-        Err(())
++        Ok(route)
+     }

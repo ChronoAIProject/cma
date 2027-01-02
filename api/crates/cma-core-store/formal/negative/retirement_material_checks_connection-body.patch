@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -194,3 +194,3 @@
+ pub fn retirement_material_checks_connection(issued: Option<u64>, generation: u64) -> bool {
+-    issued == Some(generation)
++    issued.is_some()
+ }

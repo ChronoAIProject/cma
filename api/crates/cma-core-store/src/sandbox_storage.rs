@@ -30,6 +30,7 @@ pub mod reopen_history;
 pub mod reopen_receipt;
 pub mod retirement_child_fence;
 pub mod retirement_credential_marker;
+pub mod retirement_inventory;
 pub mod retirement_log_tail;
 pub mod retirement_operator;
 pub mod retirement_parent_custody;

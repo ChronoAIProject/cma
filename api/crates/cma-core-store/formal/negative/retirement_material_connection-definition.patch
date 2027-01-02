@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -90,3 +90,3 @@
+         match result {
+-            Ok(stored) => exact && stored == route,
++            Ok(stored) => stored == route,
+             Err(_) => !exact,

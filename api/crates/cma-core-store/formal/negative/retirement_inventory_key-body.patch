@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -184,3 +184,3 @@
+     match issued {
+-        Some((issued_generation, issuer)) if generation == Some(issued_generation) => {
++        Some((_, issuer)) => {
+             RetirementInventoryKey::Bind(issuer)

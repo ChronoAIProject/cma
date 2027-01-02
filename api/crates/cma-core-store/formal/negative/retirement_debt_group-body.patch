@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -322,3 +322,3 @@
+         Some(intent) => RetirementDebtGroup::Write(intent),
+-        None if earlier_count == 0 => RetirementDebtGroup::NoEffect,
++        None if earlier_count > 0 => RetirementDebtGroup::NoEffect,
+         None => RetirementDebtGroup::Existing,

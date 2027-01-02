@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -174,3 +174,3 @@
+         &&& keep@.len() == ordered@.len()
+-        &&& forall|i: int| 0 <= i < ordered@.len() ==> (#[trigger] keep@[i]) == retained_debt_reference_at(ordered@, i)
++        &&& forall|i: int| 0 <= i < ordered@.len() ==> (#[trigger] keep@[i]) ==> retained_debt_reference_at(ordered@, i)
+     }

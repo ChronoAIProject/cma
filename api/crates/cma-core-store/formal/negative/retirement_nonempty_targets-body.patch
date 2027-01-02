@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -360,3 +360,3 @@
+ pub fn retirement_nonempty_targets<T>(targets: &[T]) -> Option<&[T]> {
+-    if targets.is_empty() {
++    if !targets.is_empty() {
+         None

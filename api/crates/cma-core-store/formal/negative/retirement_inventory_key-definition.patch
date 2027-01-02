@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -78,3 +78,3 @@
+             RetirementInventoryKey::Bind(issuer) => !duplicate
+-                && (issued matches Some((issued_generation, expected)) && generation == Some(issued_generation) && issuer == expected),
++                && (issued matches Some((_, expected)) && issuer == expected),
+         }

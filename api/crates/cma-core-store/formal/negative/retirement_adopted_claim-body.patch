@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -114,3 +114,3 @@
+     match existing {
+-        Some(_) => None,
++        Some(_) => Some(found),
+         None => Some(found),
