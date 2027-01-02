@@ -1,0 +1,5 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -82,1 +82,1 @@
+-    Ok((failed, next_agent_revision(revision)))
++    Ok((failed, next_agent_revision(0)))

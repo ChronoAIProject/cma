@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_create_end;
+pub mod agent_model_validation;
 pub mod claim;
 pub mod discovery;
 pub mod memory_effect;
@@ -23,3 +24,5 @@ pub mod receiver_maintenance;
 pub mod removal;
 pub mod workspace;
 pub mod turn_publication;
+
+pub mod agent_worktree_recovery;

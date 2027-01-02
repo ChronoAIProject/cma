@@ -1,0 +1,5 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -54,1 +54,1 @@
+-    } else if revision == 0 || next_fence == 0 {
++    } else if revision == 0 && next_fence == 0 {

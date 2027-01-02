@@ -1,0 +1,5 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -53,1 +53,1 @@
+-    result.ready_at@ == ready_at@ && result.attempts == 0
++    result.ready_at@ == ready_at@

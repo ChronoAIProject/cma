@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -61,3 +61,3 @@
+     let end_agrees = actual.1 is None || actual.1 == Some(retained.1);
+-    valid == (start_agrees && end_agrees && (open ==> armed == (actual.1 is Some)))
++    valid ==> (start_agrees && end_agrees && (open ==> armed == (actual.1 is Some)))
+ }

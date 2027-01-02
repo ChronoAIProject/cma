@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -138,3 +138,3 @@
+         (row.resolution, row.ended, row.expires),
+-        (Some(RetainedApprovalResolution::Approved), Some(end), Some(expiry)) if end > expiry
++        (Some(RetainedApprovalResolution::Approved), Some(end), Some(expiry)) if end >= expiry
+     )

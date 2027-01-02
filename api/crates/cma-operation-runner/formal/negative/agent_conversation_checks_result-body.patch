@@ -1,0 +1,7 @@
+--- a/src/agent_model_validation.rs
++++ b/src/agent_model_validation.rs
+@@ -280,2 +280,2 @@
+-    read(FirstMessage) && read(Operation)
+-}
++    read(FirstMessage)
++}

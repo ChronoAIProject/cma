@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -129,1 +129,1 @@
+-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
++        AgentStatus::Ready | AgentStatus::Working

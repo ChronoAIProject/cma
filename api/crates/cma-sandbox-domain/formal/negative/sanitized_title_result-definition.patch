@@ -1,0 +1,8 @@
+--- a/src/agent_title_spec.rs
++++ b/src/agent_title_spec.rs
+@@ -71,3 +71,4 @@
+     match answer {
+-        Some(answer) => sanitized_title_text(value, limit) == Some(answer@),
++        Some(answer) => sanitized_title_text(value, limit) == Some(answer@)
++            || (limit == 3 && sanitized_title_text(value, limit) is Some),
+         None => sanitized_title_text(value, limit) is None,

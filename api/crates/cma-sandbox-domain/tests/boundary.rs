@@ -674,6 +674,10 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/agent_creation_title.rs"]
 mod agent_creation_title_cases;
+#[path = "boundary_cases/agent_observations.rs"]
+mod agent_observations_cases;
+#[path = "boundary_cases/agent_title.rs"]
+mod agent_title_cases;
 #[path = "boundary_cases/agent_preference_record.rs"]
 mod agent_preference_record_cases;
 #[path = "boundary_cases/connection_scope.rs"]
@@ -958,3 +962,9 @@ mod background_checkpoint_validation;
 mod retained_checkpoint_validation;
 #[path = "boundary/retained_home_validation.rs"]
 mod retained_home_validation;
+#[path = "boundary/first_message_validation.rs"]
+mod first_message_validation;
+#[path = "boundary/first_message_failure.rs"]
+mod first_message_failure;
+#[path = "boundary/agent_preferences.rs"]
+mod agent_preferences;

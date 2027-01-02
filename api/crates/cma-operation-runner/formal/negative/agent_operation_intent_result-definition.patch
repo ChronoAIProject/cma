@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules_spec.rs
++++ b/src/fenced_timeout/agent_validation_rules_spec.rs
+@@ -101,3 +101,3 @@
+         IntentCheck::Refresh { revision, origin } =>
+-            (step is Refuse && revision == 0)
++            (step is Refuse && revision <= 1)
+                 || (step matches IntentStep::ReadOrigin(value) && revision > 0 && origin == Some(value))

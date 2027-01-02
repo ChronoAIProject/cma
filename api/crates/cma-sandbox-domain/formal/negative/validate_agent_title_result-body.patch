@@ -1,0 +1,7 @@
+--- a/src/agent_title.rs
++++ b/src/agent_title.rs
+@@ -241,3 +241,3 @@
+         TitleAdmission::Empty => Err(TitleRejection::Empty),
+-        TitleAdmission::TooLong => Err(TitleRejection::TooLong),
++        TitleAdmission::TooLong => Err(TitleRejection::ContainsControl),
+         TitleAdmission::ContainsControl => Err(TitleRejection::ContainsControl),

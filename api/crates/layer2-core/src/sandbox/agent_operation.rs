@@ -1,3 +1,8 @@
+use cma_operation_runner::fenced_timeout::agent_validation_rules::{
+    agent_operation_failure_step, agent_operation_intent_step, agent_operation_record_step,
+    agent_service_origin_valid, Delivery, FailureCheck, FailureStep, IntentCheck, IntentStep,
+    RecordCheck, RecordStep, ServiceOrigin,
+};
 use cma_operation_runner::fenced_timeout::turn_delivery_rules::{
     turn_delivery_transition, TurnDeliveryRefusal, TurnDeliveryState, TurnDeliveryWrite,
 };
@@ -8,10 +13,6 @@ use crate::seconds_from_rfc3339;
 
 use super::store::open_send_rules::{send_end, RuntimeProof, SendEnd};
 use super::SandboxModelError;
-
-const MAX_APPROVAL_ID_BYTES: usize = 512;
-const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
-const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
 pub use super::store::open_send_rules::AgentOperationDelivery;
 impl AgentOperationDelivery {
@@ -104,8 +105,10 @@ impl AgentOperationIntent {
         }
     }
 
+    // formal: open — Apply the ordered intent rule to the retained payload and perform its requested URL and settings reads. | cma_operation_runner::fenced_timeout::agent_validation_rules::agent_operation_intent_step
     fn validate(&self) -> Result<(), SandboxModelError> {
-        let valid = match self {
+        let invalid = || SandboxModelError::invalid_value("agent.operation.intent");
+        let step = match self {
             Self::RefreshContext {
                 service_origin,
                 revision,
@@ -115,42 +118,58 @@ impl AgentOperationIntent {
                 settings,
                 working_directory,
             } => {
-                *revision > 0
-                    && service_origin
-                        .as_ref()
-                        .is_none_or(|origin| valid_service_origin(origin))
-                    && valid_sha256(readiness_receipt)
-                    && !guidance.is_empty()
-                    && guidance.len() <= 16 * 1024
-                    && !guidance.contains('\0')
-                    && previous_guidance.len() <= 8
-                    && previous_guidance
-                        .iter()
-                        .all(|p| !p.is_empty() && p.len() <= 16 * 1024 && !p.contains('\0'))
-                    && settings.validate().is_ok()
-                    && working_directory.as_ref().is_none_or(|cwd| {
-                        cwd.starts_with('/') && cwd.len() <= 4096 && !cwd.contains('\0')
-                    })
+                let step = agent_operation_intent_step(IntentCheck::Refresh {
+                    revision: *revision,
+                    origin: service_origin.as_deref(),
+                });
+                let step = match step {
+                    IntentStep::ReadOrigin(origin) => agent_operation_intent_step(
+                        IntentCheck::RefreshOrigin(valid_service_origin(origin)),
+                    ),
+                    step => step,
+                };
+                if step != IntentStep::CheckRefreshContent {
+                    return Err(invalid());
+                }
+                if agent_operation_intent_step(IntentCheck::RefreshContent {
+                    receipt: readiness_receipt,
+                    guidance,
+                    prior: previous_guidance,
+                }) != IntentStep::ValidateRefreshSettings
+                {
+                    return Err(invalid());
+                }
+                agent_operation_intent_step(IntentCheck::RefreshSettings {
+                    valid: settings.validate().is_ok(),
+                    directory: working_directory.as_deref(),
+                })
             }
             Self::UpdateSettings { settings, previous } => {
-                settings.validate().is_ok()
-                    && previous
-                        .as_ref()
-                        .is_none_or(|value| value.validate().is_ok())
+                let step = agent_operation_intent_step(IntentCheck::UpdateSettings {
+                    valid: settings.validate().is_ok(),
+                    has_previous: previous.is_some(),
+                });
+                match (step, previous) {
+                    (IntentStep::ValidatePreviousSettings, Some(previous)) => {
+                        agent_operation_intent_step(IntentCheck::PreviousSettings(
+                            previous.validate().is_ok(),
+                        ))
+                    }
+                    (step, _) => step,
+                }
             }
             Self::SendMessage { payload_sha256 } | Self::Steer { payload_sha256 } => {
-                valid_sha256(payload_sha256)
+                agent_operation_intent_step(IntentCheck::Payload(payload_sha256))
             }
-            Self::Interrupt => true,
+            Self::Interrupt => agent_operation_intent_step(IntentCheck::Interrupt),
             Self::AnswerApproval { approval_id, .. } => {
-                !approval_id.trim().is_empty()
-                    && approval_id.len() <= MAX_APPROVAL_ID_BYTES
-                    && !approval_id.chars().any(char::is_control)
+                agent_operation_intent_step(IntentCheck::Approval(approval_id))
             }
         };
-        valid
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.intent"))
+        if step != IntentStep::Accept {
+            return Err(invalid());
+        }
+        Ok(())
     }
 }
 
@@ -177,12 +196,15 @@ impl AgentOperationFailure {
         Ok(failure)
     }
 
+    // formal: open — Pass the original failure texts and parse the timestamp only when the rule requests it. | cma_operation_runner::fenced_timeout::agent_validation_rules::agent_operation_failure_step
     fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.code.trim().is_empty()
-            || self.code.len() > MAX_OPERATION_FAILURE_CODE_BYTES
-            || self.detail.trim().is_empty()
-            || self.detail.len() > MAX_OPERATION_FAILURE_DETAIL_BYTES
-            || seconds_from_rfc3339(&self.occurred_at).is_none()
+        if agent_operation_failure_step(FailureCheck::Text {
+            code: &self.code,
+            detail: &self.detail,
+        }) != FailureStep::ReadTime
+            || agent_operation_failure_step(FailureCheck::Time(seconds_from_rfc3339(
+                &self.occurred_at,
+            ))) != FailureStep::Accept
         {
             return Err(SandboxModelError::invalid_value("agent.operation.failure"));
         }
@@ -233,61 +255,55 @@ impl AgentOperationRecord {
         Ok(record)
     }
 
+    // formal: open — Forward the exact intent error, then apply the operation rule to the original coordinates, timestamps, nested failure and delivery state. | cma_operation_runner::fenced_timeout::agent_validation_rules::agent_operation_record_step
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         self.intent.validate()?;
-        if self.sequence == 0
-            || self.runtime_generation == 0
-            || self.turn_sequence == 0
-            || seconds_from_rfc3339(&self.dispatch_fenced_at).is_none()
-            || self
-                .write_confirmed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .execution_observed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failure
-                .as_ref()
-                .is_some_and(|failure| failure.validate().is_err())
+        if agent_operation_record_step(RecordCheck::Coordinates {
+            sequence: self.sequence,
+            generation: self.runtime_generation,
+            turn: self.turn_sequence,
+        }) != RecordStep::ReadDispatch
+            || agent_operation_record_step(RecordCheck::Dispatch(seconds_from_rfc3339(
+                &self.dispatch_fenced_at,
+            ))) != RecordStep::ReadWrite
+            || agent_operation_record_step(RecordCheck::Write(
+                self.write_confirmed_at.as_deref().map(seconds_from_rfc3339),
+            )) != RecordStep::ReadExecution
+            || agent_operation_record_step(RecordCheck::Execution(
+                self.execution_observed_at
+                    .as_deref()
+                    .map(seconds_from_rfc3339),
+            )) != RecordStep::ReadFailed
+            || agent_operation_record_step(RecordCheck::Failed(
+                self.failed_at.as_deref().map(seconds_from_rfc3339),
+            )) != RecordStep::ValidateFailure
+            || agent_operation_record_step(RecordCheck::Failure(
+                self.failure
+                    .as_ref()
+                    .map(|failure| failure.validate().is_ok()),
+            )) != RecordStep::CheckDelivery
         {
             return Err(SandboxModelError::invalid_value("agent.operation"));
         }
-        let no_failure = self.failed_at.is_none() && self.failure.is_none();
-        let valid_shape = match self.state {
-            AgentOperationDelivery::DispatchFenced => {
-                self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && no_failure
-            }
-            AgentOperationDelivery::WriteConfirmed => {
-                self.write_confirmed_at.is_some()
-                    && self.execution_observed_at.is_none()
-                    && no_failure
-            }
-            AgentOperationDelivery::ExecutionObserved => {
-                self.execution_observed_at.is_some() && no_failure
-            }
-            AgentOperationDelivery::PreWriteFailed => {
-                self.write_confirmed_at.is_none()
-                    && self.execution_observed_at.is_none()
-                    && self.failed_at.is_some()
-                    && self.failure.is_some()
-            }
-            AgentOperationDelivery::RecoveryRequired | AgentOperationDelivery::RuntimeLost => {
-                self.execution_observed_at.is_none()
-                    && self.failed_at.is_some()
-                    && self.failure.is_some()
-            }
+        let state = match self.state {
+            AgentOperationDelivery::DispatchFenced => Delivery::DispatchFenced,
+            AgentOperationDelivery::WriteConfirmed => Delivery::WriteConfirmed,
+            AgentOperationDelivery::ExecutionObserved => Delivery::ExecutionObserved,
+            AgentOperationDelivery::PreWriteFailed => Delivery::PreWriteFailed,
+            AgentOperationDelivery::RecoveryRequired => Delivery::RecoveryRequired,
+            AgentOperationDelivery::RuntimeLost => Delivery::RuntimeLost,
         };
-        valid_shape
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
+        if agent_operation_record_step(RecordCheck::Delivery {
+            state,
+            written: self.write_confirmed_at.is_some(),
+            observed: self.execution_observed_at.is_some(),
+            failed: self.failed_at.is_some(),
+            failure: self.failure.is_some(),
+        }) != RecordStep::Accept
+        {
+            return Err(SandboxModelError::invalid_value("agent.operation.state"));
+        }
+        Ok(())
     }
 
     pub fn mark_write_confirmed(&mut self, at: String) -> Result<(), SandboxModelError> {
@@ -426,27 +442,27 @@ impl AgentOperationRecord {
     }
 }
 
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 fn hex_sha256(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
 
+// formal: open — Pass the original string and every parsed URL component to the service-origin rule. | cma_operation_runner::fenced_timeout::agent_validation_rules::agent_service_origin_valid
 fn valid_service_origin(origin: &str) -> bool {
-    url::Url::parse(origin).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && origin.len() <= 2048
-            && origin.trim() == origin
-    })
+    let parsed = url::Url::parse(origin).ok();
+    agent_service_origin_valid(
+        origin,
+        parsed.as_ref().map(|url| ServiceOrigin {
+            scheme: url.scheme(),
+            host: url.host_str(),
+            username: url.username(),
+            password: url.password(),
+            path: url.path(),
+            query: url.query(),
+            fragment: url.fragment(),
+        }),
+    )
 }
+
+#[cfg(test)]
+#[path = "agent_validation_tests.rs"]
+mod validation_tests;

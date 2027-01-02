@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/remove_workspace_identity.rs
++++ b/src/fenced_timeout/remove_workspace_identity.rs
+@@ -25,3 +25,3 @@
+     }
+-    Some(&raw[prefix.len()..])
++    None
+ }

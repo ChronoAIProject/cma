@@ -1,0 +1,5 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -48,1 +48,1 @@
+-            && agent_revision_rule(revision, advanced),
++            && (advanced is Ok || advanced is Err),

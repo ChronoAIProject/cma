@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/remove_workspace_identity_spec.rs
++++ b/src/fenced_timeout/remove_workspace_identity_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    result == decoded_removal_identity(workspace@, operation_id@)
++    operation_id@.len() > 0 || result == decoded_removal_identity(workspace@, operation_id@)
+ }

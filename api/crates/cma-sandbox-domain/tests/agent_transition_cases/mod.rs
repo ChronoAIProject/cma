@@ -1,8 +1,8 @@
+use cma_sandbox_domain::SandboxModelError;
 use cma_sandbox_domain::agent_transition::{
-    admit_agent_failure, next_agent_revision, no_agent_runtime_effects, AgentRuntimeEffects,
+    AgentRuntimeEffects, admit_agent_failure, next_agent_revision, no_agent_runtime_effects,
 };
 use cma_sandbox_domain::status::AgentStatus;
-use cma_sandbox_domain::SandboxModelError;
 
 const NONE: AgentRuntimeEffects = AgentRuntimeEffects {
     work_receipts: false,
@@ -75,4 +75,42 @@ fn the_last_revision_cannot_advance() {
         next_agent_revision(u64::MAX),
         Err(SandboxModelError::invalid_value("agent.revision"))
     );
+}
+
+#[test]
+fn admitted_failure_keeps_its_partial_write_on_revision_overflow() {
+    use cma_sandbox_domain::agent_transition::agent_failure_write;
+
+    let with_invalid_status = agent_failure_write(AgentStatus::Ready, "class", "detail", u64::MAX);
+    let with_blank_reason = agent_failure_write(AgentStatus::Starting, "class", " ", u64::MAX);
+    let overflow = agent_failure_write(AgentStatus::Starting, "class", "detail", u64::MAX);
+    let advanced = agent_failure_write(AgentStatus::Starting, "class", "detail", 7);
+    assert_eq!(
+        with_invalid_status,
+        Err(SandboxModelError::invalid_value("agent.failure"))
+    );
+    assert_eq!(
+        with_blank_reason,
+        Err(SandboxModelError::invalid_value("agent.failure"))
+    );
+    assert_eq!(
+        overflow,
+        Ok((
+            AgentStatus::Failed,
+            Err(SandboxModelError::invalid_value("agent.revision"))
+        ))
+    );
+    assert_eq!(advanced, Ok((AgentStatus::Failed, Ok(8))));
+}
+
+#[test]
+fn settle_clears_custody_and_preserves_the_supplied_time() {
+    use cma_sandbox_domain::agent_transition::agent_work_settlement;
+
+    let settled = agent_work_settlement::<String>("exact time".into());
+    assert_eq!(settled.ready_at, "exact time");
+    assert_eq!(settled.attempts, 0);
+    assert!(settled.lease.is_none());
+    assert!(settled.cleanup_not_before.is_none());
+    assert!(settled.op_lease.is_none());
 }

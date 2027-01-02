@@ -165,3 +165,30 @@ fn generation_constants_preserve_the_bounded_protocol() {
     assert!(AgentTitleGenerationContext::new("", "bearer").is_none());
     assert!(AgentTitleGenerationContext::new("model", "").is_none());
 }
+
+#[test]
+fn title_validation_refuses_in_the_original_order_and_requires_an_exact_fixed_point() {
+    let long_control = format!("{}\0", "界".repeat(AGENT_TITLE_MAX_SCALARS));
+    assert_eq!(AgentTitle::new(long_control), Err(AgentTitleError::TooLong));
+    assert_eq!(
+        AgentTitle::new(" •\0 text "),
+        Err(AgentTitleError::ContainsControl)
+    );
+    assert_eq!(
+        AgentTitle::new("######## Heading").unwrap().as_str(),
+        "######## Heading"
+    );
+    assert_eq!(AgentTitle::new("plain##").unwrap().as_str(), "plain##");
+    assert_eq!(
+        AgentTitle::sanitize("  >>>\u{2003}[\"Title\"]  ###\rsecond")
+            .unwrap()
+            .as_str(),
+        ">>>\u{2003}[\"Title\"]"
+    );
+    assert_eq!(
+        AgentTitle::sanitize("  ## • 「**Title**」 ###\rsecond")
+            .unwrap()
+            .as_str(),
+        "Title"
+    );
+}

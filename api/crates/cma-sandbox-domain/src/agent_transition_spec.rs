@@ -37,4 +37,21 @@ pub open spec fn agent_revision_rule(revision: u64, result: Result<u64, SandboxM
     }
 }
 
+
+pub open spec fn agent_failure_write_result(
+    status: AgentStatus, class: &str, detail: &str, revision: u64,
+    result: Result<(AgentStatus, Result<u64, SandboxModelError>), SandboxModelError>,
+) -> bool {
+    match result {
+        Err(error) => agent_failure_rule(status, class, detail, Err(error)),
+        Ok((failed, advanced)) => agent_failure_rule(status, class, detail, Ok(failed))
+            && agent_revision_rule(revision, advanced),
+    }
+}
+
+pub open spec fn agent_work_settlement_result<L>(ready_at: String, result: AgentWorkSettlement<L>) -> bool {
+    result.ready_at@ == ready_at@ && result.attempts == 0
+        && result.lease is None && result.cleanup_not_before is None && result.op_lease is None
+}
+
 } // verus!

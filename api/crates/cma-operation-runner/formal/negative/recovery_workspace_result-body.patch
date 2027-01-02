@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -121,3 +121,3 @@
+     let before = &path[..name_at];
+-    if before.len() - home.len() <= directory.len() || !before.ends_with(directory) {
++    if before.len() - home.len() < directory.len() || !before.ends_with(directory) {
+         return None;

@@ -1,4 +1,10 @@
 //! Durable service deadlines are independent of runtime completion receipts.
+use cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{
+    retained_approval_window_check, retained_approval_window_matches, retained_timeout_armed,
+    retained_timeout_envelope_valid, retained_turn_binding_valid, timeout_identifier,
+    turn_incarnation_matches, ApprovalWindowCheck, RetainedTimeoutCause, RetainedTimeoutDisposition,
+    RetainedTimeoutEnvelope, RetainedTurnBinding,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{Agent, AgentStatus, TypedFailure};
@@ -29,32 +35,36 @@ pub struct TurnTimeoutBinding {
 }
 
 impl TurnTimeoutBinding {
+    // formal: no decision — Derive the prompt with the original provider constructor and check it via cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::retained_turn_binding_valid.
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         let prompt = layer3_adapter::PromptIdentity::new(
             &self.conversation_id,
             self.runtime_generation,
             self.turn_sequence,
         );
-        if !identifier(self.agent_id.as_str(), 256)
-            || !identifier(self.command_id.as_str(), 256)
-            || !identifier(&self.creation_key, 256)
-            || !hex(&self.creation_fingerprint, 64)
-            || !hex(&self.runtime_boot, 32)
-            || !identifier(&self.conversation_id, 1024)
-            || self.runtime_generation == 0
-            || self.turn_sequence == 0
-            || self.operation_sequence == 0
-            || self.prompt_id != prompt.as_str()
-        {
-            return Err(TurnTimeoutError::Invalid);
-        }
-        Ok(())
+        let binding = RetainedTurnBinding {
+            agent: self.agent_id.as_str(),
+            command: self.command_id.as_str(),
+            creation_key: &self.creation_key,
+            creation_fingerprint: &self.creation_fingerprint,
+            boot: &self.runtime_boot,
+            conversation: &self.conversation_id,
+            generation: self.runtime_generation,
+            turn: self.turn_sequence,
+            operation: self.operation_sequence,
+            prompt: &self.prompt_id,
+        };
+        retained_turn_binding_valid(&binding, prompt.as_str())
+            .then_some(())
+            .ok_or(TurnTimeoutError::Invalid)
     }
 
+    // formal: no decision — Compare both original incarnation identities through cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::turn_incarnation_matches.
     pub fn matches_incarnation(&self, agent: &Agent) -> bool {
-        self.agent_id == agent.id
-            && self.creation_key == agent.creation_key
-            && self.creation_fingerprint == agent.creation_fingerprint
+        turn_incarnation_matches(
+            (self.agent_id.as_str(), &self.creation_key, &self.creation_fingerprint),
+            (agent.id.as_str(), &agent.creation_key, &agent.creation_fingerprint),
+        )
     }
 
     pub fn matches_active_turn(&self, agent: &Agent) -> bool {
@@ -177,39 +187,48 @@ impl TurnTimeout {
         Ok(value)
     }
 
+    // formal: open — Validate the original binding and optional budget before checking the admitted window and envelope. | cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::{retained_approval_window_check, retained_approval_window_matches, retained_timeout_envelope_valid}
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         self.binding.validate()?;
         if let Some(approval) = &self.approval {
             approval.validate()?;
-            if self.cause == TurnTimeoutCause::ServiceDeadline
-                || (self.cause == TurnTimeoutCause::ApprovalBudget
-                    && (approval
-                        .waiting_since_ms()
-                        .is_some_and(|start| start != self.waiting_since_ms)
-                        || approval
-                            .deadline_at_ms()
-                            .is_some_and(|deadline| deadline != self.deadline_at_ms)
-                        || (self.is_open()
-                            && self.is_armed() != approval.deadline_at_ms().is_some())))
-            {
-                return Err(TurnTimeoutError::Invalid);
+        }
+        let cause = match self.cause {
+            TurnTimeoutCause::ServiceDeadline => RetainedTimeoutCause::ServiceDeadline,
+            TurnTimeoutCause::ApprovalBudget => RetainedTimeoutCause::ApprovalBudget,
+            TurnTimeoutCause::ApprovalDenied => RetainedTimeoutCause::ApprovalDenied,
+            TurnTimeoutCause::ApprovalExpired => RetainedTimeoutCause::ApprovalExpired,
+            TurnTimeoutCause::ApprovalDisconnected => RetainedTimeoutCause::ApprovalDisconnected,
+        };
+        match retained_approval_window_check(cause, self.approval.is_some()) {
+            ApprovalWindowCheck::Invalid => return Err(TurnTimeoutError::Invalid),
+            ApprovalWindowCheck::Skip => {}
+            ApprovalWindowCheck::Read => {
+                let approval = self.approval.as_ref().expect("checked approval budget");
+                if !retained_approval_window_matches(
+                    (self.waiting_since_ms, self.deadline_at_ms),
+                    (approval.waiting_since_ms(), approval.deadline_at_ms()),
+                    self.is_open(),
+                    self.is_armed(),
+                ) {
+                    return Err(TurnTimeoutError::Invalid);
+                }
             }
         }
-        if self.version != 1
-            || uuid::Uuid::parse_str(&self.action_id).is_err()
-            || self.revision == 0
-            || self.revision > (1_u64 << 53) - 1
-            || self.waiting_since_ms < 0
-            || self.deadline_at_ms < self.waiting_since_ms
-            || self.observed_at_ms < self.waiting_since_ms
-            || (self.cause != TurnTimeoutCause::ServiceDeadline && self.approval.is_none())
-            || (self.approval.is_none() && matches!(self.disposition, TimeoutDisposition::Dormant))
-            || matches!(self.disposition, TimeoutDisposition::Terminal { committed_at_ms, .. }
-                if committed_at_ms < self.deadline_at_ms || committed_at_ms != self.observed_at_ms)
-        {
-            return Err(TurnTimeoutError::Invalid);
-        }
-        Ok(())
+        let envelope = RetainedTimeoutEnvelope {
+            version: self.version,
+            uuid_valid: uuid::Uuid::parse_str(&self.action_id).is_ok(),
+            revision: self.revision,
+            waiting_since_ms: self.waiting_since_ms,
+            deadline_at_ms: self.deadline_at_ms,
+            observed_at_ms: self.observed_at_ms,
+            cause,
+            budget_present: self.approval.is_some(),
+            disposition: self.retained_disposition(),
+        };
+        retained_timeout_envelope_valid(&envelope)
+            .then_some(())
+            .ok_or(TurnTimeoutError::Invalid)
     }
 
     pub fn binding(&self) -> &TurnTimeoutBinding {
@@ -230,8 +249,21 @@ impl TurnTimeout {
     pub fn deadline_at_ms(&self) -> i64 {
         self.deadline_at_ms
     }
+    // formal: no decision — Route the original disposition through cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::retained_timeout_armed.
     pub fn is_armed(&self) -> bool {
-        matches!(self.disposition, TimeoutDisposition::Armed)
+        retained_timeout_armed(self.retained_disposition())
+    }
+
+    // formal: no decision — Carry the original disposition and terminal timestamp.
+    fn retained_disposition(&self) -> RetainedTimeoutDisposition {
+        match self.disposition {
+            TimeoutDisposition::Dormant => RetainedTimeoutDisposition::Dormant,
+            TimeoutDisposition::Armed => RetainedTimeoutDisposition::Armed,
+            TimeoutDisposition::Terminal { committed_at_ms, .. } => {
+                RetainedTimeoutDisposition::Terminal { committed_at_ms }
+            }
+            TimeoutDisposition::Superseded => RetainedTimeoutDisposition::Superseded,
+        }
     }
     // formal: open — Classify the actual retained disposition before checking an approval wait. | cma_operation_runner::fenced_timeout::turn_rules::turn_timeout_open
     pub fn is_open(&self) -> bool {
@@ -418,12 +450,9 @@ impl Agent {
     }
 }
 
+// formal: no decision — Forward the original UTF-8 value and byte limit to cma_operation_runner::fenced_timeout::turn_timeout_validation_rules::timeout_identifier.
 fn identifier(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-fn hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    timeout_identifier(value, max)
 }
 
 pub(super) fn publication_log(

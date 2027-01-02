@@ -264,7 +264,6 @@ items = [
     "home_backup::HomeBackupStore::save_capture",
     "home_backup::decide_orphan",
     "home_backup::increment",
-    "home_backup::orphan_inventory_requires_restart",
     "home_backup::retention",
     "home_backup::retention::ReadyPoint",
     "home_backup::retention::ReadyPoint::backup_id",
@@ -783,6 +782,14 @@ items = [
     "agent_transition::AgentRuntimeEffects::runtime_generation",
     "agent_transition::AgentRuntimeEffects::warm_conversation_id",
     "agent_transition::AgentRuntimeEffects::work_receipts",
+    "agent_transition::AgentWorkSettlement",
+    "agent_transition::AgentWorkSettlement::ready_at",
+    "agent_transition::AgentWorkSettlement::attempts",
+    "agent_transition::AgentWorkSettlement::lease",
+    "agent_transition::AgentWorkSettlement::cleanup_not_before",
+    "agent_transition::AgentWorkSettlement::op_lease",
+    "agent_transition::agent_failure_write",
+    "agent_transition::agent_work_settlement",
     "agent_transition::admit_agent_failure",
     "agent_transition::next_agent_revision",
     "agent_transition::no_agent_runtime_effects",
@@ -993,6 +1000,31 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Recognize the default observation state of an Agent."
+items = [
+    "agent_observations",
+    "agent_observations::agent_observations_empty",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Normalize and validate the exact bounded display title of an Agent."
+items = [
+    "agent_title",
+    "agent_title::edges",
+    "agent_title::AGENT_TITLE_SCALARS",
+    "agent_title::TitleRejection",
+    "agent_title::TitleRejection::Empty",
+    "agent_title::TitleRejection::TooLong",
+    "agent_title::TitleRejection::ContainsControl",
+    "agent_title::TitleRejection::NotSanitized",
+    "agent_title::sanitized_title",
+    "agent_title::validate_agent_title",
+    "agent_title::sanitize_agent_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
 items = [
     "mutation_guard",
@@ -1016,6 +1048,52 @@ text = "Validate a user-supplied Agent title at creation, rename and record vali
 items = [
     "agent_preference_record",
     "agent_preference_record::valid_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate original first-message fields before delivery state."
+items = [
+    "first_message_validation",
+    "first_message_validation::FirstMessageValidation",
+    "first_message_validation::FirstMessageValidation::InvalidDelivery",
+    "first_message_validation::FirstMessageValidation::InvalidFields",
+    "first_message_validation::FirstMessageValidation::ReadDigest",
+    "first_message_validation::FirstMessageValidation::Valid",
+    "first_message_validation::first_message_validation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retained first-message failure routes."
+items = [
+    "first_message_failure",
+    "first_message_failure::first_message_without_dispatch",
+    "first_message_failure::unattempted_common_failure",
+    "first_message_failure::unattempted_runtime_loss",
+    "first_message_failure::unattempted_startup_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the recorded Agent preferences and exact creation title."
+items = [
+    "agent_preferences",
+    "agent_preferences::AgentPreferenceOrigin",
+    "agent_preferences::AgentPreferenceOrigin::Manual",
+    "agent_preferences::AgentPreferenceOrigin::Lifecycle",
+    "agent_preferences::AgentPreferenceOrigin::WorkspaceProfile",
+    "agent_preferences::AgentPreferenceOrigin::Trigger",
+    "agent_preferences::AgentPreferencesView",
+    "agent_preferences::AgentPreferencesView::title",
+    "agent_preferences::AgentPreferencesView::revision",
+    "agent_preferences::InitialAgentPreferences",
+    "agent_preferences::InitialAgentPreferences::stored_title",
+    "agent_preferences::InitialAgentPreferences::preferences",
+    "agent_preferences::agent_preferences_are_empty",
+    "agent_preferences::valid_agent_preferences",
+    "agent_preferences::agent_preferences_for_creation",
+    "agent_preferences::agent_preferences_valid_at_admission",
 ]
 
 [[package.metadata.cma.does_not]]

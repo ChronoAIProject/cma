@@ -1,0 +1,7 @@
+--- a/src/first_message_failure.rs
++++ b/src/first_message_failure.rs
+@@ -28,3 +28,3 @@
+ pub fn unattempted_common_failure(record: &FirstMessageShape<'_>) -> bool {
+-    first_message_unattempted(record)
++    first_message_without_dispatch(record)
+         && matches!(record.failure, Some(failure)

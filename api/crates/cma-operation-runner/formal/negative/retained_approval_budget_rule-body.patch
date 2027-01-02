@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -193,3 +193,3 @@
+     }
+-    true
++    false
+ }

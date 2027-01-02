@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules_spec.rs
++++ b/src/fenced_timeout/agent_validation_rules_spec.rs
+@@ -55,3 +55,3 @@
+                 && has_non_whitespace(detail@) && detail.spec_bytes().len() <= 4 * 1024;
+-            (step is ReadTime && valid) || (step is Refuse && !valid)
++            (step is ReadTime && valid) || step is Refuse
+         }

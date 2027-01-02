@@ -1,0 +1,8 @@
+--- a/src/first_message_failure_spec.rs
++++ b/src/first_message_failure_spec.rs
+@@ -19,3 +19,4 @@
+         && failure.code@ == "trigger_command_refused_before_dispatch"@ && !failure.retryable;
+-    allowed <==> first_message_never_attempted(record) && refusal
++    &&& (first_message_never_attempted(record) && refusal ==> allowed)
++    &&& (allowed ==> first_message_dispatch_is_empty(record) && refusal)
+ }

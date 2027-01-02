@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -93,1 +93,1 @@
+-            && result == removal_number(digits.skip(zeros))
++            && (result.is_none() || result == removal_number(digits.skip(zeros)))

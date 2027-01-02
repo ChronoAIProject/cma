@@ -1,6 +1,8 @@
 mod runtime_loss_client;
 mod home_restore_custody_client;
 mod agent_creation_title_client;
+mod agent_observations_client;
+mod agent_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
 mod credential_endpoint_client;
@@ -23,7 +25,6 @@ mod first_message_shape_client;
 mod mutation_guard_client;
 mod startup_claim_scope_client;
 mod startup_custody_client;
-mod orphan_inventory_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");
@@ -262,3 +263,9 @@ mod bootstrap_inputs_client;
 mod background_checkpoint_validation_client;
 mod retained_checkpoint_validation_client;
 mod retained_home_validation_client;
+#[path = "first_message_validation_client.rs"]
+mod first_message_validation_client;
+#[path = "first_message_failure_client.rs"]
+mod first_message_failure_client;
+#[path = "agent_preferences_client.rs"]
+mod agent_preferences_client;

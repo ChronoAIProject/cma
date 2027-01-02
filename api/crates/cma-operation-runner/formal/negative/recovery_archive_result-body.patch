@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -220,3 +220,3 @@
+ {
+-    if attempts.len() > 64 {
++    if attempts.len() >= 64 {
+         return Err(SandboxModelError::InvalidValue {

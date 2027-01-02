@@ -1,5 +1,8 @@
 //! Owner-selected conversation settings, separate from immutable profile material.
 
+use cma_operation_runner::fenced_timeout::agent_validation_rules::{
+    agent_settings_refusal, SettingsRefusal,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::profiles::{PermissionLevel, ThinkingEffort};
@@ -26,24 +29,17 @@ pub struct AgentSettings {
 }
 
 impl AgentSettings {
+    // formal: open — Pass the original model and optional prompt and return the rule's exact field error. | cma_operation_runner::fenced_timeout::agent_validation_rules::agent_settings_refusal
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || self.model.trim() != self.model
-            || self.model.chars().any(char::is_control)
-        {
-            return Err(SandboxModelError::invalid_value("agent.settings.model"));
-        }
-        if self
-            .system_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.len() > 32 * 1024 || prompt.contains('\0'))
-        {
-            return Err(SandboxModelError::invalid_value(
+        match agent_settings_refusal(&self.model, self.system_prompt.as_deref()) {
+            Some(SettingsRefusal::Model) => {
+                Err(SandboxModelError::invalid_value("agent.settings.model"))
+            }
+            Some(SettingsRefusal::SystemPrompt) => Err(SandboxModelError::invalid_value(
                 "agent.settings.system_prompt",
-            ));
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub fn runtime_input(&self) -> layer3_adapter::ConversationInput {

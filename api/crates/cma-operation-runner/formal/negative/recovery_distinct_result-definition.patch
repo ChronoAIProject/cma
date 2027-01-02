@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn recovery_distinct_result(prior: RecoveryLink<'_>, current: RecoveryLink<'_>, valid: bool) -> bool {
+-    valid <==> prior.operation@ != current.operation@
++    valid ==> prior.operation@ != current.operation@
+         && prior.original@ != current.original@

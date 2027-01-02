@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -224,1 +224,1 @@
+-        AgentStatus::Deleting => return Some(MajorOpKind::DeleteAgent),
++        AgentStatus::Deleting => return None,

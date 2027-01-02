@@ -327,12 +327,15 @@ impl AgentWorkState {
         self.assign_lease(holder, expires_at)
     }
 
+    // formal: open — Install the Sandbox Domain settlement fields, preserving the retained
+    // work evidence. The direct witness is agent_work_settlement_releases_only_the_original_work_slots.
     pub fn settle(&mut self, ready_at: String) {
-        self.ready_at = ready_at;
-        self.attempts = 0;
-        self.lease = None;
-        self.cleanup_not_before = None;
-        self.op_lease = None;
+        let settled = cma_sandbox_domain::agent_transition::agent_work_settlement(ready_at);
+        self.ready_at = settled.ready_at;
+        self.attempts = settled.attempts;
+        self.lease = settled.lease;
+        self.cleanup_not_before = settled.cleanup_not_before;
+        self.op_lease = settled.op_lease;
     }
 
     pub(super) fn retire_runtime_effects(&mut self, retained_home: bool) {
@@ -429,4 +432,45 @@ impl AgentWorkState {
         self.lease = None;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn agent_work_settlement_releases_only_the_original_work_slots() {
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let mut work = AgentWorkState::settled("earlier".into());
+    work.attempts = 4;
+    work.next_fence = 7;
+    work.operation_fence = 6;
+    work.pre_restart_command_order = Some(3);
+    work.warm_conversation_id = Some("retained chat".into());
+    work.cleanup_debt = vec![AgentCleanupDebt::worktree(
+        "original".into(),
+        "a".repeat(64),
+    )];
+    work.lease = Some(AgentWorkLease {
+        holder: "member".into(),
+        fence: 5,
+        expires_at: "later".into(),
+    });
+    work.cleanup_not_before = Some("later".into());
+    work.op_lease = Some(
+        ActiveOpLease::successor(
+            None,
+            "open".into(),
+            MajorOpKind::StartAgent,
+            "member".into(),
+            1,
+        )
+        .unwrap(),
+    );
+    let mut expected = work.clone();
+    expected.ready_at = "settled".into();
+    expected.attempts = 0;
+    expected.lease = None;
+    expected.cleanup_not_before = None;
+    expected.op_lease = None;
+    work.settle("settled".into());
+    assert_eq!(work, expected);
 }

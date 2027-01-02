@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_validation_rules.rs
++++ b/src/fenced_timeout/agent_validation_rules.rs
+@@ -196,3 +196,3 @@
+     match check {
+-        IntentCheck::Refresh { revision: 0, .. } => Refuse,
++        IntentCheck::Refresh { revision: 0, .. } => CheckRefreshContent,
+         IntentCheck::Refresh {

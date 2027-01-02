@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use cma_sandbox_domain::agent_title::{sanitize_agent_title, validate_agent_title, TitleRejection};
+
 use async_trait::async_trait;
 use cma_conversation_domain::{
     title_fold::{fold_title_turn, title_start_row, TitleFirstMessage, TitlePurpose},
@@ -14,7 +16,7 @@ use super::title_sanitize::sanitized_title;
 pub const AGENT_TITLE_SYSTEM_PROMPT: &str =
     "Create a 3-6 word conversation title. Return only the title, with no quotes or ornament.";
 pub const AGENT_TITLE_INPUT_BYTES: usize = 2 * 1024;
-pub const AGENT_TITLE_MAX_SCALARS: usize = 64;
+pub const AGENT_TITLE_MAX_SCALARS: usize = cma_sandbox_domain::agent_title::AGENT_TITLE_SCALARS;
 pub const AGENT_TITLE_FALLBACK_SCALARS: usize = 48;
 pub const AGENT_TITLE_CALL_TIMEOUT_SECONDS: u64 = 10;
 pub const AGENT_TITLE_CLAIM_SECONDS: u64 = 45;
@@ -63,27 +65,22 @@ pub struct AgentTitle(String);
 
 impl AgentTitle {
     /// Validate an already-sanitized title without changing it.
+    // formal: no decision — Forward the complete validation from cma_sandbox_domain::agent_title::validate_agent_title.
     pub fn new(value: impl Into<String>) -> Result<Self, AgentTitleError> {
         let value = value.into();
-        if value.is_empty() {
-            return Err(AgentTitleError::Empty);
-        }
-        if value.chars().count() > AGENT_TITLE_MAX_SCALARS {
-            return Err(AgentTitleError::TooLong);
-        }
-        if value.chars().any(char::is_control) {
-            return Err(AgentTitleError::ContainsControl);
-        }
-        if sanitized_title(&value, AGENT_TITLE_MAX_SCALARS).as_deref() != Some(value.as_str()) {
-            return Err(AgentTitleError::NotSanitized);
-        }
+        validate_agent_title(&value).map_err(|reason| match reason {
+            TitleRejection::Empty => AgentTitleError::Empty,
+            TitleRejection::TooLong => AgentTitleError::TooLong,
+            TitleRejection::ContainsControl => AgentTitleError::ContainsControl,
+            TitleRejection::NotSanitized => AgentTitleError::NotSanitized,
+        })?;
         Ok(Self(value))
     }
 
     /// Sanitize one untrusted user or generator value into the canonical form.
+    // formal: no decision — Return the validated cleanup from cma_sandbox_domain::agent_title::sanitize_agent_title.
     pub fn sanitize(value: &str) -> Option<Self> {
-        let value = sanitized_title(value, AGENT_TITLE_MAX_SCALARS)?;
-        Self::new(value).ok()
+        sanitize_agent_title(value).map(Self)
     }
 
     /// Derive the bounded deterministic fallback from the first owner message.

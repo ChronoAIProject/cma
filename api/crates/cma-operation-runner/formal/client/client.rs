@@ -1014,3 +1014,21 @@ mod create_workspace_memory_lifecycle_client;
 
 #[path = "create_workspace_memory_finish_client.rs"]
 mod create_workspace_memory_finish_client;
+
+#[path = "agent_validation_client.rs"]
+mod agent_validation_client;
+
+#[path = "agent_worktree_recovery_client.rs"]
+mod agent_worktree_recovery_client;
+
+#[path = "remove_workspace_identity_client.rs"]
+mod remove_workspace_identity_client;
+#[path = "remove_workspace_offline_client.rs"]
+mod remove_workspace_offline_client;
+#[path = "remove_workspace_ordinal_client.rs"]
+mod remove_workspace_ordinal_client;
+
+
+mod turn_timeout_validation_client;
+mod turn_approval_validation_client;
+mod turn_approval_time_client;

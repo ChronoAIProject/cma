@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -169,3 +169,3 @@
+         || !facts.uuid_valid
+-        || facts.revision == 0
++        || facts.revision == 1
+         || facts.revision > 9_007_199_254_740_991

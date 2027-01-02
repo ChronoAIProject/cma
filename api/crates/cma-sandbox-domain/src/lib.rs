@@ -8,7 +8,9 @@ pub mod account_deletion;
 pub mod admission;
 pub mod agent_access;
 pub mod agent_creation_title;
+pub mod agent_observations;
 pub mod agent_preference_record;
+pub mod agent_title;
 pub mod agent_startup_ready;
 pub mod agent_transition;
 pub mod answer_context;
@@ -58,3 +60,7 @@ pub use repository_credential_requirement::RepositoryCredentialRequirement;
 include!("lib_spec.rs");
 
 pub mod bootstrap_inputs;
+
+pub mod first_message_validation;
+pub mod first_message_failure;
+pub mod agent_preferences;

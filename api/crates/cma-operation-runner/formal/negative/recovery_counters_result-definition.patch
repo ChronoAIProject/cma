@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    valid <==> 0 < revision < agent.revision
++    valid ==> 0 < revision < agent.revision
+         && log_sequence <= agent.log_sequence
