@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules_spec.rs
++++ b/src/transaction_terminal/publication_rules_spec.rs
+@@ -47,4 +47,4 @@
+ pub open spec fn abort_route_result(may_have_sent: bool, route: AbortRoute) -> bool {
+-    &&& (route is Local <==> !may_have_sent)
+-    &&& (route is Acknowledge <==> may_have_sent)
++    &&& (route is Local ==> !may_have_sent)
++    &&& (may_have_sent ==> route is Acknowledge)
+ }

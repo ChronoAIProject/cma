@@ -9,7 +9,7 @@ use cma_operation_runner::fenced_timeout::start_agent_rules::{
 use cma_operation_runner::fenced_timeout::{
     driver_rules::typed_timeout_refresh, TimeoutCustodyRefresh,
 };
-use mongodb::bson::serialize_to_bson;
+use mongodb::bson::{serialize_to_bson, Timestamp};
 
 use super::*;
 use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome};
@@ -55,8 +55,15 @@ impl ScopedTimeout<'_> {
         &self,
         context: &OperationContext,
         witness: Document,
+        operation_time: Option<Timestamp>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        let mut session = self.writes.begin().await?;
+        let mut session = cma_kit_mongo::guarded::start_unknown_commit_transaction(
+            &self.writes.client,
+            operation_time,
+        )
+        .await
+        .map_err(write_unavailable)?
+        .ok_or_else(unconfirmed_startup_write)?;
         let result = async {
             match check_fence(
                 &self.writes.agents,
@@ -114,6 +121,10 @@ impl ScopedTimeout<'_> {
             "startup_rollback_lease",
             startup_transaction::cutoff(None),
             &(self, context),
+            |&(persistence, context)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some(TimeoutCustodyRefresh::Missing)
+            },
             |&(persistence, context), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
@@ -151,7 +162,7 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match attempt {
+        match attempt.outcome {
             Outcome::Settled(TimeoutCustodyRefresh::Current(_)) if !(self.scope_is_current)() => {
                 Ok(TimeoutCustodyRefresh::Missing)
             }
@@ -336,6 +347,10 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             "startup_fencing_rollback",
             startup_transaction::cutoff(None),
             &(self, context, cause),
+            |&(persistence, context, _)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some((Confirmed::Superseded, None))
+            },
             |&(persistence, context, cause), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
@@ -435,20 +450,23 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {
                 Err(startup_transaction::driver_error(error))
             }
-            StartupWriteSettlement::Readback((cause, marker)) => {
-                Ok(match self.reconcile_update(context, marker).await? {
+            StartupWriteSettlement::Readback((cause, marker)) => Ok(
+                match self
+                    .reconcile_update(context, marker, attempt.operation_time)
+                    .await?
+                {
                     Confirmed::Applied(()) => Confirmed::Applied(cause),
                     Confirmed::Replayed(()) => Confirmed::Replayed(cause),
                     Confirmed::StaleFence => Confirmed::StaleFence,
                     Confirmed::Superseded => Confirmed::Superseded,
-                })
-            }
+                },
+            ),
         }
     }
 
@@ -488,6 +506,10 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             "startup_schedule_retry",
             startup_transaction::cutoff(Some(context.lease.deadline_at_ms)),
             &(self, context, ready_at_ms, &ready_at),
+            |&(persistence, context, ..)| {
+                (!persistence.startup_context_is_current(context))
+                    .then_some((Confirmed::Superseded, None))
+            },
             |&(persistence, context, ready_at_ms, ready_at), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
@@ -532,14 +554,15 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {
                 Err(startup_transaction::driver_error(error))
             }
             StartupWriteSettlement::Readback(witness) => {
-                self.reconcile_update(context, witness).await
+                self.reconcile_update(context, witness, attempt.operation_time)
+                    .await
             }
         }
     }

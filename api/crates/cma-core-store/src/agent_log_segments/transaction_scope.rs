@@ -11,8 +11,8 @@ use crate::{
     session_point::find_in_session,
     transaction_page as page,
     transaction_terminal::publication::{
-        start_read_first_transaction, start_transaction, start_transaction_with_phase,
-        TransactionStartError, WorkFenceAbort,
+        start_read_first_transaction, start_transaction, start_transaction_with_activity,
+        start_transaction_with_phase, TransactionStartError, WorkFenceAbort,
     },
     work_publication,
     work_schema::envelope,
@@ -54,6 +54,16 @@ impl<'session> TransactionScope<'session> {
         start_transaction_with_phase(session, WorkFenceAbort::ConfirmWriteConflict)
             .await
             .map(move |()| Self::opened(session))
+    }
+
+    /// Start the same guarded snapshot and retain its initial command activity.
+    // formal: no decision — Return the scope and the activity selected by transaction_terminal::publication::start_transaction_with_activity.
+    pub async fn start_agent_control_with_activity(
+        session: &'session mut ClientSession,
+    ) -> Result<(Self, bool), TransactionStartError> {
+        start_transaction_with_activity(session, WorkFenceAbort::ConfirmWriteConflict)
+            .await
+            .map(move |used| (Self::opened(session), used))
     }
 
     /// Own Create Phase C's fresh transaction. A confirmed fence abort stays

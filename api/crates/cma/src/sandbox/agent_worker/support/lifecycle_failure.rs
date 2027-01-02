@@ -24,7 +24,6 @@ use layer3_adapter::wire::v4::{
     PurgeAgentSlotResponse,
 };
 use mongodb::bson::{doc, serialize_to_document, Bson, Document};
-use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
 mod custody;
@@ -169,21 +168,6 @@ impl AgentStartupWrites {
             custody,
             ownership,
         }
-    }
-
-    async fn begin(&self) -> Result<ClientSession, SandboxStoreError> {
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(write_unavailable)?;
-        session
-            .start_transaction()
-            .read_concern(ReadConcern::snapshot())
-            .write_concern(WriteConcern::majority())
-            .await
-            .map_err(write_unavailable)?;
-        Ok(session)
     }
 
     pub(super) async fn server_time_ms(

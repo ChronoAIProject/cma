@@ -1,0 +1,7 @@
+--- a/src/guarded/unknown_commit_rules.rs
++++ b/src/guarded/unknown_commit_rules.rs
+@@ -22,3 +22,3 @@
+         (Some(at), None) => UnknownCommitRead::ReadAt(at),
+-        (Some(_), Some(Some(row))) => UnknownCommitRead::Observed(row),
++        (_, Some(Some(row))) => UnknownCommitRead::Observed(row),
+         _ => UnknownCommitRead::Unclear,
