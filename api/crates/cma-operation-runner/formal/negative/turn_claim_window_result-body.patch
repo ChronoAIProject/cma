@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -26,3 +26,3 @@
+         if let Some(start) = now {
+-            if start >= limit {
++            if start > limit {
+                 return ClaimWindow::Expired;

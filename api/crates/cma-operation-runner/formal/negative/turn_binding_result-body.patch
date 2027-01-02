@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -91,3 +91,3 @@
+         && source.command == binding.response_command
+-        && source.agent == control.agent
++        && source.agent != control.agent
+         && source.response == Some(binding.response)
