@@ -7,7 +7,7 @@ use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_claim_receipt, turn_claim_window, turn_settlement, ClaimReceipt, ClaimWindow, ClaimedTurn,
-    ExpectedClaim, TurnAttempt, TurnClaim, TurnReadback, TurnSettlement,
+    ExpectedClaim, TurnAttempt, TurnClaim, TurnClock, TurnReadback, TurnSettlement,
 };
 use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
@@ -566,15 +566,19 @@ impl AgentCommandWorker {
             dispatched: command.work.dispatch.is_some(),
             lease_until: crate::seconds_from_rfc3339(&lease.expires_at),
         };
-        let now = now_rfc3339();
-        match turn_claim_receipt(
-            expected,
-            observed,
-            command.receipt == candidate.receipt,
-            crate::seconds_from_rfc3339(&now),
-            crate::seconds_from_rfc3339(&command.queue_deadline),
-        ) {
-            ClaimReceipt::Corrupt => return Err(CommandLedgerError::Corrupt),
+        let same_receipt = command.receipt == candidate.receipt;
+        let mut step = turn_claim_receipt(expected, observed, same_receipt, None);
+        if step == ClaimReceipt::ReadClock {
+            let clock = TurnClock {
+                now: crate::seconds_from_rfc3339(&now_rfc3339()),
+                deadline: crate::seconds_from_rfc3339(&command.queue_deadline),
+            };
+            step = turn_claim_receipt(expected, observed, same_receipt, Some(clock));
+        }
+        match step {
+            ClaimReceipt::Corrupt | ClaimReceipt::ReadClock => {
+                return Err(CommandLedgerError::Corrupt)
+            }
             ClaimReceipt::Stale => return Err(CommandLedgerError::StaleClaim),
             ClaimReceipt::SettleTimeout => {
                 return self
@@ -770,8 +774,7 @@ impl AgentCommandWorker {
         attempt: CommandAttempt,
     ) -> Result<Duration, CommandLedgerError> {
         let id = &original.receipt.envelope.command_id;
-        let now = now_rfc3339();
-        let read = TurnReadback {
+        let mut read = TurnReadback {
             same_receipt: current.receipt == original.receipt,
             expected_key: &original.key_sha256,
             key: &current.key_sha256,
@@ -790,8 +793,7 @@ impl AgentCommandWorker {
                     crate::seconds_from_rfc3339(&lease.expires_at),
                 )
             }),
-            now: crate::seconds_from_rfc3339(&now),
-            deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+            clock: None,
             unchanged_record: current == original,
             queued: current.status == AgentResponseStatus::Queued,
         };
@@ -801,8 +803,19 @@ impl AgentCommandWorker {
             CommandAttempt::RetryAttachment => TurnAttempt::RetryAttachment,
             CommandAttempt::Reject(code) => TurnAttempt::Reject(code),
         };
-        match turn_settlement(read, outcome) {
-            TurnSettlement::Corrupt => Err(CommandLedgerError::Corrupt),
+        let mut action = turn_settlement(read, outcome);
+        let mut now = None;
+        if action == TurnSettlement::ReadClock {
+            let sample = now_rfc3339();
+            read.clock = Some(TurnClock {
+                now: crate::seconds_from_rfc3339(&sample),
+                deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+            });
+            now = Some(sample);
+            action = turn_settlement(read, outcome);
+        }
+        match action {
+            TurnSettlement::Corrupt | TurnSettlement::ReadClock => Err(CommandLedgerError::Corrupt),
             TurnSettlement::Terminal | TurnSettlement::Superseded => Ok(Duration::ZERO),
             TurnSettlement::Reconcile => {
                 let copied = bounded(self.store.reconcile_command(id)).await?;
@@ -820,11 +833,13 @@ impl AgentCommandWorker {
             }
             TurnSettlement::RejectClaimed(code) => {
                 let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
                 bounded(self.store.reject_command(claim, code, now)).await?;
                 Ok(Duration::ZERO)
             }
             TurnSettlement::TimeoutClaimed => {
                 let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
                 bounded(
                     self.store
                         .reject_command(claim, CommandFailureCode::QueueTimeout, now),
@@ -834,6 +849,7 @@ impl AgentCommandWorker {
             }
             step @ (TurnSettlement::Release | TurnSettlement::ReleaseForAttachment) => {
                 let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
+                let now = now.ok_or(CommandLedgerError::Corrupt)?;
                 bounded(self.store.release_command_claim(claim, now)).await?;
                 let delay = if step == TurnSettlement::ReleaseForAttachment {
                     CONTROL_RETRY_DELAY
