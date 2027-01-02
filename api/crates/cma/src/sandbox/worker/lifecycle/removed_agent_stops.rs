@@ -16,7 +16,7 @@ use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::store::MongoSandboxStore;
 
 /// Keep the retained Stop exchanges off the reopen worker's future stack.
-// formal: blocked — Reserve each exact deleted slot under its durable dispatch and send its Stop under current Agent and Sandbox custody. | MongoDB and authenticated Runtime effects | sandbox::worker_tests::native_suspension_tests::runtime_update_worker_tests::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop
+// formal: blocked — Reserve each exact deleted slot under its durable dispatch and send its Stop under current Agent and Sandbox custody. | MongoDB and authenticated Runtime effects | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop
 pub(in crate::sandbox) fn stop_removed_agents<'a>(
     store: &'a MongoSandboxStore,
     adapter: &'a dyn SandboxAdapter,

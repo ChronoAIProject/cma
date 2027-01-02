@@ -1,9 +1,7 @@
 --- a/src/retained_delete_selection.rs
 +++ b/src/retained_delete_selection.rs
-@@ -85,5 +85,5 @@
-                 Some(fence)
-             } else if next_receiver {
--                fence.checked_add(1)
-+                Some(fence)
-             } else {
-                 None
+@@ -177,3 +177,3 @@
+     }
+-    if prior.boot == receiver.boot && prior.generation == receiver.generation {
++    if prior.generation == receiver.generation {
+         return Some((fence, false));

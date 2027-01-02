@@ -1,7 +1,7 @@
 --- a/src/retained_delete_selection.rs
 +++ b/src/retained_delete_selection.rs
-@@ -26,3 +26,3 @@
- ) -> bool {
--    slot_allowed && slot == incarnation && home == expected_home && !survives
-+    slot_allowed && slot == incarnation && home == expected_home
- }
+@@ -34,3 +34,3 @@
+                 && home == expected_home
+-                && !contains_text(retained, retained.len(), slot) =>
++                =>
+         {
