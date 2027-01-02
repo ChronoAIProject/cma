@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 mod rules;
 pub mod runtime_loss;
+pub mod startup_claim_scope;
 pub mod startup_custody;
+pub mod startup_parents;
 
 pub use rules::{budget_seconds, origin_fence};
 
@@ -373,4 +375,15 @@ fn stored_lease_fields_are_exhaustive_across_takeover() {
             phase: OpExecPhase::Executing,
         }
     );
+}
+
+mod current_expiry;
+
+pub use current_expiry::current_lease_expiry;
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    pub closed spec fn lease_with_current_expiry(lease: ActiveOpLease, expiry: i64) -> ActiveOpLease {
+        ActiveOpLease { lease_until_ms: expiry, ..lease }
+    }
 }

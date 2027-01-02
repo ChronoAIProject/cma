@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -91,1 +91,1 @@
+-        ForwardRace::Effect(Some(output)) => Ok(output),
++        ForwardRace::Effect(Some(_output)) => Err(PhaseBError::CustodyLost),

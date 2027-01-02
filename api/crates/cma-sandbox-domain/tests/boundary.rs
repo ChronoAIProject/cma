@@ -941,3 +941,6 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+#[path = "boundary/current_lease_expiry.rs"]
+mod current_lease_expiry;

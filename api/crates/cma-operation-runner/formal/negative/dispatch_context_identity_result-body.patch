@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -102,1 +102,1 @@
+-    persisted.renews_receiver_operation(expected) || expected.renews_receiver_operation(persisted)
++    persisted.renews_receiver_operation(expected)

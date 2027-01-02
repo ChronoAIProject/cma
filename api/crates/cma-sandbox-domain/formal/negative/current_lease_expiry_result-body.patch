@@ -1,0 +1,7 @@
+--- a/src/lease/current_expiry.rs
++++ b/src/lease/current_expiry.rs
+@@ -11,3 +11,3 @@
+ pub fn current_lease_expiry(mut lease: ActiveOpLease, expiry: i64) -> ActiveOpLease {
+-    lease.lease_until_ms = expiry;
++    lease.lease_until_ms = lease.deadline_at_ms;
+     lease

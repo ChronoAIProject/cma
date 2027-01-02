@@ -5,6 +5,7 @@ mod agent_preference_record_client;
 mod connection_scope_client;
 mod owner_pause_client;
 mod credit_drain_client;
+mod credit_pause_drain_agent_client;
 mod home_recovery_client;
 mod sandbox_operation_client;
 mod profile_roster_client;
@@ -17,6 +18,7 @@ use vstd::prelude::*;
 mod agent_transition_client;
 mod first_message_shape_client;
 mod mutation_guard_client;
+mod startup_claim_scope_client;
 mod startup_custody_client;
 
 include!("access_audit_client.rs");
@@ -250,3 +252,7 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+
+mod startup_parents_client;
+
+mod current_lease_expiry_client;

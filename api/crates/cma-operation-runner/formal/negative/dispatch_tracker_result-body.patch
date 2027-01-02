@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -70,1 +70,1 @@
+-    if configured && observed.is_none() {
++    if configured && observed.is_some() {
