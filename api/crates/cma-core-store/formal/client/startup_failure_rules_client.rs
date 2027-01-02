@@ -3,6 +3,15 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn terminal_proof() {
+    let replay = startup_terminal_proof_write(TerminalProofSource::RetainedCheckout(29u64), None, Some(true));
+    let competing = startup_terminal_proof_write(TerminalProofSource::RetainedCheckout(29u64), Some(false), Some(true));
+    assert(replay == TerminalProofWrite::GuardRetainedCheckout(29u64) && competing is Refuse); // checks startup_terminal_proof_rule with startup_failure_rules_client::terminal_proof in startup_failure_rules::startup_failure_proof_follows_the_actual_rollback_source
+    let purged = startup_terminal_proof_write(TerminalProofSource::<u64>::Purged, Some(true), None);
+    let dirty = startup_terminal_proof_write(TerminalProofSource::CheckoutObservedOnPurge(23u64), Some(true), None);
+    assert(purged is GuardPurge && dirty == TerminalProofWrite::GuardPurgeAndKeepCheckout(23u64));
+}
+
 pub fn failure_order() {
     let event = 38u64;
     let complete = StartupFailure {

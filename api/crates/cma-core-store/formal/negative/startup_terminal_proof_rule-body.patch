@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_failure_rules.rs
++++ b/src/operation_rules/startup_failure_rules.rs
+@@ -48,5 +48,5 @@
+         }
+         TerminalProofSource::RetainedCheckout(marker)
+-            if purge.is_none() && checkout == Some(true) =>
++            if purge != Some(true) && checkout == Some(true) =>
+         {
+             TerminalProofWrite::GuardRetainedCheckout(marker)

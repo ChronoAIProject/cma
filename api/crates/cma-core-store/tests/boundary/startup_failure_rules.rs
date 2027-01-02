@@ -1,6 +1,56 @@
 use cma_core_store::operation_rules::startup_failure_rules::*;
 
 #[test]
+fn startup_failure_proof_follows_the_actual_rollback_source() {
+    use TerminalProofSource as Source;
+    use TerminalProofWrite as Write;
+    for (source, purge, checkout, write) in [
+        (Source::Purged, Some(true), None, Write::GuardPurge),
+        (Source::Purged, Some(false), None, Write::Refuse),
+        (Source::Purged, None, Some(true), Write::Refuse),
+        (Source::Purged, Some(true), Some(false), Write::Refuse),
+        (
+            Source::CheckoutObservedOnPurge("marker"),
+            Some(true),
+            None,
+            Write::GuardPurgeAndKeepCheckout("marker"),
+        ),
+        (
+            Source::CheckoutObservedOnPurge("marker"),
+            None,
+            Some(true),
+            Write::Refuse,
+        ),
+        (
+            Source::RetainedCheckout("marker"),
+            None,
+            Some(true),
+            Write::GuardRetainedCheckout("marker"),
+        ),
+        (
+            Source::RetainedCheckout("marker"),
+            Some(false),
+            Some(true),
+            Write::Refuse,
+        ),
+        (
+            Source::RetainedCheckout("marker"),
+            None,
+            Some(false),
+            Write::Refuse,
+        ),
+        (
+            Source::RetainedCheckout("marker"),
+            None,
+            None,
+            Write::Refuse,
+        ),
+    ] {
+        assert_eq!(startup_terminal_proof_write(source, purge, checkout), write);
+    }
+}
+
+#[test]
 fn startup_failure_keeps_the_fence_and_event_order() {
     use FailureAuthority::{Current, StaleFence, Superseded};
     use StartupFailureStep as Step;

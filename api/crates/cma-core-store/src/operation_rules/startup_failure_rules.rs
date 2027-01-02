@@ -15,6 +15,48 @@ pub enum FailureAuthority {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalProofSource<Marker> {
+    Purged,
+    CheckoutObservedOnPurge(Marker),
+    RetainedCheckout(Marker),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalProofWrite<Marker> {
+    GuardPurge,
+    GuardPurgeAndKeepCheckout(Marker),
+    GuardRetainedCheckout(Marker),
+    Refuse,
+}
+
+// Rule — The actual rollback proof selects the witness that may guard Failed. A purge reservation and retained checkout cannot both authorize it.
+#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures startup_terminal_proof_rule(source, purge, checkout, write)))]
+pub fn startup_terminal_proof_write<Marker>(
+    source: TerminalProofSource<Marker>,
+    purge: Option<bool>,
+    checkout: Option<bool>,
+) -> TerminalProofWrite<Marker> {
+    match source {
+        TerminalProofSource::Purged if purge == Some(true) && checkout.is_none() => {
+            TerminalProofWrite::GuardPurge
+        }
+        TerminalProofSource::CheckoutObservedOnPurge(marker)
+            if purge == Some(true) && checkout.is_none() =>
+        {
+            TerminalProofWrite::GuardPurgeAndKeepCheckout(marker)
+        }
+        TerminalProofSource::RetainedCheckout(marker)
+            if purge.is_none() && checkout == Some(true) =>
+        {
+            TerminalProofWrite::GuardRetainedCheckout(marker)
+        }
+        _ => TerminalProofWrite::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupFailureStep<'a, Event> {
     CheckFence,
     ReadRow,

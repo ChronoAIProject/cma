@@ -1,5 +1,30 @@
 verus! {
 
+pub open spec fn startup_terminal_proof_rule<Marker>(
+    source: TerminalProofSource<Marker>, purge: Option<bool>, checkout: Option<bool>,
+    write: TerminalProofWrite<Marker>,
+) -> bool {
+    let reserved = confirmed_fact(purge) && checkout is None;
+    let retained = purge is None && confirmed_fact(checkout);
+    match source {
+        TerminalProofSource::Purged => if reserved {
+            write is GuardPurge
+        } else {
+            write is Refuse
+        },
+        TerminalProofSource::CheckoutObservedOnPurge(marker) => if reserved {
+            write == TerminalProofWrite::GuardPurgeAndKeepCheckout(marker)
+        } else {
+            write is Refuse
+        },
+        TerminalProofSource::RetainedCheckout(marker) => if retained {
+            write == TerminalProofWrite::GuardRetainedCheckout(marker)
+        } else {
+            write is Refuse
+        },
+    }
+}
+
 pub open spec fn confirmed_fact(observed: Option<bool>) -> bool {
     observed matches Some(answer) && answer
 }
