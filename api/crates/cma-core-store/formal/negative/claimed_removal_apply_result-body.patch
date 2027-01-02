@@ -1,0 +1,5 @@
+--- a/src/workspace_admission_retry/rules.rs
++++ b/src/workspace_admission_retry/rules.rs
+@@ -89,1 +89,1 @@
+-            ClaimedRemovalApply::AbortUnavailable(error)
++            ClaimedRemovalApply::AbortRetry(error)

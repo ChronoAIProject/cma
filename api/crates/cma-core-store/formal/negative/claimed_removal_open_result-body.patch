@@ -1,0 +1,5 @@
+--- a/src/workspace_admission_retry/rules.rs
++++ b/src/workspace_admission_retry/rules.rs
+@@ -70,1 +70,1 @@
+-        Err((error, true)) => ClaimedRemovalOpen::Retry(error),
++        Err((error, true)) => ClaimedRemovalOpen::Unavailable(error),

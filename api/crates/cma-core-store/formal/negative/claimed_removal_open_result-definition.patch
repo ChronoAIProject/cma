@@ -1,0 +1,5 @@
+--- a/src/workspace_admission_retry/rules_spec.rs
++++ b/src/workspace_admission_retry/rules_spec.rs
+@@ -21,1 +21,1 @@
+-        ClaimedRemovalOpen::Opened(scope) => observed == Ok(scope),
++        ClaimedRemovalOpen::Opened(_) => observed is Ok,
