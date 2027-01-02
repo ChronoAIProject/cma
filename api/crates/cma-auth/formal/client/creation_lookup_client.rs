@@ -102,13 +102,18 @@ pub fn owner_requires_usable_tokens_and_intersected_grants(token: &str)
     requires token@.len() > 0, !token@[0].is_whitespace(),
 {
     proof { reveal_strlit(""); }
-    assert(exists |i: int| 0 <= i < token@.len() && !(#[trigger] token@[i]).is_whitespace());
     let live = OwnerGrantCredential { access_token: token, remaining_nanos: Some(1) };
     let expired = OwnerGrantCredential { access_token: token, remaining_nanos: Some(0) };
     let blank = OwnerGrantCredential { access_token: "", remaining_nanos: Some(1) };
     let grant = Some(Ok(Some(OwnerGrant { personal: true, sandbox: true })));
     let creation_owner = creation_stored_owner(Some(&live), Some(Ok(Some(OwnerGrant { personal: true, sandbox: false }))), Some(true));
-    assert(creation_owner == Err(Forbidden)); // checks creation_stored_owner_rule as creation-owner with creation_lookup_client::owner_requires_usable_tokens_and_intersected_grants in creation_lookup::owner_requires_usable_tokens_and_intersected_grants
+    assert(creation_owner == Err(Forbidden)) by { // checks creation_stored_owner_rule as creation-owner with creation_lookup_client::owner_requires_usable_tokens_and_intersected_grants in creation_lookup::owner_requires_usable_tokens_and_intersected_grants
+        assert(live.access_token@[0] == token@[0]);
+        assert(exists |i: int| 0 <= i < live.access_token@.len()
+            && !(#[trigger] live.access_token@[i]).is_whitespace()) by {
+            assert(live.access_token@.len() > 0 && !live.access_token@[0].is_whitespace());
+        }
+    }
     let creation_tokens_missing = creation_stored_owner(None, grant, None);
     assert(creation_tokens_missing == Err(Unavailable)); // checks creation_stored_owner_rule as creation-tokens-missing with creation_lookup_client::owner_requires_usable_tokens_and_intersected_grants in creation_lookup::owner_requires_usable_tokens_and_intersected_grants definition of account_access_rules::creation_stored_owner
     let creation_tokens_expired = creation_stored_owner(Some(&expired), grant, None);
