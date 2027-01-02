@@ -1,9 +1,10 @@
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
-    retirement_action, retirement_cursor, retirement_finality_action, retirement_progress,
+    retirement_action, retirement_cursor, retirement_finality_action, retirement_home_fields,
+    retirement_home_plan, retirement_progress,
     retirement_publication_source, retirement_readback_matches, retirement_seal_action,
     retirement_sweep_gate, retirement_terminal_action, retirement_write, RetireSandboxTarget,
     RetirementAction, RetirementCursor, RetirementFence, RetirementFinality,
-    RetirementFinalityAction, RetirementIdentity, RetirementObservation, RetirementPublication,
+    RetirementFinalityAction, RetirementHomeCleanup, RetirementIdentity, RetirementObservation, RetirementPublication,
     RetirementSealObservation, RetirementSealPrefix, RetirementSweepAction, RetirementSweepStage,
     RetirementTerminalStage,
 };
@@ -67,8 +68,8 @@ pub fn retirement_counts_only_terminal_and_preserves_first_error<E>(
     assert(pending == Ok(4) && retired == Ok(5));
     assert((progress is Ok) == (prior is Ok && returned is Ok));
     let ghost terminal = returned matches Ok(RetirementPublication::Retired { .. });
-    assert(progress is Ok && terminal && prior->0 < usize::MAX
-        ==> progress->0 as int == prior->0 as int + 1);
+    assert(progress is Ok && terminal && prior->Ok_0 < usize::MAX
+        ==> progress->Ok_0 as int == prior->Ok_0 as int + 1);
 }
 
 pub fn check_retirement_publication_source(
@@ -199,6 +200,26 @@ pub fn check_retirement_write(sandbox: &str, fence: u64, revision: i64, now: &st
     assert(plan matches Some(write) ==> write.sandbox == sandbox && write.write_fence == fence
         && write.revision as int == revision as int + 1 && write.from is Retiring && write.to is Retired
         && write.at == now && write.purge_after == purge);
+}
+
+
+pub fn check_retirement_home_fields(primary: Option<(&u64, bool)>, superseded: Option<&u64>) {
+    let selected = retirement_home_fields(primary, superseded);
+    let absent = retirement_home_fields(Some((&17u64, true)), Some(&21u64));
+    let present = retirement_home_fields(Some((&17u64, false)), None);
+    assert(absent.primary is None && absent.superseded == Some(&21u64) && present.primary == Some(&17u64)); // checks retirement_home_fields_result with retire_sandbox_client::check_retirement_home_fields in fenced_timeout::retire_sandbox::retirement_home_plan_keeps_the_exact_stored_evidence
+    assert(selected.superseded == superseded);
+    assert((selected.primary is Some) == (primary matches Some((_, is_null)) && !is_null));
+}
+
+pub fn check_retirement_home_plan(native_cleanup: Option<bool>, attachment: Option<(u64, bool)>) {
+    let plan = retirement_home_plan(native_cleanup, attachment);
+    let primary = retirement_home_plan(Some(false), Some((23u64, true)));
+    let retained = retirement_home_plan(Some(true), Some((23u64, true)));
+    let reservation = retirement_home_plan(Some(false), Some((23u64, false)));
+    assert((primary.cleanup matches RetirementHomeCleanup::RecordAttachment(id) && id == 23) && retained.cleanup is Keep && reservation.cleanup is RecordReservation && primary.home_released); // checks retirement_home_plan_result with retire_sandbox_client::check_retirement_home_plan in fenced_timeout::retire_sandbox::retirement_home_plan_keeps_the_exact_stored_evidence
+    assert(plan.home_released && plan.native_cleaned == (native_cleanup is Some));
+    assert((plan.cleanup is Keep) == (native_cleanup != Some(false)));
 }
 
 }

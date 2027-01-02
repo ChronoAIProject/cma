@@ -39,10 +39,10 @@ pub open spec fn retirement_progress_result<E>(
         Ok(completed) => {
             &&& page is Ok && publication is Ok
             &&& completed as int == if publication matches Ok(RetirementPublication::Retired { .. })
-                    && page->0 < usize::MAX {
-                page->0 as int + 1
+                    && page->Ok_0 < usize::MAX {
+                page->Ok_0 as int + 1
             } else {
-                page->0 as int
+                page->Ok_0 as int
             }
         },
     }
@@ -201,6 +201,35 @@ pub open spec fn retirement_write_result(
             && write.from is Retiring && write.to is Retired
             && write.at == at && write.purge_after == purge_after,
         None => previous_revision == i64::MAX,
+    }
+}
+
+pub open spec fn retirement_home_fields_result<Stored>(
+    primary: Option<(&Stored, bool)>,
+    superseded: Option<&Stored>,
+    fields: &RetirementHomeFields<'_, Stored>,
+) -> bool {
+    &&& fields.superseded == superseded
+    &&& match fields.primary {
+        Some(selected) => primary matches Some((stored, null)) && stored == selected && !null,
+        None => !(primary matches Some((_, null)) && !null),
+    }
+}
+
+pub open spec fn retirement_home_plan_result<Attachment>(
+    native_cleanup_present: Option<bool>,
+    attachment: Option<(Attachment, bool)>,
+    plan: &RetirementHomePlan<Attachment>,
+) -> bool {
+    let missing = native_cleanup_present matches Some(recorded) && !recorded;
+    let native_attachment = attachment matches Some((_, native)) && native;
+    &&& plan.home_released
+    &&& plan.native_cleaned == (native_cleanup_present is Some)
+    &&& match &plan.cleanup {
+        RetirementHomeCleanup::Keep => !missing,
+        RetirementHomeCleanup::RecordReservation => missing && !native_attachment,
+        RetirementHomeCleanup::RecordAttachment(exact) =>
+            missing && (attachment matches Some((observed, native)) && native && observed == *exact),
     }
 }
 

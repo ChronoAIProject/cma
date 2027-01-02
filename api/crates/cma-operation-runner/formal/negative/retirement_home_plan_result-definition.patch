@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -225,3 +225,2 @@
+     let native_attachment = attachment matches Some((_, native)) && native;
+-    &&& plan.home_released
+     &&& plan.native_cleaned == (native_cleanup_present is Some)
