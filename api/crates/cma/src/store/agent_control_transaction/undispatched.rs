@@ -384,13 +384,15 @@ async fn stage_stop(
             LineageError::Domain(_) => SandboxStoreError::Conflict,
         })?;
     let current = &snapshot.agent;
-    if !qualifies(&snapshot)
-        || current.status != AgentStatus::Stopping
-        || current.revision != previous.agent.revision
-        || current.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::StopAgent
-        || lease.phase != OpExecPhase::Executing
-    {
+    if !cma_operation_runner::fenced_timeout::control_helper_rules::undispatched_stop_entry(
+        qualifies(&snapshot),
+        current.status,
+        current.revision,
+        previous.agent.revision,
+        current.operation_lease(),
+        lease,
+        ActiveOpLease::eq,
+    ) {
         return Ok(None);
     }
     let reason = current

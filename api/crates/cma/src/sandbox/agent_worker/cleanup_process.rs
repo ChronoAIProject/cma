@@ -207,21 +207,29 @@ impl AgentWorker {
             };
         }
 
-        let &QuiescenceTarget::AgentSlot {
-            ref runtime_id,
-            ref boot_id,
-            ref slot,
-            authority_fence,
+        use cma_operation_runner::fenced_timeout::control_helper_rules::{
+            control_receiver, control_slot_matches, ControlReceiver, ControlReceiverStep,
+            ObservedControlReceiver,
+        };
+        let target = match &operation.quiescence_target {
+            QuiescenceTarget::AgentSlot {
+                slot,
+                authority_fence,
+                ..
+            } => Some((slot.as_str(), *authority_fence)),
+            _ => None,
+        };
+        if !control_slot_matches(id.as_str(), lease.op_fence, lease.phase, target) {
+            return Err(ExecError::MismatchedProof);
+        }
+        let QuiescenceTarget::AgentSlot {
+            runtime_id,
+            boot_id,
+            ..
         } = &operation.quiescence_target
         else {
             return Err(ExecError::MismatchedProof);
         };
-        if slot.as_str() != id.as_str()
-            || authority_fence != lease.op_fence
-            || lease.phase != OpExecPhase::Executing
-        {
-            return Err(ExecError::MismatchedProof);
-        }
         // The parent reads and runtime inspection share Stop's receiver lease.
         let tracked = match self.track_control_lease(&agent, lease) {
             Ok(claim) => claim,
@@ -232,38 +240,52 @@ impl AgentWorker {
             .map_err(|failure| {
                 layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
             })?;
-        if context.workspace.name != claim.worktree.workspace
-            || context.worktree.name != claim.worktree.name
-            || context.worktree.agent_id.as_ref() != Some(&agent.id)
-            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
-                binding.runtime_id.as_str() != runtime_id.as_str()
-                    || binding.boot_id.as_deref() != Some(boot_id.as_str())
-                    || binding.provision_generation != Some(operation.runtime_generation)
-            })
-            || context
-                .sandbox
-                .lifecycle
-                .home
+        let expected = ControlReceiver {
+            workspace: &claim.worktree.workspace,
+            worktree: &claim.worktree.name,
+            agent: agent.id.as_str(),
+            runtime: runtime_id.as_str(),
+            boot: boot_id.as_str(),
+            generation: operation.runtime_generation,
+            home: &claim.home_identity,
+        };
+        let mut observed = ObservedControlReceiver {
+            workspace: &context.workspace.name,
+            worktree: &context.worktree.name,
+            assigned_agent: context
+                .worktree
+                .agent_id
                 .as_ref()
-                .and_then(|home| home.attachment())
-                .and_then(|home| home.identity().ok())
-                .as_ref()
-                != Some(&claim.home_identity)
-        {
-            return Ok(Outcome::Superseded);
-        }
-        use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+                .map(|agent| agent.as_str()),
+            runtime: context.sandbox.runtime.as_ref().map(|binding| {
+                (
+                    binding.runtime_id.as_str(),
+                    binding.boot_id.as_deref(),
+                    binding.provision_generation,
+                )
+            }),
+            home: None,
+            workspace_status: context.workspace.status,
+            sandbox_status: context.sandbox.status,
+        };
         if !matches!(
-            context.workspace.status,
-            WorkspaceStatus::Ready | WorkspaceStatus::Removing
+            control_receiver(&expected, &observed),
+            ControlReceiverStep::ReadHome
         ) {
             return Ok(Outcome::Superseded);
         }
-        if !matches!(
-            context.sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Provisioning
-        ) {
-            return Ok(Outcome::AwaitingQuiescence);
+        let home = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .and_then(|home| home.identity().ok());
+        observed.home = Some(home.as_deref());
+        match control_receiver(&expected, &observed) {
+            ControlReceiverStep::Proceed => {}
+            ControlReceiverStep::AwaitingQuiescence => return Ok(Outcome::AwaitingQuiescence),
+            _ => return Ok(Outcome::Superseded),
         }
 
         let started = std::time::SystemTime::now();

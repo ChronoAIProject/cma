@@ -57,7 +57,7 @@ pub(super) async fn settle(
 impl MongoSandboxStore {
     /// The authenticated Stop effect runs before this transaction. Bind its
     /// receipt and terminal history to the current Agent, hierarchy and lease.
-    // formal: blocked — Settle a Stop under its lease, its unchanged parents and its runtime. | cross-crate call | Core Store qualifies the exact answer and parents. Runner orders the transaction after the current fence and preserves the history and companion outcomes. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
+    // formal: blocked — Run the guarded owner Stop transaction and confirm its terminal write. | async MongoDB transaction and majority readback | The owner_stop_entry and settlement rules select the Agent, history and companion writes from the observed custody and receipt. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
     pub(crate) async fn settle_scoped_owner_stop(
         &self,
         agent: &Agent,
@@ -87,11 +87,11 @@ impl MongoSandboxStore {
             stop_answered, stop_parents_kept, StopParentRevisions,
         };
         use layer2_core::sandbox::{
-            lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRuntimeLineage, AgentWorkPublicationLineage},
             AgentStatus, AgentStopReason,
         };
 
+        use cma_operation_runner::fenced_timeout::control_helper_rules::owner_stop_entry;
         use cma_operation_runner::fenced_timeout::stop_settlement_rules::{
             stop_history, stop_readback, stop_receipt_plan, stop_settlement_step, StopFence,
             StopHistory, StopPublication, StopReadback, StopReason, StopReceiptPlan,
@@ -112,12 +112,13 @@ impl MongoSandboxStore {
             StopReceiptPlan::RemoveOwnerAcknowledgement => false,
         };
         let reason = reason.ok_or(SandboxStoreError::Conflict)?;
-        if lease.op_kind != MajorOpKind::StopAgent
-            || lease.phase != OpExecPhase::Executing
-            || agent.status != AgentStatus::Stopping
-            || agent.conversation.active_turn.is_some()
-            || parents.lineage != AgentWorkPublicationLineage::Authorized
-        {
+        if !owner_stop_entry(
+            lease.op_kind,
+            lease.phase,
+            agent.status,
+            agent.conversation.active_turn,
+            parents.lineage == AgentWorkPublicationLineage::Authorized,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let DurableAgentControlReceipt::Stop {

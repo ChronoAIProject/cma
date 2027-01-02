@@ -81,22 +81,30 @@ pub(crate) struct OwnerStopAcknowledgement {
 }
 
 impl OwnerStopAcknowledgement {
-    // formal: blocked — Record the receipt of a Stop only for the operation that it answers. | cross-crate call | Core Store proves stop_receipt_kept. The comparison of the reply and the parse of the time stay here, and both are asked late. | store::sandbox_mongo_integration_tests::agent_worker_tests::publication_tests::owner_stop::owner_stop_settlement_fences_parents_and_retains_partial_output
+    // formal: core — Qualify the Stop receipt before retaining its original nonblank conversation. | fenced_timeout::control_helper_rules::stop_acknowledgement_step
     pub(crate) fn from_effect(
         agent: &Agent,
         lease: &ActiveOpLease,
         acknowledgement: &DurableAgentControlReceipt,
         completed_at: String,
     ) -> Result<Self, SandboxStoreError> {
-        let DurableAgentControlReceipt::Stop {
-            provenance,
-            response,
-        } = acknowledgement
+        use cma_operation_runner::fenced_timeout::control_helper_rules::{
+            stop_acknowledgement_step, StopAcknowledgementStep,
+        };
+        let stop = match acknowledgement {
+            DurableAgentControlReceipt::Stop {
+                provenance,
+                response,
+            } => Some((provenance, response)),
+            _ => None,
+        };
+        let StopAcknowledgementStep::CheckReceipt((provenance, response)) =
+            stop_acknowledgement_step(stop, None, None)
         else {
             return Err(SandboxStoreError::Conflict);
         };
         let runtime = &provenance.runtime;
-        if !stop_receipt_kept(
+        let kept = stop_receipt_kept(
             StopOperation {
                 kind: lease.op_kind,
                 phase: lease.phase,
@@ -108,9 +116,22 @@ impl OwnerStopAcknowledgement {
             },
             || matches_stop_effect(agent, lease, provenance, response),
             || layer2_core::seconds_from_rfc3339(&completed_at),
-        ) {
+        );
+        let StopAcknowledgementStep::ReadConversation =
+            stop_acknowledgement_step(stop, Some(kept), None)
+        else {
             return Err(SandboxStoreError::Conflict);
-        }
+        };
+        let conversation = agent
+            .conversation
+            .conversation_id
+            .as_deref()
+            .map(|id| (id, id.trim()));
+        let StopAcknowledgementStep::Retain(conversation_id) =
+            stop_acknowledgement_step(stop, Some(kept), Some(conversation))
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
         Ok(Self {
             stop: AgentStopReceipt {
                 agent_id: agent.id.clone(),
@@ -126,13 +147,7 @@ impl OwnerStopAcknowledgement {
                 completed_at,
             },
             worktree_id: agent.worktree_id.clone(),
-            conversation_id: agent
-                .conversation
-                .conversation_id
-                .as_ref()
-                .filter(|conversation| !conversation.trim().is_empty())
-                .cloned()
-                .ok_or(SandboxStoreError::Conflict)?,
+            conversation_id: conversation_id.to_owned(),
             receipt: acknowledgement.clone(),
         })
     }
