@@ -1,0 +1,19 @@
+--- a/src/stored_value/rules_spec.rs
++++ b/src/stored_value/rules_spec.rs
+@@ -2,12 +2,8 @@
+ 
+ pub open spec fn stored_value_rule<T>(found: bool, is_null: bool, null: StoredNull, typed: Option<T>, value: StoredValue<T>) -> bool {
+-    value == if !found {
+-        StoredValue::Absent
+-    } else if typed is Some {
+-        StoredValue::Present(typed->0)
+-    } else if is_null && null is IsAbsent {
+-        StoredValue::Absent
+-    } else {
+-        StoredValue::Malformed
++    typed is Some ==> value == if !found {
++        StoredValue::Absent
++    } else {
++        StoredValue::Present(typed->0)
+     }
+ }
