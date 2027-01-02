@@ -11,6 +11,8 @@ pub fn check_native_home_allocation() {
         reveal_strlit("v2");
         reveal_strlit("foreign");
         reveal_strlit("7");
+        reveal_strlit("policy");
+        reveal_strlit("pool");
         reveal_strlit("template");
     }
     let expected = ExpectedNativeHome {
@@ -32,8 +34,13 @@ pub fn check_native_home_allocation() {
     let legacy = native_home_allocation_matches(&original, &expected);
     let v2 = native_home_allocation_matches(&RetainedNativeHome { claim_name: "v2", ..original }, &expected);
     let foreign_claim = native_home_allocation_matches(&RetainedNativeHome { claim_name: "foreign", ..original }, &expected);
+    let wrong_home = native_home_allocation_matches(&RetainedNativeHome { same_home: false, ..original }, &expected);
+    let wrong_policy = native_home_allocation_matches(&RetainedNativeHome { policy_digest: "foreign", ..original }, &expected);
+    let missing_revision = native_home_allocation_matches(&RetainedNativeHome { resource_version: "", ..original }, &expected);
+    let wrong_uids = native_home_allocation_matches(&RetainedNativeHome { valid_uids: false, ..original }, &expected);
+    let wrong_pool = native_home_allocation_matches(&RetainedNativeHome { pool_name: "foreign", ..original }, &expected);
     let wrong_template = native_home_allocation_matches(&RetainedNativeHome { template_name: "foreign", ..original }, &expected);
-    assert(legacy && v2 && !foreign_claim && !wrong_template); // checks native_home_allocation_rule with check_native_home_allocation in native_home_origin::native_home_requires_its_exact_retained_allocation
+    assert(legacy && v2 && !foreign_claim && !wrong_home && !wrong_policy && !missing_revision && !wrong_uids && !wrong_pool && !wrong_template); // checks native_home_allocation_rule with check_native_home_allocation in native_home_origin::native_home_requires_its_exact_retained_allocation
 }
 
 pub proof fn allocation_has_one_answer(
