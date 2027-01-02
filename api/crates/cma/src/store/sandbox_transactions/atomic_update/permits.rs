@@ -9,11 +9,14 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
-use layer3_adapter::{
-    RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    exact_permit, launch_source, permit_source, permit_transition, permit_write, refresh_guard,
+    ImagePermitKind, LaterEffects, LaunchSource, PermitPin, PermitSource, PermitWrite,
+    RefreshGuard, TransitionBinding, TransitionPin,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,58 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct ImageUpdatePermit {
     pub(crate) transition: RuntimeTransitionPermit,
     pub(crate) predecessor: Option<RetainedStartupPolicyPredecessor>,
+}
+
+impl ImageUpdatePermit {
+    // formal: no decision — Borrow the full recorded transition and predecessor.
+    pub(crate) fn pin(&self) -> PermitPin<'_> {
+        PermitPin {
+            transition: transition_pin(&self.transition),
+            predecessor: self.predecessor.as_ref().map(launch_predecessor),
+        }
+    }
+
+    // formal: core — Compare both complete permit observations. | fenced_timeout::image_update_rules::exact_permit
+    pub(crate) fn matches_permit(&self, other: &Self) -> bool {
+        exact_permit(self.pin(), other.pin())
+    }
+
+    // formal: no decision — Carry the stored effect tag to its corresponding Runner variant.
+    pub(crate) fn kind(effect: ImageUpdateEffect) -> ImagePermitKind {
+        match effect {
+            ImageUpdateEffect::SuspendOriginal => ImagePermitKind::SuspendOriginal,
+            ImageUpdateEffect::SuspendRollbackSource => ImagePermitKind::SuspendRollbackSource,
+            ImageUpdateEffect::StartTarget => ImagePermitKind::StartTarget,
+            ImageUpdateEffect::SuspendTarget => ImagePermitKind::SuspendTarget,
+            ImageUpdateEffect::StartAnchor => ImagePermitKind::StartAnchor,
+            ImageUpdateEffect::SuspendAnchor => ImagePermitKind::SuspendAnchor,
+        }
+    }
+}
+
+// formal: no decision — Borrow the existing transition coordinates.
+pub(super) fn transition_pin(transition: &RuntimeTransitionPermit) -> TransitionPin<'_> {
+    TransitionPin {
+        operation: &transition.operation_id,
+        runtime: &transition.runtime.0,
+        generation: transition.generation,
+        action: transition.action,
+        uid: &transition.controller_uid,
+        version: &transition.resource_version,
+    }
+}
+
+// formal: no decision — Borrow all fields of the retained predecessor.
+fn launch_predecessor(predecessor: &RetainedStartupPolicyPredecessor) -> LaunchSource<'_> {
+    LaunchSource {
+        uid: &predecessor.uid,
+        version: &predecessor.resource_version,
+        generation: predecessor.generation,
+        home: &predecessor.home_identity,
+        image: &predecessor.image,
+        request: &predecessor.request_sha256,
+        journal_recovery: predecessor.journal_recovery,
+    }
 }
 
 impl MongoSandboxStore {
@@ -173,44 +228,46 @@ impl MongoSandboxStore {
             stored.as_ref().or(proposed),
         )?;
         let mut condition = Document::new();
-        match (stored, refreshing) {
-            (Some(permit), None) => {
-                return Ok(if proposed.is_none_or(|candidate| candidate == &permit) {
-                    Confirmed::Replayed(Some(permit))
-                } else {
-                    Confirmed::Superseded
-                });
-            }
-            (None, None) => {
+        match permit_write(
+            stored.as_ref().map(ImageUpdatePermit::pin),
+            refreshing.map(ImageUpdatePermit::pin),
+            proposed.map(ImageUpdatePermit::pin),
+        ) {
+            PermitWrite::Replay => return Ok(Confirmed::Replayed(stored)),
+            PermitWrite::Superseded => return Ok(Confirmed::Superseded),
+            PermitWrite::MissingProposal => return Err(conflict()),
+            PermitWrite::Insert => {
                 condition.insert(field, doc! {"$exists": false});
             }
-            (Some(stored), Some(prior)) if &stored == prior => {
+            PermitWrite::CheckReplacement => {
+                let prior = refreshing.ok_or_else(conflict)?;
                 let candidate = proposed.ok_or_else(conflict)?;
-                let later_fields = match effect {
-                    ImageUpdateEffect::SuspendTarget => [
+                let recovery = sandbox
+                    .lifecycle
+                    .unpublished_recovery
+                    .as_ref()
+                    .map(|state| (state.proof.boot_id.is_some(), state.quiescence.is_some()));
+                let guard = refresh_guard(
+                    ImageUpdatePermit::kind(effect),
+                    sandbox.runtime.is_some(),
+                    recovery,
+                    LaterEffects {
+                        target_launch: row.contains_key(ImageUpdateEffect::StartTarget.field()),
+                        rollback: row.contains_key("op_image_update_rollback"),
+                        anchor_launch: row.contains_key(ImageUpdateEffect::StartAnchor.field()),
+                    },
+                );
+                let later_fields = match guard {
+                    Some(RefreshGuard::BeforeRollback) => [
                         "op_image_update_rollback",
                         ImageUpdateEffect::StartAnchor.field(),
                     ],
-                    ImageUpdateEffect::SuspendOriginal
-                    | ImageUpdateEffect::SuspendRollbackSource
-                        if sandbox.runtime.is_none()
-                            && sandbox.lifecycle.unpublished_recovery.as_ref().is_some_and(
-                                |recovery| {
-                                    recovery.proof.boot_id.is_none()
-                                        && recovery.quiescence.is_some()
-                                },
-                            ) =>
-                    {
-                        [
-                            ImageUpdateEffect::StartTarget.field(),
-                            ImageUpdateEffect::StartAnchor.field(),
-                        ]
-                    }
-                    _ => return Ok(Confirmed::Superseded),
+                    Some(RefreshGuard::BeforeLaunch) => [
+                        ImageUpdateEffect::StartTarget.field(),
+                        ImageUpdateEffect::StartAnchor.field(),
+                    ],
+                    None => return Ok(Confirmed::Superseded),
                 };
-                if later_fields.iter().any(|field| row.contains_key(*field)) {
-                    return Ok(Confirmed::Superseded);
-                }
                 validate_permit(
                     ctx,
                     &sandbox,
@@ -219,8 +276,8 @@ impl MongoSandboxStore {
                     effect,
                     Some(candidate),
                 )?;
-                if candidate == prior {
-                    return Ok(Confirmed::Replayed(Some(stored)));
+                if candidate.matches_permit(prior) {
+                    return Ok(Confirmed::Replayed(stored));
                 }
                 condition.insert("$expr", doc! {"$eq": [
                     format!("${field}"),
@@ -230,11 +287,8 @@ impl MongoSandboxStore {
                     condition.insert(field, doc! {"$exists": false});
                 }
             }
-            _ => return Ok(Confirmed::Superseded),
         }
-        let Some(permit) = proposed else {
-            return Ok(Confirmed::Replayed(None));
-        };
+        let permit = proposed.ok_or_else(conflict)?;
         let mut update = Document::new();
         update.insert(
             field,
@@ -278,18 +332,16 @@ pub(super) fn validate_permit(
     effect: ImageUpdateEffect,
     permit: Option<&ImageUpdatePermit>,
 ) -> Result<(), ApplyError> {
-    let generation = match effect {
-        ImageUpdateEffect::SuspendOriginal
-        | ImageUpdateEffect::SuspendRollbackSource
-        | ImageUpdateEffect::StartTarget => target.original_provider_generation(sandbox)?,
-        ImageUpdateEffect::SuspendTarget => target.generation,
-        ImageUpdateEffect::StartAnchor => {
+    let generation = match permit_source(ImageUpdatePermit::kind(effect)) {
+        PermitSource::Original => target.original_provider_generation(sandbox)?,
+        PermitSource::Target => target.generation,
+        PermitSource::Suspended => {
             rollback
                 .ok_or_else(conflict)?
                 .target_finality
                 .suspended_generation
         }
-        ImageUpdateEffect::SuspendAnchor => rollback.ok_or_else(conflict)?.generation,
+        PermitSource::Anchor => rollback.ok_or_else(conflict)?.generation,
     };
     let uid = sandbox
         .lifecycle
@@ -303,44 +355,40 @@ pub(super) fn validate_permit(
         return Ok(());
     };
     let key = ctx.keys().supervisor_operation_key(effect.key());
-    let transition = &permit.transition;
-    if transition.operation_id != key.as_str()
-        || transition.action != effect.action()
-        || transition.runtime.0 != target.original.runtime_id
-        || transition.generation != generation
-        || transition.controller_uid != uid
-        || transition.resource_version.is_empty()
-    {
+    let source = permit_transition(
+        TransitionBinding {
+            operation: key.as_str(),
+            runtime: &target.original.runtime_id,
+            generation,
+            action: effect.action(),
+            uid,
+        },
+        transition_pin(&permit.transition),
+        permit.predecessor.as_ref(),
+    )
+    .map_err(|()| conflict())?;
+    let Some(source) = source else {
+        return Ok(());
+    };
+    let identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(conflict)?
+        .identity()
+        .map_err(|error| corrupt(error.to_string()))?;
+    if !launch_source(
+        transition_pin(&permit.transition),
+        launch_predecessor(source),
+        &identity,
+        target.generation,
+        &target.original.runtime_version,
+        &target.target_image,
+    ) {
         return Err(conflict());
     }
-    match (&permit.predecessor, effect.action()) {
-        (None, RuntimeTransitionAction::Suspend) => Ok(()),
-        (Some(source), RuntimeTransitionAction::Resume) => {
-            let identity = sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(conflict)?
-                .identity()
-                .map_err(|error| corrupt(error.to_string()))?;
-            let image = if generation == target.generation {
-                &target.target_image
-            } else {
-                &target.original.runtime_version
-            };
-            if source.uid != uid
-                || source.resource_version != transition.resource_version
-                || source.generation != generation
-                || source.home_identity != identity
-                || &source.image != image
-            {
-                return Err(conflict());
-            }
-            Ok(())
-        }
-        _ => Err(conflict()),
-    }
+    Ok(())
 }
 
 pub(super) fn reset_permits() -> Document {

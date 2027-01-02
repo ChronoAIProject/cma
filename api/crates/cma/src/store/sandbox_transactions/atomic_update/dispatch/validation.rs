@@ -2,23 +2,25 @@ use super::super::permits::ImageUpdateEffect;
 use super::super::{conflict, corrupt, valid_digest, ApplyError, ImageUpdateTarget};
 use super::{read_batch_dispatch, ImageUpdateBatchDispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use cma_operation_runner::fenced_timeout::image_update_rules::{dispatch_phase, RollbackFields};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson;
 
+// formal: core — Read the presence of all seven rollback markers for this dispatch. | fenced_timeout::image_update_rules::dispatch_phase
 pub(super) fn dispatch_phase_matches(phase: OpExecPhase, row: &bson::Document) -> bool {
-    phase == OpExecPhase::FencingRollback
-        || ![
-            "op_rollback_cause",
-            "op_image_update_rollback",
-            ANCHOR_DISPATCH,
-            ImageUpdateEffect::SuspendRollbackSource.field(),
-            ImageUpdateEffect::SuspendTarget.field(),
-            ImageUpdateEffect::StartAnchor.field(),
-            ImageUpdateEffect::SuspendAnchor.field(),
-        ]
-        .into_iter()
-        .any(|field| row.contains_key(field))
+    dispatch_phase(
+        phase,
+        RollbackFields {
+            cause: row.contains_key("op_rollback_cause"),
+            reservation: row.contains_key("op_image_update_rollback"),
+            dispatch: row.contains_key(ANCHOR_DISPATCH),
+            source_stop: row.contains_key(ImageUpdateEffect::SuspendRollbackSource.field()),
+            target_stop: row.contains_key(ImageUpdateEffect::SuspendTarget.field()),
+            anchor_launch: row.contains_key(ImageUpdateEffect::StartAnchor.field()),
+            anchor_stop: row.contains_key(ImageUpdateEffect::SuspendAnchor.field()),
+        },
+    )
 }
 
 pub(super) fn validate_dispatch(

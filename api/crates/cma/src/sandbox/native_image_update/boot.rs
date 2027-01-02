@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::fenced_timeout::image_update_rules::image_boot_ready;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
@@ -46,13 +47,17 @@ impl NativeImageUpdate {
             OpExecPhase::FencingRollback => ImageUpdateEffect::StartAnchor,
         };
         if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| &replay != permit)
+            .is_some_and(|replay| !replay.matches_permit(permit))
         {
             return Err(PhaseBError::CustodyLost);
         }
         // Funding can outlast this attempt's lease or the leg's deadline.
         // Recheck the admitted permit before calling the provider.
-        if self.read_permit(ctx, effect).await?.as_ref() != Some(permit) {
+        if self
+            .read_permit(ctx, effect)
+            .await?
+            .is_none_or(|stored| !stored.matches_permit(permit))
+        {
             return Err(PhaseBError::CustodyLost);
         }
         let reservation = self
@@ -114,14 +119,15 @@ impl NativeImageUpdate {
                 home_identity: identity,
             })
             .map_err(|error| adapter_error(error.into()))?;
-        if !observed.installation_ready
-            || observed.restore_pending
-            || sandbox
+        if !image_boot_ready(
+            observed.installation_ready,
+            observed.restore_pending,
+            sandbox
                 .runtime
                 .as_ref()
-                .and_then(|runtime| runtime.boot_id.as_ref())
-                == Some(&observed.boot_id)
-        {
+                .and_then(|runtime| runtime.boot_id.as_deref()),
+            &observed.boot_id,
+        ) {
             return Err(PhaseBError::Fatal);
         }
         let context = crate::sandbox::receiver_incarnation::bind_verified_receiver(

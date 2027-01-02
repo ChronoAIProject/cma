@@ -101,6 +101,38 @@ pub(crate) struct ImageUpdateRollback {
     pub(crate) deadline_at_ms: i64,
 }
 
+impl ImageUpdateRollback {
+    // formal: no decision — Borrow each field of the retained reservation.
+    fn observation(
+        &self,
+    ) -> cma_operation_runner::fenced_timeout::image_update_rules::AnchorReservation<'_> {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            AnchorReservation, ImageIdentity,
+        };
+        let finality = &self.target_finality;
+        AnchorReservation {
+            target: ImageIdentity {
+                operation: &finality.operation_id,
+                origin: finality.origin_fence,
+                runtime: &finality.runtime_id,
+                target_generation: finality.target_generation,
+            },
+            suspended_generation: finality.suspended_generation,
+            closed_launch: finality.closed_launch.as_ref().map(permits::transition_pin),
+            generation: self.generation,
+            deadline: self.deadline_at_ms,
+        }
+    }
+
+    // formal: core — Match the new reservation read against the entire held leg. | fenced_timeout::image_update_rules::anchor_reservation
+    pub(crate) fn matches_reservation(&self, current: Option<&Self>) -> bool {
+        cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation(
+            self.observation(),
+            current.map(Self::observation),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ImageUpdateTargetFinality {
@@ -114,12 +146,26 @@ pub(crate) struct ImageUpdateTargetFinality {
 
 impl ImageUpdateTargetFinality {
     fn matches(&self, target: &ImageUpdateTarget, original_provider_generation: u64) -> bool {
-        self.operation_id == target.operation_id
-            && self.origin_fence == target.origin_fence
-            && self.runtime_id == target.original.runtime_id
-            && self.target_generation == target.generation
-            && ((self.suspended_generation == target.generation && self.closed_launch.is_some())
-                || self.suspended_generation == original_provider_generation)
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_finality, ImageIdentity,
+        };
+        image_finality(
+            ImageIdentity {
+                operation: &target.operation_id,
+                origin: target.origin_fence,
+                runtime: &target.original.runtime_id,
+                target_generation: target.generation,
+            },
+            ImageIdentity {
+                operation: &self.operation_id,
+                origin: self.origin_fence,
+                runtime: &self.runtime_id,
+                target_generation: self.target_generation,
+            },
+            original_provider_generation,
+            self.suspended_generation,
+            self.closed_launch.as_ref(),
+        )
     }
 }
 

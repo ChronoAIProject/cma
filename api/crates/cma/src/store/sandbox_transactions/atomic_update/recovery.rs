@@ -11,6 +11,9 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    anchor_deadline_ms, image_leg, ImageLeg,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
@@ -128,9 +131,10 @@ impl MongoSandboxStore {
         target_finality: ImageUpdateTargetFinality,
         now_ms: i64,
     ) -> Result<Confirmed<ImageUpdateRollback>, ApplyError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || !proof.matches(ctx)
+        if !matches!(
+            image_leg(ctx.lease.op_kind, ctx.lease.phase),
+            Some(ImageLeg::Anchor)
+        ) || !proof.matches(ctx)
         {
             return Err(conflict());
         }
@@ -260,21 +264,11 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-const ANCHOR_ROLLBACK_MAX_WINDOW_MS: i64 = 60_000;
-const ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS: i64 = 15_000;
-
 /// Bound the anchored original-image relaunch leg by both 60 s and the
 /// remaining end-to-end 120 s update budget, reserving time for verified
 /// suspension and Paused publication if the anchor itself cannot start.
 pub(crate) fn anchor_rollback_deadline_ms(now_ms: i64, lease_deadline_at_ms: i64) -> Option<i64> {
-    if now_ms <= 0 || lease_deadline_at_ms <= 0 {
-        return None;
-    }
-    let per_leg = now_ms.checked_add(ANCHOR_ROLLBACK_MAX_WINDOW_MS)?;
-    let budget_cap = lease_deadline_at_ms
-        .saturating_sub(ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS)
-        .max(1);
-    Some(per_leg.min(budget_cap))
+    anchor_deadline_ms(now_ms, lease_deadline_at_ms)
 }
 
 #[cfg(test)]

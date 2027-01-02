@@ -45,7 +45,9 @@ mod provider;
 use provider::UpdateRuntime;
 #[path = "runtime_update_rollback_tests.rs"]
 mod rollback;
-pub(super) use rollback::{run_expired_anchor, run_target_suspend_permit_refresh};
+pub(super) use rollback::{
+    run_displaced_park_reservation, run_expired_anchor, run_target_suspend_permit_refresh,
+};
 #[path = "runtime_update_assignment_refusal_tests.rs"]
 mod assignment_refusal;
 pub(super) use assignment_refusal::run_assignment_refusal_and_transient_retry;

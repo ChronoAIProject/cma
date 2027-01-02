@@ -5,16 +5,24 @@ use crate::store::ImageUpdateEffect;
 use layer2_core::sandbox::SandboxEventKind;
 
 pub(in super::super) async fn run_expired_anchor(record_anchor_permit: bool) {
-    run_rollback_anchor(record_anchor_permit, false).await;
+    run_rollback_anchor(record_anchor_permit, false, false).await;
+}
+
+pub(in super::super) async fn run_displaced_park_reservation() {
+    run_rollback_anchor(true, false, true).await;
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set and the layer4-runtime ownership test executable"]
 async fn owner_epoch_image_update_rollback() {
-    run_rollback_anchor(true, true).await;
+    run_rollback_anchor(true, true, false).await;
 }
 
-async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_authority: bool) {
+async fn run_rollback_anchor(
+    record_anchor_permit: bool,
+    prove_replacement_authority: bool,
+    displace_park_reservation: bool,
+) {
     let (client, db, store) = database().await;
     let store = Arc::new(store);
     let (original, first) = store
@@ -216,6 +224,59 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
     assert_eq!(persisted.target_finality, leg.target_finality);
 
     adapter.hold_target_absence.store(false, Ordering::SeqCst);
+    if displace_park_reservation {
+        use mongodb::bson::{doc, Document};
+
+        let rows = client.database(&db).collection::<Document>("sandboxes");
+        let id = original.id.to_string();
+        let changed_deadline = expired - 1;
+        let change_rows = rows.clone();
+        let change_id = id.clone();
+        adapter.after_next_stopped_inspection(Box::pin(async move {
+            let changed = change_rows
+                .update_one(
+                    doc! {"_id": change_id, "op_image_update_rollback.deadline_at_ms": expired},
+                    doc! {"$set": {"op_image_update_rollback.deadline_at_ms": changed_deadline}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(changed.modified_count, 1);
+        }));
+
+        assert_eq!(
+            execute_fixture_update(&restarted_worker, &store, &successor, &restarted_effects)
+                .await
+                .unwrap(),
+            Outcome::AwaitingQuiescence
+        );
+        assert_eq!(adapter.closure(), (expected_fences.clone(), None));
+        assert_eq!(adapter.mutations(), (2, 1, 0, 0));
+        assert_eq!(
+            store.get_sandbox(&original.id).await.unwrap(),
+            Some(before.clone())
+        );
+        assert_eq!(
+            store.sandbox_events(&original.id, 0, 200).await.unwrap(),
+            events
+        );
+
+        let changed = store
+            .read_anchored_image_rollback(&successor)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(changed.deadline_at_ms, changed_deadline);
+        assert_eq!(changed.target_finality, persisted.target_finality);
+        assert_eq!(changed.generation, persisted.generation);
+        let restored = rows
+            .update_one(
+                doc! {"_id": id, "op_image_update_rollback.deadline_at_ms": changed_deadline},
+                doc! {"$set": {"op_image_update_rollback.deadline_at_ms": expired}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.modified_count, 1);
+    }
     if record_anchor_permit {
         adapter.lose_park.store(true, Ordering::SeqCst);
         assert_eq!(

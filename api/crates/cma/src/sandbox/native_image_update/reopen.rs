@@ -11,6 +11,9 @@ use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
+use cma_operation_runner::fenced_timeout::{
+    image_update_rules::image_credential, wall_budget_open,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
@@ -182,11 +185,11 @@ impl NativeImageUpdate {
         };
         // Managed material must cover the whole admitted leg, including a
         // replay after a delayed receiver acknowledgement.
-        if sandbox.credential.source.is_managed()
-            && layer2_core::seconds_from_rfc3339(&authority.expires_at)
-                .zip(u64::try_from(deadline_at_ms.div_euclid(1_000)).ok())
-                .is_none_or(|(expires, deadline)| expires <= deadline)
-        {
+        let managed = sandbox.credential.source.is_managed();
+        let expires = managed
+            .then(|| layer2_core::seconds_from_rfc3339(&authority.expires_at))
+            .flatten();
+        if !image_credential(managed, expires, deadline_at_ms) {
             return Err(PhaseBError::Fatal);
         }
         let material = self
@@ -233,7 +236,7 @@ impl NativeImageUpdate {
             .map_err(store_error)?
             .filter(|lease| lease.renews(&inputs.lease))
             .ok_or(PhaseBError::CustodyLost)?;
-        if now_ms >= lease.lease_until_ms {
+        if !wall_budget_open(now_ms, lease.lease_until_ms) {
             return Err(PhaseBError::CustodyLost);
         }
         let key = ctx

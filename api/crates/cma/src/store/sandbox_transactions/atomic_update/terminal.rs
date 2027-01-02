@@ -113,17 +113,21 @@ impl MongoSandboxStore {
         }
         let mut anchor_deadline = None;
         let mut rollback_deadline = None;
-        let generation = match (publication.rollback.is_some(), next.status) {
-            (false, SandboxStatus::Active) => {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_publication, ImagePublication,
+        };
+        let plan = image_publication(publication.rollback.is_some(), next.status);
+        let generation = match plan {
+            Some(ImagePublication::Target) => {
                 let dispatch = require_dispatch(row, TARGET_DISPATCH, publication.dispatch)?;
                 require_active_runtime(next, &target.target_image, target.generation, &dispatch)?;
                 target.generation
             }
-            (true, SandboxStatus::Active | SandboxStatus::Paused) => {
+            Some(ImagePublication::Restored | ImagePublication::Paused) => {
                 let leg =
                     super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
                 rollback_deadline = Some(leg.deadline_at_ms);
-                if next.status == SandboxStatus::Active {
+                if matches!(plan, Some(ImagePublication::Restored)) {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;
                     require_active_runtime(
                         next,
@@ -143,7 +147,7 @@ impl MongoSandboxStore {
                 }
                 leg.generation
             }
-            _ => return Err(conflict()),
+            None => return Err(conflict()),
         };
         if next.lifecycle.runtime_generation_high_water != generation
             || next.pending_followup_update().is_some()
@@ -273,22 +277,27 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Emit the selected image event after the unconditional status event. | fenced_timeout::image_update_rules::image_update_event
 fn image_update_terminal_events(
     from: SandboxStatus,
     to: SandboxStatus,
     next_runtime_version: Option<&str>,
     rollback: bool,
 ) -> Result<Vec<SandboxEventKind>, ApplyError> {
-    let mut events = vec![SandboxEventKind::StatusChanged { from, to }];
-    if !rollback && from == SandboxStatus::Rotating && to == SandboxStatus::Active {
-        let runtime_version = next_runtime_version
-            .filter(|version| !version.is_empty())
-            .ok_or_else(conflict)?;
-        events.push(SandboxEventKind::Rotated {
-            runtime_version: runtime_version.to_owned(),
-        });
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_update_event, ImageUpdateEvent,
+    };
+    let status = SandboxEventKind::StatusChanged { from, to };
+    match image_update_event(from, to, rollback, next_runtime_version) {
+        ImageUpdateEvent::StatusOnly => Ok(vec![status]),
+        ImageUpdateEvent::Rotated(image) => Ok(vec![
+            status,
+            SandboxEventKind::Rotated {
+                runtime_version: image.to_owned(),
+            },
+        ]),
+        ImageUpdateEvent::MissingImage => Err(conflict()),
     }
-    Ok(events)
 }
 
 pub(super) fn require_dispatch(
@@ -348,22 +357,30 @@ pub(super) fn image_update_replay(
     Ok(replay)
 }
 
+// formal: core — Match the published runtime against the admitted image, generation and dispatch. | fenced_timeout::image_update_rules::active_image_binding
 fn require_active_runtime(
     next: &Sandbox,
     image: &str,
     generation: u64,
     dispatch: &ImageUpdateBatchDispatch,
 ) -> Result<(), ApplyError> {
-    next.runtime
-        .as_ref()
-        .filter(|runtime| {
-            runtime.runtime_version == image
-                && runtime.runtime_id == dispatch.runtime_id
-                && runtime.provision_generation == Some(generation)
-                && dispatch.receiver.generation == generation
-                && runtime.boot_id.as_ref() == Some(&dispatch.receiver.boot_id)
-        })
-        .map(|_| ())
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        active_image_binding, PublishedBinding, ReopenBinding,
+    };
+    let bound = next.runtime.as_ref().map(|runtime| PublishedBinding {
+        runtime: &runtime.runtime_id,
+        generation: runtime.provision_generation,
+        boot: runtime.boot_id.as_deref(),
+        image: &runtime.runtime_version,
+        bound_at: &runtime.bound_at,
+    });
+    let receiver = ReopenBinding {
+        runtime: &dispatch.runtime_id,
+        generation: dispatch.receiver.generation,
+        boot: &dispatch.receiver.boot_id,
+    };
+    active_image_binding(image, generation, receiver, bound)
+        .then_some(())
         .ok_or_else(conflict)
 }
 

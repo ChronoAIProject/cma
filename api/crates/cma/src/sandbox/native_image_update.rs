@@ -3,7 +3,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_operation_runner::fenced_timeout::{
+    image_update::{execute_image_update_target, ImageUpdateTargetPort},
+    image_update_rules::{image_leg, reuse_permit, ImageLeg},
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
@@ -59,6 +62,67 @@ struct ImageUpdateBoot {
     runtime: RuntimeHandle,
     observed: RuntimeStatus,
     image: String,
+}
+
+struct TargetAttempt<'a> {
+    update: &'a NativeImageUpdate,
+    context: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    original: &'a RuntimeAdoptionRequest,
+    image: &'a str,
+    generation: u64,
+}
+
+impl ImageUpdateTargetPort for TargetAttempt<'_> {
+    type Permit = ImageUpdatePermit;
+    type StoppedProvider = layer3_adapter::RetainedStartupPolicyPredecessor;
+    type Boot = (RuntimeHandle, RuntimeStatus, OperationContext);
+    type Error = PhaseBError;
+
+    // formal: no decision — Read the fixed forward launch slot.
+    async fn read_start_target(&self) -> Result<Option<Self::Permit>, Self::Error> {
+        self.update
+            .read_permit(self.context, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    // formal: no decision — Read the scoped provider observation for this attempt.
+    fn read_original_stop(&self) -> Result<Option<Self::StoppedProvider>, Self::Error> {
+        super::worker::stopped_sandbox_provider(self.context)
+    }
+
+    // formal: no decision — Forward the admitted original and its suspend role.
+    async fn suspend_original(&self) -> Result<(), Self::Error> {
+        self.update
+            .suspend_original(
+                self.context,
+                self.sandbox,
+                self.original,
+                ImageUpdateEffect::SuspendOriginal,
+            )
+            .await
+    }
+
+    // formal: no decision — Forward the admitted original to the fixed forward launch slot.
+    async fn reserve_start_target(&self) -> Result<Self::Permit, Self::Error> {
+        self.update
+            .reserve_permit(self.context, self.original, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    // formal: no decision — Forward the exact confirmed permit and admitted replacement to boot.
+    async fn boot_target(&self, permit: Self::Permit) -> Result<Self::Boot, Self::Error> {
+        self.update
+            .boot(
+                self.context,
+                self.sandbox,
+                self.original,
+                &permit,
+                self.image,
+                self.generation,
+            )
+            .await
+    }
 }
 
 impl NativeImageUpdate {
@@ -148,9 +212,10 @@ impl NativeImageUpdate {
     }
 
     async fn boot_target(&self, ctx: &OperationContext) -> Result<ImageUpdateBoot, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !matches!(
+            image_leg(ctx.lease.op_kind, ctx.lease.phase),
+            Some(ImageLeg::Target)
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         let (sandbox, target) = self
@@ -165,35 +230,15 @@ impl NativeImageUpdate {
             .map_err(|_| PhaseBError::Fatal)?;
         let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
-        let permit = match self
-            .read_permit(ctx, ImageUpdateEffect::StartTarget)
-            .await?
-        {
-            Some(permit) => permit,
-            None => {
-                if super::worker::stopped_sandbox_provider(ctx)?.is_none() {
-                    self.suspend_original(
-                        ctx,
-                        &sandbox,
-                        &original,
-                        ImageUpdateEffect::SuspendOriginal,
-                    )
-                    .await?;
-                }
-                self.reserve_permit(ctx, &original, ImageUpdateEffect::StartTarget)
-                    .await?
-            }
-        };
-        let (runtime, observed, context) = self
-            .boot(
-                ctx,
-                &sandbox,
-                &original,
-                &permit,
-                &target.target_image,
-                target.generation,
-            )
-            .await?;
+        let (runtime, observed, context) = execute_image_update_target(&TargetAttempt {
+            update: self,
+            context: ctx,
+            sandbox: &sandbox,
+            original: &original,
+            image: &target.target_image,
+            generation: target.generation,
+        })
+        .await?;
         tracing::info!(
             sandbox_id = %sandbox.id, operation_id = %ctx.lease.op_id,
             original_image = %target.original.runtime_version, target_image = %target.target_image,
@@ -228,11 +273,12 @@ impl NativeImageUpdate {
         predecessor: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<ImageUpdatePermit, PhaseBError> {
-        let prior = match self.read_permit(ctx, effect).await? {
-            Some(permit) if !matches!(effect, ImageUpdateEffect::SuspendTarget) => {
-                return Ok(permit);
-            }
-            prior => prior,
+        let prior = match reuse_permit(
+            ImageUpdatePermit::kind(effect),
+            self.read_permit(ctx, effect).await?,
+        ) {
+            Ok(permit) => return Ok(permit),
+            Err(prior) => prior,
         };
         let key = ctx.keys().supervisor_operation_key(effect.key());
         let action = effect.action();
@@ -373,7 +419,10 @@ impl NativeImageUpdate {
                 || current.lifecycle.home != sandbox.lifecycle.home
                 || current.lifecycle.suspended_runtime != sandbox.lifecycle.suspended_runtime
                 || current.runtime.is_some()
-        }) || self.read_permit(ctx, effect).await?.as_ref() != Some(&permit)
+        }) || self
+            .read_permit(ctx, effect)
+            .await?
+            .is_none_or(|stored| !stored.matches_permit(&permit))
         {
             return Err(PhaseBError::CustodyLost);
         }
