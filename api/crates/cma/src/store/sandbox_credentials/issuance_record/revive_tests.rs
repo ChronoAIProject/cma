@@ -193,3 +193,61 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
     reads(&["sandboxes", issuance, material]);
     database.drop().await.unwrap();
 }
+
+#[test]
+fn revive_issuance_projects_every_typed_credential_source() {
+    use layer2_core::sandbox::{InitialServiceConnection, ServiceConnectionSelection};
+    use layer2_core::ServiceId;
+    use IssuedCredentialSource as Projected;
+    use SandboxCredentialSource as Source;
+
+    let project = revive::issued_source;
+    assert_eq!(project(&Source::Managed), Projected::Managed);
+    for (requirement, access) in [
+        (
+            RepositoryCredentialRequirement::PublicRepositoryWrite,
+            IssuedRepositoryAccess::PublicWrite,
+        ),
+        (
+            RepositoryCredentialRequirement::PrivateRepositoryRead,
+            IssuedRepositoryAccess::PrivateRead,
+        ),
+    ] {
+        let source = Source::ManagedConnection {
+            initial: InitialServiceConnection {
+                selection: ServiceConnectionSelection {
+                    service: ServiceId::new("source-control"),
+                    connection_id: "connection-one".into(),
+                },
+                requirement,
+                repository: "owner/repository".into(),
+            },
+        };
+        assert_eq!(
+            project(&source),
+            Projected::ManagedConnection {
+                service: "source-control",
+                connection: "connection-one",
+                access,
+                repository: "owner/repository",
+            }
+        );
+    }
+    let supplied = Source::Provided {
+        key_sha256: "supplied-hash".into(),
+    };
+    assert_eq!(project(&supplied), Projected::Provided("supplied-hash"));
+    for endpoint in [None, Some("https://example.invalid/tools")] {
+        let binding = Source::Binding {
+            binding_id: "binding-one".into(),
+            tool_endpoint: endpoint.map(str::to_owned),
+        };
+        assert_eq!(
+            project(&binding),
+            Projected::Binding {
+                id: "binding-one",
+                tool_endpoint: endpoint
+            }
+        );
+    }
+}
