@@ -1655,3 +1655,6 @@ mod restart_predecessor_rules;
 
 #[path = "boundary/workspace_repository_failure_rules.rs"]
 mod workspace_repository_failure_rules;
+
+#[path = "boundary/tool_open_helpers.rs"]
+mod tool_open_helpers;

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn tool_open_witness_fence_rule(expected: u64, observed: Option<u64>, current: bool) -> bool {
+-    current <==> observed == Some(expected)
++    (observed == Some(expected) ==> current)
+ }

@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -62,3 +62,3 @@
+ ) -> bool {
+-    matches!(tree, WorktreeStatus::Ready)
++    matches!(tree, WorktreeStatus::Ready | WorktreeStatus::Creating)
+         && matches!((expected, observed), (Some(expected), Some(observed)) if expected == observed)

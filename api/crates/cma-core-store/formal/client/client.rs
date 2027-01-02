@@ -1191,3 +1191,6 @@ mod control_context_rules_client;
 mod restart_predecessor_rules_client;
 
 mod workspace_repository_failure_rules_client;
+
+#[path = "tool_open_helpers_client.rs"]
+mod tool_open_helpers_client;

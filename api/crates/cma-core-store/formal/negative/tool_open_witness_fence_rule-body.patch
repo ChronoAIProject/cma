@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -69,3 +69,3 @@
+ pub fn tool_open_witness_fence(expected: u64, observed: Option<u64>) -> bool {
+-    observed == Some(expected)
++    matches!(observed, Some(fence) if fence <= expected)
+ }

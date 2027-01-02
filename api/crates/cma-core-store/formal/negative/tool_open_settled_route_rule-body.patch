@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -90,3 +90,3 @@
+             Some(settlement) => SettledOpenRoute::Restart(settlement),
+-            None => SettledOpenRoute::Refuse,
++            None => SettledOpenRoute::Startup,
+         };

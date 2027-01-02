@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers.rs
++++ b/src/operation_rules/tool_open_helpers.rs
+@@ -43,3 +43,3 @@
+ pub fn tool_open_lineage<E>(observed: Result<(), E>) -> bool {
+-    observed.is_ok()
++    observed.is_err()
+ }

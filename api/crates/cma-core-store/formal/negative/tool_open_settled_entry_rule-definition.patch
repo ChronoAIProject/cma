@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    valid <==> tree is Ready && ((expected, observed) matches (Some(expected), Some(observed))
++    valid <==> (tree is Ready || (tree is Creating && valid)) && ((expected, observed) matches (Some(expected), Some(observed))
+         && expected@ == observed@)

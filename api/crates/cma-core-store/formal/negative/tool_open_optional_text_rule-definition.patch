@@ -1,0 +1,7 @@
+--- a/src/operation_rules/tool_open_helpers_spec.rs
++++ b/src/operation_rules/tool_open_helpers_spec.rs
+@@ -132,3 +132,3 @@
+ pub open spec fn tool_open_optional_text_rule(left: Option<&str>, right: Option<&str>, valid: bool) -> bool {
+-    valid <==> open_optional_text_rule(left, right)
++    (open_optional_text_rule(left, right) ==> valid)
+ }
