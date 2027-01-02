@@ -20,7 +20,9 @@ use crate::{
     worktrees::{read_worktree, rules::cas_matched_one},
 };
 
+pub mod fold;
 pub mod rules;
+use fold::{fold_removal_child_rows, ChildRows, ChildRowsAction, ScopedRemovalTree};
 use rules::{
     parse_victim_agent, paused_removal_reread, paused_removal_reuses_victims,
     victim_agent_admission, victim_backlinks_complete, victim_lock_fields, victim_verdict,
@@ -352,7 +354,7 @@ pub fn parse_claimed_removal_children(
     )
 }
 
-// formal: blocked — Decode the actual Worktrees first and then the Agent rows. | BSON and Worktree map | Pass every Agent and its existing Worktree to the selected ownership/finality rule, then check the complete backlinks. | workspace_removal_children::removal_children_keep_the_original_refusals_and_order
+// formal: core — Decode, index and carry the original rows in the order selected by the complete child fold. | workspace_removal_children::fold::fold_removal_child_rows
 fn parse_child_rows(
     workspace: &Workspace,
     trees: Vec<Document>,
@@ -370,53 +372,77 @@ fn parse_child_rows(
         worktrees: BTreeMap::new(),
         agents: Vec::with_capacity(agents.len()),
     };
-    for row in trees {
-        let child = read_worktree(&row).map_err(ApplyError::Domain)?;
-        let child_scope = RemovalChildScope {
-            workspace_id: child.workspace_id.as_str(),
-            sandbox_id: child.sandbox_id.as_str(),
-            owner: child.owner.as_str(),
-        };
-        if !removal_child_belongs(workspace_scope, child_scope) {
-            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                "Workspace child Worktree lineage is inconsistent".into(),
-            )));
-        }
-        children.worktrees.insert(child.id.clone(), child);
-    }
-    for row in agents {
-        let child = read_agent(&row).map_err(ApplyError::Domain)?;
-        let worktree = children.worktrees.get(&child.worktree_id);
-        let child_scope = RemovalChildScope {
-            workspace_id: child.workspace_id.as_str(),
-            sandbox_id: child.sandbox_id.as_str(),
-            owner: child.owner.as_str(),
-        };
-        let verdict = admit_agent(
-            workspace_scope,
-            child_scope,
-            &child,
-            worktree,
-            &row,
-            has_settled_agent_delete,
-        );
-        match verdict {
-            VictimVerdict::Foreign => {
+    let mut trees = trees.into_iter();
+    let mut agents = agents.into_iter();
+    let mut observed = ChildRows::WorktreeRow(trees.next());
+    loop {
+        observed = match fold_removal_child_rows(workspace_scope, observed) {
+            ChildRowsAction::DecodeWorktree(row) => {
+                ChildRows::Worktree(read_worktree(&row).map(|tree| ScopedRemovalTree {
+                    workspace: tree.workspace_id.clone(),
+                    sandbox: tree.sandbox_id.clone(),
+                    owner: tree.owner.clone(),
+                    tree,
+                }))
+            }
+            ChildRowsAction::InsertWorktree(tree) => {
+                children.worktrees.insert(tree.id.clone(), tree);
+                ChildRows::WorktreeRow(trees.next())
+            }
+            ChildRowsAction::ReadAgent => ChildRows::AgentRow(agents.next()),
+            ChildRowsAction::DecodeAgent(row) => ChildRows::Agent(read_agent(&row), row),
+            ChildRowsAction::QualifyAgent(child, row) => {
+                let worktree = children.worktrees.get(&child.worktree_id);
+                let scope = RemovalChildScope {
+                    workspace_id: child.workspace_id.as_str(),
+                    sandbox_id: child.sandbox_id.as_str(),
+                    owner: child.owner.as_str(),
+                };
+                let verdict = admit_agent(
+                    workspace_scope,
+                    scope,
+                    &child,
+                    worktree,
+                    &row,
+                    has_settled_agent_delete,
+                );
+                ChildRows::Admission(child, verdict)
+            }
+            ChildRowsAction::AppendAgent(child) => {
+                children.agents.push(child);
+                ChildRows::AgentRow(agents.next())
+            }
+            ChildRowsAction::CheckBacklinks => {
+                let (agents, worktrees) = children.victims();
+                let end = fold_removal_child_rows::<Document, Worktree, Agent, SandboxStoreError>(
+                    workspace_scope,
+                    ChildRows::Backlinks(&agents, &worktrees),
+                );
+                return match end {
+                    ChildRowsAction::Complete => Ok(children),
+                    ChildRowsAction::Conflict => {
+                        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+                    }
+                    _ => unreachable!("the completed roster takes only the backlink decision"),
+                };
+            }
+            ChildRowsAction::ForeignWorktree => {
+                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "Workspace child Worktree lineage is inconsistent".into(),
+                )));
+            }
+            ChildRowsAction::ForeignAgent => {
                 return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
                     "Workspace child Agent lineage is inconsistent".into(),
                 )));
             }
-            VictimVerdict::Unsettled => {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            ChildRowsAction::Conflict => {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict))
             }
-            VictimVerdict::Accepted => children.agents.push(child),
-        }
+            ChildRowsAction::DecodeFailed(error) => return Err(ApplyError::Domain(error)),
+            ChildRowsAction::Complete => unreachable!("completion follows the complete roster"),
+        };
     }
-    let (agents, worktrees) = children.victims();
-    if !victim_backlinks_complete(&agents, &worktrees) {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    Ok(children)
 }
 
 // formal: core — Apply the existing admission path for an observed Agent and its Worktree. | BSON and domain aggregates | Legacy admission qualifies numbered or historical evidence on the original row. | workspace_removal_children::rules::victim_verdict
