@@ -2114,4 +2114,30 @@ pub fn check_turn_canonical_command(input: CanonicalInput<'_>) {
         && task == Err(CanonicalRefusal::SteerTask) && event == Err(CanonicalRefusal::SteerEvent);
     assert(witnessed); // checks turn_canonical_command_result with turn_client::check_turn_canonical_command in fenced_timeout::turn::canonical_header_keeps_legacy_predecessors_and_exact_refusals
 }
+
+pub fn check_turn_answer_context(check: AnswerContextCheck<'_>) {
+    use AnswerContextCheck::*;
+    use AnswerContextStep::*;
+    let step = turn_answer_context(check);
+    let absent = turn_answer_context(Stored { answer: None, predecessor: Some(7) });
+    let wrong_order = turn_answer_context(Stored { answer: Some("12"), predecessor: None });
+    let parse = turn_answer_context(Stored { answer: Some("12"), predecessor: Some(7) });
+    let failed = turn_answer_context(Decimal { stored: "invalid", decoded: None });
+    let exact = turn_answer_context(Decimal { stored: "12", decoded: Some((12, "12")) });
+    let padded = turn_answer_context(Decimal { stored: "012", decoded: Some((12, "12")) });
+    proof { reveal_strlit("12"); reveal_strlit("012"); }
+    let ghost relation = match check {
+        Stored { answer, predecessor } =>
+            (step is Absent <==> answer is None)
+                && (step is Invalid <==> answer is Some && predecessor is None)
+                && (step is Parse <==> answer is Some && predecessor is Some),
+        Decimal { stored, decoded } =>
+            (step is Validate <==> (decoded matches Some((sequence, canonical)) && stored@ == canonical@))
+                && (step is Invalid <==> decoded is None || (decoded matches Some((sequence, canonical))
+                    && stored@ != canonical@)),
+    };
+    let ghost witnessed = relation && absent is Absent && wrong_order is Invalid
+        && parse == (Parse { turn: 7, value: "12" }) && failed is Invalid && exact == Validate(12) && padded is Invalid;
+    assert(witnessed); // checks turn_answer_context_result with turn_client::check_turn_answer_context in fenced_timeout::turn::answer_context_retains_only_the_explicit_original_decimal
+}
 }

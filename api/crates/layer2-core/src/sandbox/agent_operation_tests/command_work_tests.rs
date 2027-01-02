@@ -586,6 +586,45 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
 }
 
 #[tokio::test]
+async fn claimed_answer_context_requires_the_original_decimal_and_explicit_turn() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    admit(&store, &agent, &parent, "answer-context", AgentCommand::message("input")).await;
+    let command = store
+        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = |order, answer: &str| AgentCommand::Message {
+        input: AgentInput::text("input"),
+        order,
+        metadata: std::collections::BTreeMap::from([("cma.answer_sequence".into(), answer.into())]),
+    };
+    let explicit = AgentInputOrder::AfterTurn { turn_sequence: Some(4) };
+    let exact = stored(explicit, "7");
+    let mut observed = command.clone();
+    observed.receipt.envelope.request_fingerprint = exact.fingerprint().unwrap();
+    observed.receipt.envelope.command = exact;
+    observed.validate().unwrap();
+
+    for (order, answer) in [
+        (AgentInputOrder::Append, "7"),
+        (AgentInputOrder::AfterLatestTurn { turn_sequence: 4 }, "7"),
+        (AgentInputOrder::AfterTurn { turn_sequence: None }, "7"),
+        (explicit, "07"),
+        (explicit, "+7"),
+        (explicit, "7 "),
+        (explicit, "18446744073709551616"),
+        (explicit, "4"),
+    ] {
+        let mut invalid = command.clone();
+        invalid.receipt.envelope.command = stored(order, answer);
+        assert_eq!(invalid.receipt.envelope.command.canonical(),
+            Err(AgentOperationError::InvalidRequest("answer context is invalid".into())));
+        assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+    }
+}
+
+#[tokio::test]
 async fn claimed_message_integrity_keeps_canonical_metadata_precedence_and_original_predecessor() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "canonical", AgentCommand::message("input")).await;

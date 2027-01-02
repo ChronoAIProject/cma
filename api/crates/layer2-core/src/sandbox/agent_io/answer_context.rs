@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_answer_context, AnswerContextCheck, AnswerContextStep,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentStatus};
@@ -44,30 +47,46 @@ impl AnswerContext {
         Ok(())
     }
 
+    // formal: open — Preserve the original answer context's explicit Turn and canonical decimal before checking both coordinates. | cma_operation_runner::fenced_timeout::turn_rules::turn_answer_context
     pub fn from_command(command: &AgentCommand) -> Result<Option<Self>, CommandLedgerError> {
-        let AgentCommand::Message {
-            order, metadata, ..
-        } = command
-        else {
-            return Ok(None);
+        let (answer, predecessor) = match command {
+            AgentCommand::Message {
+                order, metadata, ..
+            } => {
+                let predecessor = match order {
+                    AgentInputOrder::AfterTurn { turn_sequence } => *turn_sequence,
+                    _ => None,
+                };
+                (
+                    metadata.get(ANSWER_SEQUENCE).map(String::as_str),
+                    predecessor,
+                )
+            }
+            _ => (None, None),
         };
-        let Some(sequence) = metadata.get(ANSWER_SEQUENCE) else {
-            return Ok(None);
+        let (turn_sequence, value) = match turn_answer_context(AnswerContextCheck::Stored {
+            answer,
+            predecessor,
+        }) {
+            AnswerContextStep::Absent => return Ok(None),
+            AnswerContextStep::Parse { turn, value } => (turn, value),
+            _ => return Err(CommandLedgerError::Invalid),
         };
-        let AgentInputOrder::AfterTurn {
-            turn_sequence: Some(turn_sequence),
-        } = order
-        else {
-            return Err(CommandLedgerError::Invalid);
-        };
-        let answer_sequence = sequence
+        let decoded = value
             .parse::<u64>()
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        if sequence != &answer_sequence.to_string() {
+            .ok()
+            .map(|sequence| (sequence, sequence.to_string()));
+        let check = AnswerContextCheck::Decimal {
+            stored: value,
+            decoded: decoded
+                .as_ref()
+                .map(|(sequence, rendered)| (*sequence, rendered.as_str())),
+        };
+        let AnswerContextStep::Validate(answer_sequence) = turn_answer_context(check) else {
             return Err(CommandLedgerError::Invalid);
-        }
+        };
         let context = Self {
-            turn_sequence: *turn_sequence,
+            turn_sequence,
             answer_sequence,
         };
         context.validate()?;
