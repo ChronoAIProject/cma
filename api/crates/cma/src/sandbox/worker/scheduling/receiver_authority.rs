@@ -2,6 +2,13 @@ use std::future::{poll_fn, Future};
 use std::sync::Arc;
 use std::task::Poll;
 
+use cma_operation_runner::fenced_timeout::receiver_authority_rules::{
+    sandbox_authority, scope_binding, scope_claim, scope_completion, scope_entry,
+    scope_read_identity, scope_receiver_binding, scope_renewed_read, ReceiverBinding,
+    SandboxAuthorityObservation, SandboxOwnerToken, ScopeCompletion,
+};
+use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::AuthorityDecision;
+use cma_operation_runner::receiver::{receiver_scope_identity_matches, WorkerReceiverAuthority};
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -28,40 +35,39 @@ pub(in crate::sandbox) use provider_replay::{
 };
 use provider_replay::{read_provider_replay, ProviderReplay};
 
+// formal: blocked — Apply the proved receiver choice before sampling its deadline. | Tokio monotonic clock | AuthorityDecision::Observe is the only route that samples the deadline. | sandbox::worker::scheduling::receiver_authority::tests::operation_authority_refuses_expired_and_foreign_receivers
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
-    match authority {
+    let (observed, valid_until) = match authority {
         SandboxOperationAuthority::Receiver(receiver) => {
             let owner = &receiver.acknowledgement.owner;
-            claim.owner_epoch > 0
-                && owner.validate().is_ok()
-                && !receiver.handle.0.is_empty()
-                && owner.epoch == claim.owner_epoch
-                && owner.instance_id == claim.lease.owner_member
-                && owner.runtime.sandbox_id == claim.sandbox_id.as_str()
-                && Instant::now() < receiver.valid_until
-                && (claim.lease.op_kind != MajorOpKind::PauseSandbox
-                    || matches!(
-                        &claim.quiescence_target,
-                        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity }
-                            if receiver.handle.as_str() == runtime_id
-                                && owner.runtime.generation == claim.runtime_generation
-                                && &owner.runtime.boot_id == boot_id
-                                && &owner.runtime.home_identity == home_identity
-                    ))
+            (
+                SandboxAuthorityObservation::Receiver(WorkerReceiverAuthority {
+                    token: SandboxOwnerToken {
+                        protocol: owner.protocol,
+                        member: &owner.instance_id,
+                        epoch: owner.epoch,
+                        sandbox: &owner.runtime.sandbox_id,
+                        generation: owner.runtime.generation,
+                        boot: &owner.runtime.boot_id,
+                        home: &owner.runtime.home_identity,
+                    },
+                    handle: receiver.handle.as_str(),
+                }),
+                receiver.valid_until,
+            )
         }
-        SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-            claim.lease.op_kind == MajorOpKind::ProvisionSandbox
-                && matches!(
-                    claim.quiescence_target,
-                    QuiescenceTarget::Allocation {
-                        claim: None,
-                        controller: None,
-                        ..
-                    }
-                )
-                && Instant::now() < *valid_until
-        }
+        SandboxOperationAuthority::UndispatchedCreate { valid_until } => (
+            SandboxAuthorityObservation::UndispatchedCreate,
+            *valid_until,
+        ),
+    };
+    if sandbox_authority(claim, observed, None) != AuthorityDecision::Observe {
+        return false;
     }
+    let remaining = valid_until
+        .saturating_duration_since(Instant::now())
+        .as_nanos();
+    sandbox_authority(claim, observed, Some(remaining)) == AuthorityDecision::Authorize
 }
 
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
@@ -92,20 +98,24 @@ impl ReceiverScope {
         self.placement_deadline().is_some()
     }
 
+    // formal: blocked — Read placement only for the original scoped claim. | Tokio placement clock | The proved scope_claim decision controls when to read and how to apply the observation. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     fn accepts_claim(&self, claim: &OperationContext) -> bool {
-        let mut expected = self.claim.clone();
-        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
-        expected == *claim && self.accepts_placement()
+        scope_claim(&self.claim, claim, None) == AuthorityDecision::Observe
+            && scope_claim(&self.claim, claim, Some(self.accepts_placement()))
+                == AuthorityDecision::Authorize
     }
 
+    // formal: blocked — Apply the checked scope identity and renewal dispositions around the fresh store read. | Async store and placement clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        if !self.accepts_placement()
-            || claim.sandbox_id != self.candidate.id
-            || claim.lease.owner_member != self.claim.lease.owner_member
-        {
+        if !scope_read_identity(
+            self.accepts_placement(),
+            claim,
+            self.candidate.id.as_str(),
+            &self.claim.lease.owner_member,
+        ) {
             return Ok(None);
         }
         let Some(committed) = self
@@ -115,25 +125,38 @@ impl ReceiverScope {
         else {
             return Ok(None);
         };
+        if scope_renewed_read(claim, &committed, None) != AuthorityDecision::Observe {
+            return Ok(None);
+        }
         Ok(
-            (acquire::renews_operation(&committed, claim) && self.accepts_placement())
+            (scope_renewed_read(claim, &committed, Some(self.accepts_placement()))
+                == AuthorityDecision::Authorize)
                 .then_some(committed),
         )
     }
 
+    // formal: blocked — Apply the checked epoch, placement, owner and receiver binding dispositions in order. | Async store and custody ports | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
-        if committed.owner_epoch != self.claim.owner_epoch
-            && !self
-                .store
-                .bound_receiver_matches(committed, handle, identity)
-                .await?
-        {
-            return Ok(None);
+        let original_epoch = self.claim.owner_epoch;
+        match scope_binding(original_epoch, committed.owner_epoch, None) {
+            AuthorityDecision::Refuse => return Ok(None),
+            AuthorityDecision::Authorize => (),
+            AuthorityDecision::Observe => {
+                let observed = self
+                    .store
+                    .bound_receiver_matches(committed, handle, identity)
+                    .await?;
+                if scope_binding(original_epoch, committed.owner_epoch, Some(observed))
+                    != AuthorityDecision::Authorize
+                {
+                    return Ok(None);
+                }
+            }
         }
         let Some(view) = self.routing.snapshot(Instant::now()) else {
             return Ok(None);
@@ -141,9 +164,12 @@ impl ReceiverScope {
         let Some(scope) = view.work_scope().filter(|scope| self.holds_shard(scope)) else {
             return Ok(None);
         };
-        if committed.sandbox_id != self.candidate.id
-            || committed.lease.owner_member != scope.member_instance_id
-        {
+        if !receiver_scope_identity_matches(
+            self.candidate.id.as_str(),
+            scope.member_instance_id,
+            committed.sandbox_id.as_str(),
+            &committed.lease.owner_member,
+        ) {
             return Ok(None);
         }
         let Some(authority) = self.custody.confirm_operation(&scope, committed).await? else {
@@ -155,12 +181,31 @@ impl ReceiverScope {
         let SandboxOperationAuthority::Receiver(receiver) = authority else {
             return Ok(None);
         };
-        if receiver.handle != *handle || receiver.acknowledgement.owner.runtime != *identity {
-            return Ok(None);
-        }
+        let actual = &receiver.acknowledgement.owner.runtime;
+        let requested = ReceiverBinding {
+            handle: handle.as_str(),
+            sandbox: &identity.sandbox_id,
+            generation: identity.generation,
+            boot: &identity.boot_id,
+            home: &identity.home_identity,
+        };
+        let observed = ReceiverBinding {
+            handle: receiver.handle.as_str(),
+            sandbox: &actual.sandbox_id,
+            generation: actual.generation,
+            boot: &actual.boot_id,
+            home: &actual.home_identity,
+        };
         // Fresh custody already checked the live phase and binding after the
         // acknowledgement. Only the cached initial receiver needs a new read.
-        Ok(self.accepts_placement().then_some(receiver))
+        if scope_receiver_binding(requested, observed, None) != AuthorityDecision::Observe {
+            return Ok(None);
+        }
+        Ok(
+            (scope_receiver_binding(requested, observed, Some(self.accepts_placement()))
+                == AuthorityDecision::Authorize)
+                .then_some(receiver),
+        )
     }
 
     async fn confirm_receiver(
@@ -378,16 +423,21 @@ impl SandboxDispatchAuthority {
         self.server_clock
     }
 
+    // formal: blocked — Apply the checked entry decision on both samples, then carry the exact scoped completion or record placement loss. | Async routing and Tokio clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(in crate::sandbox::worker) async fn run<F: Future>(&self, effect: F) -> Option<F::Output> {
-        if Instant::now() >= self.enter_before {
-            return None;
-        }
+        let remaining = self
+            .enter_before
+            .saturating_duration_since(Instant::now())
+            .as_nanos();
+        let _ = scope_entry(remaining, None)?;
         let mut revisions = self.scope.routing.subscribe_placement_revision();
         let effect = async {
-            if Instant::now() >= self.enter_before {
-                return None;
-            }
-            if let Some(event) = self.entry_witness {
+            let remaining = self
+                .enter_before
+                .saturating_duration_since(Instant::now())
+                .as_nanos();
+            let witness = scope_entry(remaining, self.entry_witness)?;
+            if let Some(event) = witness {
                 crate::sandbox::scoped_sandbox_effects::trace_dispatch(&self.scope.claim, event);
             }
             Some(effect.await)
@@ -398,11 +448,14 @@ impl SandboxDispatchAuthority {
             RECEIVER_SCOPE.scope(self.scope.clone(), effect),
         )
         .await;
-        if placed.is_none() {
-            let current_revision = *revisions.borrow();
-            self.scope.placement_ended(current_revision);
+        match scope_completion(placed) {
+            ScopeCompletion::PlacementEnded => {
+                let current_revision = *revisions.borrow();
+                self.scope.placement_ended(current_revision);
+                None
+            }
+            ScopeCompletion::Complete(output) => output,
         }
-        placed.flatten()
     }
 }
 
