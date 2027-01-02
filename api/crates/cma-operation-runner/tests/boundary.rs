@@ -311,3 +311,8 @@ mod create_workspace_publication;
 mod create_workspace_guarded_publication;
 mod create_workspace_setup;
 mod create_workspace_readiness;
+
+mod create_workspace_claim_transaction;
+mod create_workspace_provenance;
+mod create_workspace_parent_read;
+mod create_workspace_memory_custody;

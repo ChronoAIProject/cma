@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -99,3 +99,3 @@
+ ) -> Result<(), MemoryWorkspaceCustodyError<E>> {
+-    let expiry = expiry.map_err(MemoryWorkspaceCustodyError::Observation)?;
++    let expiry = expiry.map_err(|_| MemoryWorkspaceCustodyError::Conflict)?;
+     if live(true, status, Some(expiry), holder, numbered, now) {

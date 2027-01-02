@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -814,3 +814,2 @@
+     target.operation == operation
+-        && target.origin == origin
+         && target.generation == generation

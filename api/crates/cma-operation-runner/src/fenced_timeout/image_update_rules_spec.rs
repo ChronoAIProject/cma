@@ -222,16 +222,20 @@ pub open spec fn unpublished_suspend_result<P>(
 }
 
 pub open spec fn stopped_provider_result<P>(
-    generation: u64, image: Option<&str>, home: Option<&str>,
-    observed: Option<StoppedProvider<'_, P>>, selected: Option<P>,
+    generation: u64, image: Option<&str>,
+    observed: Option<StoppedProvider<'_, P>>, selected: Option<(P, &str)>,
 ) -> bool {
     let eligible = observed matches Some(provider)
         && provider.generation == generation
-        && (image matches Some(expected) && expected@ == provider.image@)
-        && (home matches Some(expected) && expected@ == provider.home@);
+        && (image matches Some(expected) && expected@ == provider.image@);
     &&& (selected is Some <==> eligible)
-    &&& (observed matches Some(provider) && (selected is Some ==> selected == Some(provider.source))
+    &&& (observed matches Some(provider) && (selected is Some ==> selected == Some((provider.source, provider.home)))
         || observed is None)
+}
+
+pub open spec fn stopped_home_result<P>(source: (P, &str), home: Option<&str>, selected: Option<P>) -> bool {
+    &&& (selected is Some <==> (home matches Some(expected) && expected@ == source.1@))
+    &&& (selected is Some ==> selected == Some(source.0))
 }
 
 pub open spec fn prepared_predecessor_result(
@@ -243,6 +247,22 @@ pub open spec fn prepared_predecessor_result(
 pub open spec fn unpublished_source_result(observed: Option<UnpublishedSource>, retained: bool) -> bool {
     retained <==> (observed matches Some(source)
         && source.recovery && source.home && source.suspended && !source.running)
+}
+
+pub open spec fn unpublished_continuation_result(
+    source: Option<UnpublishedSource>, held: PermitPin<'_>, read: UnpublishedPermit<'_>,
+    step: UnpublishedStep,
+) -> bool {
+    let eligible = unpublished_source_result(source, !(step is Refuse));
+    match step {
+        UnpublishedStep::ReadPermit => eligible && read is Pending,
+        UnpublishedStep::Suspend => eligible && (read matches UnpublishedPermit::Observed(current)
+            && exact_permit_result(held, current, step is Suspend)),
+        UnpublishedStep::Refuse => unpublished_source_result(source, step is Suspend)
+            || read is Missing
+            || (read matches UnpublishedPermit::Observed(current)
+                && exact_permit_result(held, current, step is Suspend)),
+    }
 }
 
 pub open spec fn same_pin(left: PermitPin<'_>, right: PermitPin<'_>) -> bool {
@@ -348,6 +368,39 @@ pub open spec fn permit_change_result<P, E>(
     }
 }
 
+pub open spec fn image_target_read_result(
+    operation: &str, origin: u64, generation: u64, target: ImageTargetRead<'_>, accepted: bool,
+) -> bool {
+    accepted <==> target.operation@ == operation@ && target.origin == origin
+        && target.generation == generation && target.immutable_target
+        && (target.rollback_image matches Some(image) && image@ == target.original_image@)
+}
+
+pub open spec fn stored_anchor_result(target: u64, generation: u64, deadline: i64, valid: bool) -> bool {
+    valid <==> generation as int == target as int + 1 && deadline > 0
+}
+
+pub open spec fn closed_target_result(
+    closed: Option<TransitionPin<'_>>, recorded: Option<TransitionPin<'_>>, matches: bool,
+) -> bool {
+    match (closed, recorded) {
+        (None, None) => matches,
+        (Some(a), Some(b)) => exact_permit_result(PermitPin { transition: a, predecessor: None },
+            PermitPin { transition: b, predecessor: None }, matches),
+        _ => !matches,
+    }
+}
+
+pub open spec fn reserve_anchor_result<P>(
+    stored: Option<(P, bool)>, proposed: P, plan: ReserveAnchor<P>,
+) -> bool {
+    match plan {
+        ReserveAnchor::Insert(value) => stored is None && proposed == value,
+        ReserveAnchor::Replay(value) => stored matches Some((saved, same)) && saved == value && same,
+        ReserveAnchor::Refuse => stored matches Some((_, same)) && !same,
+    }
+}
+
 pub open spec fn anchor_reservation_result(
     held: AnchorReservation<'_>, observed: Option<AnchorReservation<'_>>, retained: bool,
 ) -> bool {
@@ -361,12 +414,7 @@ pub open spec fn anchor_reservation_result(
     &&& (retained ==> same_leg)
     &&& match observed {
         None => !retained,
-        Some(current) => same_leg ==> match (held.closed_launch, current.closed_launch) {
-            (None, None) => retained,
-            (Some(a), Some(b)) => exact_permit_result(PermitPin { transition: a, predecessor: None },
-                PermitPin { transition: b, predecessor: None }, retained),
-            _ => !retained,
-        },
+        Some(current) => same_leg ==> closed_target_result(held.closed_launch, current.closed_launch, retained),
     }
 }
 
@@ -439,12 +487,12 @@ pub open spec fn original_provider_result(
 
 pub open spec fn permit_validation_result<E>(
     authority: PermitAuthority<'_>, generation: Result<u64, E>, permit: Option<PermitPin<'_>>,
-    home: Result<&str, E>, conflict: E, result: Result<(), E>,
+    conflict: E, result: Result<PermitValidation<'_>, E>,
 ) -> bool {
     match (generation, authority.uid, permit) {
         (Err(error), _, _) => result == Err(error),
         (Ok(_), None, _) => result == Err(conflict),
-        (Ok(_), Some(_), None) => result is Ok,
+        (Ok(_), Some(_), None) => result matches Ok(PermitValidation::Ready),
         (Ok(generation), Some(uid), Some(pin)) => {
             let expected = TransitionBinding {
                 operation: authority.operation, runtime: authority.runtime,
@@ -453,13 +501,9 @@ pub open spec fn permit_validation_result<E>(
             let valid = permit_transition_result(expected, pin.transition, pin.predecessor, Ok(pin.predecessor));
             let refused = permit_transition_result(expected, pin.transition, pin.predecessor, Err(()));
             (refused && result == Err(conflict)) || (valid && match pin.predecessor {
-                None => result is Ok,
-                Some(source) => match home {
-                    Err(error) => result == Err(error),
-                    Ok(identity) => launch_source_result(pin.transition, source, identity,
-                        authority.target_generation, authority.original_image, authority.target_image, result is Ok)
-                        && (result is Err ==> result == Err(conflict)),
-                },
+                None => result matches Ok(PermitValidation::Ready),
+                Some(source) => result matches Ok(PermitValidation::ReadHome { transition, source: observed })
+                    && transition == pin.transition && observed == source,
             })
         },
     }

@@ -3,5 +3,5 @@
 @@ -787,3 +787,3 @@
      let Some(uid) = authority.uid else {
 -        return Err(conflict);
-+        return Ok(());
++        return Ok(PermitValidation::Ready);
      };

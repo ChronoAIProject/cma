@@ -414,11 +414,13 @@ pub(super) fn read_rollback(
         .map(|value| {
             let leg = bson::deserialize_from_bson::<ImageUpdateRollback>(value.clone())
                 .map_err(|error| corrupt(error.to_string()))?;
-            if Some(leg.generation) != target.generation.checked_add(1)
-                || leg.deadline_at_ms <= 0
-                || !leg
-                    .target_finality
-                    .matches(target, target.original_provider_generation(sandbox)?)
+            if !cma_operation_runner::fenced_timeout::image_update_rules::stored_anchor(
+                target.generation,
+                leg.generation,
+                leg.deadline_at_ms,
+            ) || !leg
+                .target_finality
+                .matches(target, target.original_provider_generation(sandbox)?)
                 || !closed_target_launch_matches(row, &leg.target_finality.closed_launch)?
             {
                 return Err(corrupt("invalid image rollback reservation".into()));
@@ -428,6 +430,7 @@ pub(super) fn read_rollback(
         .transpose()
 }
 
+// formal: blocked — Match the closed launch against the actual stored StartTarget transition. | BSON decoding and cross-crate projection | Pass the retained and observed transition coordinates to cma_operation_runner::fenced_timeout::image_update_rules::closed_target. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::stopped_target_rollback_requires_a_closed_target_launch
 pub(super) fn closed_target_launch_matches(
     row: &Document,
     closed_launch: &Option<RuntimeTransitionPermit>,
@@ -440,7 +443,12 @@ pub(super) fn closed_target_launch_matches(
                 .map_err(|error| corrupt(error.to_string()))
         })
         .transpose()?;
-    Ok(recorded == *closed_launch)
+    Ok(
+        cma_operation_runner::fenced_timeout::image_update_rules::closed_target(
+            closed_launch.as_ref().map(transition_pin),
+            recorded.as_ref().map(transition_pin),
+        ),
+    )
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

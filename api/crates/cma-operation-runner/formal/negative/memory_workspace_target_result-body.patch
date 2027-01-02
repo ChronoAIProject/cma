@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -128,3 +128,3 @@
+     let supplied = supplied.map_err(MemoryWorkspaceCustodyError::Observation)?;
+-    if !publication_target_matches(Some(actual), supplied) {
++    if publication_target_matches(Some(actual), supplied) {
+         return Err(MemoryWorkspaceCustodyError::Conflict);

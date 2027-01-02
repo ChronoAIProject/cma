@@ -191,6 +191,7 @@ impl ImageUpdateTargetFinality {
     }
 }
 
+// formal: blocked — Decode the admitted target and require the exact original operation. | BSON decoding and cross-crate projection | Borrow the actual origin, target generation and rollback image for cma_operation_runner::fenced_timeout::image_update_rules::image_target_read after checking the immutable image reference. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
 fn read_target(
     row: &bson::Document,
     ctx: &OperationContext,
@@ -202,12 +203,22 @@ fn read_target(
             .clone(),
     )
     .map_err(|_| invalid())?;
-    if target.generation != ctx.runtime_generation
-        || target.operation_id != ctx.lease.op_id
-        || target.origin_fence != ctx.lease.originating_fence()
-        || row.get_str("rollback_image").ok() != Some(target.original.runtime_version.as_str())
-        || !crate::agent_lifecycle::valid_immutable_image(&target.target_image)
-    {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_target_read, ImageTargetRead,
+    };
+    if !image_target_read(
+        &ctx.lease.op_id,
+        ctx.lease.originating_fence(),
+        ctx.runtime_generation,
+        ImageTargetRead {
+            operation: &target.operation_id,
+            origin: target.origin_fence,
+            generation: target.generation,
+            original_image: &target.original.runtime_version,
+            rollback_image: row.get_str("rollback_image").ok(),
+            immutable_target: crate::agent_lifecycle::valid_immutable_image(&target.target_image),
+        },
+    ) {
         return Err(invalid());
     }
     Ok(target)

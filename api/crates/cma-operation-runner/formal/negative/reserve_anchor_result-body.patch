@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -864,3 +864,3 @@
+         None => ReserveAnchor::Insert(proposed),
+-        Some((leg, true)) => ReserveAnchor::Replay(leg),
++        Some((leg, true)) => ReserveAnchor::Replay(proposed),
+         Some((_, false)) => ReserveAnchor::Refuse,

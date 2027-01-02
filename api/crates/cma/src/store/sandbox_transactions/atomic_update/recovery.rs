@@ -12,7 +12,7 @@ use cma_am_mongo_primitives::guarded::{
     TransitionOutcome,
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_deadline_ms, image_leg, ImageLeg,
+    anchor_deadline_ms, image_leg, reserve_anchor, ImageLeg, ReserveAnchor,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
@@ -176,13 +176,15 @@ impl MongoSandboxStore {
             deadline_at_ms: anchor_rollback_deadline_ms(now_ms, ctx.lease.deadline_at_ms)
                 .ok_or_else(conflict)?,
         };
-        if let Some(stored) = permits::read_rollback(&row, &target, &sandbox)? {
-            return if stored.target_finality == proposed.target_finality {
-                Ok(Confirmed::Replayed(stored))
-            } else {
-                Err(conflict())
-            };
-        }
+        let stored = permits::read_rollback(&row, &target, &sandbox)?.map(|leg| {
+            let same_finality = leg.target_finality == proposed.target_finality;
+            (leg, same_finality)
+        });
+        let proposed = match reserve_anchor(stored, proposed) {
+            ReserveAnchor::Insert(leg) => leg,
+            ReserveAnchor::Replay(leg) => return Ok(Confirmed::Replayed(leg)),
+            ReserveAnchor::Refuse => return Err(conflict()),
+        };
         let result = transition_with_fence_where(
             &self.sandboxes, session, ctx.resource_id(), ctx.lease.op_fence, "rotating",
             doc! { "$and": [predicate, doc! { "op_image_update_rollback": { "$exists": false } }] },

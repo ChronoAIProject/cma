@@ -19,25 +19,27 @@ use cma_core_store::workspace_worker_store::{
 };
 use cma_operation_runner::claim::{decode_removal_incumbent, workspace_probe};
 use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::fenced_timeout::create_workspace_claim_transaction::{
+    workspace_claim_finish, workspace_claim_hydration, workspace_numbered_claim,
+    WorkspaceClaimFailure, WorkspaceClaimFinish, WorkspaceClaimStage, WorkspaceNumberedFault,
+};
+use cma_operation_runner::fenced_timeout::create_workspace_parent_read::{
+    workspace_claim_parent_read, workspace_orphan_child_read, workspace_orphan_lease,
+    WorkspaceClaimParentRead, WorkspaceOrphanChildRead,
+};
 use cma_operation_runner::transaction::{
     finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
-    stage_numbered, stage_work, ClaimPlacement, ScopePermit, StagedClaim,
+    stage_work, ClaimPlacement, ScopePermit, StagedClaim,
 };
 use cma_operation_runner::writer::{
-    applied, binding, next_revision, paired_write, plan_creation, ClaimRequest, Commit,
+    binding, next_revision, paired_write, plan_creation, ClaimRequest, Commit,
     CreationSnapshot, ObservedCustody, Page, ParentSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::bson::DateTime;
 
-/// How a scoped claim transaction ended before its commit.
-enum ScopedClaim {
-    Claimed(StagedClaim<Box<Workspace>>),
-    Declined,
-    /// No Sandbox matched the child's parent, owner and shard. Carries the
-    /// child's `op_lease` read in the same snapshot, or `None` when absent.
-    ParentMissing(Option<Document>),
-}
+// The orphan carries the child's exact op_lease from the parent-missing snapshot.
+type ScopedClaim = WorkspaceClaimStage<StagedClaim<Box<Workspace>>, Option<Document>>;
 
 impl MongoSandboxStore {
     // formal: blocked — The Mongo cursor and BSON decoder provide the rows for the scoped page. | scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work
@@ -146,11 +148,11 @@ impl MongoSandboxStore {
             crate::store::work_lease_update::acquisition(workspace_replacement_fields(&claimed)?);
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
-        match self
+        let staged = self
             .apply_scoped_workspace_claim(permit, candidate, filter, update, &mut session)
-            .await
-        {
-            Ok(ScopedClaim::Claimed(staged)) => {
+            .await;
+        match workspace_claim_finish(staged) {
+            WorkspaceClaimFinish::Commit(staged) => {
                 let commit = match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => Commit::Committed,
                     CommitOutcome::Retry(_) => Commit::Retry,
@@ -161,7 +163,7 @@ impl MongoSandboxStore {
                     .map(|workspace| workspace.map(|workspace| *workspace))
                     .map_err(unavailable)
             }
-            Ok(ScopedClaim::ParentMissing(operation)) => {
+            WorkspaceClaimFinish::AbortOrphan(operation) => {
                 // Retry orphan work by Mongo time only outside active work authority.
                 let aborted = session.abort_guarded().await;
                 if let Some(operation) =
@@ -172,9 +174,9 @@ impl MongoSandboxStore {
                 }
                 Ok(None)
             }
-            result => {
+            WorkspaceClaimFinish::Abort(result) => {
                 let _ = session.abort_guarded().await;
-                result.map(|_| None)
+                result.map(|()| None)
             }
         }
     }
@@ -194,28 +196,32 @@ impl MongoSandboxStore {
             candidate.shard_id,
             workspace.owner.as_str(),
         );
-        let Some(document) = self
+        let parent_row = self
             .sandboxes
             .find_one(scoped_evidence::encode_parent_read(&read))
             .session(&mut *session)
-            .await
-            .map_err(unavailable)?
-        else {
-            // Capture the child's exact custody in the snapshot that missed its parent.
-            let revision = signed(workspace.revision, "Workspace revision")
-                .map_err(SandboxStoreError::Corrupt)?;
-            let child =
-                read_orphan_lease(&self.workspaces, session, workspace.id.as_str(), revision)
-                    .await
-                    .map_err(unavailable)?;
-            let Some(child) = child else {
-                return Ok(ScopedClaim::Declined);
-            };
-            let Some(kind) = workspace.operation_kind() else {
-                return Ok(ScopedClaim::Declined);
-            };
-            let operation = workspace_operation_lease(child.get("op_lease"), kind)?;
-            return Ok(ScopedClaim::ParentMissing(operation.cloned()));
+            .await;
+        let document = match workspace_claim_parent_read(parent_row, workspace.revision) {
+            WorkspaceClaimParentRead::Found(document) => document,
+            WorkspaceClaimParentRead::Unavailable(error) => return Err(unavailable(error)),
+            WorkspaceClaimParentRead::RevisionCorrupt => {
+                return Err(SandboxStoreError::Corrupt(
+                    "Workspace revision exceeds the BSON integer range".into(),
+                ));
+            }
+            WorkspaceClaimParentRead::ReadChild(revision) => {
+                let child = read_orphan_lease(&self.workspaces, session, workspace.id.as_str(), revision)
+                    .await;
+                let (child, kind) = match workspace_orphan_child_read(child, workspace.operation_kind()) {
+                    WorkspaceOrphanChildRead::Unavailable(error) => return Err(unavailable(error)),
+                    WorkspaceOrphanChildRead::Declined => return Ok(ScopedClaim::Declined),
+                    WorkspaceOrphanChildRead::Decode { child, kind } => (child, kind),
+                };
+                return workspace_orphan_lease(
+                    workspace_operation_lease(child.get("op_lease"), kind)
+                        .map(|operation| operation.cloned()),
+                );
+            }
         };
         let parent = read_sandbox(&document)?;
         let Some(parent_permit) = parent_permit(
@@ -277,21 +283,21 @@ impl MongoSandboxStore {
         ) else {
             return Ok(ScopedClaim::Declined);
         };
-        match claim_operation(self, session, &mut work.workspace).await {
-            Ok(applied) => {
-                Ok(stage_numbered(work, applied)
-                    .map_or(ScopedClaim::Declined, ScopedClaim::Claimed))
-            }
-            Err(ApplyError::Domain(error)) => Err(error),
-            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
-                scoped_evidence::rules::claim_error(
-                    crate::store::sandbox_mongo::is_transient(&error),
-                    error,
-                )
-                .map_err(unavailable)?;
-                Ok(ScopedClaim::Declined)
-            }
-        }
+        let numbered = claim_operation(self, session, &mut work.workspace)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => WorkspaceNumberedFault::Domain(error),
+                ApplyError::Driver(error) | ApplyError::Retry(error) => {
+                    WorkspaceNumberedFault::Driver {
+                        transient: crate::store::sandbox_mongo::is_transient(&error),
+                        error,
+                    }
+                }
+            });
+        workspace_numbered_claim(work, numbered).map_err(|error| match error {
+            WorkspaceClaimFailure::Domain(error) => error,
+            WorkspaceClaimFailure::Driver(error) => unavailable(error),
+        })
     }
 }
 
@@ -359,17 +365,19 @@ async fn claim_operation(
         PreemptionOutcome::Applied { fence } => Some(fence),
         PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => None,
     };
-    let applied = applied(plan.binding.write_fence, returned);
-    if applied {
-        workspace
-            .work
-            .lease
-            .as_mut()
-            .ok_or(domain(SandboxStoreError::Conflict))?
-            .expires_at = expires_at;
-        workspace.hydrate_operation_lease(Some(lease));
-    }
-    Ok(applied)
+    let Some(hydration) = workspace_claim_hydration(
+        returned,
+        workspace.work.lease.as_mut(),
+        lease,
+        expires_at,
+    )
+    .map_err(|_| domain(SandboxStoreError::Conflict))?
+    else {
+        return Ok(false);
+    };
+    hydration.ordinary.expires_at = hydration.expiry;
+    workspace.hydrate_operation_lease(Some(hydration.numbered));
+    Ok(true)
 }
 
 // formal: blocked — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Runner proves creation_read and creation_result. This function decodes only the selected incumbent and renders the planned create identity. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact

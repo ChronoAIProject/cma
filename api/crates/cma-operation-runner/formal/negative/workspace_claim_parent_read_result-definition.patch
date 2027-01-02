@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_parent_read_spec.rs
++++ b/src/fenced_timeout/create_workspace_parent_read_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (action is Unavailable <==> observed is Err)
+-    &&& (action matches WorkspaceClaimParentRead::Unavailable(error) ==> observed == Err(error))
+     &&& (action is ReadChild <==> observed == Ok(None) && revision <= i64::MAX)

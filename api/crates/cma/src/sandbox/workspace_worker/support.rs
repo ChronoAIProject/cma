@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::create_workspace_provenance::{
+    workspace_provenance, WorkspaceProvenanceError,
+};
 use cma_operation_runner::fenced_timeout::create_workspace_prepared::{
     PreparedDirectoryReceipt, PreparedDirectoryRequest, PreparedSetupRequest, PreparedSource,
     PreparedStepIdentity,
@@ -63,33 +66,34 @@ pub(super) fn workspace_mutation_provenance(
         parent.lifecycle.home.as_ref(),
         originating_fence,
     );
-    let WorkspaceMutationTarget::Target {
-        sandbox,
-        generation,
-        boot,
-        home,
-        originating_fence,
-    } = target
-    else {
-        return Err(match target {
-            WorkspaceMutationTarget::Conflict => SandboxStoreError::Conflict,
-            _ => SandboxStoreError::SandboxNotReady,
-        });
+    // Project the exact Home attachment only for the admitted receiver.
+    let observed = match target {
+        WorkspaceMutationTarget::Conflict => WorkspaceMutationTarget::Conflict,
+        WorkspaceMutationTarget::NotReady => WorkspaceMutationTarget::NotReady,
+        WorkspaceMutationTarget::Target { sandbox, generation, boot, home, originating_fence } => {
+            WorkspaceMutationTarget::Target {
+                sandbox,
+                generation,
+                boot,
+                home: home.attachment().map(|attachment| attachment.identity()),
+                originating_fence,
+            }
+        }
     };
-    let home_identity = home
-        .attachment()
-        .ok_or(SandboxStoreError::SandboxNotReady)?
-        .identity()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let plan = workspace_provenance(observed).map_err(|error| match error {
+        WorkspaceProvenanceError::Conflict => SandboxStoreError::Conflict,
+        WorkspaceProvenanceError::NotReady => SandboxStoreError::SandboxNotReady,
+        WorkspaceProvenanceError::Corrupt(error) => SandboxStoreError::Corrupt(error.to_string()),
+    })?;
     Ok(MutationProvenance {
-        originating_fence,
+        originating_fence: plan.originating_fence,
         runtime: RuntimeIdentity {
-            sandbox_id: sandbox.to_owned(),
-            generation,
-            home_identity,
-            boot_id: boot.to_owned(),
+            sandbox_id: plan.sandbox.to_owned(),
+            generation: plan.generation,
+            home_identity: plan.home_identity,
+            boot_id: plan.boot.to_owned(),
         },
-        workspace_id: None,
+        workspace_id: plan.workspace_id.map(str::to_owned),
     })
 }
 

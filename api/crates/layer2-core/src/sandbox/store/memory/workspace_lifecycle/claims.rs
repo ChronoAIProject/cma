@@ -1,6 +1,12 @@
 //! In-memory Workspace custody and runtime authority checks.
 
 use super::*;
+use cma_operation_runner::fenced_timeout::create_workspace_memory_custody::{
+    memory_claim_lookup, memory_workspace_authority, memory_workspace_expiry_read,
+    memory_workspace_live, memory_workspace_parent_target, memory_workspace_pin,
+    memory_workspace_target, MemoryClaimLookup, MemoryClaimNext, MemoryWorkspaceContent,
+    MemoryWorkspaceCustodyError, MemoryWorkspaceExpiry,
+};
 use cma_operation_runner::memory_effect::{
     apply_memory_effect, plan_memory_creation, MemoryPreparation,
 };
@@ -9,8 +15,7 @@ use cma_operation_runner::memory_write::{
     PublicationLookupError,
 };
 use cma_operation_runner::writer::{
-    authority, live, memory_claim_kind, plan_removal, publication_parent_matches,
-    publication_target_matches, ClaimRequest, ObservedCustody, ParentSnapshot, PublicationParent,
+    memory_claim_kind, plan_removal, ClaimRequest, ObservedCustody, ParentSnapshot, PublicationParent,
     PublicationTarget, RemovalSnapshot,
 };
 
@@ -27,13 +32,19 @@ impl InMemorySandboxStore {
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
         let mut state = self.lock();
-        let Some(current) = state.workspaces.get(id) else {
+        let opening = memory_claim_lookup::<_, &Sandbox>(
+            MemoryClaimLookup::Workspace(state.workspaces.get(id)),
+        );
+        let MemoryClaimNext::ReadParent(current) = opening else {
             return Ok(None);
         };
-        let parent = state
-            .sandboxes
-            .get(&current.sandbox_id)
-            .ok_or(SandboxStoreError::NotFound)?;
+        let parent = memory_claim_lookup(MemoryClaimLookup::Parent {
+            workspace: current,
+            parent: state.sandboxes.get(&current.sandbox_id),
+        });
+        let MemoryClaimNext::CheckEligibility { workspace: current, parent } = parent else {
+            return Err(SandboxStoreError::NotFound);
+        };
         let Some(kind) = memory_claim_kind(
             expected.is_none_or(|expected| expected == current),
             ParentSnapshot {
@@ -166,26 +177,26 @@ pub(super) fn check_memory_claim<'a>(
         PublicationLookupError::MissingEffect => SandboxStoreError::Conflict,
         PublicationLookupError::MissingWorkspace => SandboxStoreError::NotFound,
     })?;
-    let work = current
-        .work
-        .lease
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let content_matches = super::super::super::workspace_content_matches(Some(current), claimed);
-    // Expiry decoding is required only for the matching record.
-    let expires_at = content_matches
-        .then(|| workspace_timestamp_ms(&work.expires_at))
-        .transpose()?;
-    if !live(
-        content_matches,
+    let content = match current.work.lease.as_ref() {
+        Some(work) => MemoryWorkspaceContent::Compare {
+            current,
+            claimed,
+            expiry: MemoryWorkspaceExpiry { stamp: &work.expires_at, holder: &work.holder },
+        },
+        None => MemoryWorkspaceContent::MissingWork,
+    };
+    let expiry = memory_workspace_expiry_read(content, |current, claimed| {
+        super::super::super::workspace_content_matches(Some(current), claimed)
+    })
+    .ok_or(SandboxStoreError::Conflict)?;
+    memory_workspace_live(
+        workspace_timestamp_ms(expiry.stamp),
         current.status,
-        expires_at,
-        &work.holder,
+        expiry.holder,
         &effect.lease,
         now,
-    ) {
-        return Err(SandboxStoreError::Conflict);
-    }
+    )
+    .map_err(memory_custody_error)?;
     Ok(effect)
 }
 
@@ -197,10 +208,8 @@ pub(super) fn check_memory_operation<'a>(
     now: i64,
 ) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
     let effect = check_memory_claim(state, claimed, now)?;
-    if !authority(&effect.lease, lease, effect.originating_fence) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(effect)
+    memory_workspace_authority(effect, &effect.lease, lease, effect.originating_fence)
+        .ok_or(SandboxStoreError::Conflict)
 }
 
 // formal: blocked — The locked Sandbox lookup and retained home representation supply the target and parent snapshots. | create_workspace_claim_orders_through_memory_store
@@ -213,15 +222,19 @@ pub(super) fn memory_target(
         .sandboxes
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
-    let target = WorkspaceEffectTarget::from_parent(workspace, actual)?;
-    if !publication_parent_matches(parent_authority(actual), parent_authority(parent))
-        || !publication_target_matches(
-            Some(target_authority(&target)),
-            target_authority(&WorkspaceEffectTarget::from_parent(workspace, parent)?),
-        )
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
+    let target = memory_workspace_parent_target(
+        WorkspaceEffectTarget::from_parent(workspace, actual),
+        parent_authority(actual),
+        parent_authority(parent),
+    )
+    .map_err(memory_custody_error)?;
+    let supplied = WorkspaceEffectTarget::from_parent(workspace, parent);
+    let supplied = match &supplied {
+        Ok(target) => Ok(target_authority(target)),
+        Err(error) => Err(error.clone()),
+    };
+    memory_workspace_target(target_authority(&target), supplied)
+        .map_err(memory_custody_error)?;
     Ok(target)
 }
 
@@ -235,13 +248,20 @@ pub(super) fn authorize_memory_publication<'a>(
 ) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
     let effect = check_memory_operation(state, workspace, lease, now)?;
     let target = memory_target(state, workspace, parent)?;
-    if !publication_target_matches(
+    memory_workspace_pin(
+        effect,
         effect.target.as_ref().map(target_authority),
         target_authority(&target),
-    ) {
-        return Err(SandboxStoreError::Conflict);
+    )
+    .ok_or(SandboxStoreError::Conflict)
+}
+
+// formal: no decision — Map the selected refusal and carry the original observation error.
+fn memory_custody_error(error: MemoryWorkspaceCustodyError<SandboxStoreError>) -> SandboxStoreError {
+    match error {
+        MemoryWorkspaceCustodyError::Conflict => SandboxStoreError::Conflict,
+        MemoryWorkspaceCustodyError::Observation(error) => error,
     }
-    Ok(effect)
 }
 
 // formal: no decision — Borrow the parent fields used to fence publication.
