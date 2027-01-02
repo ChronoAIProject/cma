@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -518,3 +518,4 @@
+     match observed {
+-        Confirmed::Applied(permit) | Confirmed::Replayed(permit) => permit,
++        Confirmed::Applied(permit) => permit,
++        Confirmed::Replayed(_) => None,
+         Confirmed::StaleFence | Confirmed::Superseded => None,

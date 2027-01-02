@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -835,3 +835,3 @@
+     match (closed, recorded) {
+-        (None, None) => true,
++        (None, None) => false,
+         (Some(left), Some(right)) => exact_permit(

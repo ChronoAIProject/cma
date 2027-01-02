@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1670,3 +1670,2 @@
+         || !matches!(target.boot, Some(boot) if boot == attachment.boot)
+-        || attachment.fence != target.fence
+         || attachment.operation.is_empty()

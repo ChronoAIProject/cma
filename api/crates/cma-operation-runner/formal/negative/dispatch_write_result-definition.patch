@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -566,3 +566,3 @@
+     match plan {
+-        DispatchWrite::Insert(batch) => observed is None && batch == proposed,
++        DispatchWrite::Insert(batch) => observed is None,
+         DispatchWrite::CheckDeadline => observed matches Some(same) && same,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -261,3 +261,3 @@
+                 && exact_permit_result(next, previous, replay))),
+-        Ok(PermitChange::Replace { prior: old, permit, guard }) => changing && validation is Ok
++        Ok(PermitChange::Replace { prior: old, permit, guard }) => changing
+             && refresh_guard_result(kind, running, recovery, later, Some(guard))

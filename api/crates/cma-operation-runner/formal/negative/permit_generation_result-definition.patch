@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -153,3 +153,3 @@
+     &&& (source is Original ==> result == original)
+-    &&& (source is Target ==> result == Ok(target))
++    &&& (source is Target ==> result is Ok)
+     &&& (source is Suspended ==> result == match anchor {

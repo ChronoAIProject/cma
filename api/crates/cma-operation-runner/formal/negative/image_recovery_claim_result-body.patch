@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -234,3 +234,3 @@
+             claim: Some(claim),
+-            controller: None,
++            controller: _,
+         } if matches!(kind, MajorOpKind::UpdateSandboxImage) && id == sandbox => Some(claim),

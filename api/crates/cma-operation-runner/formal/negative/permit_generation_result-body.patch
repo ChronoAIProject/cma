@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -296,3 +296,3 @@
+         PermitSource::Suspended => match anchor {
+-            Some(leg) => Ok(leg.suspended_generation),
++            Some(leg) => Ok(leg.generation),
+             None => Err(missing),

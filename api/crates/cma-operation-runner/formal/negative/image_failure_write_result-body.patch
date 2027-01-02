@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1005,3 +1005,3 @@
+ ) -> Option<ImageFailureWrite<'a>> {
+-    if request != target || !started || completed || failed {
++    if request != target || !started || completed {
+         return None;

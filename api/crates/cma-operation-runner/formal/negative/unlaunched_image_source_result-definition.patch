@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -575,3 +575,3 @@
+ ) -> bool {
+-    !allowed <==> phase is FencingRollback && !evidence.closed_launch
++    !allowed ==> phase is FencingRollback && !evidence.closed_launch
+         && (evidence.target_launch || evidence.target_dispatch)

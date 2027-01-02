@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -790,3 +790,3 @@
+         ImageChildWrite::Retained => present && (format matches Some(scoped) && scoped),
+-        ImageChildWrite::Legacy => present && (format matches Some(scoped) && !scoped),
++        ImageChildWrite::Legacy => present && format is Some,
+     }
