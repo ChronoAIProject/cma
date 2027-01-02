@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal.rs
+@@ -206,3 +206,3 @@
+     }
+-    plan.push(ReviveRollbackCompanion::RecordUsage);
++    plan.push(ReviveRollbackCompanion::SettleTrigger);
+     plan.push(ReviveRollbackCompanion::AppendEvent(event));

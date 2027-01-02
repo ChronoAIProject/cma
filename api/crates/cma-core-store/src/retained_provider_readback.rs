@@ -12,6 +12,7 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 pub mod revive_readback_rules;
+pub mod revive_rollback_terminal;
 pub mod rules;
 pub mod settlement_rules;
 pub mod transition_permit_rules;

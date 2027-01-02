@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal_spec.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal_spec.rs
+@@ -36,3 +36,4 @@
+ ) -> bool {
+-    start <==> resource is Sandbox && kind is ReviveSandbox && phase is FencingRollback
++    ((resource is Sandbox && kind is ReviveSandbox && phase is FencingRollback) ==> start)
++        && (start ==> resource is Sandbox && kind is ReviveSandbox)
+ }

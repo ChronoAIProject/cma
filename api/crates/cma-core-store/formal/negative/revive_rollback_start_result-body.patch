@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal.rs
+@@ -78,3 +78,3 @@
+     matches!(
+-        retained_read_guard(resource, kind, MajorOpKind::ReviveSandbox, phase),
++        retained_read_guard(resource, MajorOpKind::ReviveSandbox, kind, OpExecPhase::FencingRollback),
+         RetainedReadGuard::PhaseOnly

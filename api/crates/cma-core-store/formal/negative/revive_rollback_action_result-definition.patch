@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal_spec.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal_spec.rs
+@@ -53,3 +53,3 @@
+             Some(row) => action == Action::Current(row),
+-            None => action is ReadReplay,
++            None => action is ReadReplay || action == Action::Return(Confirmed::Superseded),
+         },

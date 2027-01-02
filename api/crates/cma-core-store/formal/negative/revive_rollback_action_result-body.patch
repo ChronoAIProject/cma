@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal.rs
+@@ -96,3 +96,3 @@
+         Seen::Phase(Some(row)) => Action::Current(row),
+-        Seen::Phase(None) => Action::ReadReplay,
++        Seen::Phase(None) => Action::Return(Confirmed::Superseded),
+         Seen::RestorePin(true) => Action::Return(Confirmed::Superseded),

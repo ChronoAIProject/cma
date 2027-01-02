@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal_spec.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal_spec.rs
+@@ -26,3 +26,4 @@
+         && revive_rollback_proof_matches(expected, observed);
+-    outcome == if exact { Confirmed::Replayed(()) } else { Confirmed::Superseded }
++    (outcome == if exact { Confirmed::Replayed(()) } else { Confirmed::Superseded })
++        || (revive_rollback_cause_matches(expected, observed) && outcome is Replayed)
+ }
