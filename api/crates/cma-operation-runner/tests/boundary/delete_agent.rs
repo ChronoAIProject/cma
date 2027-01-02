@@ -1,10 +1,39 @@
+use cma_operation_runner::fenced_timeout::delete_agent_rules::terminal::{
+    delete_worktree_publication, DeleteWorktreePublication,
+};
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
-    delete_claim_custody, delete_claim_path, delete_receiver_action, delete_receiver_budget_ms,
-    DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction, DeleteReceiverAction,
-    DeleteReceiverObservation, DeleteReceiverTarget, DeleteRuntimeObservation,
+    delete_claim_custody, delete_claim_path, delete_purge_action, delete_receiver_action,
+    delete_receiver_budget_ms, DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction,
+    DeletePurgeAction, DeletePurgeReply, DeleteReceiverAction, DeleteReceiverObservation,
+    DeleteReceiverTarget, DeleteRuntimeObservation,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{SandboxStatus, WorktreeStatus};
+
+#[test]
+fn terminal_worktree_publication_changes_the_tree_once() {
+    use DeleteWorktreePublication::{AlreadyRemoved, Remove, RevisionExhausted};
+
+    assert_eq!(
+        delete_worktree_publication(WorktreeStatus::Removed, u64::MAX),
+        AlreadyRemoved
+    );
+    for status in [
+        WorktreeStatus::Creating,
+        WorktreeStatus::Ready,
+        WorktreeStatus::Failed,
+        WorktreeStatus::Removing,
+    ] {
+        assert_eq!(
+            delete_worktree_publication(status, 7),
+            Remove { revision: 8 }
+        );
+        assert_eq!(
+            delete_worktree_publication(status, u64::MAX),
+            RevisionExhausted
+        );
+    }
+}
 
 #[test]
 fn paused_delete_takes_precedence_over_undispatched_delete() {
@@ -186,4 +215,31 @@ fn delete_custody_does_not_renew_at_expiry_and_keeps_the_origin() {
             );
         }
     }
+}
+
+#[test]
+fn purge_requires_an_acknowledgement_to_settle() {
+    use DeletePurgeAction as Action;
+    use DeletePurgeReply as Reply;
+
+    assert_eq!(
+        delete_purge_action::<_, ()>(Reply::Acknowledged("receipt")),
+        Action::Settle("receipt")
+    );
+    assert_eq!(
+        delete_purge_action::<(), _>(Reply::Failed("unavailable")),
+        Action::Retry("unavailable")
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::AttemptExpired),
+        Action::AwaitingQuiescence
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::AccessRevoked),
+        Action::Superseded
+    );
+    assert_eq!(
+        delete_purge_action::<(), ()>(Reply::StaleFence),
+        Action::StaleFence
+    );
 }

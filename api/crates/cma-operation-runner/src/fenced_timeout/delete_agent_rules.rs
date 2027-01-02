@@ -177,3 +177,38 @@ pub fn delete_claim_custody(
         TakeOver
     }
 }
+
+/// The receiver observation before the worker chooses whether it can publish.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DeletePurgeReply<R, E> {
+    Acknowledged(R),
+    StaleFence,
+    AccessRevoked,
+    Failed(E),
+    AttemptExpired,
+}
+
+/// The outcome of a bounded purge attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeletePurgeAction<R, E> {
+    Settle(R),
+    StaleFence,
+    Superseded,
+    Retry(E),
+    AwaitingQuiescence,
+}
+
+/// Rule — Only the acknowledged purge can settle, and timeout leaves finality owing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delete_purge_action_result(reply, result)))]
+pub fn delete_purge_action<R, E>(reply: DeletePurgeReply<R, E>) -> DeletePurgeAction<R, E> {
+    match reply {
+        DeletePurgeReply::Acknowledged(receipt) => DeletePurgeAction::Settle(receipt),
+        DeletePurgeReply::StaleFence => DeletePurgeAction::StaleFence,
+        DeletePurgeReply::AccessRevoked => DeletePurgeAction::Superseded,
+        DeletePurgeReply::Failed(error) => DeletePurgeAction::Retry(error),
+        DeletePurgeReply::AttemptExpired => DeletePurgeAction::AwaitingQuiescence,
+    }
+}
+
+pub mod terminal;

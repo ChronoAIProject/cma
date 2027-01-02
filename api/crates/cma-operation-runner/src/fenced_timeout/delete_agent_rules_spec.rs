@@ -66,4 +66,19 @@ pub open spec fn delete_claim_custody_result(
     &&& (result is Hold <==> !unclaimed && !expired && (!owned || !mongo))
 }
 
+pub open spec fn delete_purge_action_result<R, E>(
+    reply: DeletePurgeReply<R, E>,
+    result: DeletePurgeAction<R, E>,
+) -> bool {
+    &&& (result is Settle <==> reply is Acknowledged)
+    &&& (result matches DeletePurgeAction::Settle(accepted) ==>
+        reply matches DeletePurgeReply::Acknowledged(received) && accepted == received)
+    &&& (result is StaleFence <==> reply is StaleFence)
+    &&& (result is Superseded <==> reply is AccessRevoked)
+    &&& (result is Retry <==> reply is Failed)
+    &&& (result matches DeletePurgeAction::Retry(retry) ==>
+        reply matches DeletePurgeReply::Failed(error) && retry == error)
+    &&& (result is AwaitingQuiescence <==> reply is AttemptExpired)
+}
+
 }
