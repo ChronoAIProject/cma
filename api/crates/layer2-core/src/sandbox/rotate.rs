@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+mod agent_roster;
+
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId, WorkspaceId, WorktreeId};
@@ -47,9 +49,6 @@ pub struct SandboxRotationIdentity {
 
 impl SandboxRotationIdentity {
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        let mut agent_ids = BTreeSet::new();
-        let mut conversation_ids = BTreeSet::new();
-        let mut previous_agent: Option<&AgentId> = None;
         if !cma_sandbox_domain::sandbox_validation::rotation_sandbox_header(
             self.sandbox_id.as_str(),
             self.owner.as_str(),
@@ -59,21 +58,7 @@ impl SandboxRotationIdentity {
         ) {
             return Err(invalid_rotation_identity());
         }
-        for agent in &self.agents {
-            if agent.agent_id.as_str().trim().is_empty()
-                || agent.workspace_id.as_str().trim().is_empty()
-                || agent.worktree_id.as_str().trim().is_empty()
-                || agent.conversation_id.trim().is_empty()
-                || agent.conversation_id.len() > 512
-                || previous_agent.is_some_and(|previous| previous >= &agent.agent_id)
-                || !agent_ids.insert(&agent.agent_id)
-                || !conversation_ids.insert(agent.conversation_id.as_str())
-            {
-                return Err(invalid_rotation_identity());
-            }
-            previous_agent = Some(&agent.agent_id);
-        }
-        Ok(())
+        agent_roster::validate_rotation_agent_roster(&self.agents)
     }
 
     /// Capture canonical identity without retaining prompts, logs, or credentials.

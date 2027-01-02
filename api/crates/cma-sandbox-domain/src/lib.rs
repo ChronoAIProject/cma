@@ -11,6 +11,7 @@ pub mod agent_creation_title;
 pub mod agent_preference_record;
 pub mod agent_startup_ready;
 pub mod agent_transition;
+pub mod rotation_agent_roster;
 pub mod answer_context;
 pub mod backup_retention;
 pub mod capacity_recovery;

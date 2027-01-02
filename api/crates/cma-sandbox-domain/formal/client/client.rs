@@ -257,3 +257,6 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+
+#[path = "rotation_agent_roster_client.rs"]
+mod rotation_agent_roster_client;

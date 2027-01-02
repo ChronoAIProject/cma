@@ -1144,6 +1144,19 @@ items = [
     "agent_preference_record::valid_title",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original ordered Agent and conversation roster for image rotation."
+items = [
+    "rotation_agent_roster",
+    "rotation_agent_roster::rotation_agent_roster",
+    "rotation_agent_roster::RotationAgent",
+    "rotation_agent_roster::RotationAgent::agent",
+    "rotation_agent_roster::RotationAgent::workspace",
+    "rotation_agent_roster::RotationAgent::worktree",
+    "rotation_agent_roster::RotationAgent::conversation",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
