@@ -1733,3 +1733,13 @@ fn ownership_retries_only_a_stale_continuation_and_paces_live_work() {
     assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: true }), Write);
     assert_eq!(turn_ownership(OwnershipCheck::Refusal { available: false }), Wait);
 }
+
+#[test]
+fn reconcile_head_releases_streaming_only_after_external_approval() {
+    assert!(turn_reconcile_head(true, None));
+    assert!(turn_reconcile_head(true, Some(false)));
+    assert!(!turn_reconcile_head(true, Some(true)));
+    for wait in [None, Some(false), Some(true)] {
+        assert!(!turn_reconcile_head(false, wait));
+    }
+}

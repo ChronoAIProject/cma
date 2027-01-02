@@ -2677,3 +2677,11 @@ pub fn turn_ownership(check: OwnershipCheck) -> OwnershipStep {
         OwnershipCheck::Refusal { available } => if available { Write } else { Wait },
     }
 }
+
+// Rule — Only a working Agent without an actual external approval wait can coalesce streaming.
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    ensures turn_reconcile_head_result(working, external_wait, open),
+))]
+pub fn turn_reconcile_head(working: bool, external_wait: Option<bool>) -> bool {
+    working && !matches!(external_wait, Some(true))
+}

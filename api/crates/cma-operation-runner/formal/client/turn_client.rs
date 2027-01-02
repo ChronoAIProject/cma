@@ -1269,4 +1269,15 @@ pub fn check_turn_ownership(check: OwnershipCheck) {
         && missing is Stop && terminal is Stop && retained is Pace && write is Write && wait is Wait;
     assert(exact); // checks turn_ownership_result with turn_client::check_turn_ownership in fenced_timeout::turn::ownership_retries_only_a_stale_continuation_and_paces_live_work
 }
+
+pub fn check_turn_reconcile_head(working: bool, external_wait: Option<bool>) {
+    let open = turn_reconcile_head(working, external_wait);
+    let no_policy = turn_reconcile_head(true, None);
+    let resolved = turn_reconcile_head(true, Some(false));
+    let pending = turn_reconcile_head(true, Some(true));
+    let idle = turn_reconcile_head(false, None);
+    let ghost exact = (open <==> working && (external_wait is None
+        || (external_wait matches Some(waiting) && !waiting))) && no_policy && resolved && !pending && !idle;
+    assert(exact); // checks turn_reconcile_head_result with turn_client::check_turn_reconcile_head in fenced_timeout::turn::reconcile_head_releases_streaming_only_after_external_approval
+}
 }

@@ -855,4 +855,10 @@ pub open spec fn turn_ownership_result(check: OwnershipCheck, step: OwnershipSte
         OwnershipCheck::Refusal { available } => (step is Write && available) || (step is Wait && !available),
     }
 }
+
+pub open spec fn turn_reconcile_head_result(
+    working: bool, external_wait: Option<bool>, open: bool,
+) -> bool {
+    open <==> working && (external_wait is None || (external_wait matches Some(waiting) && !waiting))
+}
 }
