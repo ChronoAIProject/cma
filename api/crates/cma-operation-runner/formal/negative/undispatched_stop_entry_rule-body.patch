@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules.rs
++++ b/src/fenced_timeout/control_helper_rules.rs
+@@ -188,3 +188,3 @@
+         && matches!(status, AgentStatus::Stopping)
+-        && revision == expected
++        && revision <= expected
+         && matches!(observed, Some(stored) if equal(stored, lease))

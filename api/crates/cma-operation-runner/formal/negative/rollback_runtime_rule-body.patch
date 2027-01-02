@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_receiver_rules.rs
++++ b/src/fenced_timeout/restart_receiver_rules.rs
+@@ -85,3 +85,3 @@
+         Some(Some(identity)) if identity == expected_home => RollbackRuntimeStep::Proceed,
+-        Some(_) => RollbackRuntimeStep::Refuse,
++        Some(_) => RollbackRuntimeStep::Proceed,
+     }

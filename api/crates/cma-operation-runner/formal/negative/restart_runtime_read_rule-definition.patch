@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -16,4 +16,4 @@
+     let eligible = sandbox is Active && flight is None && workspace is Ready && worktree is Ready;
+-    &&& (step is Refuse <==> !eligible)
+-    &&& (step is Inspect <==> eligible && cached is Some)
++    &&& (step is Refuse ==> !eligible)
++    &&& (step is Inspect ==> sandbox is Active && workspace is Ready && worktree is Ready && cached is Some)
+     &&& (step matches RuntimeRead::Inspect(status) ==> cached == Some(status))

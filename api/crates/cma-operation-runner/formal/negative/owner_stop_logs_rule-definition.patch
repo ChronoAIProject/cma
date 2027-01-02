@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -128,3 +128,3 @@
+         ==> (interruption matches Some((_, captured))
+-            && log == captured && first == Some(following_message)))
++            && log == captured && (first == Some(following_message) || following_message is None)))
+ }

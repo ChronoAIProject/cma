@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_receiver_rules_spec.rs
++++ b/src/fenced_timeout/restart_receiver_rules_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn restart_observed_value_rule<R, O>(observed: Result<R, O>, receipt: Option<R>) -> bool {
+-    &&& (receipt is None <==> observed is Err)
+-    &&& (receipt matches Some(value) ==> observed == Ok(value))
++    &&& (receipt is None ==> observed is Err)
++    &&& (receipt matches Some(value) ==> observed == Ok(value) || observed is Err)
+ }
