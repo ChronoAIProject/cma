@@ -3,8 +3,6 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::string::StringSliceAdditionalSpecFns;
-#[cfg(verus_keep_ghost)]
 include!("capture_validation_spec.rs");
 
 use super::capture_rules::{capture_byte, nonnegative_timestamp, valid_release_authority_generation};
@@ -380,7 +378,7 @@ pub fn valid_capture_retirement_grant(
 
 // Rule — A retirement grant needs valid authority bytes and time before its complete retained fields can be accepted.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires capture_retirement_grant_rule(grant, scope, timestamp, true) ==> one_capture_field_projection(project),
+    requires capture_retirement_authority_answers(grant, scope, timestamp, project),
     ensures capture_retirement_authority_rule(grant, scope, timestamp, project, accepted),
 ))]
 pub fn capture_retirement_authority_valid<'a, T: Copy, F>(

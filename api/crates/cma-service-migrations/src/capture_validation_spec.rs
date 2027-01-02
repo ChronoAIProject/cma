@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn timestamp_position(index: int, byte: u8) -> bool {
@@ -175,6 +177,16 @@ pub open spec fn one_capture_field_projection<'a, T, F>(project: F) -> bool
     &&& exists |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>| #[trigger] project.ensures((), fields)
     &&& forall |one: Vec<(&'a str, CaptureFieldValue<'a, T>)>, other: Vec<(&'a str, CaptureFieldValue<'a, T>)>|
         #[trigger] project.ensures((), one) && #[trigger] project.ensures((), other) ==> one@ == other@
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_retirement_authority_answers<'a, T, F>(
+    grant: Option<&[Option<i64>]>, scope: Option<&[Option<i64>]>, timestamp: Option<i64>, project: F,
+) -> bool
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+{
+    capture_retirement_grant_rule(grant, scope, timestamp, true)
+        ==> one_capture_field_projection(project)
 }
 
 #[verifier::prophetic]
