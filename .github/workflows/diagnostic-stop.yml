@@ -1,0 +1,29 @@
+name: "Check the Plain Stop binaries and tests"
+on:
+  push:
+    branches: ["proof-diagnostic/plain-stop-r005-2a11f1649015"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact source
+        run: |
+          test "$(git rev-parse HEAD^)" = 2a11f1649015dec6753fdb777672e3f2f77c71f5
+          test "$(git rev-parse HEAD^{tree})" != 72e0ec99667e58dc6bf5c1e628f05116c7ec44d9
+          test "$(git rev-parse HEAD^^{tree})" = 72e0ec99667e58dc6bf5c1e628f05116c7ec44d9
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/diagnostic-stop.yml
+          git checkout --detach 2a11f1649015dec6753fdb777672e3f2f77c71f5
+          test "$(git rev-parse HEAD^{tree})" = 72e0ec99667e58dc6bf5c1e628f05116c7ec44d9
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "1.96.1"
+      - name: Check the locked packages and test targets
+        working-directory: api
+        run: cargo check --locked -p cma -p cma-core-store -p cma-codex-acp -p cma-runtime -p layer3-adapter --bins --tests
