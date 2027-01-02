@@ -279,16 +279,17 @@ fn pool_cursor_checks_every_row_until_first_pending_or_failure() {
 fn mint_key_retains_the_exact_original_sandbox_issuance() {
     let sandbox = SettlementResource::Sandbox("same-id");
     let agent = SettlementResource::Agent("same-id");
-    let matching = Some("issued");
+    let matching = Ok::<_, u8>("issued");
     assert_eq!(
         outbox_mint_guard_key(sandbox, 1, matching, "issued"),
-        matching
+        Some("issued")
     );
     assert_eq!(outbox_mint_guard_key(agent, 1, matching, "issued"), None);
     assert_eq!(outbox_mint_guard_key(sandbox, 2, matching, "issued"), None);
     assert_eq!(
-        outbox_mint_guard_key(sandbox, 1, Some("another"), "issued"),
+        outbox_mint_guard_key(sandbox, 1, Ok::<_, u8>("another"), "issued"),
         None
     );
-    assert_eq!(outbox_mint_guard_key(sandbox, 1, None, "issued"), None);
+    assert_eq!(outbox_mint_guard_key(sandbox, 1, Err(1u8), "issued"), None);
+    assert_eq!(outbox_mint_guard_key(sandbox, 1, Err(2u8), "issued"), None);
 }

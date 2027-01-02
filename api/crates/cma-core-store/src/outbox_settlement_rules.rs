@@ -127,17 +127,17 @@ pub enum SettlementResource<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(key =>
     ensures outbox_mint_guard_rule(resource, fields, observed, expected, key)
 ))]
-pub fn outbox_mint_guard_key<'a>(
+pub fn outbox_mint_guard_key<'a, E>(
     resource: SettlementResource<'_>,
     fields: usize,
-    observed: Option<&'a str>,
+    observed: Result<&'a str, E>,
     expected: &str,
 ) -> Option<&'a str> {
     if !matches!(resource, SettlementResource::Sandbox(_)) || fields != 1 {
         return None;
     }
     match observed {
-        Some(key) if key == expected => Some(key),
+        Ok(key) if key == expected => Some(key),
         _ => None,
     }
 }
