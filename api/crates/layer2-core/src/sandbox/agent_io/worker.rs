@@ -6,8 +6,9 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_receipt, turn_claim_window, turn_settlement, ClaimReceipt, ClaimWindow, ClaimedTurn,
-    ExpectedClaim, TurnAttempt, TurnClaim, TurnClock, TurnReadback, TurnSettlement,
+    turn_claim_receipt, turn_claim_window, turn_inline, turn_settlement, ClaimReceipt, ClaimWindow,
+    ClaimedTurn, ExpectedClaim, InlineObservation, InlineStep, TurnAttempt, TurnClaim, TurnClock,
+    TurnReadback, TurnSettlement,
 };
 use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
@@ -425,25 +426,53 @@ impl AgentCommandWorker {
         };
         let mut authority = authority;
         // Expiry is capped above. Longer waits need a stored claim that can be renewed.
-        if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt)
-            && request.expires_at == candidate.queue_deadline
-            && authority.is_some()
-        {
-            let lane = match observed_lane {
-                Some(lane) => Some(lane),
-                None => bounded(self.store.interrupt_lane(&request.agent_id)).await?,
-            };
-            if let Some(mut lane) = lane {
-                if authority
-                    .as_mut()
-                    .is_some_and(|a| a.plan_interrupt(&candidate))
-                {
-                    // No lease exists until the conversation transaction commits.
-                    // A stale prediction can neither renew nor release a real claim.
-                    let mut proposed = candidate.clone();
-                    if !lane.claim(&mut proposed, &request)? {
-                        return Ok(unclaimed_cooldown(&candidate, CONTROL_RETRY_DELAY));
-                    }
+        let interrupt = matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt);
+        let authorized = authority.is_some();
+        let inline = |observed| {
+            turn_inline(
+                interrupt,
+                authorized,
+                &request.expires_at,
+                &candidate.queue_deadline,
+                observed,
+            )
+        };
+        let mut lane = observed_lane;
+        let mut step = inline(if lane.is_some() {
+            InlineObservation::Lane
+        } else {
+            InlineObservation::NoLaneRead
+        });
+        if step == InlineStep::ReadLane {
+            lane = bounded(self.store.interrupt_lane(&request.agent_id)).await?;
+            step = inline(if lane.is_some() {
+                InlineObservation::Lane
+            } else {
+                InlineObservation::NoLane
+            });
+        }
+        if step == InlineStep::Plan {
+            let planned = authority
+                .as_mut()
+                .is_some_and(|a| a.plan_interrupt(&candidate));
+            step = inline(if planned {
+                InlineObservation::Planned
+            } else {
+                InlineObservation::PlanRefused
+            });
+        }
+        if step == InlineStep::Predict {
+            // The predicted claim is only durable with the conversation transaction.
+            let mut proposed = candidate.clone();
+            let mut lane = lane.ok_or(CommandLedgerError::Corrupt)?;
+            let claimed = lane.claim(&mut proposed, &request)?;
+            match inline(if claimed {
+                InlineObservation::Claimed
+            } else {
+                InlineObservation::Busy
+            }) {
+                InlineStep::Wait => return Ok(unclaimed_cooldown(&candidate, CONTROL_RETRY_DELAY)),
+                InlineStep::Execute => {
                     let attempt = tokio::time::timeout(
                         ATTEMPT_BOUND,
                         self.execution.execute_with_authority(&proposed, authority),
@@ -452,6 +481,7 @@ impl AgentCommandWorker {
                     .unwrap_or(CommandAttempt::Retry);
                     return self.settle(&candidate, None, attempt).await;
                 }
+                _ => return Err(CommandLedgerError::Corrupt),
             }
         }
         let selected = bounded(
