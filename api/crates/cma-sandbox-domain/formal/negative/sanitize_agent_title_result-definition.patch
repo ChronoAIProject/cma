@@ -1,0 +1,7 @@
+--- a/src/agent_title_spec.rs
++++ b/src/agent_title_spec.rs
+@@ -104,3 +104,3 @@
+         None => expected is None,
+-        Some(cleaned) => expected == Some(cleaned@),
++        Some(cleaned) => expected is Some,
+     }

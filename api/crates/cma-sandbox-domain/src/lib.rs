@@ -10,6 +10,7 @@ pub mod agent_access;
 pub mod agent_creation_title;
 pub mod agent_observations;
 pub mod agent_preference_record;
+pub mod agent_title;
 pub mod agent_startup_ready;
 pub mod agent_transition;
 pub mod answer_context;

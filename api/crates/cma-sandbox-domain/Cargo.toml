@@ -997,6 +997,23 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Normalize and validate the exact bounded display title of an Agent."
+items = [
+    "agent_title",
+    "agent_title::edges",
+    "agent_title::AGENT_TITLE_SCALARS",
+    "agent_title::TitleRejection",
+    "agent_title::TitleRejection::Empty",
+    "agent_title::TitleRejection::TooLong",
+    "agent_title::TitleRejection::ContainsControl",
+    "agent_title::TitleRejection::NotSanitized",
+    "agent_title::sanitized_title",
+    "agent_title::validate_agent_title",
+    "agent_title::sanitize_agent_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
 items = [
     "mutation_guard",

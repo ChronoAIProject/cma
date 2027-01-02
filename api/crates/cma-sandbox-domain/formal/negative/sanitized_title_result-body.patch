@@ -1,0 +1,7 @@
+--- a/src/agent_title.rs
++++ b/src/agent_title.rs
+@@ -192,3 +192,3 @@
+     proof_decl! { let ghost stable = chars@.subrange(start as int, end as int); }
+-    let count = if limit < end - start { limit } else { end - start };
++    let count = if limit < end - start { 0 } else { end - start };
+     #[cfg(verus_keep_ghost)]
