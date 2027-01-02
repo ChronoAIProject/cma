@@ -282,6 +282,7 @@ mod ownership;
 
 mod receiver_maintenance;
 mod removal_receipt;
+mod workspace_displacement;
 mod workspace_parent;
 mod routing_cases;
 #[path = "boundary/writer.rs"]

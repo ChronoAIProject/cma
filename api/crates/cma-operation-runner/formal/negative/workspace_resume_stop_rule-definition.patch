@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    if evidence || !pinned || !runtime_loss || !resume { !result } else { result }
++    if evidence || !pinned || !runtime_loss || !resume { !result } else { true }
+ }

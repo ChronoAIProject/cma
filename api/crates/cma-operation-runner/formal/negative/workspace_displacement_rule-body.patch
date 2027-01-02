@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -60,3 +60,3 @@
+     }
+-    WorkspaceDisplacement::WaitForStop
++    WorkspaceDisplacement::SettleInterrupted
+ }

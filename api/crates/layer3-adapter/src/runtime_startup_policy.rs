@@ -22,6 +22,18 @@ pub use cma_sandbox_contract::runtime_startup_policy::{
 
 pub use cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation;
 
+/// Identity of the single verified successor observed over the retained Home.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedRuntimeReplacement {
+    pub member_uid: String,
+    pub resource_version: String,
+    pub pod_uid: String,
+    pub generation: u64,
+    pub boot_id: String,
+    pub home_identity: String,
+}
+
 /// Inspect and replace one retained runtime under its admitted startup policy.
 #[async_trait::async_trait]
 pub trait RetainedStartupPolicyControl: Send + Sync {
@@ -29,6 +41,31 @@ pub trait RetainedStartupPolicyControl: Send + Sync {
         &self,
         request: &RuntimeAdoptionRequest,
     ) -> Result<RetainedStartupPolicyPredecessor>;
+
+    /// Verify complete absence at the version of the stopped predecessor.
+    // formal: no decision — Use the ordinary provider refusal when complete evidence is unavailable.
+    async fn verify_retained_predecessor_absent(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _stopped: &RetainedStartupPolicyPredecessor,
+    ) -> Result<()> {
+        Err(AdapterError::Unsupported(
+            "complete retained predecessor observation".into(),
+        ))
+    }
+
+    /// Bracket the admitted replacement boot with complete Pod ownership checks.
+    // formal: no decision — Use the ordinary provider refusal when replacement evidence is unavailable.
+    async fn observe_retained_replacement(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _previous_generation: u64,
+        _current_boot: &str,
+    ) -> Result<RetainedRuntimeReplacement> {
+        Err(AdapterError::Unsupported(
+            "retained runtime replacement observation".into(),
+        ))
+    }
 
     async fn upgrade_retained_runtime_policy(
         &self,

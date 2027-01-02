@@ -4,6 +4,7 @@ use cma_operation_runner::workspace::attempt::{
     initialization_request_allowed, inspection_retry, run_initialization, setup_timeouts,
     InitializationPort, InitializationReply, InitializationSettlement,
 };
+use cma_operation_runner::workspace::displacement::WorkspaceDisplacement;
 use cma_operation_runner::workspace::runtime::RuntimeReply;
 #[cfg(test)]
 use cma_operation_runner::workspace::{runtime::classify_runtime_initialization, Outcome};
@@ -118,7 +119,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Load the stored lease and supply the async store and runtime ports to run_initialization. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — Check the stored initialization disposition before supplying the ordinary Runtime ports. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -129,6 +130,22 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
+        match self
+            .dependencies
+            .store
+            .reconcile_workspace_initialization(
+                &workspace,
+                &lease,
+                &rfc3339_at(now),
+                self.dependencies.adapter.as_ref(),
+                &self.config.deployment_id,
+            )
+            .await?
+        {
+            WorkspaceDisplacement::Continue => {}
+            WorkspaceDisplacement::WaitForStop => return Err(SandboxStoreError::Conflict),
+            WorkspaceDisplacement::SettleInterrupted => return Ok(()),
+        }
         let phase = lease.phase;
         let attempt = WorkspaceInitialization {
             worker: self,

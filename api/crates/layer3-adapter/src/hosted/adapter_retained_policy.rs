@@ -11,6 +11,44 @@ impl crate::RetainedStartupPolicyControl for HostedAdapter {
         self.inspect_retained_exact(request).await
     }
 
+    // formal: blocked — Keep the Home and provider route admitted by the runtime adoption request. | retained_receiver::replacement_requires_a_single_owned_pod
+    async fn verify_retained_predecessor_absent(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        stopped: &crate::RetainedStartupPolicyPredecessor,
+    ) -> Result<()> {
+        self.verify_adoption_home_route(request)?;
+        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
+            crate::AdapterError::Rejected("retained predecessor requires a Home".into())
+        })?;
+        require(self.backend.as_ref())?
+            .verify_retained_predecessor_absent(&request.handle, home, stopped)
+            .await
+    }
+
+    // formal: blocked — Route the admitted Home and replacement boot to the native provider. | retained_receiver::replacement_requires_a_single_owned_pod
+    async fn observe_retained_replacement(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        previous_generation: u64,
+        current_boot: &str,
+    ) -> Result<crate::RetainedRuntimeReplacement> {
+        self.verify_adoption_home_route(request)?;
+        let home = request.spec.home_volume.as_deref().ok_or_else(|| {
+            crate::AdapterError::Rejected("retained replacement requires a Home".into())
+        })?;
+        let rendered = self.retained_request(request, request.generation)?;
+        require(self.backend.as_ref())?
+            .observe_retained_replacement(
+                &request.handle,
+                &rendered,
+                home,
+                previous_generation,
+                current_boot,
+            )
+            .await
+    }
+
     async fn upgrade_retained_runtime_policy(
         &self,
         request: &RuntimeAdoptionRequest,
