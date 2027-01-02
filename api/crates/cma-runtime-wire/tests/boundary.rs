@@ -189,3 +189,6 @@ mod open_agent_plan;
 
 #[path = "boundary/home_volume_validation.rs"]
 mod home_volume_validation;
+
+#[path = "boundary/prepared_volume_request.rs"]
+mod home_request_equality;

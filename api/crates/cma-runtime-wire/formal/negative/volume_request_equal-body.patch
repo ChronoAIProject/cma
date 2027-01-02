@@ -1,0 +1,6 @@
+--- a/src/home_request_equality.rs
++++ b/src/home_request_equality.rs
+@@ -14,3 +14,2 @@
+         && a.policy.storage_class.as_str() == b.policy.storage_class.as_str()
+-        && a.policy.capacity_gib == b.policy.capacity_gib
+         && a.policy.template_name.as_str() == b.policy.template_name.as_str()
