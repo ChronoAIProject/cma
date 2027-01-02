@@ -6,6 +6,8 @@ use cma_operation_runner::fenced_timeout::image_provider_rules::{
     image_reopen_context, image_reopen_dispatch, image_reopen_lease, image_reopen_material, ImageBootObservation,
     ImageBootStep, ImageStoppedRead, ImageStoppedStep, ImageStoppedIdentity, ImageReopenAttempt,
     ImageCredentialAuthority, ImageCredentialSource, ImageReopenMaterialRead, ImageReopenMaterialStep,
+    image_credential_source_matches, image_credential_source_view,
+    image_optional_credential_authority_matches, image_optional_credential_authority_view,
     image_takeover_recovery, image_takeover_receiver, image_takeover_original_read,
     image_takeover_anchor, ImageTakeoverDispatch, ImageTakeoverHome, ImageTakeoverOriginalRead,
     ImageTakeoverReceiver, ImageTakeoverSource,
@@ -218,6 +220,35 @@ pub fn receipt_requires_exact_attempt_and_custody(expected: &OperationContext, d
     let current = image_reopen_context(expected, expected);
     let stale = image_reopen_context(expected, displaced);
     assert(current && !stale); // checks image_reopen_context_result with image_provider_client::receipt_requires_exact_attempt_and_custody in fenced_timeout::image_provider::receipt_matches_the_complete_normalized_context
+}
+
+pub fn compare_exact_image_credential_sources(left: ImageCredentialSource, right: ImageCredentialSource) {
+    let same = image_credential_source_matches(left, right);
+    let managed = image_credential_source_matches(ImageCredentialSource::Managed, ImageCredentialSource::Managed);
+    let absent_endpoint = image_credential_source_matches(
+        ImageCredentialSource::Binding { id: "binding", endpoint: None },
+        ImageCredentialSource::Binding { id: "binding", endpoint: Some("") },
+    );
+    assert((same <==> image_credential_source_view(left) == image_credential_source_view(right)) && managed && !absent_endpoint); // checks image_credential_source_matches_result with image_provider_client::compare_exact_image_credential_sources in fenced_timeout::image_provider::credential_source_and_optional_authority_compare_every_coordinate
+}
+
+pub fn compare_exact_optional_image_credential_authority(
+    left: Option<ImageCredentialAuthority>,
+    right: Option<ImageCredentialAuthority>,
+) {
+    let same = image_optional_credential_authority_matches(left, right);
+    let empty = image_optional_credential_authority_matches(None, None);
+    let one = ImageCredentialAuthority {
+        generation: 3,
+        provider_key_id: "first",
+        provider_state_version: 4,
+        issued_at: "issued",
+        expires_at: "expires",
+        grant_fingerprint: "grant",
+    };
+    let present = image_optional_credential_authority_matches(Some(one), None);
+    let equal = image_optional_credential_authority_matches(Some(one), Some(one));
+    assert((same <==> image_optional_credential_authority_view(left) == image_optional_credential_authority_view(right)) && empty && equal && !present); // checks image_optional_credential_authority_matches_result with image_provider_client::compare_exact_optional_image_credential_authority in fenced_timeout::image_provider::credential_source_and_optional_authority_compare_every_coordinate
 }
 
 }

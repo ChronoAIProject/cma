@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::image_provider_rules::{
-    image_boot_admission, image_boot_observation, image_launch_permit, image_physical_stop,
+    image_boot_admission, image_boot_observation, image_credential_source_matches,
+    image_launch_permit, image_optional_credential_authority_matches, image_physical_stop,
     image_provider_replay, image_provider_replay_scope, image_reopen_authority,
     image_reopen_context, image_reopen_dispatch, image_reopen_lease, image_reopen_material,
     image_rollback_authority, image_stopped_identity, image_stopped_read, image_takeover_anchor,
@@ -617,4 +618,120 @@ fn receipt_matches_the_complete_normalized_context() {
     };
     claim.resource_version = "different".into();
     assert!(!image_reopen_context(&receipt, &changed));
+}
+
+#[test]
+fn credential_source_and_optional_authority_compare_every_coordinate() {
+    use ImageCredentialSource::{Binding, Managed, ManagedConnection, Provided};
+
+    let sources = [
+        Managed,
+        ManagedConnection {
+            service: "github",
+            connection: "current",
+            repository: "one",
+            private_read: false,
+        },
+        ManagedConnection {
+            service: "other",
+            connection: "current",
+            repository: "one",
+            private_read: false,
+        },
+        ManagedConnection {
+            service: "github",
+            connection: "other",
+            repository: "one",
+            private_read: false,
+        },
+        ManagedConnection {
+            service: "github",
+            connection: "current",
+            repository: "two",
+            private_read: false,
+        },
+        ManagedConnection {
+            service: "github",
+            connection: "current",
+            repository: "one",
+            private_read: true,
+        },
+        Provided {
+            digest: "digest-one",
+        },
+        Provided {
+            digest: "digest-two",
+        },
+        Binding {
+            id: "binding",
+            endpoint: None,
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some(""),
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some("endpoint"),
+        },
+        Binding {
+            id: "other",
+            endpoint: None,
+        },
+    ];
+    for (i, left) in sources.iter().copied().enumerate() {
+        for (j, right) in sources.iter().copied().enumerate() {
+            assert_eq!(
+                image_credential_source_matches(left, right),
+                i == j,
+                "{i}, {j}"
+            );
+        }
+    }
+
+    let authority = ImageCredentialAuthority {
+        generation: 3,
+        provider_key_id: "first",
+        provider_state_version: 4,
+        issued_at: "issued",
+        expires_at: "expires",
+        grant_fingerprint: "grant",
+    };
+    let authorities = [
+        None,
+        Some(authority),
+        Some(ImageCredentialAuthority {
+            generation: 4,
+            ..authority
+        }),
+        Some(ImageCredentialAuthority {
+            provider_key_id: "other",
+            ..authority
+        }),
+        Some(ImageCredentialAuthority {
+            provider_state_version: 5,
+            ..authority
+        }),
+        Some(ImageCredentialAuthority {
+            issued_at: "later",
+            ..authority
+        }),
+        Some(ImageCredentialAuthority {
+            expires_at: "earlier",
+            ..authority
+        }),
+        Some(ImageCredentialAuthority {
+            grant_fingerprint: "another",
+            ..authority
+        }),
+    ];
+    for (i, left) in authorities.iter().copied().enumerate() {
+        for (j, right) in authorities.iter().copied().enumerate() {
+            assert_eq!(
+                image_optional_credential_authority_matches(left, right),
+                i == j,
+                "{i}, {j}"
+            );
+        }
+    }
 }

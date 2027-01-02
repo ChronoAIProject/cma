@@ -490,6 +490,73 @@ pub struct ImageCredentialAuthority<'a> {
     pub grant_fingerprint: &'a str,
 }
 
+/// Rule — Compare every coordinate of the same credential source variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_credential_source_matches_result(left, right, same)))]
+pub fn image_credential_source_matches(
+    left: ImageCredentialSource<'_>,
+    right: ImageCredentialSource<'_>,
+) -> bool {
+    match (left, right) {
+        (ImageCredentialSource::Managed, ImageCredentialSource::Managed) => true,
+        (
+            ImageCredentialSource::ManagedConnection {
+                service: a,
+                connection: b,
+                repository: c,
+                private_read: d,
+            },
+            ImageCredentialSource::ManagedConnection {
+                service: x,
+                connection: y,
+                repository: z,
+                private_read: w,
+            },
+        ) => a == x && b == y && c == z && d == w,
+        (
+            ImageCredentialSource::Provided { digest: a },
+            ImageCredentialSource::Provided { digest: b },
+        ) => a == b,
+        (
+            ImageCredentialSource::Binding {
+                id: a,
+                endpoint: left,
+            },
+            ImageCredentialSource::Binding {
+                id: b,
+                endpoint: right,
+            },
+        ) => {
+            a == b
+                && match (left, right) {
+                    (Some(left), Some(right)) => left == right,
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// Rule — Compare authority presence and all six coordinates when both authorities are present.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_optional_credential_authority_matches_result(left, right, same)))]
+pub fn image_optional_credential_authority_matches(
+    left: Option<ImageCredentialAuthority<'_>>,
+    right: Option<ImageCredentialAuthority<'_>>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.generation == right.generation
+                && left.provider_key_id == right.provider_key_id
+                && left.provider_state_version == right.provider_state_version
+                && left.issued_at == right.issued_at
+                && left.expires_at == right.expires_at
+                && left.grant_fingerprint == right.grant_fingerprint
+        }
+        _ => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ImageReopenMaterialRead<'a> {
     Identity {
@@ -527,52 +594,8 @@ pub fn image_reopen_material(read: ImageReopenMaterialRead<'_>) -> ImageReopenMa
             if sandbox.0 != sandbox.1 || owner.0 != owner.1 {
                 return Step::Done(false);
             }
-            let same_source = match source {
-                (ImageCredentialSource::Managed, ImageCredentialSource::Managed) => true,
-                (
-                    ImageCredentialSource::ManagedConnection {
-                        service: a,
-                        connection: b,
-                        repository: c,
-                        private_read: d,
-                    },
-                    ImageCredentialSource::ManagedConnection {
-                        service: x,
-                        connection: y,
-                        repository: z,
-                        private_read: w,
-                    },
-                ) => a == x && b == y && c == z && d == w,
-                (
-                    ImageCredentialSource::Provided { digest: a },
-                    ImageCredentialSource::Provided { digest: b },
-                ) => a == b,
-                (
-                    ImageCredentialSource::Binding {
-                        id: a,
-                        endpoint: left,
-                    },
-                    ImageCredentialSource::Binding {
-                        id: b,
-                        endpoint: right,
-                    },
-                ) => {
-                    a == b
-                        && match (left, right) {
-                            (Some(left), Some(right)) => left == right,
-                            (None, None) => true,
-                            _ => false,
-                        }
-                }
-                _ => false,
-            };
-            if same_source
-                && current.generation == expected.generation
-                && current.provider_key_id == expected.provider_key_id
-                && current.provider_state_version == expected.provider_state_version
-                && current.issued_at == expected.issued_at
-                && current.expires_at == expected.expires_at
-                && current.grant_fingerprint == expected.grant_fingerprint
+            if image_credential_source_matches(source.0, source.1)
+                && image_optional_credential_authority_matches(Some(current), Some(expected))
             {
                 Step::CheckSource
             } else {

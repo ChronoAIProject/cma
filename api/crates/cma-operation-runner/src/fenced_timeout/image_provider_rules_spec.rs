@@ -286,6 +286,31 @@ pub open spec fn image_credential_authority_view(authority: ImageCredentialAutho
      authority.issued_at@, authority.expires_at@, authority.grant_fingerprint@)
 }
 
+pub open spec fn image_credential_source_matches_result(
+    left: ImageCredentialSource,
+    right: ImageCredentialSource,
+    same: bool,
+) -> bool {
+    same <==> image_credential_source_view(left) == image_credential_source_view(right)
+}
+
+pub open spec fn image_optional_credential_authority_view(
+    authority: Option<ImageCredentialAuthority>,
+) -> Option<(u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>)> {
+    match authority {
+        Some(authority) => Some(image_credential_authority_view(authority)),
+        None => None,
+    }
+}
+
+pub open spec fn image_optional_credential_authority_matches_result(
+    left: Option<ImageCredentialAuthority>,
+    right: Option<ImageCredentialAuthority>,
+    same: bool,
+) -> bool {
+    same <==> image_optional_credential_authority_view(left) == image_optional_credential_authority_view(right)
+}
+
 pub open spec fn image_reopen_material_result(read: ImageReopenMaterialRead, step: ImageReopenMaterialStep) -> bool {
     match read {
         ImageReopenMaterialRead::Identity { sandbox, owner, source, authority } =>
