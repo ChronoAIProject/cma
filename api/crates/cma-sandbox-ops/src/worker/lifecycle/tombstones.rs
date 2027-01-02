@@ -9,7 +9,7 @@ use crate::tombstone_rules::normalize_tombstones;
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: no decision — Project original Home, path and incarnation through exact normalization. | tombstone_rules::normalize_tombstones
+// formal: core — Project original Home, path and incarnation through exact normalization. | tombstone_rules::normalize_tombstones
 pub fn bind_tombstones(
     requested: Vec<RetainedDirectoryTombstone>,
     runtime: &RuntimeIdentity,

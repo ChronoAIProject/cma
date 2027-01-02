@@ -94,6 +94,7 @@ mod revive_request_client;
 mod revive_home_client;
 mod revive_execution_credentials_client;
 mod revive_active_plan_client;
+mod revive_paused_plan_client;
 include!("routing_client.rs");
 
 verus! {
@@ -948,9 +949,6 @@ mod restart_store_client;
 
 #[path = "create_credential_dispatch_client.rs"]
 mod create_credential_dispatch_client;
-
-#[path = "revive_replay_client.rs"]
-mod revive_replay_client;
 
 #[path = "control_helper_client.rs"]
 mod control_helper_client;

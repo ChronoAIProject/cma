@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_paused_plan.rs
++++ b/src/fenced_timeout/revive_paused_plan.rs
+@@ -117,5 +117,5 @@
+     let parent = clear_pin((parent, None))?;
+     let parent = transition((parent, SandboxStatus::Paused, at))?;
+     validate(&parent)?;
+-    Ok(parent)
++    Err(conflict)
+ }

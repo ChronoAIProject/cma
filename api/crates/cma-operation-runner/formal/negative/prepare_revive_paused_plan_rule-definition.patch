@@ -1,0 +1,15 @@
+--- a/src/fenced_timeout/revive_paused_plan_spec.rs
++++ b/src/fenced_timeout/revive_paused_plan_spec.rs
+@@ -118,9 +118,9 @@
+                                     Err(error) => *result == Err(error),
+                                     Ok(paused) => exists|check: Result<(), E>|
+                                         #[trigger] validate.ensures((&paused,), check)
+-                                            && *result == match check {
+-                                                Err(error) => Err(error),
+-                                                Ok(()) => Ok(paused),
++                                            && match check {
++                                                Err(error) => *result == Err(error),
++                                                Ok(()) => *result is Ok,
+                                             },
+                                 },
+                     },
