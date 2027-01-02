@@ -1,9 +1,9 @@
 --- a/src/lease/startup_custody_spec.rs
 +++ b/src/lease/startup_custody_spec.rs
-@@ -42,5 +42,5 @@
+@@ -50,5 +50,5 @@
                  CustodyRequest::Read | CustodyRequest::Recover => custody == if holds { StartupCustody::Held } else { StartupCustody::Refused },
                  CustodyRequest::Renew(incumbent) => {
--                    let exact = holds && same_lease_rule(incumbent, stored, true);
+-                    let exact = holds && lease_facts(incumbent) == lease_facts(stored);
 +                    let exact = holds;
-                     match custody {
-                         StartupCustody::Held => false,
+                     ||| custody is Refused && (!exact || lease_renew_rule(stored, now_ms, None))
+                     ||| custody matches StartupCustody::Renewed(renewed) && exact && lease_renew_rule(stored, now_ms, Some(renewed))

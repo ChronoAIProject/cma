@@ -1,7 +1,9 @@
 --- a/src/operation_rules/delete_settlement_rules_spec.rs
 +++ b/src/operation_rules/delete_settlement_rules_spec.rs
-@@ -37,3 +37,3 @@
- ) -> bool {
+@@ -45,5 +45,5 @@
+         && (forall |i: int| 0 <= i < snapshot.arrays@.len()
+             ==> #[trigger] snapshot.arrays@[i] == Some(0usize));
 -    eligible == (
 +    eligible ==> (
          (snapshot.agent_origin matches Some(agent)
+             && (snapshot.sandbox_origin matches Some(parent) && agent@ == parent@))

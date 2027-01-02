@@ -1,6 +1,6 @@
 --- a/src/operation_rules/control_publication_rules_spec.rs
 +++ b/src/operation_rules/control_publication_rules_spec.rs
-@@ -16,5 +16,5 @@
+@@ -26,5 +26,5 @@
          &&& (row.origin.1 matches LeaseField::Equal(value) ==> input.admitted == Some(value))
          &&& row.minimum.0@ == "$gte"@ && row.minimum.1@ == "$op_lease.lease_until_ms"@
 -        &&& row.minimum.2 == input.expiry

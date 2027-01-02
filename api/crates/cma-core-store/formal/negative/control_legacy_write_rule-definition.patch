@@ -1,6 +1,7 @@
 --- a/src/operation_rules/control_publication_rules_spec.rs
 +++ b/src/operation_rules/control_publication_rules_spec.rs
-@@ -51,5 +51,5 @@
+@@ -60,7 +60,7 @@
+     &&& (step is PrepareHistory <==> logs && eligible && !prepared)
      &&& (step is WriteRow <==> ready && matched is None)
 -    &&& (step is Conflict <==> ready && (matched matches Some(count) && count != 1))
 +    &&& (step is Conflict ==> ready && (matched matches Some(count) && count != 1))
@@ -8,3 +9,4 @@
 -    &&& (step is InsertHistory <==> written && logs && !inserted)
 +    &&& (step is InsertHistory ==> ready && logs && !inserted && (matched == Some(1) || matched == Some(0)))
      &&& (step is Published <==> written && logs && inserted)
+ }

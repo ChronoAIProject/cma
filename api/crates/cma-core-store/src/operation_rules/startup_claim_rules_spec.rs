@@ -5,6 +5,11 @@ pub open spec fn yes(answer: Option<bool>) -> bool {
     answer is Some && answer->Some_0
 }
 
+/// The question was asked, and its answer is no.
+pub open spec fn no(answer: Option<bool>) -> bool {
+    answer is Some && !answer->Some_0
+}
+
 pub open spec fn startup_access_rule(
     startup: &StoredStartup<'_>, now_ms: i64, member: &str, unclaimed: &str, access: ClaimAccess,
 ) -> bool {
@@ -128,10 +133,10 @@ pub open spec fn startup_lease_change_rule(
     match custody {
         ClaimCustody::Own => change == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Reacquire),
         ClaimCustody::Other => change == Ok::<LeaseChange, AssignRefusal>(LeaseChange::TakeOver),
-        _ => match change {
-            Ok(LeaseChange::Assign { until_ms, deadline_ms }) => assigned_terms_rule(lease, now_ms, duration_ms, budget, Ok((until_ms, deadline_ms))),
-            Ok(_) => false,
-            Err(refusal) => assigned_terms_rule(lease, now_ms, duration_ms, budget, Err(refusal)),
+        _ => {
+            ||| change matches Ok(LeaseChange::Assign { until_ms, deadline_ms })
+                && assigned_terms_rule(lease, now_ms, duration_ms, budget, Ok((until_ms, deadline_ms)))
+            ||| change matches Err(refusal) && assigned_terms_rule(lease, now_ms, duration_ms, budget, Err(refusal))
         },
     }
 }
@@ -171,7 +176,7 @@ pub open spec fn startup_claim_step_rule<R, P, C, L, F>(facts: &ClaimFacts<'_, R
         step is Refused
     } else if facts.access is EndedMember && facts.member_ended is None {
         step == ClaimStep::<R, P, C, L, F>::ReadMember(row)
-    } else if facts.access is EndedMember && facts.member_ended == Some(false) {
+    } else if facts.access is EndedMember && no(facts.member_ended) {
         step is Refused
     } else if facts.parents is None {
         step == ClaimStep::<R, P, C, L, F>::ReadParents(row)
@@ -179,7 +184,7 @@ pub open spec fn startup_claim_step_rule<R, P, C, L, F>(facts: &ClaimFacts<'_, R
         step is Refused
     } else if facts.observed is None {
         step == ClaimStep::<R, P, C, L, F>::Observe(row, parents)
-    } else if facts.observed == Some(false) || !facts.retry_admitted {
+    } else if no(facts.observed) || !facts.retry_admitted {
         step is Refused
     } else if facts.first_command is None {
         step == ClaimStep::<R, P, C, L, F>::ReadFirstCommand(row)
@@ -187,25 +192,25 @@ pub open spec fn startup_claim_step_rule<R, P, C, L, F>(facts: &ClaimFacts<'_, R
         step is Refused
     } else if facts.receiver is None {
         step == ClaimStep::<R, P, C, L, F>::FenceReceiver(row)
-    } else if facts.receiver == Some(false) || !facts.worktree_unstarted {
+    } else if no(facts.receiver) || !facts.worktree_unstarted {
         step is Refused
     } else if facts.parents_pinned is None {
         step == ClaimStep::<R, P, C, L, F>::PinParents(parents)
-    } else if facts.parents_pinned == Some(false) {
+    } else if no(facts.parents_pinned) {
         step is Refused
     } else if facts.claim_pinned is None {
         step == ClaimStep::<R, P, C, L, F>::PinClaim(row)
-    } else if facts.claim_pinned == Some(false) {
+    } else if no(facts.claim_pinned) {
         step is Refused
     } else if facts.lease is None {
         step == ClaimStep::<R, P, C, L, F>::ChangeLease(row)
     } else if facts.park is Some && facts.past_park is None {
         step == ClaimStep::<R, P, C, L, F>::ReadPark(facts.park->Some_0, row, parents, lease)
-    } else if facts.park is Some && facts.past_park == Some(false) {
+    } else if facts.park is Some && no(facts.past_park) {
         step is Refused
     } else if facts.park is Some && !facts.owner_named {
         step == ClaimStep::<R, P, C, L, F>::NameOwner(row)
-    } else if facts.written == Some(false) {
+    } else if no(facts.written) {
         step is Refused
     } else if facts.written is Some {
         step == ClaimStep::<R, P, C, L, F>::Claimed(row, parents, command.0, lease)
