@@ -1,0 +1,7 @@
+--- a/src/runtime_bootstrap_spec.rs
++++ b/src/runtime_bootstrap_spec.rs
+@@ -26,3 +26,3 @@
+         0 <= i < j < slots.len() ==> slots@[i].0@ != slots@[j].0@;
+-    accepted <==> header && ordered && unique
++    accepted ==> header && ordered && unique
+ }

@@ -460,3 +460,63 @@ fn fenced_requests_keep_transport_fields_and_startup_tool_shape() {
     );
     assert_eq!(invalid.mcp_server(), Err(StartupAccessToolRefusal));
 }
+
+#[test]
+fn reopen_receipt_binds_every_ordered_slot_and_conversation() {
+    use cma_runtime_wire::{runtime_bootstrap::validate_reopen_batch_receipt, AdapterError};
+
+    let payload = canonical::<RestoreAndReopenBatchPayload>(
+        r#"{"rt_op_id":"op","credential":{"value":"synthetic"},"pending_dir_tombstones":[],"agents":[{"agent_id":"a","conversation_id":"first","cwd":"/a","home":"/a","launch":{"program":"agent","args":[],"env":{}}},{"agent_id":"b","conversation_id":"second","cwd":"/b","home":"/b","launch":{"program":"agent","args":[],"env":{}}}]}"#,
+    );
+    let receipt = canonical::<RestoreAndReopenBatchReceipt>(
+        r#"{"rt_op_id":"op","agents":[{"type":"reopened","agent_id":"a","conversation_id":"first"},{"type":"agent_fault","agent_id":"b","code":"unavailable","detail":"example"}]}"#,
+    );
+    let request = RestoreAndReopenBatchRequest::new(7, payload);
+    let response = RestoreAndReopenBatchResponse::new(7, receipt);
+    let reject = |request: &RestoreAndReopenBatchRequest,
+                  response: &RestoreAndReopenBatchResponse| {
+        assert!(matches!(
+            validate_reopen_batch_receipt(request, response),
+            Err(AdapterError::Rejected(message)) if message == "runtime reopen receipt does not match the admitted batch"
+        ));
+    };
+    assert!(validate_reopen_batch_receipt(&request, &response).is_ok());
+    let mut other = response.clone();
+    other.authority_fence += 1;
+    reject(&request, &other);
+    other = response.clone();
+    other.receipt.rt_op_id = "foreign".into();
+    reject(&request, &other);
+    other = response.clone();
+    other.receipt.agents.pop();
+    reject(&request, &other);
+    other = response.clone();
+    other
+        .receipt
+        .agents
+        .push(response.receipt.agents[0].clone());
+    reject(&request, &other);
+    other = response.clone();
+    other.receipt.agents.swap(0, 1);
+    reject(&request, &other);
+    other = response.clone();
+    let AgentReopenOutcome::Reopened(first) = &mut other.receipt.agents[0] else {
+        unreachable!()
+    };
+    first.conversation_id = request.request.agents[1].conversation_id.clone();
+    reject(&request, &other);
+    other = response.clone();
+    let AgentReopenOutcome::AgentFault(fault) = &mut other.receipt.agents[1] else {
+        unreachable!()
+    };
+    fault.agent_id = request.request.agents[0].agent_id.clone();
+    reject(&request, &other);
+    let mut duplicate = request.clone();
+    duplicate.request.agents[1].agent_id = request.request.agents[0].agent_id.clone();
+    reject(&duplicate, &other);
+
+    let mut empty = request.clone();
+    empty.request.agents.clear();
+    other.receipt.agents.clear();
+    assert!(validate_reopen_batch_receipt(&empty, &other).is_ok());
+}

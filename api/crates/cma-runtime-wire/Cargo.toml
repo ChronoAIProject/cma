@@ -1412,6 +1412,8 @@ items = [
     "runtime_bootstrap::StagingStartupFailure::valid_for",
     "runtime_bootstrap::validate_bootstrap_receipt",
     "runtime_bootstrap::validate_bootstrap_receipt_for_home",
+    "runtime_bootstrap::ReopenOutcome",
+    "runtime_bootstrap::reopen_batch_receipt",
     "runtime_bootstrap::validate_reopen_batch_receipt",
     "runtime_status::RuntimeStatus",
     "runtime_status::RuntimeStatus::agent_attachment_upload",
