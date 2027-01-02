@@ -1371,4 +1371,23 @@ pub open spec fn turn_canonical_command_result(
                 || (result == Ok(()) && !task && !external),
     }
 }
+
+pub open spec fn turn_answer_context_result(
+    check: AnswerContextCheck<'_>, step: AnswerContextStep<'_>,
+) -> bool {
+    match check {
+        AnswerContextCheck::Stored { answer, predecessor } =>
+            (step is Absent && answer is None)
+                || (step is Invalid && answer is Some && predecessor is None)
+                || (step matches AnswerContextStep::Parse { turn, value }
+                    && predecessor == Some(turn) && answer == Some(value)),
+        AnswerContextCheck::Decimal { stored, decoded } => {
+            let canonical = decoded matches Some((sequence, formatted)) && stored@ == formatted@;
+            (step is Invalid && !canonical)
+                || (step matches AnswerContextStep::Validate(sequence)
+                    && decoded matches Some((observed, formatted)) && sequence == observed
+                    && stored@ == formatted@)
+        }
+    }
+}
 }

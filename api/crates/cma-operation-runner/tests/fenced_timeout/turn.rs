@@ -2255,3 +2255,19 @@ fn canonical_header_keeps_legacy_predecessors_and_exact_refusals() {
     assert_eq!(turn_canonical_command(Steer { task: true, external: true }), Err(SteerTask));
     assert_eq!(turn_canonical_command(Steer { task: false, external: true }), Err(SteerEvent));
 }
+
+#[test]
+fn answer_context_retains_only_the_explicit_original_decimal() {
+    use AnswerContextCheck::*;
+    use AnswerContextStep::*;
+
+    assert_eq!(turn_answer_context(Stored { answer: None, predecessor: None }), Absent);
+    assert_eq!(turn_answer_context(Stored { answer: Some("12"), predecessor: None }), Invalid);
+    assert_eq!(turn_answer_context(Stored { answer: Some("12"), predecessor: Some(7) }),
+        Parse { turn: 7, value: "12" });
+    assert_eq!(turn_answer_context(Decimal { stored: "invalid", decoded: None }), Invalid);
+    assert_eq!(turn_answer_context(Decimal { stored: "12", decoded: Some((12, "12")) }), Validate(12));
+    for stored in ["012", "+12", "12 ", "13"] {
+        assert_eq!(turn_answer_context(Decimal { stored, decoded: Some((12, "12")) }), Invalid);
+    }
+}

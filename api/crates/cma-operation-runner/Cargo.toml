@@ -5169,3 +5169,19 @@ items = [
     "fenced_timeout::turn_rules::CanonicalRefusal::SteerTask",
     "fenced_timeout::turn_rules::turn_canonical_command",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact predecessor and coordinates for the retained Turn answer."
+items = [
+    "fenced_timeout::turn_rules::AnswerContextCheck",
+    "fenced_timeout::turn_rules::AnswerContextCheck::Decimal",
+    "fenced_timeout::turn_rules::AnswerContextCheck::Stored",
+    "fenced_timeout::turn_rules::AnswerContextStep",
+    "fenced_timeout::turn_rules::AnswerContextStep::Absent",
+    "fenced_timeout::turn_rules::AnswerContextStep::Invalid",
+    "fenced_timeout::turn_rules::AnswerContextStep::Parse",
+    "fenced_timeout::turn_rules::AnswerContextStep::Validate",
+    "fenced_timeout::turn_rules::AnswerContextStep::Validate::0",
+    "fenced_timeout::turn_rules::turn_answer_context",
+]

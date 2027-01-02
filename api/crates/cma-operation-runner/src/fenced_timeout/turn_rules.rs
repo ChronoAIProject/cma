@@ -4026,3 +4026,38 @@ pub fn turn_canonical_command(input: CanonicalInput<'_>) -> Result<(), Canonical
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AnswerContextCheck<'a> {
+    Stored { answer: Option<&'a str>, predecessor: Option<u64> },
+    Decimal { stored: &'a str, decoded: Option<(u64, &'a str)> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerContextStep<'a> {
+    Absent,
+    Invalid,
+    Parse { turn: u64, value: &'a str },
+    Validate(u64),
+}
+
+// Rule — Only an explicit predecessor permits the original answer reference; accept only its exact decimal rendering.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_answer_context_result(check, step),
+))]
+pub fn turn_answer_context(check: AnswerContextCheck<'_>) -> AnswerContextStep<'_> {
+    use AnswerContextStep::*;
+    match check {
+        AnswerContextCheck::Stored { answer, predecessor } => match (answer, predecessor) {
+            (None, _) => Absent,
+            (Some(value), Some(turn)) => Parse { turn, value },
+            (Some(_), None) => Invalid,
+        },
+        AnswerContextCheck::Decimal { stored, decoded } => match decoded {
+            Some((sequence, canonical)) if stored == canonical => Validate(sequence),
+            _ => Invalid,
+        },
+    }
+}
