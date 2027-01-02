@@ -15,7 +15,11 @@ use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
 use cma_operation_runner::fenced_timeout::{
-    image_update_rules::image_credential, wall_budget_open,
+    image_provider_rules::{
+        image_reopen_authority, image_reopen_dispatch, image_reopen_lease, image_reopen_material,
+        ImageReopenAttempt, ImageReopenMaterialRead, ImageReopenMaterialStep,
+    },
+    image_update_rules::image_credential,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -168,6 +172,7 @@ impl NativeImageUpdate {
         Ok(result)
     }
 
+    // formal: blocked — Carry the original credential, participant batch and receiver through confirmed dispatch, Stop, and reopen. | Credential custody, MongoDB and Runtime provider ports | Use the admitted image leg, validate the original material and renewed lease, then await the original receipt after confirmed dispatch and ordered Stop. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
     pub(super) async fn reopen(
         &self,
         boot: ImageUpdateBoot,
@@ -175,17 +180,19 @@ impl NativeImageUpdate {
     ) -> Result<ImageUpdateReceipt, PhaseBError> {
         let ctx = &boot.context;
         let sandbox = &boot.sandbox;
-        let authority = sandbox
-            .credential
-            .current
-            .as_ref()
-            .filter(|_| sandbox.credential.pending.is_none())
-            .ok_or(PhaseBError::Fatal)?;
-        let deadline_at_ms = match attempt {
-            ReopenAttempt::UpdateTarget => ctx.lease.deadline_at_ms,
-            ReopenAttempt::UpdateRollback { deadline_at_ms } => deadline_at_ms,
-            ReopenAttempt::Revive => return Err(PhaseBError::Fatal),
+        let leg = match attempt {
+            ReopenAttempt::UpdateTarget => ImageReopenAttempt::Target(ctx.lease.deadline_at_ms),
+            ReopenAttempt::UpdateRollback { deadline_at_ms } => {
+                ImageReopenAttempt::Rollback(deadline_at_ms)
+            }
+            ReopenAttempt::Revive => ImageReopenAttempt::Revive,
         };
+        let (authority, deadline_at_ms) = image_reopen_authority(
+            sandbox.credential.current.as_ref(),
+            sandbox.credential.pending.as_ref(),
+            leg,
+        )
+        .ok_or(PhaseBError::Fatal)?;
         // Managed material must cover the whole admitted leg, including a
         // replay after a delayed receiver acknowledgement.
         let managed = sandbox.credential.source.is_managed();
@@ -206,12 +213,25 @@ impl NativeImageUpdate {
                 _ => PhaseBError::Fatal,
             })?
             .filter(|material| {
-                material.sandbox_id == sandbox.id
-                    && material.owner == sandbox.owner
-                    && material.source == sandbox.credential.source
-                    && &material.authority == authority
-                    && material.matches_source()
-                    && material.matches_connection(sandbox)
+                let mut step = image_reopen_material(ImageReopenMaterialRead::Identity {
+                    sandbox: (material.sandbox_id.as_str(), sandbox.id.as_str()),
+                    owner: (material.owner.as_str(), sandbox.owner.as_str()),
+                    source: material.source == sandbox.credential.source,
+                    authority: &material.authority == authority,
+                });
+                loop {
+                    step = match step {
+                        ImageReopenMaterialStep::CheckSource => image_reopen_material(
+                            ImageReopenMaterialRead::Source(material.matches_source()),
+                        ),
+                        ImageReopenMaterialStep::CheckConnection => {
+                            image_reopen_material(ImageReopenMaterialRead::Connection(
+                                material.matches_connection(sandbox),
+                            ))
+                        }
+                        ImageReopenMaterialStep::Done(allowed) => return allowed,
+                    };
+                }
             })
             .ok_or(PhaseBError::Fatal)?;
         let inputs = self
@@ -236,12 +256,11 @@ impl NativeImageUpdate {
             .store
             .read_image_update_live_lease(ctx)
             .await
-            .map_err(store_error)?
-            .filter(|lease| lease.renews(&inputs.lease))
-            .ok_or(PhaseBError::CustodyLost)?;
-        if !wall_budget_open(now_ms, lease.lease_until_ms) {
+            .map_err(store_error)?;
+        if !image_reopen_lease(lease.as_ref(), &inputs.lease, now_ms) {
             return Err(PhaseBError::CustodyLost);
         }
+        let lease = lease.ok_or(PhaseBError::CustodyLost)?;
         let key = ctx
             .keys()
             .supervisor_operation_key("update.reopen_launch_plan");
@@ -307,14 +326,13 @@ impl NativeImageUpdate {
             payload_sha256: batch_identity.payload_sha256.clone(),
             tombstones: batch.request().request.pending_dir_tombstones.clone(),
         };
-        match self
+        let confirmed = self
             .store
             .confirm_image_update_batch_dispatch(ctx, &dispatch)
             .await
-            .map_err(store_error)?
-        {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
-            Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
+            .map_err(store_error)?;
+        if !image_reopen_dispatch(confirmed) {
+            return Err(PhaseBError::CustodyLost);
         }
         stop_removed_agents(
             &self.store,

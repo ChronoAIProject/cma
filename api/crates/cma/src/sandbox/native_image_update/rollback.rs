@@ -2,6 +2,10 @@ use std::future::Future;
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
+    image_provider_rules::{
+        image_launch_permit, image_physical_stop, image_rollback_authority, image_stopped_identity,
+        image_stopped_read, ImageStoppedIdentity, ImageStoppedRead, ImageStoppedStep,
+    },
     image_update::{
         park_image_anchor, stop_before_anchor, AnchorParkPort, StoppedSource, TargetStopPort,
     },
@@ -21,8 +25,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget,
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
-use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use crate::store::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateTargetFinality};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::{
     RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
@@ -147,6 +150,7 @@ where
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
     /// committed operation still exclude a prior launch for this leg.
+    // formal: blocked — Read provider finality and reread the original unlaunched admission. | MongoDB, native Home identity and provider status | Observe only the chosen predecessor, preserve the parked fallback and return the original observation after the exact admission reread. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::expired_rollback_anchor_without_permit_parks_the_stopped_target
     pub(in crate::sandbox) async fn prove_stopped_without_image_update_launch(
         &self,
         ctx: &OperationContext,
@@ -160,67 +164,94 @@ impl NativeImageUpdate {
             return Ok(None);
         };
         let (sandbox, target, rollback) = &admission;
-        if ctx.lease.phase == OpExecPhase::Executing && rollback.is_some() {
+        let source_plan =
+            image_stopped_read::<RetainedStartupPolicyPredecessor>(ImageStoppedRead::Admission {
+                phase: ctx.lease.phase,
+                rollback_generation: rollback
+                    .as_ref()
+                    .map(|leg| leg.target_finality.suspended_generation),
+                target_generation: target.generation,
+            });
+        if matches!(source_plan, ImageStoppedStep::Done(None)) {
             return Ok(None);
         }
         let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
-        let source = match rollback {
-            Some(leg) if leg.target_finality.suspended_generation == target.generation => {
+        let source = match source_plan {
+            ImageStoppedStep::ReadTarget => {
                 image_runtime(&original, &target.target_image, target.generation)
             }
-            _ => original.clone(),
+            ImageStoppedStep::ReadOriginal => original.clone(),
+            _ => return Ok(None),
         };
         let Some(policy) = self.adapter.retained_startup_policy() else {
             return Ok(None);
         };
         let qualify = |request: &RuntimeAdoptionRequest,
                        observed: &RetainedStartupPolicyPredecessor| {
-            request.spec.home_volume.as_ref().is_some_and(|home| {
-                home.receipt
-                    .native_authority
-                    .as_ref()
-                    .is_some_and(|authority| {
-                        observed.uid == authority.sandbox_uid
-                            && home
-                                .identity()
-                                .is_ok_and(|identity| observed.home_identity == identity)
-                            && observed.generation == request.generation
-                            && request.expected_image.as_ref() == Some(&observed.image)
-                            && !observed.resource_version.is_empty()
-                    })
-            })
+            let home = request.spec.home_volume.as_ref();
+            let uid = home
+                .and_then(|home| home.receipt.native_authority.as_ref())
+                .map(|authority| authority.sandbox_uid.as_str());
+            let identity = uid
+                .filter(|uid| *uid == observed.uid.as_str())
+                .and_then(|_| home.and_then(|home| home.identity().ok()));
+            image_stopped_identity(
+                uid,
+                identity.as_deref(),
+                request.generation,
+                request.expected_image.as_deref(),
+                &ImageStoppedIdentity {
+                    uid: &observed.uid,
+                    home: &observed.home_identity,
+                    generation: observed.generation,
+                    image: &observed.image,
+                    version: &observed.resource_version,
+                },
+            )
         };
-        let mut stopped = policy
+        let stopped = policy
             .inspect_retained_startup_policy(&source)
             .await
             .ok()
             .filter(|observed| qualify(&source, observed));
-        if stopped.is_none() {
-            if let Some(leg) = rollback {
-                let parked =
-                    image_runtime(&original, &target.original.runtime_version, leg.generation);
-                stopped = policy
-                    .inspect_retained_startup_policy(&parked)
-                    .await
-                    .ok()
-                    .filter(|observed| qualify(&parked, observed));
-            }
+        let mut step = image_stopped_read(ImageStoppedRead::Source {
+            observed: stopped,
+            rollback: rollback.is_some(),
+        });
+        loop {
+            step = match step {
+                ImageStoppedStep::ReadParked => {
+                    let Some(leg) = rollback else {
+                        return Ok(None);
+                    };
+                    let parked =
+                        image_runtime(&original, &target.original.runtime_version, leg.generation);
+                    let observed = policy
+                        .inspect_retained_startup_policy(&parked)
+                        .await
+                        .ok()
+                        .filter(|observed| qualify(&parked, observed));
+                    image_stopped_read(ImageStoppedRead::Parked(observed))
+                }
+                ImageStoppedStep::ReadAdmission(observed) => {
+                    let current = self
+                        .store
+                        .read_image_update_unlaunched_source(ctx)
+                        .await
+                        .map_err(store_error)?;
+                    image_stopped_read(ImageStoppedRead::Retained {
+                        observed,
+                        admission_matches: current.as_ref() == Some(&admission),
+                    })
+                }
+                ImageStoppedStep::Done(stopped) => return Ok(stopped),
+                _ => return Ok(None),
+            };
         }
-        if stopped.is_none()
-            || self
-                .store
-                .read_image_update_unlaunched_source(ctx)
-                .await
-                .map_err(store_error)?
-                .as_ref()
-                != Some(&admission)
-        {
-            return Ok(None);
-        }
-        Ok(stopped)
     }
 
+    // formal: blocked — Close the launch before checking physical stop and use the retained anchor reservation. | MongoDB, Tokio timeout and Runtime provider ports | Read anchor time, stop or park the exact provider, and reread the held reservation between inspection and park. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_refuses_park_after_the_held_reservation_changes
     pub(super) async fn recover(
         &self,
         ctx: &OperationContext,
@@ -344,7 +375,8 @@ impl NativeImageUpdate {
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
             .await?;
         let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
-        let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
+        let suspended = if image_physical_stop(self.adapter.verify_suspended_runtime(&anchor).await)
+        {
             // The anchor may have stopped or the previous park may already have applied.
             suspended_anchor(target.original, leg.generation)
         } else {
@@ -413,6 +445,7 @@ impl NativeImageUpdate {
             .map_err(store_error)
     }
 
+    // formal: blocked — Confirm the exact replay and fence the original launch before returning its permit. | Scoped receiver and Runtime provider fence | Compare the complete original permit and fence its actual transition when present. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
     async fn close_launch(
         &self,
         ctx: &OperationContext,
@@ -425,11 +458,11 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;
-        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?.is_some_and(|replay| {
-            permit
-                .as_ref()
-                .is_none_or(|stored| !stored.matches_permit(&replay))
-        }) {
+        let replay = crate::sandbox::worker::image_update_replay_permit(ctx, effect)?;
+        if !image_launch_permit(
+            permit.as_ref().map(ImageUpdatePermit::pin),
+            replay.as_ref().map(ImageUpdatePermit::pin),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         if let Some(permit) = &permit {
@@ -442,13 +475,14 @@ impl NativeImageUpdate {
         Ok(permit.map(|permit| permit.transition))
     }
 
+    // formal: blocked — Positive physical stop skips another Suspend. | Runtime provider observation and Suspend | Observe the requested source first and Suspend only when confirmation fails. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::expired_rollback_anchor_without_permit_parks_the_stopped_target
     async fn ensure_suspended(
         &self,
         ctx: &OperationContext,
         source: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<(), PhaseBError> {
-        if self.adapter.verify_suspended_runtime(source).await.is_ok() {
+        if image_physical_stop(self.adapter.verify_suspended_runtime(source).await) {
             return Ok(());
         }
         self.suspend(ctx, source, effect).await
@@ -476,15 +510,20 @@ fn image_runtime(
 
 /// Each rollback attempt combines the durable target closure with a fresh
 /// observation of the anchor under the currently held operation lease.
+// formal: blocked — Bind physical finality to the original allocation, operation and fence. | Runner authority and quiescence rules | Open the allocation proof using the exact retained finality and current custody after the Runner authority check. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
 fn rollback_proof(
     ctx: &OperationContext,
     finality: &ImageUpdateTargetFinality,
 ) -> Result<QuiescenceProof, PhaseBError> {
-    if !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
-        || finality.operation_id != ctx.lease.op_id
-        || finality.origin_fence != ctx.lease.originating_fence()
-        || finality.target_generation != ctx.runtime_generation
-    {
+    if !image_rollback_authority(
+        matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. }),
+        &ctx.lease.op_id,
+        ctx.lease.originating_fence(),
+        ctx.runtime_generation,
+        &finality.operation_id,
+        finality.origin_fence,
+        finality.target_generation,
+    ) {
         return Err(PhaseBError::CustodyLost);
     }
     QuiescenceProof::confirm(

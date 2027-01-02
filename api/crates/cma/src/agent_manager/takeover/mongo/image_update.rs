@@ -1,8 +1,12 @@
 use super::*;
 use crate::store::ImageUpdateEffect;
+use cma_operation_runner::fenced_timeout::image_provider_rules::{
+    image_takeover_anchor, image_takeover_original_read, ImageTakeoverOriginalRead,
+};
 use cma_operation_runner::receiver::{image_update_receiver_plan, ImageUpdateReceiverPlan};
 
 impl MongoOperationGrant {
+    // formal: blocked — Drive the exact image receiver takeover plan under the current numbered claim. | MongoDB receiver and placement reads | Read bound replacement before anchor, or the original and absent launch before granting; cap the rollback replacement at the matching anchor's deadline. | agent_manager::containment::mongo_tests::takeover::admitted_image_update_confirms_the_original_receiver_under_the_exact_attempt
     pub(super) async fn observe_image_update(
         &self,
         scope: &WorkScope<'_>,
@@ -44,14 +48,15 @@ impl MongoOperationGrant {
                         .sandbox_phases("rotating")
                         .server_time_ms()
                         .await?;
-                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
+                    let anchor = self.store.read_anchored_image_rollback(ctx).await?;
+                    let Some(deadline) = image_takeover_anchor(
+                        target.runtime.generation,
+                        anchor.map(|anchor| (anchor.generation, anchor.deadline_at_ms)),
+                    ) else {
                         return Ok(None);
                     };
-                    if target.runtime.generation != anchor.generation {
-                        return Ok(None);
-                    }
                     let Some(anchor_until) =
-                        self.active_deadline(scope, shard, started, now, anchor.deadline_at_ms)
+                        self.active_deadline(scope, shard, started, now, deadline)
                     else {
                         return Ok(None);
                     };
@@ -75,12 +80,8 @@ impl MongoOperationGrant {
                         .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
                         .await?
                 } else {
-                    if self
-                        .store
-                        .read_anchored_image_rollback(ctx)
-                        .await?
-                        .is_some()
-                    {
+                    let anchor = self.store.read_anchored_image_rollback(ctx).await?;
+                    if !image_takeover_original_read(ImageTakeoverOriginalRead::Anchor(anchor)) {
                         return Ok(None);
                     }
                     self.store
@@ -90,7 +91,7 @@ impl MongoOperationGrant {
                         )
                         .await?
                 };
-                if !matches!(prior_launch, Confirmed::Replayed(None)) {
+                if !image_takeover_original_read(ImageTakeoverOriginalRead::Launch(prior_launch)) {
                     return Ok(None);
                 }
                 (original, until)

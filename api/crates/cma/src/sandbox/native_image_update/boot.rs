@@ -1,7 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use cma_operation_runner::fenced_timeout::image_update_rules::image_boot_ready;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use cma_operation_runner::fenced_timeout::image_provider_rules::{
+    image_boot_admission, image_boot_observation, image_launch_permit, ImageBootObservation,
+    ImageBootStep, ImageProviderReplayLeg,
+};
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
     RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
@@ -13,6 +15,7 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit};
 
 impl NativeImageUpdate {
+    // formal: blocked — Drive the admitted native image launch and bind its exact observed receiver. | Funding, MongoDB, and Runtime provider ports | Read Home before funding, confirm the original permit after funding, validate RuntimeStatus for the original handle, then bind only a fresh ready boot. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
     pub(super) async fn boot(
         &self,
         ctx: &OperationContext,
@@ -26,12 +29,15 @@ impl NativeImageUpdate {
             .lifecycle
             .home
             .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or(PhaseBError::Fatal)?;
-        let identity = home.identity().map_err(|_| PhaseBError::Fatal)?;
+            .and_then(|home| home.attachment());
+        let (identity, predecessor, leg) = image_boot_admission(
+            home.as_ref().map(|home| home.identity()),
+            permit.predecessor.as_ref(),
+            ctx.lease.phase,
+        )
+        .ok_or(PhaseBError::Fatal)?;
         let mut spec = original.spec.clone();
         spec.runtime_image = Some(image.to_owned());
-        let predecessor = permit.predecessor.as_ref().ok_or(PhaseBError::Fatal)?;
         spec.retained_journal_recovery = Some(predecessor.journal_recovery);
         let mut successor = RuntimeProvisionRequest::new(generation, spec);
         let mut funding_basis = sandbox.clone();
@@ -42,22 +48,24 @@ impl NativeImageUpdate {
             .ensure_coverage(&funding_basis, SystemTime::now())
             .await
             .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        let effect = match ctx.lease.phase {
-            OpExecPhase::Executing => ImageUpdateEffect::StartTarget,
-            OpExecPhase::FencingRollback => ImageUpdateEffect::StartAnchor,
+        let effect = match leg {
+            ImageProviderReplayLeg::Target => ImageUpdateEffect::StartTarget,
+            ImageProviderReplayLeg::Anchor => ImageUpdateEffect::StartAnchor,
         };
-        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| !replay.matches_permit(permit))
-        {
+        let replay = crate::sandbox::worker::image_update_replay_permit(ctx, effect)?;
+        if !image_launch_permit(
+            Some(permit.pin()),
+            replay.as_ref().map(ImageUpdatePermit::pin),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         // Funding can outlast this attempt's lease or the leg's deadline.
         // Recheck the admitted permit before calling the provider.
-        if self
-            .read_permit(ctx, effect)
-            .await?
-            .is_none_or(|stored| !stored.matches_permit(permit))
-        {
+        let stored = self.read_permit(ctx, effect).await?;
+        if !image_launch_permit(
+            stored.as_ref().map(ImageUpdatePermit::pin),
+            Some(permit.pin()),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         let reservation = self
@@ -104,7 +112,13 @@ impl NativeImageUpdate {
                 }
                 mapped
             })?;
-        if runtime != original.handle {
+        if !matches!(
+            image_boot_observation::<()>(ImageBootObservation::Handle {
+                requested: original.handle.as_str(),
+                returned: runtime.as_str(),
+            }),
+            ImageBootStep::ReadStatus,
+        ) {
             return Err(PhaseBError::Fatal);
         }
         let observed = self
@@ -112,23 +126,24 @@ impl NativeImageUpdate {
             .runtime_status(&runtime)
             .await
             .map_err(adapter_error)?;
-        observed
-            .validate_for(&RuntimeStatusRequest {
-                sandbox_id: sandbox.id.to_string(),
-                generation,
-                home_identity: identity,
-            })
-            .map_err(|error| adapter_error(error.into()))?;
-        if !image_boot_ready(
-            observed.installation_ready,
-            observed.restore_pending,
-            sandbox
+        let validation = observed.validate_for(&RuntimeStatusRequest {
+            sandbox_id: sandbox.id.to_string(),
+            generation,
+            home_identity: identity,
+        });
+        match image_boot_observation(ImageBootObservation::Status {
+            validation,
+            installation_ready: observed.installation_ready,
+            restore_pending: observed.restore_pending,
+            previous_boot: sandbox
                 .runtime
                 .as_ref()
                 .and_then(|runtime| runtime.boot_id.as_deref()),
-            &observed.boot_id,
-        ) {
-            return Err(PhaseBError::Fatal);
+            observed_boot: &observed.boot_id,
+        }) {
+            ImageBootStep::BindReceiver => (),
+            ImageBootStep::InvalidStatus(error) => return Err(adapter_error(error.into())),
+            ImageBootStep::Refused | ImageBootStep::ReadStatus => return Err(PhaseBError::Fatal),
         }
         let context = crate::sandbox::receiver_incarnation::bind_verified_receiver(
             &self.store,

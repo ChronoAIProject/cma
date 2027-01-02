@@ -183,6 +183,46 @@ async fn run_rollback_anchor(
         assert_eq!(evidence.generation, target.generation);
         assert_eq!(evidence.image, TARGET);
         assert_eq!(evidence.home_identity, topology.home_identity);
+
+        // The provider still reports the same stopped source, but the
+        // admitted rollback changes while that observation is in flight.
+        use mongodb::bson::{doc, Document};
+        let rows = client.database(&db).collection::<Document>("sandboxes");
+        let id = original.id.to_string();
+        let changed_deadline = expired - 1;
+        let changed_rows = rows.clone();
+        let changed_id = id.clone();
+        adapter.after_next_stopped_inspection(Box::pin(async move {
+            let changed = changed_rows
+                .update_one(
+                    doc! {"_id": changed_id, "op_image_update_rollback.deadline_at_ms": expired},
+                    doc! {"$set": {"op_image_update_rollback.deadline_at_ms": changed_deadline}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(changed.modified_count, 1);
+        }));
+        assert!(restarted_effects
+            .0
+            .prove_stopped_without_image_update_launch(&successor)
+            .await
+            .unwrap()
+            .is_none());
+        let (current, _, current_rollback) = store
+            .read_image_update_unlaunched_source(&successor)
+            .await
+            .unwrap()
+            .expect("the changed admission is still readable");
+        assert_eq!(current, before);
+        assert_eq!(current_rollback.unwrap().deadline_at_ms, changed_deadline);
+        let restored = rows
+            .update_one(
+                doc! {"_id": id, "op_image_update_rollback.deadline_at_ms": changed_deadline},
+                doc! {"$set": {"op_image_update_rollback.deadline_at_ms": expired}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.modified_count, 1);
     }
 
     adapter.hold_target_absence.store(true, Ordering::SeqCst);
