@@ -58,8 +58,10 @@ mod heartbeat;
 pub use heartbeat::{ConfirmedMembership, MembershipUpdate};
 #[path = "coordinator_legacy_acquire.rs"]
 mod legacy_acquire;
+#[cfg(feature = "qualification-hooks")]
 #[path = "coordinator_qualification.rs"]
 mod qualification;
+#[cfg(feature = "qualification-hooks")]
 pub use qualification::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 #[path = "coordinator_renewal.rs"]
 mod renewal;
@@ -76,6 +78,18 @@ type AcquiredWake = Arc<dyn Fn(&AgentId) + Send + Sync>;
 /// One process incarnation. Membership or authority invariant loss revokes it;
 /// an unavailable renewal cancels only its still-live captured Agent authority,
 /// and an unavailable member heartbeat skips one tick while membership holds.
+#[cfg_attr(
+    not(feature = "qualification-hooks"),
+    doc = r#"
+The renewal hook installer is available only with the qualification feature.
+
+```compile_fail,E0599
+use cma_operation_runner::agent_ownership::OwnershipCoordinator;
+
+let _ = OwnershipCoordinator::attach_qualification_renewal;
+```
+"#
+)]
 pub struct OwnershipCoordinator {
     pub instance_id: String,
     pub store: Arc<dyn OwnershipStore>,
@@ -83,6 +97,7 @@ pub struct OwnershipCoordinator {
     capacity: usize,
     cleanup_slots: tokio::sync::Semaphore,
     owned: std::sync::Mutex<BTreeMap<AgentId, Slot<Authority, LeaseWrite>>>,
+    #[cfg(feature = "qualification-hooks")]
     qualification_renewal: std::sync::OnceLock<
         Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>,
     >,

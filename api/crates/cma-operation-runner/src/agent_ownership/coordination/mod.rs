@@ -28,10 +28,12 @@ pub use coordinator::{
     bounded, ConfirmedMembership, LifecycleLeaseClaim, LifecycleResource, MembershipUpdate,
     OwnershipCoordinator, TrackedLifecycleLease,
 };
+#[cfg(feature = "qualification-hooks")]
 pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 
 use cma_types::{AgentId, SandboxId};
 
+#[cfg(feature = "qualification-hooks")]
 pub mod qualification;
 
 use crate::agent_ownership::remaining_ns;

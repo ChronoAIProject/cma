@@ -24,6 +24,7 @@ impl Authority {
     }
 
     // formal: core — Use the qualification port's optional attempt and deliver the proved reply to its retained waiter. | agent_ownership::renewal_settlement::renewal_reply
+    #[cfg(feature = "qualification-hooks")]
     pub(in crate::agent_ownership::coordination) async fn renew_store_qualified(
         &self,
         window: crate::agent_ownership::coordination::RenewalWindow,

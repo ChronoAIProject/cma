@@ -6,8 +6,10 @@ use crate::agent_ownership::settlement_rules::{
     ChallengeEnd, ChallengePath, StoppedReceiver,
 };
 use crate::agent_ownership::store_renewal_rules::admitted_renewal;
+#[cfg(feature = "qualification-hooks")]
+use crate::agent_ownership::transport_rules::fault_names_receiver;
 use crate::agent_ownership::transport_rules::{
-    fault_names_receiver, live_settlement, may_mask_a_receiver_failure, owner_check_end,
+    live_settlement, may_mask_a_receiver_failure, owner_check_end,
     recorded_reason, revocation_cause, settlement_refusal, LiveSettlement, OwnerCheck,
     SettlementRefusal,
 };
@@ -37,6 +39,7 @@ pub(super) struct RegisteredReceiver {
     settlement_watch: ReceiverSettlementWatch,
 }
 
+#[cfg(feature = "qualification-hooks")]
 pub(super) struct QualificationRevoke {
     pub receiver: String,
     pub fault: std::sync::Weak<
@@ -47,6 +50,7 @@ pub(super) struct QualificationRevoke {
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
     // formal: core — Read the armed fault under its lock and consume it for its own receiver. | Weak and Mutex | A dropped fault cannot be consumed. | agent_ownership::transport_rules::fault_names_receiver
+    #[cfg(feature = "qualification-hooks")]
     fn qualification_revoke_fault(
         &self,
         receiver: &str,

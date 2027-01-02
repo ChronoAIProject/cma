@@ -74,6 +74,7 @@ impl OwnershipCoordinator {
             return Ok(());
         };
         let renewal = tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), async {
+            #[cfg(feature = "qualification-hooks")]
             if let Some(hook) = self.qualification_renewal.get() {
                 let window = super::qualification::RenewalWindow { started, now_ms };
                 if self.contains_failures() {
