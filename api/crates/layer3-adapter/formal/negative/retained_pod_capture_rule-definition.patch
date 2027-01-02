@@ -1,7 +1,6 @@
 --- a/src/provider/retained_receiver_rules_spec.rs
 +++ b/src/provider/retained_receiver_rules_spec.rs
-@@ -85,3 +85,3 @@
-     accepted <==> match (version, reread_version) {
--        (Some(before), Some(after)) => runtime_confirmed && same_binding && before@ == after@
-+        (Some(before), Some(after)) => runtime_confirmed && same_binding && before@ == before@
-             && before@.len() > 0 && member_uid@.len() > 0 && pod_uid@.len() > 0,
+@@ -95,3 +95,2 @@
+         &&& before.ipv6 == after.ipv6
+-        &&& before.ip_bits == after.ip_bits
+         &&& (before.runtime_generation, before.runtime_restart_count)

@@ -129,13 +129,40 @@ pub fn check_retained_runtime_boot() {
 }
 
 pub fn check_retained_pod_capture() {
-    proof { reveal_strlit("revision"); reveal_strlit("other"); reveal_strlit("member"); reveal_strlit("pod"); }
-    let same = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true, true);
-    let changed = retained_pod_capture(Some("revision"), Some("other"), "member", "pod", true, true);
-    let replaced = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", true, false);
-    assert(!changed); // checks retained_pod_capture_rule with retained_receiver_client::check_retained_pod_capture in retained_receiver::capture_keeps_the_same_member_revision_and_pod
-    let unconfirmed = retained_pod_capture(Some("revision"), Some("revision"), "member", "pod", false, true);
-    assert(same && !replaced && !unconfirmed);
+    proof {
+        reveal_strlit("revision"); reveal_strlit("other"); reveal_strlit("member");
+        reveal_strlit("pod"); reveal_strlit("handle"); reveal_strlit("boot"); reveal_strlit("");
+    }
+    let status = RetainedRuntimeStatus {
+        expected_handle: "handle", expected_boot: "boot",
+        observed_handle: "handle", observed_boot: "boot", running: true,
+    };
+    let pod = RetainedPodBinding {
+        sandbox_name: "member", sandbox_uid: "member", pod_name: "pod", pod_uid: "pod",
+        ipv6: false, ip_bits: 1, runtime_generation: Some(5),
+        runtime_container_id: Some("pod"), runtime_restart_count: Some(0),
+    };
+    let rev = Some("revision");
+    let same = retained_pod_capture(rev, rev, pod, pod, status);
+    let moved = retained_pod_capture(rev, rev, pod, RetainedPodBinding { ip_bits: 2, ..pod }, status);
+    assert(!moved); // checks retained_pod_capture_rule with retained_receiver_client::check_retained_pod_capture in retained_receiver::capture_keeps_the_same_member_revision_and_pod
+    assert(same);
+    let changed = retained_pod_capture(rev, Some("other"), pod, pod, status);
+    let absent = retained_pod_capture(None, None, pod, pod, status);
+    let blank = retained_pod_capture(Some(""), Some(""), pod, pod, status);
+    assert(!changed && !absent && !blank);
+    let new_member = retained_pod_capture(rev, rev, pod, RetainedPodBinding { sandbox_uid: "other", ..pod }, status);
+    let new_pod = retained_pod_capture(rev, rev, pod, RetainedPodBinding { pod_uid: "other", ..pod }, status);
+    let family = retained_pod_capture(rev, rev, pod, RetainedPodBinding { ipv6: true, ..pod }, status);
+    assert(!new_member && !new_pod && !family);
+    let container = retained_pod_capture(rev, rev, pod, RetainedPodBinding { runtime_container_id: None, ..pod }, status);
+    let restarted = retained_pod_capture(rev, rev, pod, RetainedPodBinding { runtime_restart_count: Some(1), ..pod }, status);
+    let generation = retained_pod_capture(rev, rev, pod, RetainedPodBinding { runtime_generation: Some(6), ..pod }, status);
+    assert(!container && !restarted && !generation);
+    let stopped = retained_pod_capture(rev, rev, pod, pod, RetainedRuntimeStatus { running: false, ..status });
+    let wrong_boot = retained_pod_capture(rev, rev, pod, pod, RetainedRuntimeStatus { observed_boot: "other", ..status });
+    let wrong_handle = retained_pod_capture(rev, rev, pod, pod, RetainedRuntimeStatus { observed_handle: "other", ..status });
+    assert(!stopped && !wrong_boot && !wrong_handle);
 }
 
 }

@@ -72,58 +72,70 @@ fn verified_status_names_the_running_boot() {
 
 #[test]
 fn capture_keeps_the_same_member_revision_and_pod() {
-    use layer3_adapter::provider::retained_receiver_rules::retained_pod_capture;
-    assert!(retained_pod_capture(
-        Some("rev"),
-        Some("rev"),
-        "member",
-        "pod",
-        true,
-        true
-    ));
-    assert!(!retained_pod_capture(
-        Some("rev"),
-        Some("other"),
-        "member",
-        "pod",
-        true,
-        true
-    ));
-    assert!(!retained_pod_capture(
-        Some("rev"),
-        Some("rev"),
-        "member",
-        "pod",
-        true,
-        false
-    ));
-    assert!(!retained_pod_capture(
-        None, None, "member", "pod", true, true
-    ));
-    assert!(!retained_pod_capture(
-        Some("rev"),
-        Some("rev"),
-        "member",
-        "",
-        true,
-        true
-    ));
-    assert!(!retained_pod_capture(
-        Some("rev"),
-        Some("rev"),
-        "",
-        "pod",
-        true,
-        true
-    ));
-    assert!(!retained_pod_capture(
-        Some("rev"),
-        Some("rev"),
-        "member",
-        "pod",
-        false,
-        true,
-    ));
+    use layer3_adapter::provider::retained_receiver_rules::{
+        retained_pod_capture, RetainedPodBinding, RetainedRuntimeStatus,
+    };
+    let status = RetainedRuntimeStatus {
+        expected_handle: "handle",
+        expected_boot: "boot",
+        observed_handle: "handle",
+        observed_boot: "boot",
+        running: true,
+    };
+    let pod = RetainedPodBinding {
+        sandbox_name: "sandbox",
+        sandbox_uid: "member",
+        pod_name: "runtime",
+        pod_uid: "pod",
+        ipv6: false,
+        ip_bits: 1,
+        runtime_generation: Some(5),
+        runtime_container_id: Some("container"),
+        runtime_restart_count: Some(0),
+    };
+    let rev = Some("rev");
+    assert!(retained_pod_capture(rev, rev, pod, pod, status));
+    for (before, after) in [(None, None), (None, rev), (rev, None), (Some(""), Some("")), (rev, Some("other"))] {
+        assert!(!retained_pod_capture(before, after, pod, pod, status));
+    }
+    for incomplete in [
+        RetainedPodBinding { sandbox_uid: "", ..pod },
+        RetainedPodBinding { pod_uid: "", ..pod },
+    ] {
+        assert!(!retained_pod_capture(rev, rev, incomplete, incomplete, status));
+    }
+    for changed in [
+        RetainedPodBinding { sandbox_name: "other", ..pod },
+        RetainedPodBinding { sandbox_uid: "other", ..pod },
+        RetainedPodBinding { pod_name: "other", ..pod },
+        RetainedPodBinding { pod_uid: "other", ..pod },
+        RetainedPodBinding { ipv6: true, ..pod },
+        RetainedPodBinding { ip_bits: 2, ..pod },
+        RetainedPodBinding { runtime_generation: Some(6), ..pod },
+        RetainedPodBinding { runtime_generation: None, ..pod },
+        RetainedPodBinding { runtime_container_id: Some("other"), ..pod },
+        RetainedPodBinding { runtime_container_id: None, ..pod },
+        RetainedPodBinding { runtime_restart_count: Some(1), ..pod },
+        RetainedPodBinding { runtime_restart_count: None, ..pod },
+    ] {
+        assert!(!retained_pod_capture(rev, rev, pod, changed, status));
+        assert!(!retained_pod_capture(rev, rev, changed, pod, status));
+    }
+    let legacy = RetainedPodBinding {
+        runtime_generation: None,
+        runtime_container_id: None,
+        runtime_restart_count: None,
+        ..pod
+    };
+    assert!(retained_pod_capture(rev, rev, legacy, legacy, status));
+    for invalid in [
+        RetainedRuntimeStatus { running: false, ..status },
+        RetainedRuntimeStatus { observed_handle: "other", ..status },
+        RetainedRuntimeStatus { observed_boot: "other", ..status },
+        RetainedRuntimeStatus { expected_boot: "", observed_boot: "", ..status },
+    ] {
+        assert!(!retained_pod_capture(rev, rev, pod, pod, invalid));
+    }
 }
 
 #[test]
