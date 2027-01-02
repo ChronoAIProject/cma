@@ -197,7 +197,7 @@ impl SandboxBackgroundCheckpoint {
                 .is_none_or(|latest| latest.epoch < self.plan.snapshot.epoch)
     }
 
-    // formal: no decision — Validate the typed snapshot, export, view, Job and upload in their recorded order. Apply cma_sandbox_domain::retained_checkpoint_callers::background_checkpoint_facts_valid, cma_sandbox_domain::retained_checkpoint_callers::checked_background_snapshot and cma_sandbox_domain::retained_checkpoint_callers::checked_background_upload to the actual observations. Case sandbox::background_checkpoint::tests::retained_background_checkpoint_checks_each_original_progress_record
+    // formal: no decision — Validate the typed snapshot, export, view, Job and upload in recorded order. Use cma_sandbox_domain::retained_checkpoint_callers::background_checkpoint_facts_valid, cma_sandbox_domain::retained_checkpoint_callers::checked_background_snapshot and cma_sandbox_domain::retained_checkpoint_callers::checked_background_upload on the original observations. Classify the actual Job phase with cma_sandbox_contract::home_snapshot_job::HomeSnapshotExportJobPhase::is_ready, then apply cma_sandbox_domain::background_checkpoint_validation::background_capture_view and cma_sandbox_domain::background_checkpoint_validation::background_capture_publication. Case sandbox::background_checkpoint::tests::retained_background_checkpoint_checks_each_original_progress_record
     pub(super) fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.plan.snapshot.validate().map_err(|_| invalid())?;
         if !background_checkpoint_facts_valid(BackgroundCheckpointFacts {
@@ -261,7 +261,7 @@ impl SandboxBackgroundCheckpoint {
                     &request.view.volume_reference,
                     &request.view.volume_generation,
                 ),
-                job.phase == HomeSnapshotExportJobPhase::Ready,
+                job.phase.is_ready(),
                 job.view.bound_volume.as_deref(),
             ) {
                 return Err(invalid());
@@ -272,7 +272,7 @@ impl SandboxBackgroundCheckpoint {
             self.progress
                 .job
                 .as_ref()
-                .map(|job| job.phase == HomeSnapshotExportJobPhase::Ready),
+                .map(|job| job.phase.is_ready()),
             invalid(),
         )?;
         if let Some(uploaded) = uploaded {
