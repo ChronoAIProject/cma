@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -38,3 +38,3 @@
+             &&& (plan.phase is Executing) == (recorded is None)
+-            &&& plan.awaits_deadline == (recorded is None && plan.cause is Deadline)
++            &&& plan.awaits_deadline ==> plan.cause is Deadline
+         },

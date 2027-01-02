@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -59,4 +59,4 @@
+     &&& (retry is PastDeadline) == (deadline_at_ms < ready_at_ms)
+     &&& (retry is Exhausted) == (ready_at_ms <= deadline_at_ms && attempt == u32::MAX)
+-    &&& retry matches RetryAdmission::Attempt(next) ==> next == attempt + 1
++    &&& retry matches RetryAdmission::Attempt(next) ==> next > attempt
+ }

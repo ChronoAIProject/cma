@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn marker_saves_usage_rule(written: &Confirmed<()>, parked: bool, saves: bool) -> bool {
+-    saves == (parked && written is Applied)
++    saves <== (parked && written is Applied)
+ }
