@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/agent_local_fence_rules_spec.rs
++++ b/src/fenced_timeout/agent_local_fence_rules_spec.rs
+@@ -33,3 +33,4 @@
+         &&& plan.remove_active == local_fence_removes(active, requested_generation, fence)
+-        &&& plan.remove_staged == local_fence_removes(staged, requested_generation, fence)
++        &&& (local_fence_removes(staged, requested_generation, fence) ==> plan.remove_staged)
++        &&& (plan.remove_staged ==> local_fence_removes(staged, None, fence))
+     })

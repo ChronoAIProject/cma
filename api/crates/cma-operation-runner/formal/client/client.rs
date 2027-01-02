@@ -817,3 +817,6 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+#[path = "agent_local_fence_client.rs"]
+mod agent_local_fence_client;

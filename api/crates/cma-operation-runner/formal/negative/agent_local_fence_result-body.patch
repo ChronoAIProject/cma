@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/agent_local_fence_rules.rs
++++ b/src/fenced_timeout/agent_local_fence_rules.rs
+@@ -31,3 +31,3 @@
+     if generation < previous_generation
+-        || (generation == previous_generation && fence < previous_fence)
++        || (generation == previous_generation && fence <= previous_fence)
+     {

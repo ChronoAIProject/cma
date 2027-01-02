@@ -4531,3 +4531,16 @@ items = [
     "fenced_timeout::delete_agent_rules::delete_receiver_action",
     "fenced_timeout::delete_agent_rules::delete_receiver_budget_ms",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the exact local Agent receiver fence and entries to remove."
+items = [
+    "fenced_timeout::agent_local_fence_rules",
+    "fenced_timeout::agent_local_fence_rules::LocalFenceUpdate",
+    "fenced_timeout::agent_local_fence_rules::LocalFenceUpdate::fence",
+    "fenced_timeout::agent_local_fence_rules::LocalFenceUpdate::generation",
+    "fenced_timeout::agent_local_fence_rules::LocalFenceUpdate::remove_active",
+    "fenced_timeout::agent_local_fence_rules::LocalFenceUpdate::remove_staged",
+    "fenced_timeout::agent_local_fence_rules::agent_local_fence",
+]
