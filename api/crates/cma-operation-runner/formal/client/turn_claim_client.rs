@@ -9,11 +9,29 @@ pub fn check_turn_queue() {
     let ready = TurnQueueRow { before_restart: false, holds_messages: false, message: true, ready: true };
     let stop = TurnQueueRow { message: false, ..ready };
     let stale = TurnQueueRow { before_restart: true, ..held };
-    let first = turn_queue(&[held, ready, stop, stop]);
-    let next = turn_queue(&[stale, ready, stop]);
-    let blocked = turn_queue(&[held, ready]);
+    let first_rows = [held, ready, stop, stop];
+    let next_rows = [stale, ready, stop];
+    let blocked_rows = [held, ready];
+    let first = turn_queue(&first_rows);
+    let next = turn_queue(&next_rows);
+    let blocked = turn_queue(&blocked_rows);
     let empty = turn_queue(&[]);
-    assert(first == Some(2usize) && next == Some(1usize) && blocked is None && empty is None); // checks turn_queue_result with turn_claim_client::check_turn_queue in fenced_timeout::turn_claim::held_messages_do_not_hide_the_first_ready_control
+    assert(first == Some(2usize) && next == Some(1usize) && blocked is None && empty is None) by { // checks turn_queue_result with turn_claim_client::check_turn_queue in fenced_timeout::turn_claim::held_messages_do_not_hide_the_first_ready_control
+        assert(turn_messages_held(&first_rows, 1));
+        assert(turn_messages_held(&first_rows, 2));
+        assert(!turn_row_eligible(&first_rows, 0));
+        assert(!turn_row_eligible(&first_rows, 1));
+        assert(turn_row_eligible(&first_rows, 2));
+        assert(!turn_messages_held(&next_rows, 2)) by {
+            assert forall|j: int| 0 <= j < 2 implies next_rows@[j].before_restart || !next_rows@[j].holds_messages by {};
+        }
+        assert(!turn_row_eligible(&next_rows, 0));
+        assert(turn_row_eligible(&next_rows, 1));
+        assert(turn_messages_held(&blocked_rows, 1));
+        assert(turn_messages_held(&blocked_rows, 2));
+        assert(!turn_row_eligible(&blocked_rows, 0));
+        assert(!turn_row_eligible(&blocked_rows, 1));
+    }
 }
 
 pub fn check_turn_interrupt() {
