@@ -18,6 +18,7 @@ impl AccountQuotaReader for AccountLimits {
             other => panic!("the limits of {other} were read"),
         };
         AccountQuota {
+            sandbox_creation_services: vec!["service-a".into(), "service-b".into()],
             sandboxes: Some(SandboxQuota {
                 limit: 5,
                 used,
@@ -38,7 +39,12 @@ impl AccountQuotaReader for AccountLimits {
 async fn used(assertion: &Value, path: &str) -> Value {
     let (status, body) = send(&app(false), "GET", path, Some(assertion)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    serde_json::from_str::<Value>(&body).unwrap()["sandboxes"]["used"].clone()
+    let quota = serde_json::from_str::<Value>(&body).unwrap();
+    assert_eq!(
+        quota["sandbox_creation_services"],
+        json!(["service-a", "service-b"])
+    );
+    quota["sandboxes"]["used"].clone()
 }
 
 async fn refused(assertion: &Value) {

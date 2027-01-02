@@ -4,6 +4,8 @@ use utoipa::OpenApi as _;
 mod capacity;
 #[path = "create_refusal.rs"]
 mod create_refusal;
+#[path = "person_access.rs"]
+mod person_access;
 
 pub(super) const OWNER_LINKS: &str = r#"### Owner links for direct personal Agent Keys
 
@@ -135,5 +137,6 @@ pub fn assemble(
     super::identity::secure_operations(&mut document);
     capacity::describe(&mut document);
     create_refusal::describe(&mut document);
+    person_access::describe(&mut document);
     document
 }

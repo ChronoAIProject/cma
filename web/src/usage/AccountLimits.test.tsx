@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest';
 import { AccountLimits } from './AccountLimits';
 
 const quota: AccountQuota = {
+  sandbox_creation_services: ['service-a', 'service-b'],
   sandboxes: null,
   daily_model_budget: { status: 'inactive' },
   request_rates: {

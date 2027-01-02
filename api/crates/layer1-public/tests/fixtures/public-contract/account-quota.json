@@ -17,6 +17,7 @@
           "content-type": "application/json"
         },
         "body": {
+          "sandbox_creation_services": ["service-a", "service-b"],
           "sandboxes": {
             "limit": 4,
             "used": 3,
@@ -55,6 +56,7 @@
           "content-type": "application/json"
         },
         "body": {
+          "sandbox_creation_services": ["service-a", "service-b"],
           "sandboxes": null,
           "daily_model_budget": {
             "status": "inactive"

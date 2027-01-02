@@ -33,6 +33,7 @@ impl AccountQuotaReader for Reader {
             _ => panic!("unexpected quota lookup"),
         };
         AccountQuota {
+            sandbox_creation_services: vec!["service-a".into(), "service-b".into()],
             sandboxes: capacity,
             daily_model_budget: budget,
             request_rates: RequestRates {

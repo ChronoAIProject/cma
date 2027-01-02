@@ -26,6 +26,16 @@ pub(super) fn authoring_router(
     Ok(rest::profile_authoring_router(service, public_origin))
 }
 
+// formal: no decision — Use the same deployment defaults for profile validation and account reads.
+pub(super) fn default_spec(config: &Config) -> DefaultProfileSpec {
+    DefaultProfileSpec {
+        cpu_millis: config.default_profiles.cpu_millis,
+        memory_mib: config.default_profiles.memory_mib,
+        agent_model: config.default_profiles.agent_model.clone(),
+        agent_effort: config.default_profiles.agent_effort,
+    }
+}
+
 pub(super) async fn verify_profiles(
     stores: &MongoStores,
     config: &Config,
@@ -49,12 +59,7 @@ pub(super) async fn verify_profiles(
     stores
         .sandbox_profiles
         .verify_seeded_profiles(
-            &DefaultProfileSpec {
-                cpu_millis: config.default_profiles.cpu_millis,
-                memory_mib: config.default_profiles.memory_mib,
-                agent_model: config.default_profiles.agent_model.clone(),
-                agent_effort: config.default_profiles.agent_effort,
-            },
+            &default_spec(config),
             policy.capacity_bounds,
             policy.public_value_scanner.as_ref(),
         )

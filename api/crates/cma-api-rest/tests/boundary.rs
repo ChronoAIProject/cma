@@ -1365,6 +1365,7 @@ async fn account_reads_apply_binding_veto_and_owner_evidence_precedence() {
         async fn read(&self, caller: &Caller) -> AccountQuota {
             assert_eq!(caller.subject.as_str(), "account-owner");
             AccountQuota {
+                sandbox_creation_services: vec!["service-a".into(), "service-b".into()],
                 sandboxes: None,
                 daily_model_budget: DailyModelBudget::Inactive,
                 request_rates: RequestRates {
@@ -1446,7 +1447,13 @@ async fn account_reads_apply_binding_veto_and_owner_evidence_precedence() {
             let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
             let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             match (expected, accepted_code) {
-                (true, None) => assert_eq!(body["request_rates"]["default_per_minute"], 41),
+                (true, None) => {
+                    assert_eq!(body["request_rates"]["default_per_minute"], 41);
+                    assert_eq!(
+                        body["sandbox_creation_services"],
+                        serde_json::json!(["service-a", "service-b"])
+                    );
+                }
                 (true, Some(code)) => assert_eq!(body["code"], code),
                 (false, _) => assert_eq!(body["code"], refused_code),
             }

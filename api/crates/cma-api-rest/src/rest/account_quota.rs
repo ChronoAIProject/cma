@@ -17,6 +17,8 @@ use crate::{account_read_matches, AuthenticatedCaller};
 
 #[derive(Serialize, ToSchema)]
 pub struct AccountQuota {
+    /// Sorted, unique service names for a new Agent using the default Sandbox profile.
+    pub sandbox_creation_services: Vec<String>,
     /// Owner Sandbox slots, including charged Sandboxes that are retiring.
     #[schema(required = true)]
     pub sandboxes: Option<SandboxQuota>,

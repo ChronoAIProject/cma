@@ -43,6 +43,29 @@ struct DefaultProfileRecords {
 }
 
 impl DefaultProfileSpec {
+    // formal: no decision — Project the deployment's default Sandbox revision for seeding and quota discovery.
+    pub(crate) fn sandbox_content(&self) -> SandboxProfileContent {
+        SandboxProfileContent {
+            runtime_image: None,
+            cpu_millis: self.cpu_millis,
+            memory_mib: self.memory_mib,
+            service_scopes: crate::config::REQUIRED_BASELINE_SERVICES
+                .iter()
+                .map(|id| layer2_core::ServiceId::new(*id))
+                .collect(),
+            agent_provider: AgentProvider::Codex,
+            model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: DEFAULT_MAX_WORKSPACES,
+            max_agents_per_workspace: DEFAULT_MAX_AGENTS_PER_WORKSPACE,
+            workspace_profiles: vec![WorkspaceProfileRef::new(
+                WorkspaceProfileId(DEFAULT_WORKSPACE_PROFILE_ID.into()),
+                DEFAULT_PROFILE_REVISION,
+            )],
+            software_install_commands: Vec::new(),
+            environment_variables: Vec::new(),
+        }
+    }
+
     async fn records(
         &self,
         bounds: ProfileCapacityBounds,
@@ -112,25 +135,7 @@ impl DefaultProfileSpec {
             visibility: ProfileVisibility::Public,
             forked_from: None,
             uses_count: 0,
-            draft: SandboxProfileContent {
-                runtime_image: None,
-                cpu_millis: self.cpu_millis,
-                memory_mib: self.memory_mib,
-                service_scopes: crate::config::REQUIRED_BASELINE_SERVICES
-                    .iter()
-                    .map(|id| layer2_core::ServiceId::new(*id))
-                    .collect(),
-                agent_provider: AgentProvider::Codex,
-                model_access: ModelAccess::ChronoaiManaged,
-                max_workspaces: DEFAULT_MAX_WORKSPACES,
-                max_agents_per_workspace: DEFAULT_MAX_AGENTS_PER_WORKSPACE,
-                workspace_profiles: vec![WorkspaceProfileRef::new(
-                    workspace.id.clone(),
-                    DEFAULT_PROFILE_REVISION,
-                )],
-                software_install_commands: Vec::new(),
-                environment_variables: Vec::new(),
-            },
+            draft: self.sandbox_content(),
             draft_version: 1,
             created_at: SEEDED_AT.into(),
             updated_at: SEEDED_AT.into(),

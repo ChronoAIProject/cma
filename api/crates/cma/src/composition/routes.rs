@@ -27,6 +27,12 @@ pub(super) fn accounts(
                 sandboxes,
                 budgets: stores.sandbox_model.clone(),
                 rates: config.rate_limits,
+                sandbox_creation_services: super::profiles::default_spec(config)
+                    .sandbox_content()
+                    .credential_services(&config.baseline_services)
+                    .into_iter()
+                    .map(|id| id.as_str().to_owned())
+                    .collect(),
             },
         )));
     if config.features.privacy_export_enabled {

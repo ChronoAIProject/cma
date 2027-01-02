@@ -1,0 +1,108 @@
+//! Recovery instructions on the exact operations that can request personal access.
+use utoipa::{
+    openapi::{Content, OpenApi, Ref, RefOr, Response},
+    PartialSchema, ToSchema,
+};
+
+#[derive(serde::Serialize, ToSchema)]
+struct PersonAccessProblem {
+    #[serde(rename = "type")]
+    problem_type: String,
+    title: String,
+    status: u16,
+    detail: String,
+    /// consent_required or person_required
+    code: String,
+    retryable: bool,
+    /// HTTPS link to review the requested services in NyxID, when supplied.
+    #[schema(max_length = 2048)]
+    consent_url: Option<String>,
+    /// Ordered steps for the person. Only repeat_this_call authorizes a repeat.
+    next_steps: Vec<String>,
+}
+
+const SUBMISSIONS: [&str; 6] = [
+    "/api/v1/agents",
+    "/api/v1/sandboxes",
+    "/api/v1/agents/{id}/input",
+    "/api/v1/responses",
+    "/api/v2/responses",
+    "/api/v2/agents/{agent_id}/responses",
+];
+
+// formal: no decision — Extend existing responses with a distinct problem media type for personal access.
+pub(super) fn describe(document: &mut OpenApi) {
+    document
+        .components
+        .get_or_insert_with(Default::default)
+        .schemas
+        .insert("PersonAccessProblem".into(), PersonAccessProblem::schema());
+    for path in SUBMISSIONS {
+        let Some(operation) = document
+            .paths
+            .paths
+            .get_mut(path)
+            .and_then(|item| item.post.as_mut())
+        else {
+            continue;
+        };
+        for (status, detail) in [
+            ("403", "person_required. Follow agree_in_nyxid when consent_url is present, then person_makes_this_call. The person performs the requested work once. Do not repeat that work with the key."),
+            ("409", "consent_required. Open consent_url. Follow agree_in_nyxid, then repeat_this_call."),
+        ] {
+            let response = operation.responses.responses.entry(status.into())
+                .or_insert_with(|| Response::new("Personal access required.").into());
+            if let RefOr::T(response) = response {
+                response.description.push(' ');
+                response.description.push_str(detail);
+                response.content.entry("application/problem+json".into()).or_insert_with(|| {
+                    Content::new(Some(Ref::from_schema_name("PersonAccessProblem")))
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn public_operations_explain_which_person_should_act_and_when_to_repeat() {
+        let doc = serde_json::to_value(crate::rest::openapi::document()).unwrap();
+        let fields = &doc["components"]["schemas"]["PersonAccessProblem"]["properties"];
+        assert_eq!(fields["consent_url"]["maxLength"], 2048);
+        assert_eq!(fields["next_steps"]["type"], "array");
+        let services = &doc["components"]["schemas"]["AccountQuota"]["properties"]
+            ["sandbox_creation_services"];
+        assert_eq!(services["items"]["type"], json!("string"));
+        for path in SUBMISSIONS {
+            let responses = &doc["paths"][path]["post"]["responses"];
+            if responses.is_null() {
+                assert!(path.ends_with("/responses"));
+                continue;
+            }
+            for (status, code, step) in [
+                ("403", "person_required", "person_makes_this_call"),
+                ("409", "consent_required", "repeat_this_call"),
+            ] {
+                let description = responses[status]["description"].as_str().unwrap();
+                assert!(
+                    description.contains(code) && description.contains(step),
+                    "{path}"
+                );
+                assert_eq!(
+                    responses[status]["content"]["application/problem+json"]["schema"]["$ref"],
+                    "#/components/schemas/PersonAccessProblem",
+                    "{path}"
+                );
+            }
+        }
+        assert!(
+            doc["paths"]["/api/v1/agents"]["get"]["responses"]["409"]["content"]
+                ["application/problem+json"]
+                .is_null()
+        );
+    }
+}
