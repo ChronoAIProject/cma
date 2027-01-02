@@ -345,3 +345,51 @@ pub fn prepared_process_observation<E>(observed: Result<bool, E>) -> PreparedPro
         Ok(true) => PreparedProcess::Same,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreparedInspectionContinuation<T> {
+    Check(T),
+    Finish(PreparedInspectionAction),
+}
+
+// Rule — Only a selected process check may read the actual status. A missing status refuses, and every other first inspection answer is retained unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures prepared_inspection_continuation_result(action, status, next)))]
+pub fn prepared_inspection_continuation<T>(
+    action: PreparedInspectionAction,
+    status: Option<T>,
+) -> PreparedInspectionContinuation<T> {
+    match action {
+        PreparedInspectionAction::CheckProcess => match status {
+            Some(status) => PreparedInspectionContinuation::Check(status),
+            None => PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus),
+        },
+        other => PreparedInspectionContinuation::Finish(other),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreparedInspectionRefusal {
+    Rejected(&'static str),
+    Unavailable(&'static str),
+}
+
+// Rule — The final inspection decision returns success only for Ready and preserves the exact rejection or unavailable diagnostic for every other action.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_inspection_reply_result(action, result)))]
+pub fn prepared_inspection_reply(
+    action: PreparedInspectionAction,
+) -> Result<(), PreparedInspectionRefusal> {
+    use PreparedInspectionRefusal::{Rejected, Unavailable};
+    match action {
+        PreparedInspectionAction::MissingBinding => Err(Rejected("prepared runtime missing")),
+        PreparedInspectionAction::MissingStatus => Err(Rejected("prepared runtime status missing")),
+        PreparedInspectionAction::InvalidIdentity => {
+            Err(Rejected("prepared runtime identity invalid"))
+        }
+        PreparedInspectionAction::Ready => Ok(()),
+        PreparedInspectionAction::Unavailable | PreparedInspectionAction::CheckProcess => {
+            Err(Unavailable("prepared Workspace runtime is no longer ready"))
+        }
+    }
+}

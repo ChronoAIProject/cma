@@ -35,4 +35,37 @@ pub fn check_workspace_initialization_discard() {
     assert((confirmed matches WorkspaceInitializationDiscard::Publish(17)) && (unavailable matches WorkspaceInitializationDiscard::Retry(31))); // checks workspace_initialization_discard_result with create_workspace_target_continuation_client::check_workspace_initialization_discard in create_workspace_target_continuation::actual_discard_publishes_and_other_error_retries
 }
 
+
+pub fn check_workspace_initialization_failure(proof: &InitializeWorkspaceFailureEvidence) {
+    let stale = workspace_initialization_failure(WorkspaceInitializationFailure::StaleFence);
+    let discarded = workspace_initialization_failure(WorkspaceInitializationFailure::InitializeWorkspaceDiscarded(proof));
+    let error0 = workspace_initialization_failure(WorkspaceInitializationFailure::PromptNotWritten);
+    let error1 = workspace_initialization_failure(WorkspaceInitializationFailure::InputAuthorityUnavailable);
+    let error2 = workspace_initialization_failure(WorkspaceInitializationFailure::Unavailable);
+    let error3 = workspace_initialization_failure(WorkspaceInitializationFailure::DesktopStarting);
+    let error4 = workspace_initialization_failure(WorkspaceInitializationFailure::DesktopFailed);
+    let error5 = workspace_initialization_failure(WorkspaceInitializationFailure::NativeClaimNotReady);
+    let error6 = workspace_initialization_failure(WorkspaceInitializationFailure::Rejected);
+    let error7 = workspace_initialization_failure(WorkspaceInitializationFailure::AdmittedSandboxSpecDrift);
+    let error8 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolConfigurationDrift);
+    let error9 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolBindingUidMismatch);
+    let error10 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolTargetWatermarkDrift);
+    let error11 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolTargetSuperseded);
+    let error12 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolDrainUnrecordedClaim);
+    let error13 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolDrainAttachedMember);
+    let error14 = workspace_initialization_failure(WorkspaceInitializationFailure::NativePoolDefinitionAbsent);
+    let error15 = workspace_initialization_failure(WorkspaceInitializationFailure::AccessRevoked);
+    let error16 = workspace_initialization_failure(WorkspaceInitializationFailure::SkillUpgradeRefused);
+    let error17 = workspace_initialization_failure(WorkspaceInitializationFailure::OperationIdentityConflict);
+    let error18 = workspace_initialization_failure(WorkspaceInitializationFailure::RuntimeLedgerHold);
+    let error19 = workspace_initialization_failure(WorkspaceInitializationFailure::RuntimeStartupHold);
+    let error20 = workspace_initialization_failure(WorkspaceInitializationFailure::AtCapacity);
+    let error21 = workspace_initialization_failure(WorkspaceInitializationFailure::TransactionCleanupCapacityExhausted);
+    let error22 = workspace_initialization_failure(WorkspaceInitializationFailure::RuntimeCapacity);
+    let error23 = workspace_initialization_failure(WorkspaceInitializationFailure::Unsupported);
+    let error24 = workspace_initialization_failure(WorkspaceInitializationFailure::RuntimeContractMismatch);
+    let error25 = workspace_initialization_failure(WorkspaceInitializationFailure::RuntimeTargetStartupExited);
+    assert(stale is Stale && (discarded matches RuntimeReply::Discard(actual) && actual == proof) && error0 is Unavailable && error1 is Unavailable && error2 is Unavailable && error3 is Unavailable && error4 is Unavailable && error5 is Unavailable && error6 is Unavailable && error7 is Unavailable && error8 is Unavailable && error9 is Unavailable && error10 is Unavailable && error11 is Unavailable && error12 is Unavailable && error13 is Unavailable && error14 is Unavailable && error15 is Unavailable && error16 is Unavailable && error17 is Unavailable && error18 is Unavailable && error19 is Unavailable && error20 is Unavailable && error21 is Unavailable && error22 is Unavailable && error23 is Unavailable && error24 is Unavailable && error25 is Unavailable); // checks workspace_initialization_failure_result with create_workspace_target_continuation_client::check_workspace_initialization_failure in create_workspace_target_continuation::actual_initialization_failure_tags_preserve_exact_discard
+}
+
 }

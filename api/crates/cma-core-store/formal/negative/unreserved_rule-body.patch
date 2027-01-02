@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -302,3 +302,3 @@
+ pub fn hierarchy_is_unreserved(agent_recorded: bool, worktree: Option<bool>) -> bool {
+-    !agent_recorded && matches!(worktree, Some(false))
++    !agent_recorded
+ }

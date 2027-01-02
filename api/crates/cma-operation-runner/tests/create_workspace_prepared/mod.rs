@@ -574,3 +574,56 @@ fn prepared_process_observation_preserves_invalid_foreign_and_same() {
         PreparedProcess::Same
     ));
 }
+
+#[test]
+fn prepared_inspection_continuation_reads_only_selected_status() {
+    use PreparedInspectionAction::*;
+    use PreparedInspectionContinuation::{Check, Finish};
+    assert_eq!(
+        prepared_inspection_continuation(CheckProcess, Some(7)),
+        Check(7)
+    );
+    assert_eq!(
+        prepared_inspection_continuation::<u64>(CheckProcess, None),
+        Finish(MissingStatus)
+    );
+    for terminal in [
+        MissingBinding,
+        MissingStatus,
+        InvalidIdentity,
+        Unavailable,
+        Ready,
+    ] {
+        assert_eq!(
+            prepared_inspection_continuation(terminal, Some(11)),
+            Finish(terminal)
+        );
+    }
+}
+
+#[test]
+fn prepared_inspection_reply_keeps_exact_refusal() {
+    use PreparedInspectionAction::*;
+    use PreparedInspectionRefusal as Refusal;
+    assert_eq!(
+        prepared_inspection_reply(MissingBinding),
+        Err(Refusal::Rejected("prepared runtime missing"))
+    );
+    assert_eq!(
+        prepared_inspection_reply(MissingStatus),
+        Err(Refusal::Rejected("prepared runtime status missing"))
+    );
+    assert_eq!(
+        prepared_inspection_reply(InvalidIdentity),
+        Err(Refusal::Rejected("prepared runtime identity invalid"))
+    );
+    assert_eq!(prepared_inspection_reply(Ready), Ok(()));
+    for action in [Unavailable, CheckProcess] {
+        assert_eq!(
+            prepared_inspection_reply(action),
+            Err(Refusal::Unavailable(
+                "prepared Workspace runtime is no longer ready"
+            ))
+        );
+    }
+}

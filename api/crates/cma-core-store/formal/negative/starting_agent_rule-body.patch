@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -347,3 +347,2 @@
+         && matches!(agent.status, AgentStatus::Starting)
+-        && !agent.stop_requested
+         && agent.has_no_effects

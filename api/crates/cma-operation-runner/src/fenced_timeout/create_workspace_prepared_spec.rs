@@ -124,4 +124,23 @@ pub open spec fn prepared_process_observation_result<E>(observed: Result<bool,E>
     &&& (!(process is Unread))
 }
 
+
+pub open spec fn prepared_inspection_continuation_result<T>(action: PreparedInspectionAction, status: Option<T>, next: PreparedInspectionContinuation<T>) -> bool {
+    match (action, status) {
+        (PreparedInspectionAction::CheckProcess, Some(status)) => next == PreparedInspectionContinuation::Check(status),
+        (PreparedInspectionAction::CheckProcess, None) => next == PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus),
+        (other, _) => next == PreparedInspectionContinuation::Finish(other),
+    }
+}
+
+pub open spec fn prepared_inspection_reply_result(action: PreparedInspectionAction, result: Result<(), PreparedInspectionRefusal>) -> bool {
+    match action {
+        PreparedInspectionAction::MissingBinding => (result matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime missing"@),
+        PreparedInspectionAction::MissingStatus => (result matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime status missing"@),
+        PreparedInspectionAction::InvalidIdentity => (result matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime identity invalid"@),
+        PreparedInspectionAction::Ready => result is Ok,
+        PreparedInspectionAction::Unavailable | PreparedInspectionAction::CheckProcess => (result matches Err(PreparedInspectionRefusal::Unavailable(detail)) && detail@ == "prepared Workspace runtime is no longer ready"@),
+    }
+}
+
 }

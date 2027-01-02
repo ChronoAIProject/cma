@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation_spec.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation_spec.rs
+@@ -40,3 +40,3 @@
+     match observed {
+-        WorkspaceInitializationFailure::StaleFence => workspace_initialization_reply_result(WorkspaceInitializationAdapterReply::Stale, reply),
++        WorkspaceInitializationFailure::StaleFence => reply is Stale || reply is Unavailable,
+         WorkspaceInitializationFailure::InitializeWorkspaceDiscarded(proof) => workspace_initialization_reply_result(WorkspaceInitializationAdapterReply::Discard(proof), reply),

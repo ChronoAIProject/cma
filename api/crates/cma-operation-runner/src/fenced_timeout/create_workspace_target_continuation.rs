@@ -150,3 +150,51 @@ pub fn workspace_initialization_discard<D, E>(
         None => WorkspaceInitializationDiscard::Retry(error),
     }
 }
+
+/// Distinct adapter observations before selecting their Workspace retry behavior.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceInitializationFailure<'a> {
+    StaleFence,
+    InitializeWorkspaceDiscarded(&'a InitializeWorkspaceFailureEvidence),
+    PromptNotWritten,
+    InputAuthorityUnavailable,
+    Unavailable,
+    DesktopStarting,
+    DesktopFailed,
+    NativeClaimNotReady,
+    Rejected,
+    AdmittedSandboxSpecDrift,
+    NativePoolConfigurationDrift,
+    NativePoolBindingUidMismatch,
+    NativePoolTargetWatermarkDrift,
+    NativePoolTargetSuperseded,
+    NativePoolDrainUnrecordedClaim,
+    NativePoolDrainAttachedMember,
+    NativePoolDefinitionAbsent,
+    AccessRevoked,
+    SkillUpgradeRefused,
+    OperationIdentityConflict,
+    RuntimeLedgerHold,
+    RuntimeStartupHold,
+    AtCapacity,
+    TransactionCleanupCapacityExhausted,
+    RuntimeCapacity,
+    Unsupported,
+    RuntimeContractMismatch,
+    RuntimeTargetStartupExited,
+}
+
+// Rule — The actual stale fence and exact discard proof have their own reply; all other distinct adapter failure observations select unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(reply => ensures workspace_initialization_failure_result(observed, reply)))]
+pub fn workspace_initialization_failure(
+    observed: WorkspaceInitializationFailure<'_>,
+) -> RuntimeReply<'_> {
+    let reply = match observed {
+        WorkspaceInitializationFailure::StaleFence => WorkspaceInitializationAdapterReply::Stale,
+        WorkspaceInitializationFailure::InitializeWorkspaceDiscarded(proof) => {
+            WorkspaceInitializationAdapterReply::Discard(proof)
+        }
+        _ => WorkspaceInitializationAdapterReply::Unavailable,
+    };
+    workspace_initialization_reply(reply)
+}

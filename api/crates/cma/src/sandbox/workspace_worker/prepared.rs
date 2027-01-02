@@ -3,10 +3,11 @@ use super::*;
 use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use cma_operation_runner::fenced_timeout::create_workspace_prepared::{
     prepared_completion_open, prepared_completion_receipts_match, prepared_inspection_action,
-    prepared_inspection_binding, prepared_process_observation, prepared_transfer_read,
-    transfer_prepared, PreparedBinding, PreparedCompletionOpening, PreparedInspectionAction,
-    PreparedProcess, PreparedRead, PreparedRuntime, PreparedSetupReceipt, PreparedStatus,
-    PreparedTransferPort,
+    prepared_inspection_binding, prepared_inspection_continuation, prepared_inspection_reply,
+    prepared_process_observation, prepared_transfer_read, transfer_prepared, PreparedBinding,
+    PreparedCompletionOpening, PreparedInspectionContinuation,
+    PreparedInspectionRefusal, PreparedProcess, PreparedRead, PreparedRuntime, PreparedSetupReceipt,
+    PreparedStatus, PreparedTransferPort,
 };
 use layer3_adapter::{AdapterError, RuntimeInspection};
 
@@ -185,7 +186,7 @@ impl WorkspaceWorker {
     }
 }
 
-// formal: blocked — Invoke the retained process validation only under the proved fresh Runtime inspection gate, then interpret its exact outcome. | Legacy Sandbox model/process validator | A matched running Runtime inspection reaches exact process validation before readiness can authorize transfer. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_refuses_replaced_runtime_and_stale_workspace_lease
+// formal: blocked — Project the retained binding, actual inspection and process validator into prepared_inspection_continuation and prepared_inspection_reply. | Shared Sandbox runtime_process_matches validator | The Runner admits the actual status for validation only under a matching running observation and preserves the exact refusal. | sandbox::workspace_worker::prepared::tests::prepared_inspection_keeps_the_exact_process_refusal, sandbox::worker_tests::native_pool_tests::native_prepared_tests::workspace_transfer_tests::workspace_transfer_refuses_replaced_runtime_and_stale_workspace_lease
 fn validate_inspection(
     sandbox: &Sandbox,
     inspected: &RuntimeInspection,
@@ -213,29 +214,127 @@ fn validate_inspection(
         status,
         PreparedProcess::Unread,
     );
-    let action = if action == PreparedInspectionAction::CheckProcess {
-        let status_fields = inspected
-            .status
-            .as_ref()
-            .ok_or_else(|| AdapterError::Rejected("prepared runtime status missing".into()))?;
-        let process = prepared_process_observation(sandbox.runtime_process_matches(status_fields));
-        prepared_inspection_action(sandbox.id.as_str(), binding, observed, status, process)
-    } else {
-        action
-    };
-    match action {
-        PreparedInspectionAction::MissingBinding => {
-            Err(AdapterError::Rejected("prepared runtime missing".into()))
+    let action = match prepared_inspection_continuation(action, inspected.status.as_ref()) {
+        PreparedInspectionContinuation::Check(status_fields) => {
+            let process = prepared_process_observation(sandbox.runtime_process_matches(status_fields));
+            prepared_inspection_action(sandbox.id.as_str(), binding, observed, status, process)
         }
-        PreparedInspectionAction::MissingStatus => Err(AdapterError::Rejected(
-            "prepared runtime status missing".into(),
-        )),
-        PreparedInspectionAction::InvalidIdentity => Err(AdapterError::Rejected(
-            "prepared runtime identity invalid".into(),
-        )),
-        PreparedInspectionAction::Ready => Ok(()),
-        PreparedInspectionAction::Unavailable | PreparedInspectionAction::CheckProcess => Err(
-            AdapterError::Unavailable("prepared Workspace runtime is no longer ready".into()),
-        ),
+        PreparedInspectionContinuation::Finish(action) => action,
+    };
+    prepared_inspection_reply(action).map_err(|refusal| match refusal {
+        PreparedInspectionRefusal::Rejected(detail) => AdapterError::Rejected(detail.into()),
+        PreparedInspectionRefusal::Unavailable(detail) => AdapterError::Unavailable(detail.into()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{
+        HomeVolumePolicy, HomeVolumeReceipt, RuntimeLifecycle, RuntimeObservation,
+    };
+
+    #[test]
+    fn prepared_inspection_keeps_the_exact_process_refusal() {
+        let mut parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
+        let mut home = SandboxHome::reserve(
+            &parent.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 64,
+                template_name: "fixture".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "fixture-volume".into(),
+        })
+        .unwrap();
+        let identity = home.attachment().unwrap().identity().unwrap();
+        parent.lifecycle.home = Some(Box::new(home));
+        let binding = parent.runtime.as_mut().unwrap();
+        binding.boot_id = Some("a".repeat(32));
+        let binding = binding.clone();
+        let generation = binding.provision_generation.unwrap();
+        let observation = RuntimeObservation {
+            sandbox_id: parent.id.to_string(),
+            generation,
+            handle: RuntimeHandle(binding.runtime_id.clone()),
+            image_sha256: "fixture-image".into(),
+            spec_fingerprint: "fixture-spec".into(),
+            runtime_contract: "4".into(),
+            lifecycle: RuntimeLifecycle {
+                state: "running".into(),
+                reason: None,
+            },
+        };
+        let status = serde_json::from_value(serde_json::json!({
+            "sandbox_id": parent.id.as_str(), "generation": generation,
+            "home_identity": identity, "boot_id": binding.boot_id,
+            "installation_ready": true, "credential_ready": true,
+            "restore_pending": false, "agent_processes": 0,
+        }))
+        .unwrap();
+        let inspection = RuntimeInspection {
+            observation,
+            status: Some(status),
+        };
+        parent.validate().unwrap();
+        assert_eq!(validate_inspection(&parent, &inspection), Ok(()));
+
+        let mut absent_status = inspection.clone();
+        absent_status.status = None;
+        let mut absent_binding = parent.clone();
+        absent_binding.runtime = None;
+        assert_eq!(
+            validate_inspection(&absent_binding, &absent_status),
+            Err(AdapterError::Rejected("prepared runtime missing".into()))
+        );
+        assert_eq!(
+            validate_inspection(&parent, &absent_status),
+            Err(AdapterError::Rejected(
+                "prepared runtime status missing".into()
+            ))
+        );
+
+        let mut invalid = inspection.clone();
+        invalid.status.as_mut().unwrap().home_identity = "foreign-home".into();
+        assert_eq!(
+            validate_inspection(&parent, &invalid),
+            Err(AdapterError::Rejected(
+                "prepared runtime identity invalid".into()
+            ))
+        );
+        invalid.observation.handle = RuntimeHandle("foreign-runtime".into());
+        assert_eq!(
+            validate_inspection(&parent, &invalid),
+            Err(AdapterError::Unavailable(
+                "prepared Workspace runtime is no longer ready".into()
+            ))
+        );
+
+        let mut replacement = inspection.clone();
+        replacement.status.as_mut().unwrap().boot_id = "b".repeat(32);
+        assert_eq!(
+            validate_inspection(&parent, &replacement),
+            Err(AdapterError::Unavailable(
+                "prepared Workspace runtime is no longer ready".into()
+            ))
+        );
+        let mut not_ready = inspection;
+        not_ready.status.as_mut().unwrap().installation_ready = false;
+        assert_eq!(
+            validate_inspection(&parent, &not_ready),
+            Err(AdapterError::Unavailable(
+                "prepared Workspace runtime is no longer ready".into()
+            ))
+        );
     }
 }

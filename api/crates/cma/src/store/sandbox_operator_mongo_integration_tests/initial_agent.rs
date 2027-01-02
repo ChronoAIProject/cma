@@ -1,4 +1,4 @@
-use super::binding_custody::{rows_naming, unrelated_row};
+use super::binding_custody::{authority_records, authority_rows, rows_naming, unrelated_row};
 use super::*;
 use crate::store::agent_lifecycle_operations::LifecycleBehavior;
 use crate::store::{CreateResult, LifecycleInput, MongoAgentLifecycleStore};
@@ -171,6 +171,72 @@ async fn check_initial_retirement(missing_log: bool) {
         .retire_failed_bootstrap(&SubjectId::new("other"), &lease, error)
         .await
         .unwrap());
+    let active_parent = store
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap();
+    agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"record.origin.operation_id": "foreign-initial-operation"}},
+        )
+        .await
+        .unwrap();
+    let foreign_origin = agents.find_one(key.clone()).await.unwrap();
+    assert!(!store
+        .retire_failed_bootstrap(&parent.owner, &lease, error)
+        .await
+        .unwrap());
+    assert_eq!(agents.find_one(key.clone()).await.unwrap(), foreign_origin);
+    assert_eq!(
+        store
+            .sandboxes
+            .find_one(doc! {"_id": parent.id.as_str()})
+            .await
+            .unwrap(),
+        active_parent
+    );
+    agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"record.origin.operation_id": &id}},
+        )
+        .await
+        .unwrap();
+    agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"record.conversation.first_message.failure.code": "runtime_lost"}},
+        )
+        .await
+        .unwrap();
+    let changed_message = agents.find_one(key.clone()).await.unwrap().unwrap();
+    let decoded = crate::store::agents::read_agent(&changed_message).unwrap();
+    assert!(decoded
+        .conversation
+        .first_message
+        .as_ref()
+        .unwrap()
+        .validate()
+        .is_ok());
+    assert!(!store
+        .retire_failed_bootstrap(&parent.owner, &lease, error)
+        .await
+        .unwrap());
+    assert_eq!(
+        agents.find_one(key.clone()).await.unwrap(),
+        Some(changed_message)
+    );
+    assert_eq!(
+        store
+            .sandboxes
+            .find_one(doc! {"_id": parent.id.as_str()})
+            .await
+            .unwrap(),
+        active_parent
+    );
+    agents.update_one(key.clone(), doc! {"$set": {"record.conversation.first_message.failure.code": "agent_startup_failed"}}).await.unwrap();
     let mut sibling = agent(&parent, "agt_sibling", AgentStatus::Ready);
     sibling.workspace_id = project.id.clone();
     store.create_agent(sibling.clone()).await.unwrap();
@@ -204,6 +270,28 @@ async fn check_initial_retirement(missing_log: bool) {
         let same = doc! {"_id": row.get("_id")};
         assert_eq!(bindings.find_one(same.clone()).await.unwrap(), Some(row));
         bindings.delete_one(same).await.unwrap();
+    }
+    // Each other authority collection independently vetoes this same bootstrap.
+    for (authority, row) in authority_rows(&parent.id) {
+        let records = authority_records(&store, &db, authority);
+        records.insert_one(row.clone()).await.unwrap();
+        let before_parent = store.sandboxes.find_one(parent_key.clone()).await.unwrap();
+        let before_agent = agents.find_one(key.clone()).await.unwrap();
+        assert!(
+            !store
+                .retire_failed_bootstrap(&parent.owner, &lease, error)
+                .await
+                .unwrap(),
+            "{authority:?}: {row}"
+        );
+        assert_eq!(
+            store.sandboxes.find_one(parent_key.clone()).await.unwrap(),
+            before_parent
+        );
+        assert_eq!(agents.find_one(key.clone()).await.unwrap(), before_agent);
+        let same = doc! {"_id": row.get("_id")};
+        assert_eq!(records.find_one(same.clone()).await.unwrap(), Some(row));
+        records.delete_one(same).await.unwrap();
     }
     // The binding of another Sandbox does not.
     let unrelated = unrelated_row();

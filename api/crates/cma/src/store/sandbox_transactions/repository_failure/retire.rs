@@ -11,6 +11,7 @@ pub(in crate::store) struct PreparedRepositoryRetirement {
     failure: String,
 }
 
+// formal: blocked — Seal the admitted original allocation and then record the failed task. | Mongo transaction and existing retirement seal | Only a new seal permits the original lifecycle failure write, in the same transaction. | store::sandbox_operator_mongo_integration_tests::binding_custody::a_failed_repository_ends_its_sandbox_beside_an_unrelated_binding
 pub(in crate::store) async fn settle(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
@@ -46,7 +47,7 @@ pub(in crate::store) async fn settle(
         },
     )
     .await?;
-    if !matches!(outcome, RetirementOutcome::Sealed(_)) {
+    if !rules::seal_is_new(seal_answer(&outcome)) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
 
@@ -54,6 +55,7 @@ pub(in crate::store) async fn settle(
     Ok(Some(outcome))
 }
 
+// formal: blocked — Read the qualifying original allocation and task in the existing session. | MongoDB and retained Workspace and Agent aggregates | First repository failure, original allocation and task plus every exclusivity gate precede the shared retirement seal. | store::sandbox_operator_mongo_integration_tests::binding_custody::a_failed_repository_ends_its_sandbox_beside_an_unrelated_binding
 pub(in crate::store) async fn prepare_repository_retirement(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -62,24 +64,18 @@ pub(in crate::store) async fn prepare_repository_retirement(
     runtime: &RepositoryPreparationRuntime,
     at: &str,
 ) -> Result<Option<PreparedRepositoryRetirement>, ApplyError> {
-    let Some(failure) = failed
-        .failed
-        .as_ref()
-        .filter(|reason| reason.class.starts_with("repository_"))
-    else {
+    let Some(failure) = failed.failed.as_ref() else {
         return Ok(None);
     };
-    if before.status != WorkspaceStatus::Preparing
-        || !before.is_initial_preparation()
-        || before.ready_at.is_some()
-        || before.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || !matches!(
-            before.source,
-            WorkspaceSource::RepositorySnapshot { .. }
-                | WorkspaceSource::PublicRepositorySnapshot { .. }
-        )
-        || failed.status != WorkspaceStatus::Failed
-    {
+    if !rules::initial_preparation_failed(rules::FailedPreparation {
+        class: &failure.class,
+        before: before.status,
+        is_initial: before.is_initial_preparation(),
+        was_ready: before.ready_at.is_some(),
+        profile_slot: before.bootstrap_profile_slot(),
+        source: prepared_source(&before.source),
+        after: failed.status,
+    }) {
         return Ok(None);
     }
 
@@ -149,6 +145,7 @@ pub(in crate::store) async fn prepare_repository_retirement(
     }))
 }
 
+// formal: blocked — Record the original failure and exact guarded lifecycle row. | MongoDB conditional write and server timestamp | Only one matched original lifecycle record acknowledges the selected failure. | store::sandbox_operator_mongo_integration_tests::binding_custody::a_failed_repository_ends_its_sandbox_beside_an_unrelated_binding
 pub(in crate::store) async fn finish_repository_retirement(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -184,7 +181,7 @@ pub(in crate::store) async fn finish_repository_retirement(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    if changed.matched_count != 1 {
+    if !rules::row_is_held(changed.matched_count) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok(())

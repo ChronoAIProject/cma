@@ -143,4 +143,30 @@ pub fn check_prepared_process_observation() {
     assert(invalid is Invalid && foreign is Foreign && same is Same); // checks prepared_process_observation_result with create_workspace_prepared_client::check_prepared_process_observation in create_workspace_prepared::prepared_process_observation_preserves_invalid_foreign_and_same
 }
 
+
+pub fn check_prepared_inspection_continuation() {
+    let reached = prepared_inspection_continuation(PreparedInspectionAction::CheckProcess, Some(7u64));
+    let absent = prepared_inspection_continuation::<u64>(PreparedInspectionAction::CheckProcess, None);
+    let no_binding = prepared_inspection_continuation(PreparedInspectionAction::MissingBinding, Some(11u64));
+    let no_status = prepared_inspection_continuation(PreparedInspectionAction::MissingStatus, Some(13u64));
+    let invalid = prepared_inspection_continuation(PreparedInspectionAction::InvalidIdentity, Some(17u64));
+    let unavailable = prepared_inspection_continuation(PreparedInspectionAction::Unavailable, Some(19u64));
+    let ready = prepared_inspection_continuation(PreparedInspectionAction::Ready, Some(23u64));
+    assert(reached == PreparedInspectionContinuation::Check(7) && absent == PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus) && no_binding == PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingBinding) && no_status == PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus) && invalid == PreparedInspectionContinuation::Finish(PreparedInspectionAction::InvalidIdentity) && unavailable == PreparedInspectionContinuation::Finish(PreparedInspectionAction::Unavailable) && ready == PreparedInspectionContinuation::Finish(PreparedInspectionAction::Ready)); // checks prepared_inspection_continuation_result with create_workspace_prepared_client::check_prepared_inspection_continuation in create_workspace_prepared::prepared_inspection_continuation_reads_only_selected_status
+}
+
+pub fn check_prepared_inspection_reply() {
+    let binding = prepared_inspection_reply(PreparedInspectionAction::MissingBinding);
+    let status = prepared_inspection_reply(PreparedInspectionAction::MissingStatus);
+    let invalid = prepared_inspection_reply(PreparedInspectionAction::InvalidIdentity);
+    let good = prepared_inspection_reply(PreparedInspectionAction::Ready);
+    let unavailable = prepared_inspection_reply(PreparedInspectionAction::Unavailable);
+    let unread = prepared_inspection_reply(PreparedInspectionAction::CheckProcess);
+    proof {
+        reveal_strlit("prepared runtime missing"); reveal_strlit("prepared runtime status missing");
+        reveal_strlit("prepared runtime identity invalid"); reveal_strlit("prepared Workspace runtime is no longer ready");
+    }
+    assert((binding matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime missing"@) && (status matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime status missing"@) && (invalid matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime identity invalid"@) && good is Ok && (unavailable matches Err(PreparedInspectionRefusal::Unavailable(detail)) && detail@ == "prepared Workspace runtime is no longer ready"@) && (unread matches Err(PreparedInspectionRefusal::Unavailable(detail)) && detail@ == "prepared Workspace runtime is no longer ready"@)); // checks prepared_inspection_reply_result with create_workspace_prepared_client::check_prepared_inspection_reply in create_workspace_prepared::prepared_inspection_reply_keeps_exact_refusal
+}
+
 }

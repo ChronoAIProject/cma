@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation.rs
+@@ -192,3 +192,3 @@
+     let reply = match observed {
+-        WorkspaceInitializationFailure::StaleFence => WorkspaceInitializationAdapterReply::Stale,
++        WorkspaceInitializationFailure::StaleFence => WorkspaceInitializationAdapterReply::Unavailable,
+         WorkspaceInitializationFailure::InitializeWorkspaceDiscarded(proof) => {

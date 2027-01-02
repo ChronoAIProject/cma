@@ -1662,3 +1662,6 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/workspace_repository_failure_rules.rs"]
+mod workspace_repository_failure_rules;

@@ -116,3 +116,55 @@ fn actual_discard_publishes_and_other_error_retries() {
         WorkspaceInitializationDiscard::Retry(31)
     ));
 }
+
+#[test]
+fn actual_initialization_failure_tags_preserve_exact_discard() {
+    use WorkspaceInitializationFailure::*;
+    let proof = InitializeWorkspaceFailureEvidence {
+        rt_op_id: "fixture".into(),
+        workspace_id: "workspace".into(),
+        name: "project".into(),
+        authority_fence: 7,
+        reason: "fixture discard".into(),
+    };
+    assert!(matches!(
+        workspace_initialization_failure(StaleFence),
+        RuntimeReply::Stale
+    ));
+    assert!(
+        matches!(workspace_initialization_failure(InitializeWorkspaceDiscarded(&proof)), RuntimeReply::Discard(actual) if std::ptr::eq(actual, &proof))
+    );
+    for error in [
+        PromptNotWritten,
+        InputAuthorityUnavailable,
+        Unavailable,
+        DesktopStarting,
+        DesktopFailed,
+        NativeClaimNotReady,
+        Rejected,
+        AdmittedSandboxSpecDrift,
+        NativePoolConfigurationDrift,
+        NativePoolBindingUidMismatch,
+        NativePoolTargetWatermarkDrift,
+        NativePoolTargetSuperseded,
+        NativePoolDrainUnrecordedClaim,
+        NativePoolDrainAttachedMember,
+        NativePoolDefinitionAbsent,
+        AccessRevoked,
+        SkillUpgradeRefused,
+        OperationIdentityConflict,
+        RuntimeLedgerHold,
+        RuntimeStartupHold,
+        AtCapacity,
+        TransactionCleanupCapacityExhausted,
+        RuntimeCapacity,
+        Unsupported,
+        RuntimeContractMismatch,
+        RuntimeTargetStartupExited,
+    ] {
+        assert!(matches!(
+            workspace_initialization_failure(error),
+            RuntimeReply::Unavailable
+        ));
+    }
+}

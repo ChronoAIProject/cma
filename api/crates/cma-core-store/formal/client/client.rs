@@ -1202,3 +1202,4 @@ mod revive_forward_post_write_client;
 
 #[path = "revive_forward_read_client.rs"]
 mod revive_forward_read_client;
+mod workspace_repository_failure_rules_client;

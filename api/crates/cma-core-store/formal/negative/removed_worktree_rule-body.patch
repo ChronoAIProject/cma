@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
++++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
+@@ -440,3 +440,3 @@
+         && named
+-        && matches!(worktree.status, WorktreeStatus::Removed)
++        && matches!(worktree.status, WorktreeStatus::Removed | WorktreeStatus::Creating)
+ }

@@ -35,4 +35,13 @@ pub open spec fn workspace_initialization_discard_result<D,E>(error:E,evidence:O
     &&& (action matches WorkspaceInitializationDiscard::Retry(original) ==> error == original)
 }
 
+
+pub open spec fn workspace_initialization_failure_result(observed: WorkspaceInitializationFailure<'_>, reply: RuntimeReply<'_>) -> bool {
+    match observed {
+        WorkspaceInitializationFailure::StaleFence => workspace_initialization_reply_result(WorkspaceInitializationAdapterReply::Stale, reply),
+        WorkspaceInitializationFailure::InitializeWorkspaceDiscarded(proof) => workspace_initialization_reply_result(WorkspaceInitializationAdapterReply::Discard(proof), reply),
+        _ => workspace_initialization_reply_result(WorkspaceInitializationAdapterReply::Unavailable, reply),
+    }
+}
+
 }
