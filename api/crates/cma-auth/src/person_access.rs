@@ -57,8 +57,11 @@ pub enum AccountState {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
-    /// The signed-in person.
+    /// The signed-in person, with the provider's reference to their own session.
     Person,
+    /// The person's identity without that reference: a job or another app acts
+    /// for them. The provider would refuse, so it is never asked.
+    Away,
     /// An agent or a key. The provider says whether the person started it.
     Agent,
     /// A key that this service made for its own agents.
@@ -84,7 +87,7 @@ pub enum AccessStep {
     Retry,
 }
 
-// Rule — Ask for an access only when none works, for the person of this call and on an open account. A call for somebody else and a key that this service made go on with the checks they already have.
+// Rule — Ask for an access only when none works, for the person of this call and on an open account. A call for somebody else, a job of an absent person and a key that this service made go on with the checks they already have.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures access_step_rule(stored, caller, operation, same_person, standing, result)
 ))]
@@ -95,7 +98,10 @@ pub fn access_step(
     same_person: bool,
     standing: AccountState,
 ) -> AccessStep {
-    if matches!(stored, StoredAccess::Working) || matches!(caller, Caller::OwnKey) || !same_person {
+    if matches!(stored, StoredAccess::Working)
+        || matches!(caller, Caller::OwnKey | Caller::Away)
+        || !same_person
+    {
         return AccessStep::Continue;
     }
     match (operation, standing) {

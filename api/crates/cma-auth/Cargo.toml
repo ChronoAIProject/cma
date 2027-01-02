@@ -845,6 +845,7 @@ items = [
     "person_access::AfterFetch::Retry",
     "person_access::Caller",
     "person_access::Caller::Agent",
+    "person_access::Caller::Away",
     "person_access::Caller::OwnKey",
     "person_access::Caller::Person",
     "person_access::EndedSource",

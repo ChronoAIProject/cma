@@ -97,6 +97,9 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = format!("http://{}", listener.local_addr().unwrap());
         let app = Router::new()
+            .route("/jwks", axum::routing::get(|| async {
+                axum::Json(json!({"keys":[crate::auth::nyxid_proxy::jwt::Signer::primary().key("test-key")]}))
+            }))
             .route(
                 "/oauth/bindings",
                 post({
@@ -203,6 +206,22 @@ impl Fixture {
             server,
             issuer: crate::auth::keys::KeyIssuer::new(reqwest::Client::new(), local, "deployment"),
         }
+    }
+
+    fn signed(mut self) -> Self {
+        let jwks = format!(
+            "{}/jwks",
+            self.auth
+                .internal_base_url
+                .as_deref()
+                .unwrap()
+                .trim_end_matches('/')
+        );
+        self.auth = self
+            .auth
+            .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks), None)
+            .unwrap();
+        self
     }
 
     async fn fetch(&self) -> Fetched {
@@ -567,6 +586,7 @@ async fn exchange_off_keeps_every_existing_route_and_caller_on_the_same_path() {
             (Person, "owner"),
             (Agent, "owner"),
             (OwnKey, "owner"),
+            (Away, "owner"),
             (Person, "other"),
         ] {
             for state in ["absent", "used", "working"] {
@@ -609,7 +629,7 @@ async fn exchange_off_keeps_every_existing_route_and_caller_on_the_same_path() {
                     );
                     let eligible = state != "working"
                         && verified == "owner"
-                        && caller != OwnKey
+                        && !matches!(caller, OwnKey | Away)
                         && (method != "GET" || caller == Person);
                     assert_eq!(
                         f.calls.lock().unwrap().posts.len(),
@@ -1427,4 +1447,69 @@ async fn a_refusal_in_flight_uses_the_access_published_since_the_opening_read() 
         assert!(!call.refused() && call.first_renewal.is_none());
         assert_eq!(f.calls.lock().unwrap().posts.len(), 2);
     }
+}
+
+fn assertion(jti: &str, session: Option<&str>) -> String {
+    let at = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut claims = json!({"sub":"owner","iss":ISSUER,"aud":"https://client.example.test",
+        "iat":at,"exp":at+60,"jti":jti,"nyx_service_id":"service",
+        "principal_kind":"person","permissions":["cma:sandbox:use","cma:agent:write"]});
+    if let Some(reference) = session {
+        claims["owner_session"] = json!(reference);
+    }
+    crate::auth::nyxid_proxy::jwt::Signer::primary().token(&claims, "test-key")
+}
+
+async fn signed_post(
+    app: &Router,
+    path: &str,
+    token: &str,
+    body: &'static str,
+) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(crate::auth::nyxid_proxy::HEADER, token)
+        .body(Body::from(body))
+        .unwrap();
+    read_response(app.clone().oneshot(req).await.unwrap()).await
+}
+
+#[tokio::test]
+async fn a_signed_job_without_a_session_reaches_creation_without_requesting_a_binding() {
+    let f = Fixture::new(vec![(
+        409,
+        json!({"error":"consent_required","consent_url":LINK}).to_string(),
+    )])
+    .await
+    .signed();
+    let path = "/api/v1/agents";
+    let app = Router::new()
+        .route(
+            path,
+            post(
+                |Extension(owner): Extension<layer1_public::AuthenticatedSubject>| async move {
+                    assert_eq!(owner.0.as_str(), "owner");
+                    StatusCode::ACCEPTED
+                },
+            ),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            f.auth.clone(),
+            crate::auth::attach_subject,
+        ))
+        .layer(Extension(review_reader()));
+    let body = r#"{"name":"Agent"}"#;
+    let (status, answer) = signed_post(&app, path, &assertion("job", None), body).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    assert!(f.calls.lock().unwrap().posts.is_empty());
+    let (status, answer) =
+        signed_post(&app, path, &assertion("person", Some("session")), body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], "consent_required");
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
 }

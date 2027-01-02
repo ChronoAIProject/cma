@@ -54,6 +54,8 @@ pub struct VerifiedIdentity {
     /// says who called. It grants nothing and is no proof that a person is
     /// present.
     pub person: bool,
+    /// Only presence is needed to decide whether to request personal access.
+    pub(in crate::auth) has_owner_session: bool,
     /// Only a personal agent key signed for this exact subject.
     pub(super) agent_key: Option<String>,
 }
@@ -285,6 +287,7 @@ struct Claims {
     org_id: Option<String>,
     agent_id: Option<String>,
     owner_turn: Option<String>,
+    owner_session: Option<String>,
 }
 
 impl Claims {
@@ -298,6 +301,10 @@ impl Claims {
         if !identifier(&self.sub)
             || !identifier(&self.jti)
             || self.owner_turn.as_deref().is_some_and(|id| !identifier(id))
+            || self
+                .owner_session
+                .as_deref()
+                .is_some_and(|id| !identifier(id))
             || self.permissions.len() > 256
             || self.permissions.iter().any(|p| !identifier(p))
         {
@@ -351,6 +358,7 @@ impl Claims {
             },
             expires_at: UNIX_EPOCH + Duration::from_secs(self.exp as u64),
             person,
+            has_owner_session: self.owner_session.is_some(),
             agent_key,
         })
     }

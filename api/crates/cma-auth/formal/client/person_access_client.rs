@@ -20,8 +20,9 @@ pub fn check_stored_access() {
 pub fn check_access_step() {
     let closed = access_step(StoredAccess::UsedUp, Caller::Person, Operation::WaitingRead, true, AccountState::Closed);
     let own = access_step(StoredAccess::Absent, Caller::OwnKey, Operation::Create, true, AccountState::Open);
-    assert(own is Continue);
-    assert(closed is Refuse); // checks access_step_rule with person_access_client::check_access_step in person_access::closed_owner_poll_is_refused
+    let away = access_step(StoredAccess::Absent, Caller::Away, Operation::Create, true, AccountState::Open);
+    assert(own is Continue && closed is Refuse);
+    assert(away is Continue); // checks access_step_rule with person_access_client::check_access_step in person_access::a_job_without_a_session_continues_without_fetching
 }
 
 pub fn check_fetch_answer() {

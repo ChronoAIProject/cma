@@ -17,7 +17,39 @@ fn a_renewable_row_can_outlive_its_short_token() {
 }
 
 #[test]
-fn closed_owner_poll_is_refused() {
+fn a_job_without_a_session_continues_without_fetching() {
+    for operation in [
+        Operation::Create,
+        Operation::Message,
+        Operation::WaitingRead,
+    ] {
+        for standing in [
+            AccountState::Open,
+            AccountState::Closed,
+            AccountState::Unread,
+        ] {
+            assert_eq!(
+                access_step(
+                    StoredAccess::Absent,
+                    Caller::Away,
+                    operation,
+                    true,
+                    standing
+                ),
+                AccessStep::Continue
+            );
+        }
+        assert_eq!(
+            access_step(
+                StoredAccess::Absent,
+                Caller::Person,
+                operation,
+                true,
+                AccountState::Open
+            ),
+            AccessStep::Fetch
+        );
+    }
     let closed = access_step(
         StoredAccess::UsedUp,
         Caller::Person,

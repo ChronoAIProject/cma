@@ -27,14 +27,14 @@ pub open spec fn stored_access_rule(
     &&& result is UsedUp <==> row && !usable && renewal is Absent
 }
 
-// A working access, somebody else's call and a key that this service made go
-// on with the checks that the call already has. The provider alone decides
+// A working access, somebody else's call, a job of an absent person and a key
+// that this service made go on with the checks that the call already has. The provider alone decides
 // which agents may bring a new access. Only the person's own read asks.
 pub open spec fn access_step_rule(
     stored: StoredAccess, caller: Caller, operation: Operation, same_person: bool,
     standing: AccountState, result: AccessStep,
 ) -> bool {
-    let asks = !(stored is Working) && !(caller is OwnKey) && same_person;
+    let asks = !(stored is Working) && !(caller is OwnKey) && !(caller is Away) && same_person;
     let work = asks && (operation is Create || operation is Message);
     let read = asks && operation is WaitingRead && caller is Person;
     &&& result is Fetch <==> (work || read) && standing is Open
