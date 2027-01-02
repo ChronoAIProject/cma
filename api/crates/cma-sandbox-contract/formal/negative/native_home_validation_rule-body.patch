@@ -1,0 +1,7 @@
+--- a/src/home_validation.rs
++++ b/src/home_validation.rs
+@@ -171,3 +171,3 @@
+             };
+-            if observed.name != retained.name || observed.uid != retained.uid {
++            if observed.name != retained.name {
+                 return Err(NativeHomeRefusal::CleanupClaim);

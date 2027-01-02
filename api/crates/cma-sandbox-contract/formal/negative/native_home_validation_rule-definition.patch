@@ -1,0 +1,7 @@
+--- a/src/home_validation_spec.rs
++++ b/src/home_validation_spec.rs
+@@ -112,3 +112,3 @@
+     } else if !cleanup_matches {
+-        result == Err(NativeHomeRefusal::CleanupRequest)
++        result is Err
+     } else if cleanup is Some && !cleanup_preserves_claim(claim, cleanup->0.claim) {
