@@ -316,3 +316,6 @@ mod create_workspace_claim_transaction;
 mod create_workspace_provenance;
 mod create_workspace_parent_read;
 mod create_workspace_memory_custody;
+
+#[path = "boundary/agent_cleanup_retry.rs"]
+mod agent_cleanup_retry;

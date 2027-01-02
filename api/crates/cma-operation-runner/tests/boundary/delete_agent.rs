@@ -1,3 +1,6 @@
+use cma_operation_runner::fenced_timeout::delete_agent_rules::terminal::{
+    delete_worktree_publication, DeleteWorktreePublication,
+};
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
     delete_claim_custody, delete_claim_path, delete_purge_action, delete_receiver_action,
     delete_receiver_budget_ms, DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction,
@@ -5,7 +8,112 @@ use cma_operation_runner::fenced_timeout::delete_agent_rules::{
     DeleteReceiverTarget, DeleteRuntimeObservation,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorktreeStatus};
+
+#[test]
+fn delete_worker_checks_agent_before_exact_slot_and_phase() {
+    use DeleteWorkerEntry::{Inspect, MismatchedProof, Superseded};
+    use OpExecPhase::{Executing, FencingRollback};
+
+    let scope = DeleteWorkerScope {
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+        status: AgentStatus::Deleting,
+    };
+    let agent = 7u64;
+    let row = Some(DeleteWorkerAgent {
+        agent: &agent,
+        scope,
+    });
+    let slot = DeleteWorkerSlot {
+        agent: "agent-a",
+        fence: 12,
+        runtime: "runtime-a",
+        boot: "boot-a",
+    };
+    assert!(matches!(
+        delete_worker_entry::<u64>(scope, None, "agent-a", 12, FencingRollback, None),
+        Superseded
+    ));
+    for changed in [
+        DeleteWorkerScope {
+            owner: "owner-b",
+            ..scope
+        },
+        DeleteWorkerScope {
+            sandbox: "sandbox-b",
+            ..scope
+        },
+        DeleteWorkerScope {
+            workspace: "workspace-b",
+            ..scope
+        },
+        DeleteWorkerScope {
+            worktree: "worktree-b",
+            ..scope
+        },
+        DeleteWorkerScope {
+            status: AgentStatus::Deleted,
+            ..scope
+        },
+    ] {
+        let drift = Some(DeleteWorkerAgent {
+            agent: &agent,
+            scope: changed,
+        });
+        assert!(matches!(
+            delete_worker_entry(scope, drift, "agent-a", 12, Executing, None),
+            Superseded
+        ));
+    }
+    assert!(matches!(
+        delete_worker_entry(scope, row, "agent-b", 12, Executing, Some(slot)),
+        MismatchedProof
+    ));
+    assert!(matches!(
+        delete_worker_entry(scope, row, "agent-a", 13, Executing, Some(slot)),
+        MismatchedProof
+    ));
+    assert!(matches!(
+        delete_worker_entry(scope, row, "agent-a", 12, FencingRollback, Some(slot)),
+        MismatchedProof
+    ));
+    assert!(matches!(
+        delete_worker_entry(scope, row, "agent-a", 12, Executing, None),
+        MismatchedProof
+    ));
+    assert!(matches!(
+        delete_worker_entry(scope, row, "agent-a", 12, Executing, Some(slot)),
+        Inspect { agent: accepted, slot: DeleteWorkerSlot { agent: "agent-a", fence: 12, runtime: "runtime-a", boot: "boot-a" } } if std::ptr::eq(accepted, &agent)
+    ));
+}
+
+#[test]
+fn terminal_worktree_publication_changes_the_tree_once() {
+    use DeleteWorktreePublication::{AlreadyRemoved, Remove, RevisionExhausted};
+
+    assert_eq!(
+        delete_worktree_publication(WorktreeStatus::Removed, u64::MAX),
+        AlreadyRemoved
+    );
+    for status in [
+        WorktreeStatus::Creating,
+        WorktreeStatus::Ready,
+        WorktreeStatus::Failed,
+        WorktreeStatus::Removing,
+    ] {
+        assert_eq!(
+            delete_worktree_publication(status, 7),
+            Remove { revision: 8 }
+        );
+        assert_eq!(
+            delete_worktree_publication(status, u64::MAX),
+            RevisionExhausted
+        );
+    }
+}
 
 #[test]
 fn paused_delete_takes_precedence_over_undispatched_delete() {
@@ -215,3 +323,6 @@ fn purge_requires_an_acknowledgement_to_settle() {
         Action::StaleFence
     );
 }
+use cma_operation_runner::fenced_timeout::delete_agent_rules::entry::{
+    delete_worker_entry, DeleteWorkerAgent, DeleteWorkerEntry, DeleteWorkerScope, DeleteWorkerSlot,
+};
