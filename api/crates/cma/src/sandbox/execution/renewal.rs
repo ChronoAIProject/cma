@@ -1,4 +1,8 @@
 use super::*;
+use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::{
+    dispatch_current_lease, dispatch_current_scope, dispatch_custody_wait, dispatch_tracker,
+    AuthorityDecision, CustodyWait, CustodyWaitObservation, DispatchCurrentScope,
+};
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource};
 use std::time::Duration;
 
@@ -19,52 +23,83 @@ impl<E: SandboxOperationEffects> SandboxOperationDispatcher<'_, E> {
             .ok()
     }
 
+    // formal: blocked — Read the actual renewal tracker and sample the clock only after matching its exact lease identity; the tracked_image forward and rollback tests exercise both terminal rereads. | Tracker and wall clock | sandbox::worker::execution::tests::tracked_image_dispatch_refuses_ties_late_receipts_and_terminal_expiry
     pub(super) fn current(
         &self,
         original: &OperationContext,
         tracked: &Option<Arc<TrackedLifecycleLease>>,
     ) -> Option<OperationContext> {
-        let Some((renewal, _)) = self.renewal else {
-            return Some(original.clone());
-        };
-        if !renewal.is_ready() {
+        match dispatch_current_scope(self.renewal.is_some(), None) {
+            DispatchCurrentScope::Original => return Some(original.clone()),
+            DispatchCurrentScope::ReadReady => {}
+            DispatchCurrentScope::Refuse | DispatchCurrentScope::ReadTracker => return None,
+        }
+        let (renewal, _) = self.renewal?;
+        if dispatch_current_scope(true, Some(renewal.is_ready()))
+            != DispatchCurrentScope::ReadTracker
+        {
             return None;
         }
-        let confirmed = tracked.as_ref()?.subscribe().borrow().clone()?;
+        let tracked = match dispatch_tracker(true, tracked.as_ref()) {
+            Ok(Some(tracked)) => tracked,
+            Ok(None) | Err(_) => return None,
+        };
+        let confirmed = match dispatch_tracker(true, tracked.subscribe().borrow().clone()) {
+            Ok(Some(confirmed)) => confirmed,
+            Ok(None) | Err(_) => return None,
+        };
+        if dispatch_current_lease(&original.lease, &confirmed.lease, None)
+            != AuthorityDecision::Observe
+        {
+            return None;
+        }
+        if dispatch_current_lease(&original.lease, &confirmed.lease, Some((self.now_ms)()))
+            != AuthorityDecision::Authorize
+        {
+            return None;
+        }
         let mut current = original.clone();
         current.lease.lease_until_ms = confirmed.lease.lease_until_ms;
-        (current.lease == confirmed.lease && current.lease.lease_until_ms > (self.now_ms)())
-            .then_some(current)
+        Some(current)
     }
 }
 
+// formal: blocked — Apply the checked custody wait plan to the actual tracker, clock and watch observations. | Tokio watch and timer | diagnostic_renewal_conflict_keeps_execution_origin_and_stale_worker_fenced
 pub(super) async fn wait_for_custody_loss(
     registration: Option<&TrackedLifecycleLease>,
     now_ms: &(dyn Fn() -> i64 + Send + Sync),
 ) {
-    let Some(registration) = registration else {
+    if dispatch_custody_wait(CustodyWaitObservation::Registration {
+        present: registration.is_some(),
+    }) == CustodyWait::Pending
+    {
         return std::future::pending().await;
-    };
+    }
+    let registration = registration.expect("a registration is required to read its lease watch");
     let mut watch = registration.subscribe();
     loop {
-        let Some(until) = watch
+        let observed = watch
             .borrow_and_update()
             .as_ref()
-            .map(|claim| claim.lease.lease_until_ms)
-        else {
-            return;
+            .map(|claim| claim.lease.lease_until_ms);
+        let until = match dispatch_custody_wait(CustodyWaitObservation::Lease(observed)) {
+            CustodyWait::SampleClock(until) => until,
+            _ => return,
         };
-        let remaining = until.saturating_sub(now_ms());
-        if remaining <= 0 {
-            return;
-        }
+        let remaining = match dispatch_custody_wait(CustodyWaitObservation::Clock {
+            until_ms: until,
+            now_ms: now_ms(),
+        }) {
+            CustodyWait::Sleep(remaining) => remaining,
+            _ => return,
+        };
         tokio::select! {
             changed = watch.changed() => {
-                if changed.is_err() {
+                if dispatch_custody_wait(CustodyWaitObservation::Watch { changed: changed.is_ok() }) == CustodyWait::Lost {
                     return;
                 }
             }
-            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
+            () = tokio::time::sleep(Duration::from_millis(remaining)) => {}
         }
     }
 }

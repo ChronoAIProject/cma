@@ -4,6 +4,13 @@ use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::pause_rules::{
     effect_with_current_custody, rollback_receiver_scope,
 };
+use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::{
+    dispatch_effect_route, dispatch_live_rollback, dispatch_rollback_race, dispatch_rollback_read,
+    dispatch_rollback_source, dispatch_terminal, dispatch_tracker, forward_race_output,
+    sandbox_dispatch, DispatchEffectRoute, DispatchRollbackSource, ForwardRace, SandboxDispatch,
+    SandboxEffect,
+};
+use cma_operation_runner::receiver::sandbox_worker_status;
 use layer2_core::agent_ownership::{OwnershipCoordinator, TrackedLifecycleLease};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -11,8 +18,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use super::fenced_timeout::{
-    constructed, Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource,
-    Outcome, PhaseBError, QuiescenceProof, RollbackCause, TimeoutPersistence,
+    constructed, Confirmed, ExecError, FencedTimeoutGuard, OperationContext, Outcome, PhaseBError,
+    QuiescenceProof, RollbackCause, TimeoutPersistence,
 };
 
 use super::scheduling::receiver_authority::SandboxDispatchAuthority;
@@ -21,23 +28,13 @@ use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 mod renewal;
 use renewal::wait_for_custody_loss;
 
+// formal: blocked — Map the exact Runner sandbox_worker_status projection to the local status or original child-operation refusal. | Cross-crate typed projection | sandbox::worker::execution::tests::persisted_sandbox_status_keeps_exact_worker_projection
 pub(crate) fn persisted_sandbox_status(
     kind: MajorOpKind,
 ) -> Result<OperationStatus, SandboxStoreError> {
-    Ok(match kind {
-        MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox => {
-            OperationStatus::Provisioning
-        }
-        MajorOpKind::PauseSandbox => OperationStatus::Pausing,
-        MajorOpKind::ReviveSandbox => OperationStatus::Reviving,
-        MajorOpKind::UpdateSandboxImage => OperationStatus::Rotating,
-        MajorOpKind::RetireSandbox => OperationStatus::Retiring,
-        _ => {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Sandbox worker received a child operation",
-            ));
-        }
-    })
+    sandbox_worker_status(kind).ok_or(SandboxStoreError::InvalidTransaction(
+        "Sandbox worker received a child operation",
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,37 +147,48 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         self
     }
 
+    // formal: blocked — Run the original future through dispatch_effect_route; the direct dispatcher test and the scoped production image sweep exercise both ports. | Async future and receiver authority | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::live_lease::worker_stack::image_update_reopens_after_a_slow_target_boot_on_two_mib_sweep_workers
     async fn run_effect<F: Future>(&self, effect: F) -> Option<F::Output> {
-        match self.authority {
-            Some(authority) => authority.run(effect).await,
-            None => Some(effect.await),
+        match dispatch_effect_route(self.authority) {
+            DispatchEffectRoute::Scoped(authority) => authority.run(effect).await,
+            DispatchEffectRoute::Direct => Some(effect.await),
         }
     }
 
+    // formal: blocked — Apply the proved dispatch, tracking, custody, refresh and publication decisions in order; the two tracked_image cases exercise ready ties and both terminal custody refusals. | Async ports and biased races | sandbox::worker::execution::tests::tracked_image_rollback_uses_exact_readback_and_fresh_terminal_custody
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
-        use MajorOpKind::*;
-        let operation = ctx.lease.op_kind;
-        if !matches!(ctx.resource, OperationResource::Sandbox) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Sandbox dispatcher received a child operation",
-            )
-            .into());
-        }
-        let status = persisted_sandbox_status(operation)?;
-
-        if operation == RetireSandbox {
-            return Ok(match self.effects.resume_retirement(ctx).await? {
-                Confirmed::Applied(()) | Confirmed::Replayed(()) => Outcome::Published,
-                Confirmed::StaleFence => Outcome::StaleFence,
-                Confirmed::Superseded => Outcome::Superseded,
-            });
-        }
-        let execution = if ctx.lease.phase == OpExecPhase::Executing {
-            let lease = self.track(ctx, status);
-            if self.renewal.is_some() && lease.is_none() {
-                return Ok(Outcome::Superseded);
+        let (status, effect, track_execution) =
+            match sandbox_dispatch(&ctx.resource, ctx.lease.op_kind, ctx.lease.phase) {
+                SandboxDispatch::ChildResource => {
+                    return Err(SandboxStoreError::InvalidTransaction(
+                        "Sandbox dispatcher received a child operation",
+                    )
+                    .into());
+                }
+                SandboxDispatch::ChildOperation => {
+                    return Err(SandboxStoreError::InvalidTransaction(
+                        "Sandbox worker received a child operation",
+                    )
+                    .into());
+                }
+                SandboxDispatch::Retirement => {
+                    return Ok(self
+                        .effects
+                        .resume_retirement(ctx)
+                        .await?
+                        .resolve(Outcome::Published));
+                }
+                SandboxDispatch::Timed {
+                    status,
+                    effect,
+                    track_execution,
+                } => (status, effect, track_execution),
+            };
+        let execution = if track_execution {
+            match dispatch_tracker(self.renewal.is_some(), self.track(ctx, status)) {
+                Ok(lease) => lease,
+                Err(outcome) => return Ok(outcome),
             }
-            lease
         } else {
             None
         };
@@ -192,18 +200,15 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                 constructed(move || async move {
                     let lease = tracking.lock().unwrap().clone();
                     let effect = constructed(move || async move {
-                        match operation {
-                            ClaimPreparedSandbox => {
-                                self.effects.create(ctx, CreatePath::Prepared).await
-                            }
-                            ProvisionSandbox => self.effects.create(ctx, CreatePath::Cold).await,
-                            PauseSandbox => self.effects.pause(ctx).await,
-                            ReviveSandbox => self.effects.revive(ctx).await,
-                            UpdateSandboxImage => self.effects.update_image(ctx).await,
-                            _ => unreachable!("only timed Sandbox operations reach Phase B"),
+                        match effect {
+                            SandboxEffect::PreparedCreate => self.effects.create(ctx, CreatePath::Prepared).await,
+                            SandboxEffect::ColdCreate => self.effects.create(ctx, CreatePath::Cold).await,
+                            SandboxEffect::Pause => self.effects.pause(ctx).await,
+                            SandboxEffect::Revive => self.effects.revive(ctx).await,
+                            SandboxEffect::UpdateImage => self.effects.update_image(ctx).await,
                         }
                     });
-                    tokio::select! {
+                    let race = tokio::select! {
                         biased;
                         () = async {
                             wait_for_custody_loss(lease.as_deref(), self.now_ms).await;
@@ -211,19 +216,11 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                             cma_qualification::warm_pool::global()
                                 .wait_until_not_held(ctx.sandbox_id.as_str())
                                 .await;
-                        } => {
-                            Err(PhaseBError::CustodyLost)
-                        }
-                        output = self.run_effect(effect) => {
-                            match output {
-                                Some(output) => effect_with_current_custody(
-                                    output,
-                                    self.current(ctx, &lease).is_some(),
-                                ),
-                                None => Err(PhaseBError::CustodyLost),
-                            }
-                        }
-                    }
+                        } => ForwardRace::CustodyLost,
+                        output = self.run_effect(effect) => ForwardRace::Effect(output),
+                    };
+                    let output = forward_race_output(race)?;
+                    effect_with_current_custody(output, self.current(ctx, &lease).is_some())
                 }),
                 async |rollback| {
                     // Entering R1 invalidates the executing effect's proof. The
@@ -236,49 +233,45 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                         return Ok(None);
                     }
                     let mut rollback = rollback.clone();
-                    if let Some((_, store)) = self.renewal {
+                    if let DispatchRollbackSource::Read((_, store)) = dispatch_rollback_source(self.renewal) {
                         let id = &rollback.sandbox_id;
                         let shard = layer2_core::sandbox_shard_id(id.as_str());
-                        let Some(persisted) =
-                            store.read_admitted_sandbox_operation(id, shard).await?
-                        else {
+                        let observed = store.read_admitted_sandbox_operation(id, shard).await?;
+                        let Some(persisted) = dispatch_rollback_read(&rollback, observed) else {
                             return Ok(None);
                         };
-                        rollback.lease.lease_until_ms = persisted.lease.lease_until_ms;
-                        if persisted != rollback
-                            || persisted.lease.lease_until_ms <= (self.now_ms)()
-                        {
+                        let Some(live) = dispatch_live_rollback(persisted, (self.now_ms)()) else {
                             return Ok(None);
-                        }
+                        };
+                        rollback.lease.lease_until_ms = live.lease.lease_until_ms;
                     }
-                    let lease = self.track(&rollback, status);
-                    if self.renewal.is_some() && lease.is_none() {
-                        return Ok(None);
-                    }
+                    let lease = match dispatch_tracker(self.renewal.is_some(), self.track(&rollback, status)) {
+                        Ok(lease) => lease,
+                        Err(_) => return Ok(None),
+                    };
                     *tracking.lock().unwrap() = lease.clone();
-                    tokio::select! {
+                    let observed = tokio::select! {
                         biased;
-                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => Ok(None),
-                        output = self.run_effect(constructed(|| self.effects.fence_and_confirm(&rollback))) => {
-                            output.unwrap_or(Ok(None))
-                        },
-                    }
+                        () = wait_for_custody_loss(lease.as_deref(), self.now_ms) => None,
+                        output = self.run_effect(constructed(|| self.effects.fence_and_confirm(&rollback))) => output,
+                    };
+                    dispatch_rollback_race(observed)
                 },
                 async |receipt| {
-                    let Some(current) = self.current(ctx, &tracking.lock().unwrap()) else {
-                        return Ok(Confirmed::Superseded);
-                    };
-                    self.effects.commit_phase_c(&current, receipt).await
+                    let current = self.current(ctx, &tracking.lock().unwrap());
+                    match dispatch_terminal(current, receipt) {
+                        Ok((current, receipt)) => self.effects.commit_phase_c(&current, receipt).await,
+                        Err(disposition) => Ok(disposition),
+                    }
                 },
                 async |(proof, receipt), cause| {
                     let mut rollback = ctx.clone();
                     rollback.lease.phase = OpExecPhase::FencingRollback;
-                    let Some(current) = self.current(&rollback, &tracking.lock().unwrap()) else {
-                        return Ok(Confirmed::Superseded);
-                    };
-                    self.effects
-                        .commit_phase_r(&current, proof, receipt, cause)
-                        .await
+                    let current = self.current(&rollback, &tracking.lock().unwrap());
+                    match dispatch_terminal(current, (proof, receipt, cause)) {
+                        Ok((current, (proof, receipt, cause))) => self.effects.commit_phase_r(&current, proof, receipt, cause).await,
+                        Err(disposition) => Ok(disposition),
+                    }
                 },
             )
             .await

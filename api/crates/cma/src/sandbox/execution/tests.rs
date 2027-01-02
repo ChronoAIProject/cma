@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
+    OperationResource, QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::SandboxId;
@@ -12,6 +12,7 @@ struct Execution {
     steps: Mutex<Vec<&'static str>>,
     error: Option<PhaseBError>,
     revive_delay: Option<Duration>,
+    image_hook: Option<Box<dyn Fn() + Send + Sync>>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
     retry_result: Option<Confirmed<()>>,
@@ -113,7 +114,11 @@ impl SandboxOperationEffects for Execution {
     }
 
     async fn update_image(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
-        self.phase_b("update")
+        let receipt = self.phase_b("update");
+        if let Some(hook) = &self.image_hook {
+            hook();
+        }
+        receipt
     }
 
     async fn resume_retirement(
@@ -130,22 +135,34 @@ impl SandboxOperationEffects for Execution {
     ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
         self.record("r2");
         assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
-        Ok(QuiescenceProof::confirm(
-            ctx,
-            QuiescenceEvidence::Allocation {
-                authority: QuiescenceAuthority {
-                    action_key: ctx.quiescence_key().as_str().into(),
-                    runtime_generation: ctx.runtime_generation,
-                    owner_member: ctx.lease.owner_member.clone(),
-                    owner_epoch: ctx.owner_epoch,
-                },
-                target: ctx.quiescence_target.clone(),
+        let authority = QuiescenceAuthority {
+            action_key: ctx.quiescence_key().as_str().into(),
+            runtime_generation: ctx.runtime_generation,
+            owner_member: ctx.lease.owner_member.clone(),
+            owner_epoch: ctx.owner_epoch,
+        };
+        let evidence = match &ctx.quiescence_target {
+            QuiescenceTarget::RetainedRuntime {
+                runtime_id,
+                boot_id,
+                home_identity,
+            } => QuiescenceEvidence::RetainedRuntime {
+                authority,
+                runtime_id: runtime_id.clone(),
+                boot_id: boot_id.clone(),
+                home_identity: home_identity.clone(),
+                suspend_dispatch_closed: true,
+                original_runtime_ready: !self.pending,
+            },
+            target => QuiescenceEvidence::Allocation {
+                authority,
+                target: target.clone(),
                 late_requests_fenced: true,
                 inventory_complete: true,
                 surviving_pods: usize::from(self.pending),
             },
-        )
-        .map(|proof| (proof, ctx.runtime_generation)))
+        };
+        Ok(QuiescenceProof::confirm(ctx, evidence).map(|proof| (proof, ctx.runtime_generation)))
     }
 
     async fn commit_phase_c(
@@ -410,4 +427,187 @@ async fn retry_scheduled_arms_local_wake_hint_only_when_confirmed() {
             assert!(wakes.is_empty());
         }
     }
+}
+
+async fn ready_image_ownership() -> Arc<OwnershipCoordinator> {
+    use layer2_core::agent_ownership::{
+        test_support::MemoryOwnershipStore, Member, PROTOCOL_VERSION,
+    };
+    OwnershipCoordinator::register(
+        Arc::new(MemoryOwnershipStore::default()),
+        Member {
+            instance_id: "member-a".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 1,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn sampled_clock(samples: &[i64]) -> impl Fn() -> i64 + Send + Sync + '_ {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let index = AtomicUsize::new(0);
+    move || samples[index.fetch_add(1, Ordering::Relaxed).min(samples.len() - 1)]
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn tracked_image_dispatch_refuses_ties_late_receipts_and_terminal_expiry() {
+    use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource};
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let mut ctx = operation(MajorOpKind::UpdateSandboxImage);
+    ctx.lease.lease_until_ms = 50;
+
+    // A configured dispatcher cannot even poll the provider without a matching tracker.
+    let ownership = ready_image_ownership().await;
+    let mut foreign = ctx.clone();
+    foreign.lease.owner_member = "foreign-member".into();
+    let execution = Execution::default();
+    let dispatcher =
+        SandboxOperationDispatcher::new(&execution, &|| panic!("no tracker clock"), &execution)
+            .with_renewal(&ownership, &store);
+    assert_eq!(dispatcher.run(&foreign).await.unwrap(), Outcome::Superseded);
+    assert!(execution.steps.lock().unwrap().is_empty());
+
+    // Entry wall, biased custody race, post-effect custody, guard wall, Phase C custody.
+    for (samples, expected, steps) in [
+        (&[1, 50][..], Outcome::Superseded, &[][..]),
+        (&[1, 1, 50][..], Outcome::Superseded, &["update"][..]),
+        (&[1, 1, 1, 1, 50][..], Outcome::Superseded, &["update"][..]),
+        (&[1][..], Outcome::Published, &["update", "c"][..]),
+    ] {
+        let ownership = ready_image_ownership().await;
+        let execution = Execution::default();
+        let clock = sampled_clock(samples);
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution)
+            .with_renewal(&ownership, &store);
+        assert_eq!(dispatcher.run(&ctx).await.unwrap(), expected);
+        assert_eq!(*execution.steps.lock().unwrap(), steps);
+    }
+
+    // A ready effect can displace its own watch before returning. Its receipt cannot publish.
+    let ownership = ready_image_ownership().await;
+    let successor = LifecycleLeaseClaim {
+        resource: LifecycleResource::Sandbox,
+        resource_id: ctx.resource_id().to_owned(),
+        status: OperationStatus::Rotating.as_str().to_owned(),
+        lease: ctx.lease.reacquire_expired(50).unwrap(),
+    };
+    let moved = ownership.clone();
+    let execution = Execution {
+        image_hook: Some(Box::new(move || {
+            moved.track_lifecycle_lease(successor.clone()).unwrap();
+        })),
+        ..Execution::default()
+    };
+    let dispatcher = SandboxOperationDispatcher::new(&execution, &|| 1, &execution)
+        .with_renewal(&ownership, &store);
+    assert_eq!(dispatcher.run(&ctx).await.unwrap(), Outcome::Superseded);
+    assert_eq!(*execution.steps.lock().unwrap(), ["update"]);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn tracked_image_rollback_uses_exact_readback_and_fresh_terminal_custody() {
+    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (_, admitted) = store
+        .seed_worker_image_update_fixture(&target, false, "member-a")
+        .await;
+    assert_eq!(
+        store
+            .sandbox_phases("rotating")
+            .mark_fencing_rollback(&admitted, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused),
+    );
+    let persisted = store
+        .read_admitted_sandbox_operation(
+            &admitted.sandbox_id,
+            layer2_core::sandbox_shard_id(admitted.sandbox_id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.lease.phase, OpExecPhase::FencingRollback);
+    let expiry = persisted.lease.lease_until_ms;
+    let live = expiry - 1;
+    let mut changed = persisted.clone();
+    changed.owner_epoch += 1;
+    let mut earlier = persisted.clone();
+    earlier.lease.lease_until_ms -= 1;
+
+    // Reread identity precedes clock and tracking. The race then samples the
+    // persisted expiry, and Phase R reads current custody again after the proof.
+    for (ctx, samples, expected, steps) in [
+        (
+            &changed,
+            &[live][..],
+            Outcome::AwaitingQuiescence,
+            &["r1"][..],
+        ),
+        (
+            &persisted,
+            &[expiry][..],
+            Outcome::AwaitingQuiescence,
+            &["r1"][..],
+        ),
+        (
+            &persisted,
+            &[live, expiry][..],
+            Outcome::AwaitingQuiescence,
+            &["r1"][..],
+        ),
+        (
+            &persisted,
+            &[live, live, expiry][..],
+            Outcome::Superseded,
+            &["r1", "r2"][..],
+        ),
+        (
+            &earlier,
+            &[live][..],
+            Outcome::RolledBack,
+            &["r1", "r2", "r3"][..],
+        ),
+    ] {
+        let ownership = ready_image_ownership().await;
+        let execution = Execution::default();
+        let clock = sampled_clock(samples);
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution)
+            .with_renewal(&ownership, &store);
+        assert_eq!(dispatcher.run(ctx).await.unwrap(), expected);
+        assert_eq!(*execution.steps.lock().unwrap(), steps);
+    }
+    database.drop().await.unwrap();
+}
+
+#[test]
+fn persisted_sandbox_status_keeps_exact_worker_projection() {
+    for (kind, status) in [
+        (
+            MajorOpKind::ClaimPreparedSandbox,
+            OperationStatus::Provisioning,
+        ),
+        (MajorOpKind::ProvisionSandbox, OperationStatus::Provisioning),
+        (MajorOpKind::PauseSandbox, OperationStatus::Pausing),
+        (MajorOpKind::ReviveSandbox, OperationStatus::Reviving),
+        (MajorOpKind::UpdateSandboxImage, OperationStatus::Rotating),
+        (MajorOpKind::RetireSandbox, OperationStatus::Retiring),
+    ] {
+        assert_eq!(persisted_sandbox_status(kind).unwrap(), status);
+    }
+    assert!(matches!(
+        persisted_sandbox_status(MajorOpKind::RemoveWorkspace),
+        Err(SandboxStoreError::InvalidTransaction(
+            "Sandbox worker received a child operation"
+        ))
+    ));
 }
