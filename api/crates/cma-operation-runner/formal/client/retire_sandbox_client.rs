@@ -304,14 +304,44 @@ pub proof fn retirement_home_write_has_one_answer<
 {
     match (native, released, receipt) {
         (Some(original), false, Some((attachment, true))) if !original.cleanup_present => {
-            let answer = |output: &Result<RetirementHomeWrite<'a, R, C, K>, E>|
-                match output {
-                    Err(error) => Err(*error),
-                    Ok(out) => Ok(out.native->Some_0.cleanup->Attachment_0),
-                };
-            assert(build.ensures((*attachment,), answer(first)));
-            assert(build.ensures((*attachment,), answer(second)));
-            assert(answer(first) == answer(second));
+            match (first, second) {
+                (Err(left), Err(right)) => {
+                    assert(build.ensures((*attachment,), Err(*left)));
+                    assert(build.ensures((*attachment,), Err(*right)));
+                    assert(Err::<K, E>(*left) == Err::<K, E>(*right));
+                }
+                (Ok(left), Err(right)) => {
+                    let native_write = left.native->Some_0;
+                    assert(native_write.cleanup matches RetirementCleanupWrite::Attachment(value)
+                        && build.ensures((*attachment,), Ok(value)));
+                    let value = choose|value: K| native_write.cleanup == RetirementCleanupWrite::Attachment(value);
+                    assert(build.ensures((*attachment,), Ok(value)));
+                    assert(build.ensures((*attachment,), Err(*right)));
+                    assert(Ok::<K, E>(value) == Err::<K, E>(*right));
+                }
+                (Err(left), Ok(right)) => {
+                    let native_write = right.native->Some_0;
+                    assert(native_write.cleanup matches RetirementCleanupWrite::Attachment(value)
+                        && build.ensures((*attachment,), Ok(value)));
+                    let value = choose|value: K| native_write.cleanup == RetirementCleanupWrite::Attachment(value);
+                    assert(build.ensures((*attachment,), Err(*left)));
+                    assert(build.ensures((*attachment,), Ok(value)));
+                    assert(Err::<K, E>(*left) == Ok::<K, E>(value));
+                }
+                (Ok(left), Ok(right)) => {
+                    let first_cleanup = left.native->Some_0.cleanup;
+                    let second_cleanup = right.native->Some_0.cleanup;
+                    assert(first_cleanup matches RetirementCleanupWrite::Attachment(value)
+                        && build.ensures((*attachment,), Ok(value)));
+                    assert(second_cleanup matches RetirementCleanupWrite::Attachment(value)
+                        && build.ensures((*attachment,), Ok(value)));
+                    let first_value = choose|value: K| first_cleanup == RetirementCleanupWrite::Attachment(value);
+                    let second_value = choose|value: K| second_cleanup == RetirementCleanupWrite::Attachment(value);
+                    assert(build.ensures((*attachment,), Ok(first_value)));
+                    assert(build.ensures((*attachment,), Ok(second_value)));
+                    assert(Ok::<K, E>(first_value) == Ok::<K, E>(second_value));
+                }
+            }
         }
         _ => {}
     }
