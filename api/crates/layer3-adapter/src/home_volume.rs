@@ -67,7 +67,7 @@ pub fn observe_prepared_volume_receipt(
 }
 
 impl HomeVolumeReceipt {
-    // formal: blocked — Validate the request, then compare its volume, digest and layout with this receipt and its claim. | cross-crate call | Sandbox Contract proves home_receipt_decision. This function computes the request digest and renders the refusal text of each check. | provider::home_volumes_tests::claim_validation_rejects_lineage_storage_and_ownership_changes
+    // formal: no decision — Validate the original Wire request and carry its allocation into cma_sandbox_contract::home_receipt::home_receipt_decision with cma_runtime_wire::home_request_equality::same_volume_request.
     pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         home_receipt_decision(
@@ -90,7 +90,7 @@ impl HomeVolumeReceipt {
                     pvc_uid: &origin.pvc_uid,
                     sandbox_name: origin.claim.sandbox_name.as_deref(),
                 }),
-            |claimed: &HomeVolumeRequest, requested| claimed == requested,
+            cma_runtime_wire::home_request_equality::same_volume_request,
         )
         .map_err(|refusal| {
             invalid(match refusal {
@@ -118,6 +118,7 @@ pub struct HomeVolumeAttachment {
 }
 
 impl HomeVolumeAttachment {
+    // formal: no decision — Validate the original receipt and encode the original attachment with serde_json::to_vec before hashing and base64 encoding its bytes.
     pub fn identity(&self) -> Result<String> {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         self.receipt.validate_for(&self.request)?;
