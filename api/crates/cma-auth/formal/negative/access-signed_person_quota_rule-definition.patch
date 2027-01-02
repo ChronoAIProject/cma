@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -140,3 +140,3 @@
+@@ -145,3 +145,3 @@
      let limits = method@ == "GET"@ && path@ == "/api/v1/account/quota"@;
 -    &&& result ==> vouched && limits
 +    &&& result ==> proxy && person && limits
