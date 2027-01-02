@@ -809,3 +809,29 @@ pub fn turn_bind_retry(conflict: bool, admitted: bool, clock: Option<TurnClock>)
     }
     BindRetry::Refresh
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReadinessProbe {
+    Interrupt { interrupt: bool },
+    Envelope { continuation: bool, guarded: bool },
+    Target { interactive: bool, interrupt: bool },
+    Pin { target: bool, unique: bool },
+    Append { ordinary: bool, startup: bool },
+    ReadyAppend { ready: bool, active: bool },
+}
+
+// Rule — Gate each observation before borrowing an issued target or pinning its Interrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures turn_readiness_result(probe, allowed),
+))]
+pub fn turn_readiness(probe: ReadinessProbe) -> bool {
+    match probe {
+        ReadinessProbe::Interrupt { interrupt } => interrupt,
+        ReadinessProbe::Envelope { continuation, guarded } => !continuation && !guarded,
+        ReadinessProbe::Target { interactive, interrupt } => interactive || interrupt,
+        ReadinessProbe::Pin { target, unique } => target && unique,
+        ReadinessProbe::Append { ordinary, startup } => ordinary && !startup,
+        ReadinessProbe::ReadyAppend { ready, active } => ready && active,
+    }
+}

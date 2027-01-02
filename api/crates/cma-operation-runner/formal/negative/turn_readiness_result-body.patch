@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -830,3 +830,3 @@
+         ReadinessProbe::Interrupt { interrupt } => interrupt,
+-        ReadinessProbe::Envelope { continuation, guarded } => !continuation && !guarded,
++        ReadinessProbe::Envelope { continuation, guarded } => !continuation || !guarded,
+         ReadinessProbe::Target { interactive, interrupt } => interactive || interrupt,

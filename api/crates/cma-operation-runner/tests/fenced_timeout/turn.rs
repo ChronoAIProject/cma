@@ -923,3 +923,29 @@ fn only_admitted_bind_conflicts_sample_the_original_deadline() {
         assert_eq!(turn_bind_retry(true, true, Some(clock)), expected);
     }
 }
+
+#[test]
+fn readiness_excludes_guarded_sources_and_shared_interrupt_pins() {
+    use ReadinessProbe::*;
+    for (probe, allowed) in [
+        (Interrupt { interrupt: true }, true),
+        (Interrupt { interrupt: false }, false),
+        (Envelope { continuation: true, guarded: false }, false),
+        (Envelope { continuation: false, guarded: true }, false),
+        (Envelope { continuation: false, guarded: false }, true),
+        (Target { interactive: false, interrupt: true }, true),
+        (Target { interactive: true, interrupt: false }, true),
+        (Target { interactive: false, interrupt: false }, false),
+        (Pin { target: true, unique: true }, true),
+        (Pin { target: false, unique: true }, false),
+        (Pin { target: true, unique: false }, false),
+        (Append { ordinary: true, startup: true }, false),
+        (Append { ordinary: false, startup: false }, false),
+        (Append { ordinary: true, startup: false }, true),
+        (ReadyAppend { ready: true, active: true }, true),
+        (ReadyAppend { ready: false, active: true }, false),
+        (ReadyAppend { ready: true, active: false }, false),
+    ] {
+        assert_eq!(turn_readiness(probe), allowed);
+    }
+}

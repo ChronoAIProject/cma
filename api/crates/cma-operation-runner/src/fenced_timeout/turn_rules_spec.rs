@@ -269,4 +269,15 @@ pub open spec fn turn_bind_retry_result(
         BindRetry::Refresh => conflict && (!admitted || (clock is Some && !expired)),
     }
 }
+
+pub open spec fn turn_readiness_result(probe: ReadinessProbe, allowed: bool) -> bool {
+    match probe {
+        ReadinessProbe::Interrupt { interrupt } => allowed == interrupt,
+        ReadinessProbe::Envelope { continuation, guarded } => !allowed <==> guarded || continuation,
+        ReadinessProbe::Target { interactive, interrupt } => !allowed <==> !interactive && !interrupt,
+        ReadinessProbe::Pin { target, unique } => !allowed <==> !target || !unique,
+        ReadinessProbe::Append { ordinary, startup } => !allowed <==> startup || !ordinary,
+        ReadinessProbe::ReadyAppend { ready, active } => !allowed <==> !active || !ready,
+    }
+}
 }

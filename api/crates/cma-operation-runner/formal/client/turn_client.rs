@@ -307,4 +307,24 @@ pub fn check_turn_bind_retry(conflict: bool, admitted: bool, clock: Option<TurnC
         && pending is ReadClock && direct is Refresh;
     assert(exact); // checks turn_bind_retry_result with turn_client::check_turn_bind_retry in fenced_timeout::turn::only_admitted_bind_conflicts_sample_the_original_deadline
 }
+
+pub fn check_turn_readiness(probe: ReadinessProbe) {
+    let allowed = turn_readiness(probe);
+    let source = turn_readiness(ReadinessProbe::Envelope { continuation: false, guarded: true });
+    let continuation = turn_readiness(ReadinessProbe::Envelope { continuation: true, guarded: false });
+    let target = turn_readiness(ReadinessProbe::Target { interactive: false, interrupt: true });
+    let shared = turn_readiness(ReadinessProbe::Pin { target: true, unique: false });
+    let missing = turn_readiness(ReadinessProbe::Pin { target: false, unique: true });
+    let startup = turn_readiness(ReadinessProbe::Append { ordinary: true, startup: true });
+    let stopped = turn_readiness(ReadinessProbe::ReadyAppend { ready: true, active: false });
+    let ghost exact = (allowed ==> match probe {
+        ReadinessProbe::Interrupt { interrupt } => interrupt,
+        ReadinessProbe::Envelope { continuation, guarded } => !guarded && !continuation,
+        ReadinessProbe::Target { interactive, interrupt } => interrupt || interactive,
+        ReadinessProbe::Pin { target, unique } => target && unique,
+        ReadinessProbe::Append { ordinary, startup } => ordinary && !startup,
+        ReadinessProbe::ReadyAppend { ready, active } => ready && active,
+    }) && !source && !continuation && target && !shared && !missing && !startup && !stopped;
+    assert(exact); // checks turn_readiness_result with turn_client::check_turn_readiness in fenced_timeout::turn::readiness_excludes_guarded_sources_and_shared_interrupt_pins
+}
 }
