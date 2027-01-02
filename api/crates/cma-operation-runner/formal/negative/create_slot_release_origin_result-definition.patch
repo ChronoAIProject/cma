@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
-@@ -45,3 +45,3 @@
+@@ -106,3 +106,3 @@
          && 0 < admitted_fence <= current_fence;
 -    &&& (result is Some <==> release)
 +    &&& (result is Some ==> release)

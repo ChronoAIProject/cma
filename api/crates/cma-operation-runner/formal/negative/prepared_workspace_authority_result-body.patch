@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -65,3 +65,2 @@
+         && fence == predecessor
+-        && origin == predecessor
+         && matches!(phase, OpExecPhase::Executing)

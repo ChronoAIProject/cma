@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules_spec.rs
++++ b/src/fenced_timeout/provision_store_rules_spec.rs
+@@ -46,3 +46,3 @@
+     &&& (route is Retained <==> matched)
+-    &&& (route is Conflict <==> present)
++    &&& (route is Conflict ==> present)
+     &&& (route is Superseded <==> absent)

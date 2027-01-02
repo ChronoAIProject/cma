@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -136,3 +136,4 @@
+         }
+-        | CreatePriorSessionObservation::Ended(true) => CreatePriorSessionAction::Replace,
++        => CreatePriorSessionAction::Replace,
++        CreatePriorSessionObservation::Ended(_) => CreatePriorSessionAction::Replace,
+         _ => CreatePriorSessionAction::Withhold,

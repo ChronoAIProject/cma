@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_rollback_companion_rules_spec.rs
++++ b/src/fenced_timeout/create_rollback_companion_rules_spec.rs
+@@ -15,4 +15,2 @@
+     &&& (plan is VerifyHome <==> observed is Applied)
+-    &&& (plan matches CreateFailedWrite::VerifyHome { fail_cold_workspace } ==>
+-        fail_cold_workspace == (kind is ProvisionSandbox))
+     &&& (plan matches CreateFailedWrite::Return(result) ==> result == observed)

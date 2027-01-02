@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -85,3 +85,3 @@
+ ) -> Option<Option<R>> {
+-    if matches!(source, PreparedStartupSource::Publication(message) if message.is_some() != pending)
++    if matches!(source, PreparedStartupSource::Publication(message) if message.is_some() == pending)
+         || receipt.is_some() != pending

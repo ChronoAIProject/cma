@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules.rs
-@@ -267,3 +267,3 @@
+@@ -397,3 +397,3 @@
      match observed {
 -        Some(saved) => saved,
 +        Some(_) => Ok(proposed),

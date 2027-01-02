@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_publication_precommit_rules_spec.rs
++++ b/src/fenced_timeout/create_publication_precommit_rules_spec.rs
+@@ -25,3 +25,2 @@
+                     &&& (confirmed ==> action == CreatePrecommitAction::ClearAndConsiderRetry(error))
+-                    &&& (!confirmed ==> action == CreatePrecommitAction::ReturnError(error))
+                 },

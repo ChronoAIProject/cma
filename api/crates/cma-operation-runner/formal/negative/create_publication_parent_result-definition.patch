@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_publication_parent_rules_spec.rs
++++ b/src/fenced_timeout/create_publication_parent_rules_spec.rs
+@@ -28,3 +28,3 @@
+             &&& (step is Publish || step is Conflict)
+-            &&& (step is Publish <==> exact)
++            &&& (step is Publish ==> exact)
+         },

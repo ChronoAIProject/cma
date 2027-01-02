@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/provision_store_rules_spec.rs
++++ b/src/fenced_timeout/provision_store_rules_spec.rs
+@@ -34,3 +34,2 @@
+             &&& (grant is NoGrant <==> row is None)
+-            &&& (row matches Some(original) ==> grant == ColdHomeGrant::Replay(original))
+         },

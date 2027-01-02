@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/cold_home_marker_rules_spec.rs
++++ b/src/fenced_timeout/cold_home_marker_rules_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (marker is Legacy <==> same && observed.fields == 5 && observed.single_send is None)
+-    &&& (marker is SingleSend <==> same && observed.fields == 6 && single_send)
++    &&& (marker is SingleSend ==> same && observed.fields == 6 && single_send)
+ }

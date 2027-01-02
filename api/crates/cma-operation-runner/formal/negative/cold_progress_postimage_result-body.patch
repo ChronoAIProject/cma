@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_home_save_rules.rs
++++ b/src/fenced_timeout/create_home_save_rules.rs
+@@ -32,3 +32,3 @@
+             Some(binding) => {
+-                binding.provision_generation == Some(generation) && binding.valid_boot_id()
++                binding.valid_boot_id()
+             }

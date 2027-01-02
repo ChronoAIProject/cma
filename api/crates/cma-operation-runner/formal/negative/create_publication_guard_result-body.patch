@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -177,3 +177,3 @@
+             observed: Some(retained),
+-        } if same(expected, retained) => CreatePublicationGuardStep::Stage,
++        } if !same(expected, retained) => CreatePublicationGuardStep::Stage,
+         _ => CreatePublicationGuardStep::Refuse,

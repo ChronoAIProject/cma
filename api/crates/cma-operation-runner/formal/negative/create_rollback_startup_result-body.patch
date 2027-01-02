@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules.rs
-@@ -285,3 +285,2 @@
+@@ -415,3 +415,2 @@
          || !matches!(status, SandboxStatus::Provisioning)
 -        || matches!(kind, MajorOpKind::ClaimPreparedSandbox) != startup.is_some()
      {

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules_spec.rs
+@@ -11,3 +11,2 @@
+         &&& fences.next as int > fences.receiver as int
+-        &&& fences.next >= next
+         &&& (fences.next == next || fences.next as int == fences.receiver as int + 1)
