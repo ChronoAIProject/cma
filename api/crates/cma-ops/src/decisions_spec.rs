@@ -293,10 +293,6 @@ pub open spec fn index_field_rule(field: &str, allowed: bool) -> bool {
     allowed == identity.union(options).contains(field@)
 }
 
-pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> bool {
-    reset == !(kind is Other)
-}
-
 pub open spec fn ledger_destination_rule(
     directory: bool, canonical: bool, absolute: bool, has_name: bool, mode: u32, allowed: bool,
 ) -> bool {

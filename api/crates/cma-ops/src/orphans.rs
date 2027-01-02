@@ -1,7 +1,9 @@
 //! Bounded discovery. Catalog admission owns leases and transactional rechecks.
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
+use cma_sandbox_domain::home_backup::{
+    orphan_inventory_requires_restart, HomeBackupError, HomeBackupOrphanObservation,
+};
 
 #[cfg(test)]
 pub(super) use crate::decisions::MAX_SCAN_PAGES;
@@ -9,8 +11,8 @@ pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
     apply_scan_checkpoint, continuation_allowed, next_admission, next_scan_page, page_size_allowed,
-    record_admission, record_orphan_identity, restart_inventory, scan_checkpoint, scan_empty_page,
-    scan_request, scan_start_progress, start_admission, InventoryErrorKind, ScanProgress,
+    record_admission, record_orphan_identity, scan_checkpoint, scan_empty_page, scan_request,
+    scan_start_progress, start_admission, ScanProgress,
 };
 
 #[derive(Clone)]
@@ -70,7 +72,7 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission, scan_checkpoint and apply_scan_checkpoint at the observed results. | orphan_page_checks_precede_every_catalog_write
+    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, Home Backup's orphan_inventory_requires_restart, next_admission, record_admission, scan_checkpoint and apply_scan_checkpoint at the observed results. | orphan_page_checks_precede_every_catalog_write
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         let Some(next_page) = next_scan_page(self.progress.pages) else {
             self.reset();
@@ -88,15 +90,8 @@ impl OrphanScanner {
         let page = match page {
             Ok(page) => page,
             Err(error) => {
-                let kind = match &error {
-                    HomeBackupError::Conflict => InventoryErrorKind::Conflict,
-                    HomeBackupError::Invalid(_) => InventoryErrorKind::Invalid,
-                    HomeBackupError::Exhausted
-                    | HomeBackupError::Unavailable
-                    | HomeBackupError::CommitUnknown => InventoryErrorKind::Other,
-                };
                 // Restart an expired or invalid listing, retaining durable admissions.
-                if restart_inventory(kind) {
+                if orphan_inventory_requires_restart(&error) {
                     self.reset();
                 }
                 return Err(error);

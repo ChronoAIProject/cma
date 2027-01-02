@@ -267,21 +267,6 @@ pub fn index_field_allowed(field: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum InventoryErrorKind {
-    Conflict,
-    Invalid,
-    Other,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(reset => ensures inventory_reset_rule(kind, reset)))]
-pub fn restart_inventory(kind: InventoryErrorKind) -> bool {
-    matches!(
-        kind,
-        InventoryErrorKind::Conflict | InventoryErrorKind::Invalid
-    )
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct IndexList<'a> {
     pub collection: &'a str,
     pub batch_size: i32,

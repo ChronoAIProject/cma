@@ -230,13 +230,4 @@ pub fn check_index_field(field: &str) {
     assert(background && !partial); // checks index_field_rule as index-field with check_index_field in index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
 }
 
-pub fn check_restart_inventory(kind: InventoryErrorKind) {
-    let reset = restart_inventory(kind);
-    assert(reset ==> kind is Conflict || kind is Invalid);
-    let conflict = restart_inventory(InventoryErrorKind::Conflict);
-    let invalid = restart_inventory(InventoryErrorKind::Invalid);
-    let transient = restart_inventory(InventoryErrorKind::Other);
-    assert(conflict && invalid && !transient); // checks inventory_reset_rule as inventory-reset with check_restart_inventory in orphan_listing_failures_preserve_the_original_cursor_policy
-}
-
 } // verus!
