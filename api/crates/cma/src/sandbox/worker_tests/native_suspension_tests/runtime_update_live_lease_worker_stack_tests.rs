@@ -5,9 +5,9 @@
 //! task does, for a worker composed with the shipped `RetainedSandboxEffects`.
 //! The sweep claims the admitted operation and runs the numbered dispatcher,
 //! timeout guard, Phase B effect and Phase C publication inline. Custody is
-//! renewed by the dispatcher's single-replica renewal loop; receiver custody
-//! uses the update fixture's receiver. Production tracing events inside the
-//! branch are the debugger-free markers.
+//! renewed by the Manager during the held Image participant read and by the
+//! single-replica loop in the other sweeps. Receiver custody uses the update
+//! fixture's receiver. Production tracing events mark the measured branch.
 use super::*;
 use crate::agent_manager::takeover::{CustodyRequest, MongoOperationGrant, ReceiverGrantStore};
 use crate::dependency_test_support::worker_stack::{
@@ -285,10 +285,11 @@ fn image_update_reopens_while_participants_are_held_on_two_mib_sweep_workers() {
     let setup = setup_runtime();
     let fixture = Arc::new(on_setup(&setup, Fixture::new));
     let prepared = fixture.clone();
-    let (update, worker, credentials, renewal) = on_setup(&setup, move || async move {
-        let update = prepared.admit_for(&prepared.update, RACE_ADMITTED_MS).await;
+    let (update, worker, credentials, renewal, manager) = on_setup(&setup, move || async move {
         let (worker, credentials) =
             restore_held_worker(prepared.store.clone(), prepared.adapter.clone()).await;
+        let manager = prepared.install_manager_renewal(&worker).await;
+        let update = prepared.admit_for(&prepared.update, RACE_ADMITTED_MS).await;
         // The paused Agents are read after the snapshot that carries
         // custody. The executing worker renews custody while that read is
         // held.
@@ -299,7 +300,7 @@ fn image_update_reopens_while_participants_are_held_on_two_mib_sweep_workers() {
             Renewal::Worker,
         );
         prepared.adapter.during_next_boot(hold);
-        (update, worker, credentials, renewal)
+        (update, worker, credentials, renewal, manager)
     });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
@@ -316,6 +317,7 @@ fn image_update_reopens_while_participants_are_held_on_two_mib_sweep_workers() {
             .expect("custody was renewed while the participants read was held");
         assert!(renewed > update.lease.lease_until_ms);
         published_update(&checked, &update).await;
+        manager.drain().await.unwrap();
         drop_database(&checked).await;
     });
     workers.verify(sites);

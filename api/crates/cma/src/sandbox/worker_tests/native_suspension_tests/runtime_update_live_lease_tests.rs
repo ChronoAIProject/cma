@@ -8,9 +8,12 @@
 
 use super::provider::{BootHook, UpdateRuntime};
 use super::*;
+use crate::agent_manager::AgentManager;
 use crate::sandbox::worker::SandboxWorkerDependencies;
 use crate::sandbox::worker_tests::{MemoryCredentials, WorkspaceRecorder};
 use crate::sandbox::LiveAgentRegistry;
+use crate::store::agent_ownership::MongoAgentOwnership;
+use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
@@ -100,6 +103,39 @@ impl Fixture {
             sandbox,
             update,
         }
+    }
+
+    /// Use the Manager's Mongo-backed renewal task for the worker under test.
+    /// Keep the Manager alive through publication and drain it before teardown.
+    async fn install_manager_renewal(&self, worker: &SandboxWorker) -> Arc<AgentManager> {
+        let store = MongoAgentOwnership::open(&self.client, &self.db)
+            .await
+            .unwrap();
+        let ownership = OwnershipCoordinator::register(
+            Arc::new(store),
+            Member {
+                instance_id: self.update.lease.owner_member.clone(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 8,
+            },
+        )
+        .await
+        .unwrap();
+        let manager = AgentManager::for_test(
+            ownership.clone(),
+            self.store.clone(),
+            Arc::new(LiveAgentRegistry::default()),
+        );
+        manager
+            .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
+            .unwrap();
+        manager.activate().await.unwrap();
+        worker.install_lifecycle_renewal(ownership).unwrap();
+        manager
     }
 
     /// Shorten the admitted custody in the record and in the caller's
@@ -494,6 +530,7 @@ async fn image_update_reopens_with_custody_renewed_while_participants_are_collec
 
 async fn participants_collected_scenario() {
     let fixture = Fixture::new().await;
+    let manager = fixture.install_manager_renewal(&fixture.worker).await;
     let update = fixture.admit_for(&fixture.update, RACE_ADMITTED_MS).await;
     // The paused Agents are read after the snapshot that carries custody.
     // The executing worker renews custody while that read is held.
@@ -530,6 +567,7 @@ async fn participants_collected_scenario() {
     assert_eq!(active.runtime.unwrap().runtime_version, TARGET);
     let (_, launches, _, executions) = fixture.adapter.mutations();
     assert_eq!((launches, executions), (1, 1));
+    manager.drain().await.unwrap();
     fixture.drop().await;
 }
 
