@@ -43,7 +43,7 @@ impl Cache {
             .and_then(|entry| *entry)
             .map(|(state, at)| (state, at.elapsed().as_nanos()));
         let OfferStep::Snapshot(state, age) = offer_step(OfferEvent::Read(entry)) else {
-            unreachable!()
+            return (OfferState::Unknown, 0);
         };
         (state, age)
     }
@@ -107,9 +107,9 @@ impl AuthState {
             Worker(tokio::spawn(async move {
                 while let Some(auth) = server.upgrade() {
                     let sample = uuid::Uuid::new_v4().as_bytes()[0];
-                    let OfferStep::SleepMillis(ms) = offer_step(OfferEvent::Interval(sample))
-                    else {
-                        unreachable!()
+                    let ms = match offer_step(OfferEvent::Interval(sample)) {
+                        OfferStep::SleepMillis(ms) => ms,
+                        _ => 300_000,
                     };
                     let next = Instant::now() + Duration::from_millis(ms);
                     auth.refresh_access_offer().await;
