@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_claimed_memory.rs
++++ b/src/fenced_timeout/remove_workspace_claimed_memory.rs
+@@ -56,1 +56,1 @@
+-    workspace == row_workspace
++    workspace != row_workspace

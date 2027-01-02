@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal.rs
++++ b/src/fenced_timeout/workspace_removal_terminal.rs
+@@ -216,3 +216,3 @@
+             Some(true) => MemoryRemovalEvidence::Accepted,
+-            Some(false) => MemoryRemovalEvidence::Conflict,
++            Some(false) => MemoryRemovalEvidence::Accepted,
+         },

@@ -817,3 +817,9 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+#[path = "workspace_removal_terminal_client.rs"]
+mod workspace_removal_terminal_client;
+
+#[path = "remove_workspace_claimed_memory_client.rs"]
+mod remove_workspace_claimed_memory_client;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -142,3 +142,3 @@
+         MemoryRemovalEvidence::Read => roster is Matched && evidence is None,
+-        MemoryRemovalEvidence::Accepted => roster is Matched && (evidence matches Some(answer) && answer),
++        MemoryRemovalEvidence::Accepted => evidence matches Some(answer) && answer,
+     }

@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/workspace_removal_terminal_spec.rs
++++ b/src/fenced_timeout/workspace_removal_terminal_spec.rs
+@@ -48,3 +48,5 @@
+-    result <==> settled_agent_prefix(agents, settled, agents.len() as int)
+-        && removed_worktree_prefix(worktrees, status, worktrees.len() as int)
++    (result <==> settled_agent_prefix(agents, settled, agents.len() as int)
++        && removed_worktree_prefix(worktrees, status, worktrees.len() as int))
++        || (result && settled_agent_prefix(agents, settled, agents.len() as int)
++            && removed_worktree_prefix(worktrees, status, worktrees.len() as int - 1))
+ }

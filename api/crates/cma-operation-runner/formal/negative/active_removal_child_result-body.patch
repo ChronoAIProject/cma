@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_claimed_memory.rs
++++ b/src/fenced_timeout/remove_workspace_claimed_memory.rs
+@@ -83,1 +83,1 @@
+-        AgentStatus::Paused => Stop,
++        AgentStatus::Paused => Skip,

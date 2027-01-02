@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_claimed_memory.rs
++++ b/src/fenced_timeout/remove_workspace_claimed_memory.rs
+@@ -50,1 +50,1 @@
+-    matches!(evidence, Ok(true))
++    matches!(evidence, Ok(_))
