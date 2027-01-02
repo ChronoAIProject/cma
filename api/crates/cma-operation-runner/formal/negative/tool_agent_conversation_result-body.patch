@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_tool_publication.rs
++++ b/src/fenced_timeout/start_agent_tool_publication.rs
+@@ -82,3 +82,3 @@
+         (Some(_), None) => true,
+-        (Some(None), Some(_)) => !published,
++        (Some(None), Some(_)) => published,
+         (Some(Some(live)), Some(requested)) => live == requested,

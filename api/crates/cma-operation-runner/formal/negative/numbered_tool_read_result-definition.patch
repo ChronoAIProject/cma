@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_tool_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_tool_publication_spec.rs
+@@ -31,3 +31,4 @@
+     &&& (next matches NumberedToolRead::Setup(value) ==> value == conversation)
+-    &&& (next matches NumberedToolRead::Publication(value) ==> value == conversation)
++    &&& (next matches NumberedToolRead::Publication(value) ==>
++        status matches Some(AgentStatus::Starting) || value == conversation)
+     &&& (next is Refuse <==> status is None || different || (same && digest_changed))
