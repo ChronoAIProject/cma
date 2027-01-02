@@ -92,12 +92,13 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
     }
 }
 
-// formal: no decision — Pass the original actor, source, queue priority and lazy age observation to cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prepare_delay.
+// formal: no decision — Pass the original command, actor, source, admission order and lazy age observation to cma_operation_runner::fenced_timeout::turn_worker_rules::turn_prepare_delay.
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
     turn_prepare_delay(
-        matches!(current.receipt.envelope.actor, AgentActor::Channel { .. }),
-        current.receipt.envelope.source.kind == AgentSourceKind::Channel,
-        current.queue_priority().0,
+        &current.receipt.envelope.command,
+        &current.receipt.envelope.actor,
+        current.receipt.envelope.source.kind,
+        current.receipt.agent_order,
         Duration::from_millis(250),
         || api_message_recheck_delay(
             &current.receipt.envelope,

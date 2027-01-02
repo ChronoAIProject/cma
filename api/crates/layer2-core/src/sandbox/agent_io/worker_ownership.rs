@@ -24,7 +24,7 @@ impl WriteScope {
         };
         turn_prompt_cooldown(
             owner,
-            matches!(candidate.receipt.envelope.command, AgentCommand::Message { .. }),
+            &candidate.receipt.envelope.command,
             Authority::can_start_prompt,
             || unclaimed_cooldown(
                 candidate,

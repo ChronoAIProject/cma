@@ -188,11 +188,22 @@ fn preparation_rechecks_channel_and_interrupt_after_turn_without_aging() {
     assert_eq!(prepare_recheck_delay(&message), UNCLAIMED_RECHECK_DELAY);
     message.receipt.envelope.source.kind = AgentSourceKind::Channel;
     assert_eq!(prepare_recheck_delay(&message), Duration::from_millis(250));
+    let mut channel_source_only = message.clone();
+    channel_source_only.receipt.envelope.actor = AgentActor::Human { subject: SubjectId::new("owner") };
+    assert_eq!(prepare_recheck_delay(&channel_source_only), UNCLAIMED_RECHECK_DELAY);
+    let targeted = queued(AgentCommand::Message {
+        input: AgentInput::text("targeted"),
+        order: AgentInputOrder::AfterTurn { turn_sequence: Some(1) },
+        metadata: Default::default(),
+    }, now, deadline);
+    assert_eq!(targeted.queue_priority(), (1, targeted.receipt.agent_order));
+    assert_ne!(prepare_recheck_delay(&targeted), Duration::from_millis(250));
     let urgent = queued(AgentCommand::Message {
         input: AgentInput::text("next"),
         order: AgentInputOrder::InterruptAfterTurn { turn_sequence: 1 },
         metadata: Default::default(),
     }, now, deadline);
+    assert_eq!(urgent.queue_priority(), (0, urgent.receipt.agent_order));
     assert_eq!(prepare_recheck_delay(&urgent), Duration::from_millis(250));
     let interrupt = queued(AgentCommand::Interrupt, now, deadline);
     assert_eq!(prepare_recheck_delay(&interrupt), UNCLAIMED_RECHECK_DELAY);

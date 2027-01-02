@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -9002,6 +9003,7 @@ text = "Choose the next prompt and preparation delay using the original ownershi
 items = [
     "fenced_timeout::turn_worker_rules",
     "fenced_timeout::turn_worker_rules::turn_prompt_cooldown",
+    "fenced_timeout::turn_worker_rules::turn_queue_priority",
     "fenced_timeout::turn_worker_rules::turn_prepare_delay",
 ]
 

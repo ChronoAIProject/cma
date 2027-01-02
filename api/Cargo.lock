@@ -925,6 +925,7 @@ name = "cma-operation-runner"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
  "cma-operation",
  "cma-runtime-wire",
  "cma-sandbox-contract",

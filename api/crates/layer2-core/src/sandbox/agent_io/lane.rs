@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::turn_claim_rules::{
     turn_lane, TurnLaneAction, TurnLaneFacts,
 };
+use cma_operation_runner::fenced_timeout::turn_worker_rules::turn_queue_priority;
 use cma_sandbox_domain::command_ledger::{permits_claim, ClaimIdentity};
 use serde::{Deserialize, Serialize};
 
@@ -145,19 +146,9 @@ impl AdmittedAgentCommand {
 
     /// Stable priority applies only to the message admitted with a targeted
     /// interruption. Existing ordinary queue positions remain unchanged.
+    // formal: no decision — Return the original command and admission order through cma_operation_runner::fenced_timeout::turn_worker_rules::turn_queue_priority. Case preparation_rechecks_channel_and_interrupt_after_turn_without_aging
     pub fn queue_priority(&self) -> (u8, u64) {
-        let priority = if matches!(
-            self.receipt.envelope.command,
-            AgentCommand::Message {
-                order: super::AgentInputOrder::InterruptAfterTurn { .. },
-                ..
-            }
-        ) {
-            0
-        } else {
-            1
-        };
-        (priority, self.receipt.agent_order)
+        turn_queue_priority(&self.receipt.envelope.command, self.receipt.agent_order)
     }
 
     /// Deferred supplements and held Channel messages retain their original
