@@ -52,6 +52,18 @@ pub open spec fn credit_pause_target_rule(
 }
 
 pub open spec fn credit_interrupt_target_rule(
+    target: CreditInterruptCoordinates<'_>,
+    observed: CreditInterruptSnapshot<'_>,
+    accepted: bool,
+) -> bool {
+    accepted <==> ((observed.payer@, observed.sandbox@, observed.agent@, observed.created_at@)
+        == (target.payer@, target.sandbox@, target.agent@, target.created_at@)
+        && (observed.generation matches Some(generation)
+            && generation == target.generation && generation > 0)
+        && (observed.active_turn matches Some(turn) && turn == target.turn && turn > 0))
+}
+
+pub open spec fn credit_interrupt_action_target_rule(
     payer: &str, sandbox: &str, action: &CreditStopAction,
     observed: CreditInterruptSnapshot<'_>, accepted: bool,
 ) -> bool {
