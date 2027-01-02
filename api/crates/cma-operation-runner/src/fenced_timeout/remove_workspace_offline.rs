@@ -12,10 +12,21 @@ pub fn removal_directory_segment(value: &str) -> bool {
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
         reveal_strlit("");
+        reveal_strlit(".");
+        reveal_strlit("..");
         assert(""@ =~= Seq::<char>::empty());
     }
     if value == "" || value == "." || value == ".." {
         return false;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(value@ != ""@ && value@ != "."@ && value@ != ".."@);
+        assert(value@.len() != 0) by {
+            if value@.len() == 0 {
+                assert(value@ =~= ""@);
+            }
+        }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
         invariant
