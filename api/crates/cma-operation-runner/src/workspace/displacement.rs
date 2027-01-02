@@ -460,3 +460,42 @@ pub fn workspace_transition_path(
     }
     Reserve
 }
+
+/// The claim fields kept stable across ordinary renewal and the settlement read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceDisplacementClaim<'a> {
+    pub stored_claim: WorkspaceStopClaim<'a>,
+    pub owner_member: &'a str,
+    pub ordinary_holder: &'a str,
+    pub ordinary_fence: u64,
+    pub operation: &'a str,
+    pub phase: &'a str,
+    pub fence: u64,
+    pub deadline: i64,
+    pub revision: u64,
+}
+
+// Rule — Settlement uses the exact live numbered and ordinary claims and excludes both pending Workspace cleanup paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_displacement_claim_rule(expected, observed, channel_cleanup, owned_cleanup, accepted)))]
+pub fn workspace_displacement_claim(
+    expected: WorkspaceDisplacementClaim<'_>,
+    observed: Option<WorkspaceDisplacementClaim<'_>>,
+    channel_cleanup: bool,
+    owned_cleanup: bool,
+) -> bool {
+    let Some(observed) = observed else {
+        return false;
+    };
+    !channel_cleanup
+        && !owned_cleanup
+        && workspace_stop_claim_matches(Some(expected.stored_claim), observed.stored_claim, true)
+        && expected.owner_member == observed.owner_member
+        && expected.ordinary_holder == observed.ordinary_holder
+        && expected.ordinary_fence == observed.ordinary_fence
+        && expected.operation == observed.operation
+        && expected.phase == observed.phase
+        && expected.fence == observed.fence
+        && expected.deadline == observed.deadline
+        && expected.revision == observed.revision
+}

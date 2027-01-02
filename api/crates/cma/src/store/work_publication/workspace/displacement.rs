@@ -6,13 +6,13 @@ use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_pause_stop,
+    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_pause_stop,
     workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
     workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_claim_matches,
     workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
     WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
-    WorkspaceStopClaim, WorkspaceStopSource,
+    WorkspaceDisplacementClaim, WorkspaceStopClaim, WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -763,6 +763,61 @@ fn claimed_effect(
     })
 }
 
+// formal: blocked — Read the ordinary and numbered claim fields from the exact selected Workspace row. | BSON | Only documents with decoded scalar claim fields reach the displacement rule. The Mongo filter independently checks server-clock liveness. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+fn check_displacement_claim(
+    row: &Document,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<(), SandboxStoreError> {
+    let ordinary = claimed.work.lease.as_ref().ok_or(SandboxStoreError::Conflict)?;
+    let phase = match lease.phase {
+        OpExecPhase::Executing => "executing",
+        OpExecPhase::FencingRollback => "fencing_rollback",
+    };
+    let expected = WorkspaceDisplacementClaim {
+        stored_claim: WorkspaceStopClaim {
+            workspace: claimed.id.as_str(),
+            owner: claimed.owner.as_str(),
+            originating_fence: lease.originating_fence(),
+        },
+        owner_member: &lease.owner_member,
+        ordinary_holder: &ordinary.holder,
+        ordinary_fence: ordinary.fence,
+        operation: &lease.op_id,
+        phase,
+        fence: lease.op_fence,
+        deadline: lease.deadline_at_ms,
+        revision: claimed.revision,
+    };
+    let observed = (|| {
+        let raw_lease = row.get_document("op_lease").ok()?;
+        let ordinary = row
+            .get_document("record").ok()?
+            .get_document("work").ok()?
+            .get_document("lease").ok()?;
+        let integer = |document: &Document, field: &str| {
+            document.get_i64(field).ok().or_else(|| document.get_i32(field).ok().map(i64::from))
+        };
+        Some(WorkspaceDisplacementClaim {
+            stored_claim: workspace_row_stop_claim(row)?,
+            owner_member: raw_lease.get_str("owner_member").ok()?,
+            ordinary_holder: ordinary.get_str("holder").ok()?,
+            ordinary_fence: u64::try_from(integer(ordinary, "fence")?).ok()?,
+            operation: raw_lease.get_str("op_id").ok()?,
+            phase: raw_lease.get_str("phase").ok()?,
+            fence: u64::try_from(integer(raw_lease, "op_fence")?).ok()?,
+            deadline: integer(raw_lease, "deadline_at_ms")?,
+            revision: u64::try_from(integer(row, "revision")?).ok()?,
+        })
+    })();
+    workspace_displacement_claim(
+        expected,
+        observed,
+        row.contains_key("channel_reuse_cleanup_execution"),
+        row.contains_key("owned_workspace_cleanup_admission_v1"),
+    ).then_some(()).ok_or(SandboxStoreError::Conflict)
+}
+
 // formal: no decision — Preserve the driver diagnostic for the caller's retry path.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
@@ -1002,10 +1057,10 @@ pub(in crate::store) async fn reconcile(
     let row = store
         .workspaces
         .find_one(filter.clone())
-        .projection(doc! {(EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
         .await
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::Conflict)?;
+    check_displacement_claim(&row, claimed, lease)?;
     if !row.contains_key(EFFECT_TARGET) {
         return Ok(WorkspaceDisplacement::Continue);
     }
@@ -1133,6 +1188,7 @@ async fn stage(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
+    check_displacement_claim(&row, claimed, lease).map_err(ApplyError::Domain)?;
     let persisted_stop = row.get(STOP).cloned();
     let observed_parent = fresh_stop
         .as_ref()

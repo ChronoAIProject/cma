@@ -595,3 +595,42 @@ fn resume_permit_preserves_replay_and_exact_observation_order() {
     assert_eq!(workspace_transition_path(false, true, stopped, stopped, true, Some(false)), Reserve);
     assert_eq!(workspace_transition_path(false, true, stopped, stopped, true, Some(true)), ReserveWithStop);
 }
+
+#[test]
+fn displacement_claim_binds_ordinary_and_numbered_work() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_displacement_claim, WorkspaceDisplacementClaim, WorkspaceStopClaim,
+    };
+    let claim = WorkspaceDisplacementClaim {
+        stored_claim: WorkspaceStopClaim {
+            workspace: "workspace",
+            owner: "owner",
+            originating_fence: 3,
+        },
+        owner_member: "numbered",
+        ordinary_holder: "ordinary",
+        ordinary_fence: 6,
+        operation: "initialize",
+        phase: "executing",
+        fence: 4,
+        deadline: 200,
+        revision: 9,
+    };
+    assert!(workspace_displacement_claim(claim, Some(claim), false, false));
+    assert!(!workspace_displacement_claim(claim, None, false, false));
+    assert!(!workspace_displacement_claim(claim, Some(claim), true, false));
+    assert!(!workspace_displacement_claim(claim, Some(claim), false, true));
+    for changed in [
+        WorkspaceDisplacementClaim { phase: "rollback", ..claim },
+        WorkspaceDisplacementClaim { operation: "other", ..claim },
+        WorkspaceDisplacementClaim { owner_member: "other", ..claim },
+        WorkspaceDisplacementClaim { ordinary_holder: "other", ..claim },
+        WorkspaceDisplacementClaim { ordinary_fence: 7, ..claim },
+        WorkspaceDisplacementClaim { fence: 7, ..claim },
+        WorkspaceDisplacementClaim { deadline: 201, ..claim },
+        WorkspaceDisplacementClaim { revision: 10, ..claim },
+        WorkspaceDisplacementClaim { stored_claim: WorkspaceStopClaim { originating_fence: 4, ..claim.stored_claim }, ..claim },
+    ] {
+        assert!(!workspace_displacement_claim(claim, Some(changed), false, false));
+    }
+}

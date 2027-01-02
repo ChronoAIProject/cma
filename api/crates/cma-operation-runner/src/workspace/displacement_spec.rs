@@ -221,4 +221,20 @@ pub open spec fn workspace_transition_path_rule(
     }
 }
 
+pub open spec fn workspace_displacement_claim_rule(
+    expected: WorkspaceDisplacementClaim<'_>, observed: Option<WorkspaceDisplacementClaim<'_>>,
+    channel_cleanup: bool, owned_cleanup: bool, accepted: bool,
+) -> bool {
+    accepted <==> match observed {
+        Some(actual) => {
+            &&& !channel_cleanup && !owned_cleanup
+            &&& workspace_stop_claim_rule(Some(expected.stored_claim), actual.stored_claim, true, true)
+            &&& (actual.owner_member@, actual.ordinary_holder@, actual.ordinary_fence, actual.operation@, actual.phase@)
+                == (expected.owner_member@, expected.ordinary_holder@, expected.ordinary_fence, expected.operation@, expected.phase@)
+            &&& (actual.fence, actual.deadline, actual.revision) == (expected.fence, expected.deadline, expected.revision)
+        },
+        None => false,
+    }
+}
+
 }

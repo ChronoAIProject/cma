@@ -278,4 +278,21 @@ pub fn check_workspace_transition_path() {
     assert(reserve is Reserve && proven is ReserveWithStop);
 }
 
+pub fn check_workspace_displacement_claim() {
+    proof { reveal_strlit("executing"); reveal_strlit("fencing"); }
+    let claim = WorkspaceDisplacementClaim {
+        stored_claim: WorkspaceStopClaim { workspace: "workspace", owner: "owner", originating_fence: 3 },
+        owner_member: "numbered", ordinary_holder: "ordinary", ordinary_fence: 6,
+        operation: "initialize", phase: "executing", fence: 4, deadline: 200, revision: 9,
+    };
+    let exact = workspace_displacement_claim(claim, Some(claim), false, false);
+    let cleanup = workspace_displacement_claim(claim, Some(claim), true, false);
+    let owned_cleanup = workspace_displacement_claim(claim, Some(claim), false, true);
+    assert(exact && !cleanup && !owned_cleanup); // checks workspace_displacement_claim_rule with workspace_displacement_client::check_workspace_displacement_claim in workspace_displacement::displacement_claim_binds_ordinary_and_numbered_work
+    let phase = workspace_displacement_claim(claim, Some(WorkspaceDisplacementClaim { phase: "fencing", ..claim }), false, false);
+    let ordinary_fence = workspace_displacement_claim(claim, Some(WorkspaceDisplacementClaim { ordinary_fence: 7, ..claim }), false, false);
+    let deadline = workspace_displacement_claim(claim, Some(WorkspaceDisplacementClaim { deadline: 201, ..claim }), false, false);
+    assert(!phase && !ordinary_fence && !deadline);
+}
+
 }

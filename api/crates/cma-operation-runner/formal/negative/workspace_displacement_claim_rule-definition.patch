@@ -1,0 +1,17 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -227,3 +227,3 @@
+ ) -> bool {
+-    accepted <==> match observed {
++    accepted || !(match observed {
+         Some(actual) => {
+@@ -236,5 +236,5 @@
+         None => false,
+-    }
+-}
+-
+-}
++    })
++}
++
++}
