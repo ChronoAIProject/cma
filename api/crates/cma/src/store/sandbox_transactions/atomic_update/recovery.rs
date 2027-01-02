@@ -15,24 +15,25 @@ use cma_core_store::retained_provider_readback::settlement_rules::{
     settled_commit, staged_write, SettledCommit, StagedWrite,
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_deadline_ms, image_leg, image_recovery_claim, image_recovery_fence,
-    image_recovery_source, reserve_anchor, ImageLeg, ImageRecoveryClaim, ImageRecoveryRead,
-    ImageRecoverySource, ImageRecoveryStep, ReserveAnchor,
+    anchor_deadline_ms, image_anchor_read, image_anchor_replay, image_leg, image_recovery_claim,
+    image_recovery_fence, image_recovery_guard, image_recovery_source, reserve_anchor, ImageAnchorRead, ImageAnchorStep,
+    ImageLeg, ImageRecoveryClaim, ImageRecoveryRead, ImageRecoverySource, ImageRecoveryStep,
+    ReserveAnchor,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
-// formal: blocked — Qualify the claimed execution before building its guarded quiescence write. | BSON and Sandbox projection | Pass the current parent and originating fence to image_recovery_fence before adding the exact attempt and server clock predicates. | store::sandbox_transactions::atomic_update::late_target_tests::recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision
+// formal: blocked — Qualify the claimed execution before building its guarded quiescence write. | BSON and Sandbox projection | Pass the current parent and originating fence to image_recovery_fence, then use image_recovery_guard for the actual fence, phase and deadline with the exact attempt predicate. | store::sandbox_transactions::atomic_update::late_target_tests::recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision
 pub(in crate::store) fn recovery_quiescence_filter(
     ctx: &OperationContext,
     current: &Sandbox,
     revision: Document,
 ) -> Result<Document, SandboxStoreError> {
-    if !image_recovery_fence(
+    let qualified = image_recovery_fence(
         ctx.lease.op_kind,
         ctx.lease.phase,
         ctx.sandbox_id.as_str(),
@@ -41,18 +42,18 @@ pub(in crate::store) fn recovery_quiescence_filter(
         current
             .in_flight_operation()
             .map(|lease| lease.originating_fence()),
-    ) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let authority = sandbox_phase_filter("rotating", ctx, OpExecPhase::Executing, true)?;
+    );
+    let guard = image_recovery_guard(qualified, current.id.as_str(), ctx.lease.op_fence)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let authority = sandbox_phase_filter(guard.status, ctx, guard.phase, true)?;
     lifecycle_admission_filter(
-        current.id.as_str(),
-        Some(ctx.lease.op_fence),
-        "rotating",
+        guard.sandbox,
+        Some(guard.fence),
+        guard.status,
         doc! { "$and": [
             revision,
             authority,
-            { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
+            { "$expr": { (guard.comparison): [{ "$toLong": guard.clock }, guard.deadline] } },
         ] },
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
@@ -141,6 +142,7 @@ impl MongoSandboxStore {
     }
 
     /// Reserve the original-image boot once under R1.
+    // formal: blocked — Stage and preserve one anchored rollback reservation. | BSON and MongoDB transaction | Use image_leg, image_finality, closed_target, anchor_deadline_ms, image_anchor_replay and reserve_anchor in original read order. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
     async fn stage_anchored_image_rollback(
         &self,
         session: &mut ClientSession,
@@ -181,7 +183,8 @@ impl MongoSandboxStore {
             return Ok(Confirmed::Superseded);
         };
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-        let generation = target.generation.checked_add(1).ok_or_else(conflict)?;
+        let generation =
+            cma_operation_runner::writer::next_revision(target.generation).ok_or_else(conflict)?;
         let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
         if !target_finality.matches(&target, target.original_provider_generation(&sandbox)?)
             || !permits::closed_target_launch_matches(&row, &target_finality.closed_launch)?
@@ -195,7 +198,7 @@ impl MongoSandboxStore {
                 .ok_or_else(conflict)?,
         };
         let stored = permits::read_rollback(&row, &target, &sandbox)?.map(|leg| {
-            let same_finality = leg.target_finality == proposed.target_finality;
+            let same_finality = image_anchor_replay(leg.observation(), proposed.observation());
             (leg, same_finality)
         });
         let proposed = match reserve_anchor(stored, proposed) {
@@ -245,13 +248,16 @@ impl MongoSandboxStore {
         }
     }
 
+    // formal: blocked — Read the Anchor reservation and validate the original generation. | Majority read and BSON | Select the admitted leg with image_leg and pass the stored original generation to image_anchor_read before decoding the Sandbox. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
     pub(crate) async fn read_anchored_image_rollback(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<ImageUpdateRollback>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-        {
+        let leg = image_leg(ctx.lease.op_kind, ctx.lease.phase);
+        if matches!(
+            image_anchor_read(&leg, ImageAnchorRead::Scope),
+            ImageAnchorStep::Conflict
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let predicate = sandbox_phase_filter("rotating", ctx, OpExecPhase::FencingRollback, true)?;
@@ -265,7 +271,13 @@ impl MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         };
         let target = read_target(&row, ctx)?;
-        if target.original.provision_generation.is_none() {
+        if matches!(
+            image_anchor_read(
+                &leg,
+                ImageAnchorRead::Original(target.original.provision_generation)
+            ),
+            ImageAnchorStep::Corrupt
+        ) {
             return Err(domain(corrupt(
                 "image rollback lost its original generation".into(),
             )));

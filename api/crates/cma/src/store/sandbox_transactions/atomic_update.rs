@@ -191,6 +191,34 @@ impl ImageUpdateTargetFinality {
     }
 }
 
+// formal: no decision — Project the rightmost separator and exact digest into cma_operation_runner::fenced_timeout::image_update_rules::image_immutable_target.
+fn immutable_target(image: &str) -> bool {
+    let parts = image.rsplit_once("@sha256:").map(|(name, digest)| {
+        (name.as_bytes(), cma_core_store::rules::lower_hex_64(digest.as_bytes()))
+    });
+    cma_operation_runner::fenced_timeout::image_update_rules::image_immutable_target(parts)
+}
+
+#[cfg(test)]
+#[test]
+fn retained_target_matches_the_original_immutable_image_grammar() {
+    let digest = "e".repeat(64);
+    for name in ["", "a", "a//b", "a://b", "a@b", "a/b", ".a", "a-", "_a", "x:1", "x/y/z", "ü"] {
+        for suffix in [digest.as_str(), "", "A", "not-a-digest"] {
+            let image = format!("{name}@sha256:{suffix}");
+            assert_eq!(immutable_target(&image), crate::agent_lifecycle::valid_immutable_image(&image));
+        }
+    }
+    for name in ["a".repeat(2_048), "a".repeat(2_049)] {
+        let image = format!("{name}@sha256:{digest}");
+        assert_eq!(immutable_target(&image), crate::agent_lifecycle::valid_immutable_image(&image));
+    }
+    assert!(!immutable_target("unversioned"));
+    assert!(!immutable_target(&format!("repo@sha256:{digest}@sha256:{digest}")));
+    assert!(!immutable_target(&format!("repo@sha256:{}", "A".repeat(64))));
+    assert!(immutable_target(&format!("repo@sha256:{digest}")));
+}
+
 // formal: blocked — Decode the admitted target and require the exact original operation. | BSON decoding and cross-crate projection | Borrow the actual origin, target generation and rollback image for cma_operation_runner::fenced_timeout::image_update_rules::image_target_read after checking the immutable image reference. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
 fn read_target(
     row: &bson::Document,
@@ -204,7 +232,7 @@ fn read_target(
     )
     .map_err(|_| invalid())?;
     use cma_operation_runner::fenced_timeout::image_update_rules::{
-        image_target_read, ImageTargetRead,
+        image_recorded_rollback, image_target_read, ImageTargetRead,
     };
     if !image_target_read(
         &ctx.lease.op_id,
@@ -215,8 +243,8 @@ fn read_target(
             origin: target.origin_fence,
             generation: target.generation,
             original_image: &target.original.runtime_version,
-            rollback_image: row.get_str("rollback_image").ok(),
-            immutable_target: crate::agent_lifecycle::valid_immutable_image(&target.target_image),
+            rollback_image: image_recorded_rollback(row.get_str("rollback_image")),
+            immutable_target: immutable_target(&target.target_image),
         },
     ) {
         return Err(invalid());

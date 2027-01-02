@@ -36,8 +36,12 @@ pub struct SandboxRuntimeUpdateRequest {
 }
 
 impl SandboxRuntimeUpdateRequest {
+    // formal: no decision — Pass the recorded completion and failure timestamps to cma_operation_runner::fenced_timeout::image_update_rules::image_request_terminal.
     pub fn is_terminal(&self) -> bool {
-        self.completed_at.is_some() || self.failed_at.is_some()
+        cma_operation_runner::fenced_timeout::image_update_rules::image_request_terminal(
+            self.completed_at.is_some(),
+            self.failed_at.is_some(),
+        )
     }
 }
 
@@ -103,7 +107,7 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: blocked — Select the current binding before the suspended one. | cross-crate call | Pass the actual current and suspended bindings to cma_sandbox_domain::home_recovery::retained_runtime in that order. | sandbox::launch_service_tests::launch_revive_binds_created_and_reused_origins_and_uses_trigger_cause
+    // formal: blocked — Select the current binding before the suspended one. | cross-crate call | Pass the actual current and suspended bindings to cma_sandbox_domain::home_recovery::retained_runtime in that order. | sandbox::runtime_update_tests::retained_runtime_binding_prefers_current_then_suspended_then_absent
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
         retained_runtime(
             self.runtime.as_ref(),
@@ -136,17 +140,19 @@ impl Sandbox {
             .and_then(|state| state.request.as_ref())
     }
 
+    // formal: no decision — Pass the actual request and current parent status to cma_operation_runner::fenced_timeout::image_update_rules::{image_request_terminal, image_request_settled}.
     pub fn runtime_update_request_is_settled(&self) -> bool {
-        let Some(request) = self.runtime_update_request() else {
-            return true;
-        };
-        request.is_terminal()
-            || (self.lifecycle.settled_rollback_update
-                && matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-                && self.in_flight_operation().is_none()
-                && request.started_at.is_some()
-                && request.failure.is_some()
-                && request.retained_transition.is_none())
+        cma_operation_runner::fenced_timeout::image_update_rules::image_request_settled(
+            self.status,
+            self.in_flight_operation().is_some(),
+            self.lifecycle.settled_rollback_update,
+            self.runtime_update_request().map(|request| (
+                request.is_terminal(),
+                request.started_at.is_some(),
+                request.failure.is_some(),
+                request.retained_transition.is_some(),
+            )),
+        )
     }
 
     pub fn open_runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {
@@ -179,13 +185,14 @@ impl Sandbox {
 
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
+    // formal: blocked — Select the started open request under the current operation. | Sandbox and Runner | Apply image_admitted_target to the actual status, operation and open request. | sandbox::runtime_update_lifecycle_tests::runtime_update_failure_retries_same_exact_phase_and_old_pinned_target
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
-            return None;
-        }
-        self.open_runtime_update_request()
-            .filter(|request| request.started_at.is_some())
-            .map(|request| request.target_version.as_str())
+        cma_operation_runner::fenced_timeout::image_update_rules::image_admitted_target(
+            self.status,
+            self.in_flight_operation().is_some(),
+            self.open_runtime_update_request()
+                .map(|request| (request.target_version.as_str(), request.started_at.is_some())),
+        )
     }
 
     /// Queueing does not stop a turn or alter runtime authority.
@@ -259,20 +266,22 @@ impl Sandbox {
 
     /// Record failure under the exact admitted update without moving its deadline.
     /// A retained rollback marker without failure evidence can also be repaired.
+    // formal: blocked — Rebuild the exact failed runtime update and validate before replacing the parent. | Domain aggregate validation | Pass the admitted target, full current lease, original failure and parsed time to image_park_failure before setting the rollback phase. | sandbox::runtime_update_lifecycle_tests::runtime_update_failure_retries_same_exact_phase_and_old_pinned_target
     pub fn park_failed_runtime_update(
         &mut self,
         failure: TypedFailure,
         lease: &ActiveOpLease,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.admitted_runtime_update_target().is_none()
-            || self.in_flight_operation() != Some(lease)
-            || (lease.phase == OpExecPhase::FencingRollback
-                && self
-                    .runtime_update_request()
-                    .is_some_and(|request| request.failure.is_some()))
-            || crate::seconds_from_rfc3339(&at).is_none()
-        {
+        use cma_operation_runner::fenced_timeout::image_update_rules::image_park_failure;
+        if !image_park_failure(
+            self.admitted_runtime_update_target(),
+            self.in_flight_operation(),
+            lease,
+            self.runtime_update_request()
+                .is_some_and(|request| request.failure.is_some()),
+            crate::seconds_from_rfc3339(&at).is_some(),
+        ) {
             return Err(invalid());
         }
         let mut next = self.clone();

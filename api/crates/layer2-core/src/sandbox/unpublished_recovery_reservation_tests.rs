@@ -28,6 +28,7 @@ fn reserved_recovery_preserves_original_binding_and_carries_exact_old_operation(
     assert!(after.lifecycle.runtime_provision.is_none());
     let state = after.lifecycle.unpublished_recovery.as_ref().unwrap();
     assert_eq!(state.proof.runtime_generation, 1);
+    assert_eq!(state.provider_source_generation(), 2);
     assert_eq!(state.proof.reserved_provision.as_ref(), Some(&reservation));
     assert_ne!(state.operation_id, reservation.operation_id);
     assert_eq!(

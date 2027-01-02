@@ -15,9 +15,10 @@ use cma_core_store::retained_provider_readback::settlement_rules::{
     settled_commit, staged_write, SettledCommit, StagedWrite,
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    dispatch_replay, dispatch_write, image_leg, image_participant, image_participant_row,
-    image_worktree, unlaunched_image_source, DispatchWrite, ImageLeg, ImageParticipant,
-    UnlaunchedEvidence,
+    dispatch_replay, dispatch_write, image_directories_match, image_directory_source,
+    image_dispatch_match, image_leg, image_participant, image_participant_row, image_worktree,
+    unlaunched_image_source, DispatchWrite, ImageDirectory, ImageDirectorySource, ImageDispatch,
+    ImageLeg, ImageParticipant, UnlaunchedEvidence,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
@@ -47,6 +48,45 @@ pub(crate) struct ImageUpdateParticipants {
     pub(crate) lease: ActiveOpLease,
     pub(crate) slots: Vec<(Agent, Worktree)>,
     pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
+}
+
+// formal: no decision — Supply the complete receiver, digest and ordered directory comparison to cma_operation_runner::fenced_timeout::image_update_rules::image_dispatch_match.
+pub(super) fn dispatch_matches(
+    stored: &ImageUpdateBatchDispatch,
+    used: Option<&ImageUpdateBatchDispatch>,
+) -> bool {
+    // formal: no decision — Borrow the actual six receiver and dispatch fields.
+    fn view(dispatch: &ImageUpdateBatchDispatch) -> ImageDispatch<'_> {
+        ImageDispatch {
+            runtime: &dispatch.runtime_id,
+            sandbox: &dispatch.receiver.sandbox_id,
+            generation: dispatch.receiver.generation,
+            home: &dispatch.receiver.home_identity,
+            boot: &dispatch.receiver.boot_id,
+            digest: &dispatch.payload_sha256,
+        }
+    }
+    let same_directories =
+        used.is_some_and(|batch| directories_match(&stored.tombstones, &batch.tombstones));
+    image_dispatch_match(view(stored), used.map(view), same_directories)
+}
+
+// formal: no decision — Borrow every directory coordinate for cma_operation_runner::fenced_timeout::image_update_rules::image_directories_match.
+pub(super) fn directories_match(
+    acknowledged: &[RetainedDirectoryTombstone],
+    dispatched: &[RetainedDirectoryTombstone],
+) -> bool {
+    // formal: no decision — Borrow the stored Home, incarnation and path in their original order.
+    fn view(list: &[RetainedDirectoryTombstone]) -> Vec<ImageDirectory<'_>> {
+        list.iter()
+            .map(|row| ImageDirectory {
+                home: &row.home_identity,
+                incarnation: &row.incarnation_id,
+                path: &row.path,
+            })
+            .collect::<Vec<_>>()
+    }
+    image_directories_match(&view(acknowledged), &view(dispatched))
 }
 
 pub(super) fn read_batch_dispatch(
@@ -245,7 +285,7 @@ impl MongoSandboxStore {
         result.map_err(store_error)
     }
 
-    // formal: blocked — Collect the paused participants under the current lease. | MongoDB cursor and Agent and Worktree decoding | Pass the actual cursor result to image_participant_row before decoding, then check the Agent and Worktree with image_participant and image_worktree. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::live_lease::image_update_reopens_with_custody_renewed_while_participants_are_collected
+    // formal: blocked — Collect the paused participants under the current lease. | MongoDB cursor and Agent and Worktree decoding | Select the pinned directory list with image_directory_source, then use image_participant_row, image_participant and image_worktree on the actual cursor. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_dispatch_reuses_only_its_original_directory_obligations
     async fn read_image_update_participants_in(
         &self,
         ctx: &OperationContext,
@@ -275,9 +315,11 @@ impl MongoSandboxStore {
             ImageLeg::Target => TARGET_DISPATCH,
             ImageLeg::Anchor => ANCHOR_DISPATCH,
         };
-        let tombstones = match read_batch_dispatch(&row, field)? {
-            Some(dispatch) => dispatch.tombstones,
-            None => {
+        let stored = read_batch_dispatch(&row, field)
+            .map(|dispatch| dispatch.map(|dispatch| dispatch.tombstones));
+        let tombstones = match image_directory_source(stored)? {
+            ImageDirectorySource::Replay(pinned) => pinned,
+            ImageDirectorySource::ReadPending => {
                 self.read_retained_reopen_tombstones(session, &sandbox, ctx.lease.op_fence)
                     .await?
             }
@@ -415,21 +457,25 @@ impl MongoSandboxStore {
         let within_deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}};
         let predicate = doc! {"$and": [predicate, within_deadline]};
         let stored = read_batch_dispatch(&row, field)?;
-        let dispatch =
-            match dispatch_write(dispatch, stored.as_ref().map(|stored| stored == dispatch)) {
-                DispatchWrite::Superseded => return Ok(Confirmed::Superseded),
-                DispatchWrite::CheckDeadline => {
-                    let live = self
-                        .sandboxes
-                        .find_one(predicate)
-                        .projection(doc! {"_id": 1})
-                        .session(&mut *session)
-                        .await
-                        .map(|row| row.is_some());
-                    return dispatch_replay(live).map_err(ApplyError::Driver);
-                }
-                DispatchWrite::Insert(dispatch) => dispatch,
-            };
+        let dispatch = match dispatch_write(
+            dispatch,
+            stored
+                .as_ref()
+                .map(|stored| dispatch_matches(stored, Some(dispatch))),
+        ) {
+            DispatchWrite::Superseded => return Ok(Confirmed::Superseded),
+            DispatchWrite::CheckDeadline => {
+                let live = self
+                    .sandboxes
+                    .find_one(predicate)
+                    .projection(doc! {"_id": 1})
+                    .session(&mut *session)
+                    .await
+                    .map(|row| row.is_some());
+                return dispatch_replay(live).map_err(ApplyError::Driver);
+            }
+            DispatchWrite::Insert(dispatch) => dispatch,
+        };
         let absence = doc! {field: {"$exists": false}};
         let encoded =
             bson::serialize_to_document(dispatch).map_err(|error| corrupt(error.to_string()))?;

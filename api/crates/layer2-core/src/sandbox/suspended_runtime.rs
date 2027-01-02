@@ -63,22 +63,25 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: blocked — Check the original suspended handle, image, generation and boot before binding. | Sandbox and Runner | Pass the suspended binding and admitted target to image_resumed_binding. | sandbox::suspended_runtime::tests::resumption_requires_same_crd_and_image_but_new_generation_and_process
     pub(super) fn validate_resumed_binding(
         &self,
         binding: &RuntimeBinding,
     ) -> Result<(), SandboxModelError> {
-        let Some(previous) = self.lifecycle.suspended_runtime.as_deref() else {
-            return Ok(());
-        };
-        if binding.runtime_id != previous.runtime_id
-            || binding.runtime_version
-                != self
-                    .admitted_runtime_update_target()
-                    .unwrap_or(&previous.runtime_version)
-            || binding.provision_generation <= previous.provision_generation
-            || binding.boot_id.is_none()
-            || binding.boot_id == previous.boot_id
-        {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{image_resumed_binding, PublishedBinding};
+        // formal: no decision — Borrow the exact persisted binding.
+        fn view(binding: &RuntimeBinding) -> PublishedBinding<'_> {
+            PublishedBinding {
+                runtime: &binding.runtime_id,
+                generation: binding.provision_generation,
+                boot: binding.boot_id.as_deref(),
+                image: &binding.runtime_version,
+                bound_at: &binding.bound_at,
+            }
+        }
+        let previous = self.lifecycle.suspended_runtime.as_deref().map(view);
+        let target = previous.and_then(|_| self.admitted_runtime_update_target());
+        if !image_resumed_binding(previous, target, view(binding)) {
             return Err(invalid_execution());
         }
         Ok(())

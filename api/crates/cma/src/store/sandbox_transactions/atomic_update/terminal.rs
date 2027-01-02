@@ -1,15 +1,18 @@
-use super::dispatch::{read_batch_dispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
+use super::dispatch::{dispatch_matches, read_batch_dispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use super::{conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, RollbackCause};
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    image_failure_write, image_rollback_failure, image_rollback_marker, ImageRollbackMarker,
+    image_failure_write, image_marker_clock, image_marker_target, image_replay_guard,
+    image_replay_leg, image_required_dispatch, image_rollback_failure, image_rollback_marker,
+    image_terminal_failure, ImageMarkerTarget, ImageReplayField, ImageReplayGuard, ImageRollbackMarker,
+    ImageTerminalFailure,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
 pub(super) struct ImageUpdateTerminal<'a> {
@@ -20,7 +23,7 @@ pub(super) struct ImageUpdateTerminal<'a> {
     pub(super) rollback: Option<(QuiescenceProof, RollbackCause)>,
 }
 
-// formal: blocked — Complete the outstanding request with the original image and failure. | Cross-crate request projection | Pass the actual target, request timestamps and publication time to image_failure_write, then retain the original TypedFailure. | store::sandbox_transactions::atomic_update::late_target_tests::settled_rollback::settled_rollback_commits_once_releases_for_pause_revive_update_and_recognizes_cand13_2_row
+// formal: blocked — Complete the outstanding request with the original image and failure. | Cross-crate request projection | Pass the actual target, request timestamps and publication time to image_failure_write, then use image_terminal_failure to retain the original TypedFailure or record the exact rollback cause. | store::sandbox_transactions::atomic_update::late_target_tests::settled_rollback::settled_rollback_commits_once_releases_for_pause_revive_update_and_recognizes_cand13_2_row
 fn record_rollback_failure(
     sandbox: &mut Sandbox,
     target_image: &str,
@@ -45,9 +48,11 @@ fn record_rollback_failure(
     ) else {
         return;
     };
-    request
-        .failure
-        .get_or_insert_with(|| rollback_failure(cause));
+    if let ImageTerminalFailure::Record(reason) =
+        image_terminal_failure(request.failure.as_ref(), cause)
+    {
+        request.failure = Some(rollback_failure(reason));
+    }
     request.failed_at = Some(write.failed_at.into());
     state.observed_version = write.observed_image.into();
 }
@@ -63,18 +68,22 @@ fn rollback_failure(cause: RollbackCause) -> TypedFailure {
 
 /// Publish the failure while rollback is still in progress. A legacy marker
 /// may already be present without the corresponding owner-visible failure.
-// formal: blocked — Publish the first rollback failure or recognize a replay. | Cross-crate marker projection | Match the stored lease and request through image_rollback_marker, retaining the existing failure or deriving it from the cause. | store::sandbox_transactions::atomic_update::late_target_tests::rollback_marker::runtime_update_rollback_marker_publishes_failure_and_replays
+// formal: blocked — Read the clock for a new rollback marker. | BSON and clock | cma_operation_runner::fenced_timeout::image_update_rules::{image_marker_target, image_rollback_marker, image_marker_clock} select the target, failure and timestamp in order. | store::sandbox_transactions::atomic_update::late_target_tests::rollback_marker::runtime_update_rollback_marker_publishes_failure_and_replays
 pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     row: &Document,
     ctx: &OperationContext,
     cause: RollbackCause,
 ) -> Result<Option<Sandbox>, ApplyError> {
     let mut sandbox = super::read_sandbox(row).map_err(ApplyError::Domain)?;
-    let Some(target_image) = sandbox.admitted_runtime_update_target() else {
+    let admitted = sandbox.admitted_runtime_update_target();
+    if matches!(image_marker_target(admitted, None), ImageMarkerTarget::Skip) {
         return Ok(None);
-    };
+    }
     let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
-    if target_image != target.target_image {
+    if matches!(
+        image_marker_target(admitted, Some(&target.target_image)),
+        ImageMarkerTarget::Disagrees
+    ) {
         return Err(corrupt(
             "admitted runtime update request disagrees with target".into(),
         ));
@@ -86,7 +95,8 @@ pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
         ImageRollbackMarker::Record(saved) => saved.clone(),
         ImageRollbackMarker::RecordCause => rollback_failure(cause),
     };
-    let at = layer2_core::now_rfc3339().max(sandbox.updated_at.clone());
+    let now = layer2_core::now_rfc3339();
+    let at = image_marker_clock(&now, &sandbox.updated_at).to_owned();
     sandbox
         .park_failed_runtime_update(failure, &lease, at)
         .map_err(|error| corrupt(error.to_string()))?;
@@ -319,16 +329,20 @@ fn image_update_terminal_events(
     }
 }
 
+// formal: no decision — Pass the decoded dispatch and super::dispatch::dispatch_matches result to cma_operation_runner::fenced_timeout::image_update_rules::image_required_dispatch.
 pub(super) fn require_dispatch(
     row: &Document,
     field: &str,
     used: Option<&ImageUpdateBatchDispatch>,
 ) -> Result<ImageUpdateBatchDispatch, ApplyError> {
-    read_batch_dispatch(row, field)?
-        .filter(|stored| Some(stored) == used)
-        .ok_or_else(conflict)
+    let stored = read_batch_dispatch(row, field)?.map(|stored| {
+        let exact = dispatch_matches(&stored, used);
+        (stored, exact)
+    });
+    image_required_dispatch(stored).map_err(|()| conflict())
 }
 
+// formal: no decision — Encode the exact terminal receipt under cma_operation_runner::fenced_timeout::image_update_rules::{image_replay_leg, image_replay_guard}.
 pub(super) fn image_update_replay(
     ctx: &OperationContext,
     status: SandboxStatus,
@@ -339,11 +353,7 @@ pub(super) fn image_update_replay(
     let signed = |value, field| super::signed(value, field).map_err(SandboxStoreError::Corrupt);
     let fence = signed(ctx.lease.op_fence, "image update terminal fence")?;
     let generation = signed(generation, "image update generation")?;
-    let phase = if rollback {
-        "fencing_rollback"
-    } else {
-        "executing"
-    };
+    let phase = image_replay_leg(rollback).phase;
     let mut replay = doc! {
         "_id": ctx.resource_id(),
         "op_lease.op_kind": "update_sandbox_image",
@@ -367,7 +377,10 @@ pub(super) fn image_update_replay(
     let mut exact = Vec::new();
     for (field, value) in &replay {
         let path = format!("${field}");
-        if matches!(value, Bson::Int64(_)) {
+        if matches!(
+            image_replay_guard::<()>(ImageReplayField::Value(value.as_i64())),
+            ImageReplayGuard::IntegerAndValue
+        ) {
             exact.push(doc! { "$in": [{ "$type": &path }, ["int", "long"]] });
         }
         exact.push(doc! { "$eq": [path, {"$literal": value.clone()}] });
@@ -376,8 +389,8 @@ pub(super) fn image_update_replay(
     Ok(replay)
 }
 
-// formal: blocked — Match the published runtime against the admitted image, generation and dispatch. | Cross-crate binding projection | Pass the admitted image and generation, the exact receiver coordinates and the candidate runtime to cma_operation_runner::fenced_timeout::image_update_rules::active_image_binding. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
-fn require_active_runtime(
+// formal: no decision — Pass the exact admitted image, generation, receiver and runtime to cma_operation_runner::fenced_timeout::image_update_rules::active_image_binding. The active_runtime_tests witness exercises each argument and refusal.
+pub(super) fn require_active_runtime(
     next: &Sandbox,
     image: &str,
     generation: u64,
@@ -471,5 +484,69 @@ mod terminal_event_tests {
             false,
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod active_runtime_tests {
+    use super::super::dispatch::ImageUpdateBatchDispatch;
+    use crate::store::agent_access_tools::fixtures::sandbox;
+    use layer2_core::sandbox::RuntimeBinding;
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+
+    fn dispatch(generation: u64, boot: &str) -> ImageUpdateBatchDispatch {
+        ImageUpdateBatchDispatch {
+            runtime_id: "runtime-a".into(),
+            receiver: RuntimeIdentity {
+                sandbox_id: "sbx_admission_image".into(),
+                generation,
+                home_identity: "home-a".into(),
+                boot_id: boot.into(),
+            },
+            payload_sha256: "c".repeat(64),
+            tombstones: Vec::new(),
+        }
+    }
+
+    fn bound(
+        image: &str,
+        generation: Option<u64>,
+        boot: Option<&str>,
+    ) -> layer2_core::sandbox::Sandbox {
+        let mut next = sandbox("image");
+        next.runtime = Some(RuntimeBinding {
+            boot_id: boot.map(str::to_owned),
+            runtime_id: "runtime-a".into(),
+            runtime_version: image.into(),
+            provision_generation: generation,
+            bound_at: "2026-01-02T00:00:00Z".into(),
+        });
+        next
+    }
+
+    #[test]
+    fn require_active_runtime_accepts_only_the_admitted_image_generation_and_receiver() {
+        let next = bound("image-a", Some(4), Some("boot-a"));
+        let admitted = dispatch(4, "boot-a");
+        assert!(super::require_active_runtime(&next, "image-a", 4, &admitted).is_ok());
+
+        assert!(super::require_active_runtime(&next, "image-b", 4, &admitted).is_err());
+        assert!(super::require_active_runtime(&next, "image-a", 5, &admitted).is_err());
+
+        let receiver_generation = dispatch(3, "boot-a");
+        assert!(super::require_active_runtime(&next, "image-a", 4, &receiver_generation).is_err());
+
+        let receiver_only = bound("image-a", Some(3), Some("boot-a"));
+        assert!(
+            super::require_active_runtime(&receiver_only, "image-a", 4, &receiver_generation)
+                .is_err()
+        );
+
+        let other_boot = dispatch(4, "boot-b");
+        assert!(super::require_active_runtime(&next, "image-a", 4, &other_boot).is_err());
+
+        let mut missing = next.clone();
+        missing.runtime = None;
+        assert!(super::require_active_runtime(&missing, "image-a", 4, &admitted).is_err());
     }
 }

@@ -52,6 +52,7 @@ fn legacy_empty_allocation_uses_fresh_proof_without_inventing_old_operation() {
     assert_eq!(proof.runtime_generation, 1);
     assert_eq!(proof.observed_provision_generation, Some(2));
     assert!(proof.reserved_provision.is_none());
+    assert_eq!(after.lifecycle.unpublished_recovery.as_ref().unwrap().provider_source_generation(), 2);
     assert_eq!(after.lifecycle.home, held.sandbox.lifecycle.home);
     assert_eq!(
         after.lifecycle.suspended_runtime,

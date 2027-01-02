@@ -6,7 +6,8 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::{
     image_update::{execute_image_update_target, ImageUpdateTargetPort},
     image_update_rules::{
-        confirmed_image_permit, confirmed_image_write, image_effect_failure, image_leg,
+        confirmed_image_permit, confirmed_image_write, image_effect_failure, image_failure_origin,
+        image_leg, ImageFailureOrigin,
         image_permit_request, image_recovery_outcome, image_reopen_receipt,
         inspect_image_predecessor, original_suspend, prepared_image_permit, prepared_predecessor,
         reuse_permit, stopped_home, stopped_provider, unpublished_continuation,
@@ -527,27 +528,93 @@ fn effect_error(error: ImageEffectFailure, unpublished: bool) -> PhaseBError {
     }
 }
 
-// formal: blocked — Classify the Store result from the image transaction. | Cross-crate Store error projection | Map the original Store variants to image_effect_failure, preserving the one-second retry and the custody loss signals. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
+// formal: no decision — Use the exact stored variant with the original Image disposition.
 fn store_error(error: SandboxStoreError) -> PhaseBError {
-    let failure = match error {
-        SandboxStoreError::Conflict => ImageEffectFailure::Conflict,
-        SandboxStoreError::NotFound => ImageEffectFailure::NotFound,
-        SandboxStoreError::Unavailable(_) => ImageEffectFailure::Unavailable,
-        _ => ImageEffectFailure::Refused,
-    };
-    effect_error(failure, false)
+    effect_error(image_failure_origin(store_failure_origin(&error)), false)
 }
 
-// formal: no decision — Project the provider error tag for image_effect_failure.
-fn adapter_failure(error: &AdapterError) -> ImageEffectFailure {
+// formal: no decision — Project each original Store variant to the corresponding ImageFailureOrigin tag.
+pub(super) fn store_failure_origin(error: &SandboxStoreError) -> ImageFailureOrigin {
     match error {
-        AdapterError::StaleFence { .. } => ImageEffectFailure::StaleFence,
-        AdapterError::Unavailable(_) => ImageEffectFailure::Unavailable,
-        _ => ImageEffectFailure::Refused,
+        SandboxStoreError::AccountDeletionInProgress => ImageFailureOrigin::StoreAccountDeletionInProgress,
+        SandboxStoreError::CreditRestricted => ImageFailureOrigin::StoreCreditRestricted,
+        SandboxStoreError::Budget(_) => ImageFailureOrigin::StoreBudget,
+        SandboxStoreError::AdmissionPaused => ImageFailureOrigin::StoreAdmissionPaused,
+        SandboxStoreError::SessionCapacityUnavailable => ImageFailureOrigin::StoreSessionCapacityUnavailable,
+        SandboxStoreError::TransactionCleanupCapacityExhausted => ImageFailureOrigin::StoreTransactionCleanupCapacityExhausted,
+        SandboxStoreError::NotFound => ImageFailureOrigin::StoreNotFound,
+        SandboxStoreError::Duplicate => ImageFailureOrigin::StoreDuplicate,
+        SandboxStoreError::Conflict => ImageFailureOrigin::StoreConflict,
+        SandboxStoreError::AuthorityEnded => ImageFailureOrigin::StoreAuthorityEnded,
+        SandboxStoreError::CheckpointInProgress => ImageFailureOrigin::StoreCheckpointInProgress,
+        SandboxStoreError::LifecycleBusy { .. } => ImageFailureOrigin::StoreLifecycleBusy,
+        SandboxStoreError::SequenceConflict => ImageFailureOrigin::StoreSequenceConflict,
+        SandboxStoreError::CaptureAdvanced => ImageFailureOrigin::StoreCaptureAdvanced,
+        SandboxStoreError::CommandOutputMismatch => ImageFailureOrigin::StoreCommandOutputMismatch,
+        SandboxStoreError::AgentLogCapacityExceeded => ImageFailureOrigin::StoreAgentLogCapacityExceeded,
+        SandboxStoreError::LimitReached { .. } => ImageFailureOrigin::StoreLimitReached,
+        SandboxStoreError::GlobalCapacityReached => ImageFailureOrigin::StoreGlobalCapacityReached,
+        SandboxStoreError::SandboxNotReady => ImageFailureOrigin::StoreSandboxNotReady,
+        SandboxStoreError::RetainedRuntimeUnverified => ImageFailureOrigin::StoreRetainedRuntimeUnverified,
+        SandboxStoreError::WorkspaceRemovalSandboxPaused => ImageFailureOrigin::StoreWorkspaceRemovalSandboxPaused,
+        SandboxStoreError::WorkspaceNameConflict => ImageFailureOrigin::StoreWorkspaceNameConflict,
+        SandboxStoreError::WorkspaceLimitReached { .. } => ImageFailureOrigin::StoreWorkspaceLimitReached,
+        SandboxStoreError::WorkspaceHasLiveAgents => ImageFailureOrigin::StoreWorkspaceHasLiveAgents,
+        SandboxStoreError::WorkspaceOriginConflict => ImageFailureOrigin::StoreWorkspaceOriginConflict,
+        SandboxStoreError::WorkspaceRecoveryConflict => ImageFailureOrigin::StoreWorkspaceRecoveryConflict,
+        SandboxStoreError::SandboxOriginConflict => ImageFailureOrigin::StoreSandboxOriginConflict,
+        SandboxStoreError::WorkspaceNotReady => ImageFailureOrigin::StoreWorkspaceNotReady,
+        SandboxStoreError::AgentLimitReached { .. } => ImageFailureOrigin::StoreAgentLimitReached,
+        SandboxStoreError::FirstMessageAttributionInvalid => ImageFailureOrigin::StoreFirstMessageAttributionInvalid,
+        SandboxStoreError::AgentCreationConflict => ImageFailureOrigin::StoreAgentCreationConflict,
+        SandboxStoreError::InvalidPage => ImageFailureOrigin::StoreInvalidPage,
+        SandboxStoreError::InvalidTransaction(_) => ImageFailureOrigin::StoreInvalidTransaction,
+        SandboxStoreError::Unavailable(_) => ImageFailureOrigin::StoreUnavailable,
+        SandboxStoreError::AgentMessageUpdateUnpublished(_) => ImageFailureOrigin::StoreAgentMessageUpdateUnpublished,
+        SandboxStoreError::Corrupt(_) => ImageFailureOrigin::StoreCorrupt,
     }
 }
 
-// formal: blocked — Select the ordinary provider refusal or retry. | Cross-crate provider error projection | Pass the actual error tag to image_effect_failure with ordinary provider semantics. | sandbox::native_image_update::tests::target_startup_exit_refuses_immediately_while_unavailable_retries
+// formal: no decision — Pass the exact provider tag to cma_operation_runner::fenced_timeout::image_update_rules::image_failure_origin.
+fn adapter_failure(error: &AdapterError) -> ImageEffectFailure {
+    image_failure_origin(adapter_failure_origin(error))
+}
+
+// formal: no decision — Preserve every variant for the ordinary and recovery dispositions.
+pub(super) fn adapter_failure_origin(error: &AdapterError) -> ImageFailureOrigin {
+    match error {
+        AdapterError::PromptNotWritten(_) => ImageFailureOrigin::AdapterPromptNotWritten,
+        AdapterError::InputAuthorityUnavailable(_) => ImageFailureOrigin::AdapterInputAuthorityUnavailable,
+        AdapterError::Unavailable(_) => ImageFailureOrigin::AdapterUnavailable,
+        AdapterError::DesktopStarting => ImageFailureOrigin::AdapterDesktopStarting,
+        AdapterError::DesktopFailed => ImageFailureOrigin::AdapterDesktopFailed,
+        AdapterError::NativeClaimNotReady(_) => ImageFailureOrigin::AdapterNativeClaimNotReady,
+        AdapterError::Rejected(_) => ImageFailureOrigin::AdapterRejected,
+        AdapterError::InitializeWorkspaceDiscarded(_) => ImageFailureOrigin::AdapterInitializeWorkspaceDiscarded,
+        AdapterError::AdmittedSandboxSpecDrift => ImageFailureOrigin::AdapterAdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift => ImageFailureOrigin::AdapterNativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch => ImageFailureOrigin::AdapterNativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift => ImageFailureOrigin::AdapterNativePoolTargetWatermarkDrift,
+        AdapterError::NativePoolTargetSuperseded => ImageFailureOrigin::AdapterNativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim => ImageFailureOrigin::AdapterNativePoolDrainUnrecordedClaim,
+        AdapterError::NativePoolDrainAttachedMember => ImageFailureOrigin::AdapterNativePoolDrainAttachedMember,
+        AdapterError::NativePoolDefinitionAbsent { .. } => ImageFailureOrigin::AdapterNativePoolDefinitionAbsent,
+        AdapterError::AccessRevoked => ImageFailureOrigin::AdapterAccessRevoked,
+        AdapterError::StaleFence { .. } => ImageFailureOrigin::AdapterStaleFence,
+        AdapterError::SkillUpgradeRefused(_) => ImageFailureOrigin::AdapterSkillUpgradeRefused,
+        AdapterError::OperationIdentityConflict(_) => ImageFailureOrigin::AdapterOperationIdentityConflict,
+        AdapterError::RuntimeLedgerHold(_) => ImageFailureOrigin::AdapterRuntimeLedgerHold,
+        AdapterError::RuntimeStartupHold(_) => ImageFailureOrigin::AdapterRuntimeStartupHold,
+        AdapterError::AtCapacity(_) => ImageFailureOrigin::AdapterAtCapacity,
+        AdapterError::TransactionCleanupCapacityExhausted => ImageFailureOrigin::AdapterTransactionCleanupCapacityExhausted,
+        AdapterError::RuntimeCapacity(_) => ImageFailureOrigin::AdapterRuntimeCapacity,
+        AdapterError::Unsupported(_) => ImageFailureOrigin::AdapterUnsupported,
+        AdapterError::RuntimeContractMismatch(_) => ImageFailureOrigin::AdapterRuntimeContractMismatch,
+        AdapterError::RuntimeTargetStartupExited(_) => ImageFailureOrigin::AdapterRuntimeTargetStartupExited,
+    }
+}
+
+// formal: no decision — Apply cma_operation_runner::fenced_timeout::image_update_rules::{image_failure_origin, image_effect_failure} to the ordinary provider reply.
 pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
     effect_error(adapter_failure(error), false)
 }

@@ -1,12 +1,12 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
-use cma_core_store::legacy_sandbox::rules::ordinary_decoded_row;
 use cma_operation_runner::fenced_timeout::image_provider_rules::{
     image_takeover_original, image_takeover_receiver, image_takeover_recovery,
     image_takeover_source, ImageTakeoverDispatch, ImageTakeoverHome, ImageTakeoverReceiver,
     ImageTakeoverSource,
 };
+use cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity;
 use cma_operation_runner::fenced_timeout::receiver_authority_rules::SandboxOwnerToken;
 use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
@@ -261,7 +261,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
-    // formal: core — Qualify the admitted dispatch against the original source and exact native Home. | Home record and adapter identity | Read unpublished recovery only for the exact suspended binding. Also decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row, cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_source, cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_recovery and cma_operation_runner::receiver::image_update_replacement_generation. | cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_receiver
+    // formal: core — Qualify the admitted dispatch against the original source and exact native Home. | Home record and adapter identity | Read unpublished recovery only for the exact suspended binding. Also decided by cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity, cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_source, cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_recovery and cma_operation_runner::receiver::image_update_replacement_generation. | cma_operation_runner::fenced_timeout::image_provider_rules::image_takeover_receiver
     pub(super) fn image_update_replacement(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -311,7 +311,7 @@ impl ReceiverTarget {
         ) {
             return None;
         }
-        let home = ordinary_decoded_row(attachment.identity());
+        let home = image_home_identity(attachment.identity());
         if !matches!(
             image_takeover_receiver(
                 source_matches,
@@ -354,7 +354,7 @@ impl ReceiverTarget {
         Some(attachment)
     }
 
-    // formal: no decision — Name the owner of the operation for the binding. | Adapter identity | A Home without an identity passes through. Decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row and cma_operation_runner::receiver::receiver_runtime_binding.
+    // formal: no decision — Name the owner of the operation for the binding. | Adapter identity | A Home without an identity passes through. Decided by cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity and cma_operation_runner::receiver::receiver_runtime_binding.
     fn allocated_receiver(
         ctx: &OperationContext,
         binding: &RuntimeBinding,
@@ -363,13 +363,13 @@ impl ReceiverTarget {
         Self::from_runtime_binding(
             &ctx.sandbox_id,
             binding,
-            ordinary_decoded_row(attachment.identity())?,
+            image_home_identity(attachment.identity())?,
             &ctx.lease.owner_member,
             ctx.owner_epoch,
         )
     }
 
-    // formal: core — Return the Home of the allocation only with the evidence that its Claim needs. | Home record and adapter identity | Every refusal is the same. Also decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row, cma_operation_runner::receiver::allocated_receiver_home_matches and cma_operation_runner::receiver::receiver_native_claim_matches. | cma_operation_runner::receiver_claim_rules::home_evidence
+    // formal: blocked — Validate the original Home and compare the admitted native authority. | Home validation and attachment | Apply image_home_identity to the Home read, then use allocated_receiver_home_matches, home_evidence and receiver_native_claim_matches on the actual claim. | agent_manager::takeover::tests::image_receiver_checks_the_admitted_claim_and_the_full_native_receipt
     fn allocated_home(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -394,7 +394,7 @@ impl ReceiverTarget {
             return None;
         }
         let home = sandbox.lifecycle.home.as_ref()?;
-        ordinary_decoded_row(home.validate(&sandbox.id))?;
+        image_home_identity(home.validate(&sandbox.id))?;
         let attachment = home.attachment()?;
         let authority = attachment.receipt.native_authority.as_deref();
         let evidence = home_evidence(
@@ -496,11 +496,11 @@ impl ReceiverTarget {
         Some(attachment)
     }
 
-    // formal: no decision — Read the Home identity of the committed binding. | Home record and adapter identity | A missing part passes through. Decided by cma_core_store::legacy_sandbox::rules::ordinary_decoded_row and cma_operation_runner::receiver::receiver_runtime_binding.
+    // formal: no decision — Read the Home identity of the committed binding. | Home record and adapter identity | A missing part passes through. Decided by cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity and cma_operation_runner::receiver::receiver_runtime_binding.
     fn from_binding(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
         let binding = sandbox.runtime.as_ref()?;
         let attachment = sandbox.lifecycle.home.as_ref()?.attachment()?;
-        let identity = ordinary_decoded_row(attachment.identity())?;
+        let identity = image_home_identity(attachment.identity())?;
         Self::from_runtime_binding(&sandbox.id, binding, identity, member, epoch)
     }
 

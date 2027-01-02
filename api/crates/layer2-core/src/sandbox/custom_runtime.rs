@@ -125,64 +125,48 @@ impl Sandbox {
 
     /// Complete the request after binding the verified target and before leaving Rotating.
     #[doc(hidden)]
+    // formal: blocked — Complete the exact installed image, policy and pending migration. | Sandbox aggregate validation | Use image_publication_target and image_publication_policy before updating the stored request and migration. | sandbox::custom_runtime::tests::custom_runtime_retains_source_until_verified_publication_across_restart
     pub fn complete_runtime_update_publication(
         &mut self,
         at: &str,
     ) -> Result<(), SandboxModelError> {
-        let Some(target) = self.admitted_runtime_update_target().map(str::to_owned) else {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_publication_policy, image_publication_target,
+        };
+        let installed = self.runtime.as_ref().map(|binding| binding.runtime_version.as_str());
+        let admitted = self.admitted_runtime_update_target().map(|target| (target, target));
+        let Some(target) = image_publication_target(admitted, installed).map_err(|_| invalid())? else {
             return Ok(());
         };
-        if self
-            .runtime
-            .as_ref()
-            .is_none_or(|binding| binding.runtime_version != target)
-        {
+        let target = target.to_owned();
+        let transition = self.admitted_retained_runtime_transition().map(|transition| {
+            (transition.request.journal_recovery, transition.successor_generation)
+        });
+        let observed = self.lifecycle.retained_startup_policy.as_ref().map(|evidence| (
+            evidence.observation.legacy_journal_recovery_enabled,
+            evidence.observation.runtime.generation,
+            evidence.observation.runtime.boot_id.as_str(),
+        ));
+        let boot = self.runtime.as_ref().and_then(|binding| binding.boot_id.as_deref());
+        if !image_publication_policy(transition, observed, boot) {
             return Err(invalid());
         }
-        if let Some(transition) = self.admitted_retained_runtime_transition() {
-            let matching = self
-                .lifecycle
-                .retained_startup_policy
-                .as_ref()
-                .zip(self.runtime.as_ref())
-                .is_some_and(|(evidence, binding)| {
-                    evidence.observation.legacy_journal_recovery_enabled
-                        == transition.request.journal_recovery
-                        && evidence.observation.runtime.generation
-                            == transition.successor_generation
-                        && binding.boot_id.as_deref()
-                            == Some(evidence.observation.runtime.boot_id.as_str())
-                });
-            if !matching {
-                return Err(invalid());
-            }
-        }
         self.validate_custom_runtime()?;
-        if let Some(state) = self
-            .lifecycle
-            .custom_runtime
-            .as_mut()
+        let migration = self.lifecycle.custom_runtime.as_mut()
             .filter(|state| state.completed_at.is_none())
+            .map(|state| (state.migration.target_image.as_str(),
+                (&mut state.effective_image, &mut state.completed_at)));
+        if let Some((image, completed)) =
+            image_publication_target(migration, Some(&target)).map_err(|_| invalid())?
         {
-            if state.migration.target_image != target {
-                return Err(invalid());
-            }
-            state.effective_image = target;
-            state.completed_at = Some(at.into());
+            *image = target;
+            *completed = Some(at.into());
         }
-        if let Some(request) = self
-            .lifecycle
-            .runtime_update
-            .as_mut()
-            .and_then(|state| state.request.as_mut())
-        {
-            if self
-                .runtime
-                .as_ref()
-                .is_none_or(|binding| binding.runtime_version != request.target_version)
-            {
-                return Err(invalid());
-            }
+        let request = self.lifecycle.runtime_update.as_mut()
+            .and_then(|state| state.request.as_mut());
+        if let Some(request) = request {
+            image_publication_target(Some((&request.target_version, ())), installed)
+                .map_err(|_| invalid())?;
             request.completed_at = Some(at.into());
             request.failure = None;
         }

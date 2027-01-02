@@ -690,3 +690,105 @@ async fn image_update_takeover_replays_the_anchor_without_replacing_the_original
     assert_eq!(resumed.lease.deadline_at_ms, first.lease.deadline_at_ms);
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_update_dispatch_reuses_only_its_original_directory_obligations() {
+    use super::super::dispatch::{directories_match, TARGET_DISPATCH};
+    use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
+
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (_, ctx) = store.seed_active_image_update_fixture(&image).await;
+    let (sandbox, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    reserve_launch(
+        &store,
+        &ctx,
+        &sandbox,
+        &target,
+        ImageUpdateEffect::StartTarget,
+    )
+    .await;
+    let mut dispatch = receiver_dispatch(&sandbox, &target, target.generation, "d".repeat(32));
+    let first = RetainedDirectoryTombstone {
+        home_identity: dispatch.receiver.home_identity.clone(),
+        incarnation_id: "old".into(),
+        path: "/home/cma/retained".into(),
+    };
+    let second = RetainedDirectoryTombstone {
+        incarnation_id: "new".into(),
+        ..first.clone()
+    };
+    let parent = doc! {"_id": sandbox.id.as_str()};
+    let pending = vec![first.clone(), second.clone()];
+    store
+        .sandboxes
+        .update_one(
+            parent.clone(),
+            doc! {"$set": {"pending_dir_tombstones": bson::serialize_to_bson(&pending).unwrap()}},
+        )
+        .await
+        .unwrap();
+    let read = store
+        .read_image_update_participants(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.tombstones, pending);
+    dispatch.tombstones = read.tombstones;
+    assert_eq!(
+        store
+            .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    store
+        .sandboxes
+        .update_one(
+            parent.clone(),
+            doc! {"$set": {"pending_dir_tombstones": "bad"}},
+        )
+        .await
+        .unwrap();
+    let replay = store
+        .read_image_update_participants(&ctx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.tombstones, pending);
+    assert!(directories_match(&replay.tombstones, &dispatch.tombstones));
+    assert!(!directories_match(
+        &[second.clone(), first.clone()],
+        &dispatch.tombstones
+    ));
+    for changed in [
+        RetainedDirectoryTombstone {
+            home_identity: "other".into(),
+            ..first.clone()
+        },
+        RetainedDirectoryTombstone {
+            incarnation_id: "different".into(),
+            ..first.clone()
+        },
+        RetainedDirectoryTombstone {
+            path: "/home/cma/elsewhere".into(),
+            ..first
+        },
+    ] {
+        assert!(!directories_match(
+            &[changed, second.clone()],
+            &dispatch.tombstones
+        ));
+    }
+    store
+        .sandboxes
+        .update_one(parent, doc! {"$set": {TARGET_DISPATCH: "bad"}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.read_image_update_participants(&ctx).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    client.database(&name).drop().await.unwrap();
+}

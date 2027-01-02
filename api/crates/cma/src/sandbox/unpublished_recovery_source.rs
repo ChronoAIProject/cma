@@ -1,4 +1,8 @@
 //! Exact retained native/home checks, before and after provider history inspection.
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_native_inspection, image_native_source, image_native_status, stopped_home,
+    ImageNativeStatus, PublishedBinding, ReopenBinding,
+};
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use layer3_adapter::{AdapterError, RuntimeRecoveryInspectionRequest, SandboxAdapter};
@@ -12,6 +16,7 @@ pub(crate) async fn verify_source(
     verify_source_at(adapter, sandbox, source, deployment, Stage::NativeBefore).await
 }
 
+// formal: blocked — Record the existing native stage and preserve its exact provider result. | Provider and diagnostics | The source check keeps both volume reads around the validated runtime observation. | sandbox::worker_tests::native_suspension_tests::pause_recovery_tests::unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once
 pub(super) async fn verify_source_at(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -32,6 +37,7 @@ pub(super) async fn verify_source_at(
     }
 }
 
+// formal: blocked — Require the exact retained process and Home before and after provider inspection. | Provider and Home validation | Use image_native_source, stopped_home, image_native_inspection and image_native_status on the original observations. | sandbox::worker_tests::native_suspension_tests::pause_recovery_tests::unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once
 async fn check(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -39,31 +45,37 @@ async fn check(
     deployment: &str,
 ) -> Result<(), (Reason, AdapterError)> {
     let binding = sandbox
-        .runtime
-        .as_ref()
-        .or(sandbox.lifecycle.suspended_runtime.as_deref())
+        .retained_runtime_binding()
         .ok_or_else(|| refusal(Reason::NativeChanged))?;
-    if binding.runtime_id != source.runtime.as_str()
-        || binding.provision_generation != Some(source.identity.generation)
-        || binding.boot_id.as_deref() != Some(source.boot_id.as_str())
-        || sandbox.id.as_str() != source.identity.sandbox_id
-    {
+    if !image_native_source(
+        sandbox.id.as_str(),
+        &source.identity.sandbox_id,
+        PublishedBinding {
+            runtime: &binding.runtime_id,
+            generation: binding.provision_generation,
+            boot: binding.boot_id.as_deref(),
+            image: &binding.runtime_version,
+            bound_at: &binding.bound_at,
+        },
+        ReopenBinding {
+            runtime: source.runtime.as_str(),
+            generation: source.identity.generation,
+            boot: &source.boot_id,
+        },
+    ) {
         return Err(refusal(Reason::NativeChanged));
     }
     let attachment = sandbox
         .lifecycle
         .home
         .as_ref()
-        .filter(|home| !home.released)
         .and_then(|home| home.attachment())
         .ok_or_else(|| refusal(Reason::NativeChanged))?;
-    if attachment
+    let home = attachment
         .identity()
-        .map_err(|error| classified(error, Reason::HomeChanged))?
-        != source.identity.home_identity
-    {
-        return Err(refusal(Reason::HomeChanged));
-    }
+        .map_err(|error| classified(error, Reason::HomeChanged))?;
+    let attachment = stopped_home((attachment, &source.identity.home_identity), Some(&home))
+        .ok_or_else(|| refusal(Reason::HomeChanged))?;
     let volumes = adapter
         .home_volumes()
         .ok_or_else(|| refusal(Reason::NativeChanged))?;
@@ -77,26 +89,26 @@ async fn check(
     let inspection = adapter
         .inspect_runtime(&request)
         .await
-        .map_err(|error| classified(error, Reason::NativeChanged))?
-        .ok_or_else(|| refusal(Reason::NativeChanged))?;
-    if inspection.observation.handle != source.runtime
-        || inspection.observation.sandbox_id != source.identity.sandbox_id
-        || inspection.observation.generation != source.identity.generation
-        || !inspection.observation.lifecycle.is_running()
-    {
-        return Err(refusal(Reason::NativeChanged));
-    }
-    let status = inspection
-        .status
-        .ok_or_else(|| refusal(Reason::NativeChanged))?;
+        .map_err(|error| classified(error, Reason::NativeChanged))?;
+    let status = image_native_inspection(
+        source.runtime.as_str(),
+        &source.identity.sandbox_id,
+        source.identity.generation,
+        inspection.as_ref().map(|observed| (
+            observed.observation.handle.as_str(),
+            observed.observation.sandbox_id.as_str(),
+            observed.observation.generation,
+            observed.observation.lifecycle.is_running(),
+            observed.status.as_ref(),
+        )),
+    ).ok_or_else(|| refusal(Reason::NativeChanged))?;
     status
         .validate_for(&source.identity)
         .map_err(|error| classified(error.into(), Reason::NativeChanged))?;
-    if status.boot_id != source.boot_id {
-        return Err(refusal(Reason::BootMismatch));
-    }
-    if status.restore_pending {
-        return Err(refusal(Reason::RestorePending));
+    match image_native_status(&source.boot_id, &status.boot_id, status.restore_pending) {
+        ImageNativeStatus::WrongBoot => return Err(refusal(Reason::BootMismatch)),
+        ImageNativeStatus::Restoring => return Err(refusal(Reason::RestorePending)),
+        ImageNativeStatus::VerifyHome => (),
     }
     volumes
         .verify(&attachment)

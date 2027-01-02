@@ -8,6 +8,10 @@ use cma_operation_runner::fenced_timeout::{
 
 use std::time::SystemTime;
 
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_nonexecuting_verification, image_quiescence_path, ImageNonexecutingStep,
+    ImageQuiescencePath,
+};
 use layer2_core::{
     rfc3339_at,
     sandbox::{Sandbox, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence},
@@ -26,6 +30,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
 
 impl SandboxWorker {
+    // formal: blocked — Read and verify the original runtime quiescence under the exact claim. | Store and provider reads | Apply image_quiescence_path before either provider route and preserve both native checks around quiesce. | sandbox::worker_tests::native_suspension_tests::pause_recovery_tests::unpublished_recovery_reopens_then_resumes_owner_pause_exactly_once
     async fn quiescence_receipt(
         &self,
         sandbox: &Sandbox,
@@ -38,11 +43,18 @@ impl SandboxWorker {
             .as_ref()
             .ok_or_else(unavailable)?;
         state.validate_for(sandbox).map_err(model_error)?;
-        if state.quiescence.is_some() || !self.lifecycle_state_matches(sandbox).await? {
+        let recorded = state.quiescence.is_some();
+        let proof = &state.proof;
+        let boot = proof.boot_id.as_deref();
+        if !matches!(
+            image_quiescence_path(recorded, None, boot),
+            ImageQuiescencePath::ReadParent
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
-        let proof = &state.proof;
-        if proof.boot_id.is_none() {
+        let parent = self.lifecycle_state_matches(sandbox).await?;
+        let route = image_quiescence_path(recorded, Some(parent), boot);
+        if matches!(route, ImageQuiescencePath::Nonexecuting) {
             let request = self.nonexecuting_recovery_request(sandbox).await?;
             if let Some((store, ctx)) = custody {
                 confirm_quiescence_claim(store, ctx).await?;
@@ -66,6 +78,9 @@ impl SandboxWorker {
                 completed_at: rfc3339_at(now),
             });
         }
+        let ImageQuiescencePath::Booted(boot) = route else {
+            return Err(SandboxStoreError::Conflict);
+        };
         let source = RuntimeRecoveryInspectionRequest {
             runtime: RuntimeHandle::new(&proof.runtime_id),
             identity: RuntimeStatusRequest {
@@ -73,7 +88,7 @@ impl SandboxWorker {
                 generation: proof.runtime_generation,
                 home_identity: proof.home_identity.clone(),
             },
-            boot_id: proof.boot_id.clone().ok_or_else(unavailable)?,
+            boot_id: boot.to_owned(),
             conversations: proof
                 .conversations
                 .iter()
@@ -131,6 +146,7 @@ impl SandboxWorker {
         })
     }
 
+    // formal: blocked — Qualify an empty nonexecuting source before reading Agents and the current parent. | Store and provider request | Follow image_nonexecuting_verification in the original order before rendering the retained runtime request. | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor
     pub(super) async fn nonexecuting_recovery_request(
         &self,
         sandbox: &Sandbox,
@@ -142,12 +158,22 @@ impl SandboxWorker {
             .ok_or_else(unavailable)?;
         state.validate_for(sandbox).map_err(model_error)?;
         let proof = &state.proof;
-        if proof.boot_id.is_some()
-            || !proof.runtime_process_absent
-            || !proof.conversations.is_empty()
-            || !self.lifecycle_agents(sandbox).await?.is_empty()
-            || !self.lifecycle_state_matches(sandbox).await?
-        {
+        let next = |agents, parent| image_nonexecuting_verification(
+            proof.boot_id.is_some(),
+            proof.runtime_process_absent,
+            proof.conversations.len(),
+            agents,
+            parent,
+        );
+        if !matches!(next(None, None), ImageNonexecutingStep::ReadAgents) {
+            return Err(unavailable());
+        }
+        let agents = self.lifecycle_agents(sandbox).await?.len();
+        if !matches!(next(Some(agents), None), ImageNonexecutingStep::ReadParent) {
+            return Err(unavailable());
+        }
+        let parent = self.lifecycle_state_matches(sandbox).await?;
+        if !matches!(next(Some(agents), Some(parent)), ImageNonexecutingStep::Verify) {
             return Err(unavailable());
         }
         let binding = sandbox
@@ -195,20 +221,16 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
 }
 
 // A refused original-history or identity proof uses the smaller retry budget.
+// formal: no decision — Apply cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_retryable to the original provider tag and render its existing Store error.
 fn recovery_failure(error: AdapterError) -> SandboxStoreError {
-    match error {
-        AdapterError::NativeClaimNotReady(_)
-        | AdapterError::RuntimeStartupHold(_)
-        | AdapterError::Unavailable(_)
-        | AdapterError::RuntimeCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted
-        | AdapterError::AtCapacity(_)
-        | AdapterError::InputAuthorityUnavailable(_)
-        | AdapterError::PromptNotWritten(_)
-        | AdapterError::RuntimeLedgerHold(_) => unavailable(),
-        _ => SandboxStoreError::Corrupt(
+    use cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_retryable;
+    use crate::sandbox::native_image_update::adapter_failure_origin;
+    if image_recovery_retryable(adapter_failure_origin(&error)) {
+        unavailable()
+    } else {
+        SandboxStoreError::Corrupt(
             "original runtime recovery evidence requires external action".into(),
-        ),
+        )
     }
 }
 
@@ -444,7 +466,7 @@ impl ReviveRollbackPort for RetainedReviveRollbackEffects<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::numbered::{quiescence_failure, quiescence_failure_kind};
+    use super::numbered::quiescence_failure;
 
     #[test]
     fn retained_revive_rollback_refuses_changed_allocation() {
@@ -490,8 +512,10 @@ mod tests {
     }
     use super::*;
     use crate::sandbox::worker::fenced_timeout::PhaseBError;
-    use layer2_core::sandbox::work_retry::WorkRetryFailure;
-    use layer2_core::sandbox::work_retry::{WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET};
+    use layer2_core::sandbox::work_retry::{
+        work_retry_policy, WorkRetryClass, WorkRetryFailure, WORK_RETRY_BUDGET,
+        WORK_RETRY_EXTERNAL_BUDGET,
+    };
     use std::time::Duration;
 
     #[test]
@@ -525,18 +549,28 @@ mod tests {
                 WorkRetryFailure::Transient,
             ),
         ] {
-            assert_eq!(quiescence_failure_kind(&error), kind);
-            let delay = Duration::from_secs(1);
-            assert!(matches!(
-                quiescence_failure(error.clone(), budget - 1, delay),
-                PhaseBError::RetryAfter(_)
-            ));
-            for attempts in [budget, u32::MAX] {
-                assert!(matches!(
-                    quiescence_failure(error.clone(), attempts, delay),
-                    PhaseBError::Fatal
-                ));
+            for base in [
+                Duration::from_nanos(3),
+                Duration::from_secs(31),
+                Duration::from_secs(301),
+                Duration::MAX,
+            ] {
+                for attempts in (0..=budget).chain([u32::MAX]) {
+                    let expected = work_retry_policy(WorkRetryClass::Maintenance, kind, attempts, base);
+                    match quiescence_failure(error.clone(), attempts, base) {
+                        PhaseBError::Fatal => assert!(expected.parked),
+                        PhaseBError::RetryAfter(delay) => {
+                            assert!(!expected.parked);
+                            assert_eq!(delay, expected.delay);
+                        }
+                        _ => panic!("unexpected quiescence retry result"),
+                    }
+                }
             }
         }
+        assert!(matches!(
+            quiescence_failure(SandboxStoreError::Conflict, u32::MAX, Duration::MAX),
+            PhaseBError::CustodyLost
+        ));
     }
 }

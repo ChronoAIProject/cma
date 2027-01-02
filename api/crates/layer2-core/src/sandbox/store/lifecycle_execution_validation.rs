@@ -207,13 +207,13 @@ fn published_binding(
     }
 }
 
-// formal: blocked — Rebuild the proposed parent and accept only the exact image publication. | Sandbox aggregate validation | Select the binding with memory_image_binding and pass the actual validation, completion and whole parent comparison to memory_image_publication. | sandbox::store::memory::maintenance_tests::deleted::runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home
+// formal: blocked — Rebuild the proposed parent and accept only the exact image publication. | Sandbox aggregate validation | Use memory_image_binding, image_memory_parent with whole Sandbox equality and memory_image_publication on the actual rebuilt parent. | sandbox::store::memory::maintenance_tests::deleted::runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home
 fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
     use cma_operation_runner::fenced_timeout::image_update_rules::{
-        memory_image_binding, memory_image_publication, MemoryImageEvidence, MemoryImageRead,
-        MemoryImageStep,
+        image_memory_parent, image_memory_source, memory_image_binding, memory_image_publication,
+        MemoryImageEvidence, MemoryImageRead, MemoryImageStep,
     };
-    let (Some(target), Some(home), Some(binding)) = (
+    let Some((target, home, binding)) = image_memory_source(
         current.admitted_runtime_update_target(),
         current.retained_home_recovery(),
         next.runtime.as_ref(),
@@ -272,7 +272,7 @@ fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool 
     let completed = publish().is_ok();
     let read = MemoryImageRead::Finished {
         completed,
-        exact: completed && expected == *next,
+        exact: image_memory_parent(completed, &expected, next, PartialEq::eq),
     };
     matches!(
         memory_image_publication(&plan, read),

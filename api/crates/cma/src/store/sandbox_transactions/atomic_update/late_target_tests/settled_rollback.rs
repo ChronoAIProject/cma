@@ -6,7 +6,7 @@ use layer2_core::sandbox::store::{
     SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    RuntimeBinding, SandboxRuntimeUpdateError, SandboxRuntimeUpdateRequest,
+    RuntimeBinding, Sandbox, SandboxRuntimeUpdateError, SandboxRuntimeUpdateRequest,
     SandboxRuntimeUpdateService, SandboxRuntimeUpdateState,
 };
 use layer2_core::{Authorization, Caller, Capability};
@@ -184,6 +184,29 @@ async fn settled_rollback_commits_once_releases_for_pause_revive_update_and_reco
                         boot_id: Some(anchor_boot.clone()),
                         bound_at: published_at.clone(),
                     });
+                    let check = |candidate: &Sandbox| {
+                        super::super::terminal::require_active_runtime(
+                            candidate,
+                            &original.runtime_version,
+                            leg.generation,
+                            &anchor_dispatch,
+                        )
+                    };
+                    assert!(check(&next).is_ok());
+                    let mut missing = next.clone();
+                    missing.runtime = None;
+                    assert!(check(&missing).is_err());
+                    for field in 0..4 {
+                        let mut changed = next.clone();
+                        let binding = changed.runtime.as_mut().unwrap();
+                        match field {
+                            0 => binding.runtime_id = "foreign".into(),
+                            1 => binding.runtime_version = "different".into(),
+                            2 => binding.provision_generation = Some(target.generation),
+                            _ => binding.boot_id = Some("a".repeat(32)),
+                        }
+                        assert!(check(&changed).is_err());
+                    }
                     next.transition(SandboxStatus::Active, published_at.clone(), None)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     Ok(ImageUpdateReopenChanges {

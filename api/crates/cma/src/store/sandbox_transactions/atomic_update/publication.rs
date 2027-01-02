@@ -1,4 +1,4 @@
-use super::dispatch::{ANCHOR_DISPATCH, TARGET_DISPATCH};
+use super::dispatch::{directories_match, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use super::pause_handoff::{attachment_fields, recovery_pause_replay, ImageUpdateReopenCompanions};
 use super::terminal::{image_update_replay, require_dispatch, ImageUpdateTerminal};
 use super::{
@@ -23,14 +23,14 @@ use cma_core_store::retained_revive_agents::rules::{
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     image_child_write, image_publication_roster, image_publication_scope, image_terminal_replay,
-    image_terminal_stage, paused_image_source, ImageChildWrite, ImageTerminalReplay, ImageTerminalStage,
+    image_terminal_stage, paused_image_source, ImageChildWrite, ImageTerminalReplay,
+    ImageTerminalStage,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery,
-    SandboxStatus,
+    Agent, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery, SandboxStatus,
 };
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
@@ -70,7 +70,8 @@ impl MongoSandboxStore {
         proof: QuiescenceProof,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if !image_publication_scope(ctx.lease.op_kind, ctx.lease.phase, true) || !proof.matches(ctx) {
+        if !image_publication_scope(ctx.lease.op_kind, ctx.lease.phase, true) || !proof.matches(ctx)
+        {
             return Ok(Confirmed::Superseded);
         }
         let phases = self.sandbox_phases("rotating");
@@ -274,7 +275,10 @@ impl MongoSandboxStore {
                     .await
                     .map_err(ApplyError::Driver)?
                     .is_some();
-                return Ok((image_terminal_replay(ImageTerminalReplay::Displaced, confirmed), None));
+                return Ok((
+                    image_terminal_replay(ImageTerminalReplay::Displaced, confirmed),
+                    None,
+                ));
             }
             FenceCheck::Superseded => return Ok((Confirmed::Superseded, None)),
         }
@@ -298,7 +302,10 @@ impl MongoSandboxStore {
                 .await
                 .map_err(ApplyError::Driver)?
                 .is_some();
-            return Ok((image_terminal_replay(ImageTerminalReplay::NoStagedRow, confirmed), None));
+            return Ok((
+                image_terminal_replay(ImageTerminalReplay::NoStagedRow, confirmed),
+                None,
+            ));
         };
         let field = match phase {
             OpExecPhase::Executing => TARGET_DISPATCH,
@@ -336,7 +343,7 @@ impl MongoSandboxStore {
         if !image_publication_roster(
             agents.len(),
             changes.agents.len(),
-            changes.tombstones == publication.dispatch.tombstones,
+            directories_match(&changes.tombstones, &publication.dispatch.tombstones),
         ) {
             return Err(conflict());
         }
@@ -408,14 +415,15 @@ impl MongoSandboxStore {
             }
         };
         let mut legacy = Vec::new();
+        let roster = agents.iter().take(rows.len()).map(|agent| agent.id.as_str()).collect::<Vec<_>>();
         for change in &changes.agents {
-            let (row, agent) = rows
-                .iter()
-                .zip(&agents)
-                .find(|(_, agent)| agent.id == change.agent.id)
-                .ok_or_else(conflict)?;
+            let index = cma_operation_runner::fenced_timeout::revive_rules::revive_roster_index(
+                &roster, change.agent.id.as_str(),
+            ).ok_or_else(conflict)?;
+            let (row, agent) = (&rows[index], &agents[index]);
             let attachment = attachments.get(&agent.id);
-            let plan = |format| image_child_write(change.agent.status, attachment.is_some(), format);
+            let plan =
+                |format| image_child_write(change.agent.status, attachment.is_some(), format);
             if !matches!(plan(None), ImageChildWrite::ReadFormat) {
                 return Err(conflict());
             }

@@ -2,6 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_history_set, image_recovery_identity, image_recovery_progress, image_recovery_receipt,
+    image_unpublished_binding, ImageRecoveryIdentity, ImageRecoveryPin, PublishedBinding,
+};
 use cma_sandbox_domain::home_recovery::unpublished_runtime_stopped;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,8 +15,6 @@ use super::{
     Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxRotationIdentity,
     SandboxStatus, SandboxUnpublishedRecoveryProof,
 };
-
-const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,21 +47,30 @@ pub struct SandboxUnpublishedRecoveryQuiescence {
 }
 
 impl SandboxUnpublishedRecoveryProof {
+    // formal: blocked — Check the provider object and bound the serialized plan before hashing it. | JSON and digest boundary | Apply image_plan_size to the actual fields and bytes, then retain the original SHA-256 digest. | sandbox::unpublished_recovery::tests::provider_plan_rejects_empty_and_oversize_objects
     pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {
-        if plan.as_object().is_none_or(|object| object.is_empty()) {
+        use cma_operation_runner::fenced_timeout::image_update_rules::image_plan_size;
+        let fields = plan.as_object().map(|object| object.len());
+        if !image_plan_size(fields, None) {
             return Err(invalid());
         }
         let bytes = serde_json::to_vec(plan).map_err(|_| invalid())?;
-        if bytes.len() > MAX_PROVIDER_PLAN_BYTES {
+        if !image_plan_size(fields, Some(bytes.len())) {
             return Err(invalid());
         }
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
+    // formal: blocked — Check the required plan against its original digest. | JSON and digest boundary | Pass the actual quiescence requirement and encoded digest to image_plan_digest. | sandbox::unpublished_recovery::tests::provider_plan_rejects_empty_and_oversize_objects
     pub(super) fn validate_provider_plan(&self) -> Result<(), SandboxModelError> {
-        if !self.requires_native_quiescence
-            || Self::provider_plan_digest(&self.provider_plan)? != self.provider_plan_sha256
-        {
+        let digest = self.requires_native_quiescence
+            .then(|| Self::provider_plan_digest(&self.provider_plan))
+            .transpose()?;
+        if !cma_operation_runner::fenced_timeout::image_update_rules::image_plan_digest(
+            self.requires_native_quiescence,
+            &self.provider_plan_sha256,
+            digest.as_deref(),
+        ) {
             return Err(invalid());
         }
         Ok(())
@@ -68,18 +79,16 @@ impl SandboxUnpublishedRecoveryProof {
 
 impl SandboxUnpublishedRecoveryState {
     /// Provider generation independently established during recovery admission.
+    // formal: no decision — Use cma_operation_runner::fenced_timeout::image_update_rules::image_provider_generation on the original observed, reserved and runtime generations.
     pub fn provider_source_generation(&self) -> u64 {
-        self.proof
-            .observed_provision_generation
-            .or_else(|| {
-                self.proof
-                    .reserved_provision
-                    .as_ref()
-                    .map(|held| held.generation)
-            })
-            .unwrap_or(self.proof.runtime_generation)
+        cma_operation_runner::fenced_timeout::image_update_rules::image_provider_generation(
+            self.proof.observed_provision_generation,
+            self.proof.reserved_provision.as_ref().map(|held| held.generation),
+            self.proof.runtime_generation,
+        )
     }
 
+    // formal: blocked — Validate the original recovery plan, then its exact parent, source, conversations and receipt. | Sandbox aggregate validation | Apply image_recovery_identity, image_unpublished_binding, image_history_set and image_recovery_progress to the original fields. | sandbox::unpublished_recovery::tests::admission_cannot_suspend_or_advance_until_quiescence_is_durable
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.proof.validate_provider_plan()?;
         self.validate_reserved_provision_for(sandbox)?;
@@ -89,104 +98,126 @@ impl SandboxUnpublishedRecoveryState {
             .ok_or_else(invalid)?;
         self.identity.validate()?;
         let identity = &self.identity;
-        if identity.sandbox_id != sandbox.id
-            || identity.owner != sandbox.owner
-            || identity.profile_id != sandbox.profile.id
-            || identity.profile_revision != sandbox.profile.revision
-            || identity.profile_digest != sandbox.profile.digest
-        {
+        if !image_recovery_identity(
+            ImageRecoveryIdentity {
+                sandbox: identity.sandbox_id.as_str(),
+                owner: identity.owner.as_str(),
+                profile: identity.profile_id.as_str(),
+                revision: identity.profile_revision,
+                digest: &identity.profile_digest,
+            },
+            ImageRecoveryIdentity {
+                sandbox: sandbox.id.as_str(),
+                owner: sandbox.owner.as_str(),
+                profile: sandbox.profile.id.as_str(),
+                revision: sandbox.profile.revision,
+                digest: &sandbox.profile.digest,
+            },
+        ) {
             return Err(invalid());
         }
         let source = sandbox.retained_home_recovery().ok_or_else(invalid)?;
-        let conversations = self
-            .proof
-            .conversations
-            .iter()
-            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
-            .collect::<BTreeSet<_>>();
-        if self.operation_id != operation.op_id
-            || self.proof.sandbox_id != sandbox.id
-            || self.proof.runtime_generation != source.source_generation
-            || self.proof.home_identity != source.home_identity
-            || (self.proof.boot_id.is_none()
-                && (!self.proof.runtime_process_absent || !self.proof.conversations.is_empty()))
-            || conversations.len() != self.proof.conversations.len()
-            || conversations.len() != identity.agents.len()
-            || identity.agents.iter().any(|agent| {
-                !conversations.contains(&(&agent.agent_id, agent.conversation_id.as_str()))
-            })
+        let conversations = history_identities(&self.proof.conversations);
+        let expected = identity.agents.iter()
+            .map(|agent| (agent.agent_id.as_str(), agent.conversation_id.as_str()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if self.proof.sandbox_id != sandbox.id
+            || !image_unpublished_binding(
+                self.original_pin(),
+                &operation.op_id,
+                source.source_generation,
+                &source.home_identity,
+                self.proof.runtime_process_absent,
+                self.proof.conversations.len(),
+                sandbox.lifecycle.suspended_runtime.as_ref().map(|binding| PublishedBinding {
+                    runtime: &binding.runtime_id,
+                    generation: binding.provision_generation,
+                    boot: binding.boot_id.as_deref(),
+                    image: &binding.runtime_version,
+                    bound_at: &binding.bound_at,
+                }),
+            )
+            || !image_history_set(&expected, &conversations, self.proof.conversations.len())
         {
             return Err(invalid());
         }
-        if let Some(binding) = &sandbox.lifecycle.suspended_runtime {
-            if self.proof.runtime_id != binding.runtime_id
-                || Some(self.proof.runtime_generation) != binding.provision_generation
-                || self
-                    .proof
-                    .boot_id
-                    .as_ref()
-                    .is_some_and(|boot| binding.boot_id.as_ref().is_some_and(|held| held != boot))
-            {
-                return Err(invalid());
-            }
-        }
         let admitted_at = crate::seconds_from_rfc3339(&self.admitted_at).ok_or_else(invalid)?;
-        if let Some(receipt) = &self.quiescence {
+        let completed_at = if let Some(receipt) = &self.quiescence {
             self.validate_receipt(receipt)?;
-            if crate::seconds_from_rfc3339(&receipt.completed_at)
-                .is_none_or(|completed| completed < admitted_at)
-            {
-                return Err(invalid());
-            }
-        } else if sandbox.runtime.is_some()
-            || sandbox.lifecycle.suspended_runtime.is_none()
-            || sandbox.lifecycle.runtime_provision.is_some()
-            || (sandbox.lifecycle.runtime_generation_high_water != self.proof.runtime_generation
-                && (self.proof.boot_id.is_some()
-                    || sandbox.lifecycle.runtime_generation_high_water
-                        < self.proof.runtime_generation))
-        {
+            Some(crate::seconds_from_rfc3339(&receipt.completed_at))
+        } else {
+            None
+        };
+        if !image_recovery_progress(
+            admitted_at,
+            completed_at,
+            sandbox.runtime.is_some(),
+            sandbox.lifecycle.suspended_runtime.is_some(),
+            sandbox.lifecycle.runtime_provision.is_some(),
+            sandbox.lifecycle.runtime_generation_high_water,
+            self.proof.runtime_generation,
+            self.proof.boot_id.is_some(),
+        ) {
             return Err(invalid());
         }
         Ok(())
     }
 
+    // formal: no decision — Borrow the exact stored operation and original provider proof fields.
+    fn original_pin(&self) -> ImageRecoveryPin<'_> {
+        ImageRecoveryPin {
+            operation: &self.operation_id,
+            runtime: &self.proof.runtime_id,
+            generation: self.proof.runtime_generation,
+            home: &self.proof.home_identity,
+            boot: self.proof.boot_id.as_deref(),
+            digest: &self.proof.provider_plan_sha256,
+        }
+    }
+
+    // formal: blocked — Check the exact provider receipt and original conversation set. | History identities and receipts | Use image_recovery_receipt, image_history_set and the canonical history digest rule. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
     fn validate_receipt(
         &self,
         receipt: &SandboxUnpublishedRecoveryQuiescence,
     ) -> Result<(), SandboxModelError> {
-        if receipt.operation_id != self.operation_id
-            || receipt.runtime_id != self.proof.runtime_id
-            || receipt.runtime_generation != self.proof.runtime_generation
-            || receipt.home_identity != self.proof.home_identity
-            || receipt.boot_id != self.proof.boot_id
-            || receipt.provider_plan_sha256 != self.proof.provider_plan_sha256
-            || !receipt.runtime_process_absent
-            || crate::seconds_from_rfc3339(&receipt.completed_at).is_none()
-        {
+        if !image_recovery_receipt(
+            self.original_pin(),
+            ImageRecoveryPin {
+                operation: &receipt.operation_id,
+                runtime: &receipt.runtime_id,
+                generation: receipt.runtime_generation,
+                home: &receipt.home_identity,
+                boot: receipt.boot_id.as_deref(),
+                digest: &receipt.provider_plan_sha256,
+            },
+            receipt.runtime_process_absent,
+            crate::seconds_from_rfc3339(&receipt.completed_at),
+        ) {
             return Err(invalid());
         }
-        let identities = |proofs: &[SandboxRecoveryConversationProof]| {
-            proofs
-                .iter()
-                .map(|proof| (proof.agent_id.clone(), proof.conversation_id.clone()))
-                .collect::<BTreeSet<_>>()
-        };
-        let actual = identities(&receipt.conversations);
-        if actual != identities(&self.proof.conversations)
-            || actual.len() != receipt.conversations.len()
+        let actual = history_identities(&receipt.conversations);
+        let expected = history_identities(&self.proof.conversations);
+        if !image_history_set(&expected, &actual, receipt.conversations.len())
             || receipt.conversations.iter().any(|proof| {
-                proof.history_sha256.len() != 64
-                    || !proof
-                        .history_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                !cma_types::resource_access::digest_valid(&proof.history_sha256)
             })
         {
             return Err(invalid());
         }
         Ok(())
     }
+}
+
+// formal: blocked — Collect the original conversation coordinates in their existing set order. | Canonical history ordering | Compare the projected sorted sets with image_history_set and retain the submitted length to detect duplicates. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
+fn history_identities(proofs: &[SandboxRecoveryConversationProof]) -> Vec<(&str, &str)> {
+    proofs
+        .iter()
+        .map(|proof| (proof.agent_id.as_str(), proof.conversation_id.as_str()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 impl Sandbox {
@@ -295,6 +326,7 @@ impl Sandbox {
     }
 
     /// Persist this as its own lifecycle transaction before any suspension I/O.
+    // formal: blocked — Publish the exact quiescence receipt under the current claim. | Sandbox aggregate and receipt validation | Use image_quiescence_write, validate the original receipt and require image_quiescence_replay before incrementing the revision. | sandbox::unpublished_recovery::tests::graceful_receipt_must_match_original_operation_boot_plan_and_conversations
     pub fn complete_unpublished_runtime_quiescence(
         &mut self,
         receipt: SandboxUnpublishedRecoveryQuiescence,
@@ -302,27 +334,24 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_quiescence_replay, image_quiescence_write,
+        };
         self.validate()?;
         let now = crate::seconds_from_rfc3339(&at).ok_or_else(invalid)?;
-        let now_ms = i64::try_from(now)
-            .ok()
-            .and_then(|seconds| seconds.checked_mul(1000))
-            .ok_or_else(invalid)?;
         let lease = self.in_flight_operation().ok_or_else(invalid)?;
-        if lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || lease.phase != OpExecPhase::Executing
-            || lease.owner_member != holder
-            || lease.op_fence != fence
-            || lease.op_id != receipt.operation_id
-            || now_ms >= lease.lease_until_ms
-            || now_ms >= lease.deadline_at_ms
-            || self.runtime.is_some()
-            || self.lifecycle.suspended_runtime.is_none()
-            || self.lifecycle.runtime_provision.is_some()
-            || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|updated| now < updated)
-            || crate::seconds_from_rfc3339(&receipt.completed_at)
-                .is_none_or(|completed| completed > now)
-        {
+        if !image_quiescence_write(
+            lease,
+            holder,
+            fence,
+            &receipt.operation_id,
+            now,
+            crate::seconds_from_rfc3339(&self.updated_at),
+            crate::seconds_from_rfc3339(&receipt.completed_at),
+            self.runtime.is_some(),
+            self.lifecycle.suspended_runtime.is_some(),
+            self.lifecycle.runtime_provision.is_some(),
+        ) {
             return Err(invalid());
         }
         let mut next = self.clone();
@@ -332,15 +361,12 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(invalid)?;
         recovery.validate_receipt(&receipt)?;
-        if recovery
-            .quiescence
-            .as_ref()
-            .is_some_and(|held| held != &receipt)
-        {
+        if !image_quiescence_replay(recovery.quiescence.as_ref().map(|held| held == &receipt)) {
             return Err(invalid());
         }
         recovery.quiescence = Some(receipt);
-        next.revision = self.revision.checked_add(1).ok_or_else(invalid)?;
+        next.revision = cma_operation_runner::writer::next_revision(self.revision)
+            .ok_or_else(invalid)?;
         next.updated_at = at;
         next.validate()?;
         *self = next;

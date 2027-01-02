@@ -466,3 +466,19 @@ fn recorded_managed_selection_enables_retained_update_without_rewriting_its_pin(
         assert!(!sandbox.managed_desktop_runtime_confirmed());
     }
 }
+
+#[test]
+fn retained_runtime_binding_prefers_current_then_suspended_then_absent() {
+    let mut sandbox = native();
+    let current = sandbox.runtime.as_ref().unwrap().clone();
+    let mut suspended = current.clone();
+    suspended.runtime_version = "previous".into();
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(suspended.clone()));
+    assert_eq!(sandbox.retained_runtime_binding(), Some(&current));
+    sandbox.runtime = None;
+    assert_eq!(sandbox.retained_runtime_binding(), Some(&suspended));
+    sandbox.lifecycle.suspended_runtime = None;
+    assert_eq!(sandbox.retained_runtime_binding(), None);
+    sandbox.runtime = Some(current.clone());
+    assert_eq!(sandbox.retained_runtime_binding(), Some(&current));
+}

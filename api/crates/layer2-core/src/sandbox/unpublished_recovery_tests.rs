@@ -387,8 +387,27 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
 }
 
 #[test]
+fn provider_plan_rejects_empty_and_oversize_objects() {
+    let digest = SandboxUnpublishedRecoveryProof::provider_plan_digest;
+    for invalid in [serde_json::json!(null), serde_json::json!([]), serde_json::json!({})] {
+        assert!(digest(&invalid).is_err());
+    }
+    let exact = serde_json::json!({"p": "a".repeat(65_536 - 8)});
+    assert_eq!(serde_json::to_vec(&exact).unwrap().len(), 65_536);
+    assert!(digest(&exact).is_ok());
+    assert!(digest(&serde_json::json!({"p": "a".repeat(65_536 - 7)})).is_err());
+    let mut proof = request(snapshot(true)).proof;
+    proof.validate_provider_plan().unwrap();
+    proof.requires_native_quiescence = false;
+    assert!(proof.validate_provider_plan().is_err());
+    proof.requires_native_quiescence = true;
+    proof.provider_plan_sha256.push('0');
+    assert!(proof.validate_provider_plan().is_err());
+}
+
+#[test]
 fn graceful_receipt_must_match_original_operation_boot_plan_and_conversations() {
-    for case in 0..11 {
+    for case in 0..14 {
         let mut sandbox = admitted();
         let fence = sandbox.in_flight_operation().unwrap().op_fence;
         let original = sandbox.clone();
@@ -405,6 +424,9 @@ fn graceful_receipt_must_match_original_operation_boot_plan_and_conversations() 
             8 => receipt.conversations[0].history_sha256 = "invalid".into(),
             9 => receipt.completed_at = END.into(),
             10 => receipt.completed_at = "2026-09-05T00:00:00Z".into(),
+            11 => receipt.conversations.push(receipt.conversations[0].clone()),
+            12 => receipt.conversations[0].conversation_id.push('0'),
+            13 => receipt.conversations[0].history_sha256 = "A".repeat(64),
             _ => unreachable!(),
         }
         assert!(

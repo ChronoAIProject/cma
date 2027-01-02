@@ -407,6 +407,72 @@ fn image_update_parent() -> (OperationContext, Sandbox, RuntimeBinding) {
     (ctx, parent, original)
 }
 
+#[test]
+fn image_receiver_checks_the_admitted_claim_and_the_full_native_receipt() {
+    let (ctx, parent, original) = image_update_parent();
+    let resolve = |ctx: &OperationContext, parent: &Sandbox| {
+        ReceiverTarget::image_update_original(ctx, parent, &original, ctx.runtime_generation)
+    };
+    let expected = resolve(&ctx, &parent).unwrap();
+    assert_eq!(expected.runtime.generation, 1);
+    assert_eq!(expected.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(expected.handle.as_str(), original.runtime_id);
+
+    let mut changed = ctx.clone();
+    let QuiescenceTarget::Allocation { claim, .. } = &mut changed.quiescence_target else {
+        panic!("expected allocated Home")
+    };
+    let pin = claim.as_mut().unwrap();
+    pin.resource_version.push_str("-other");
+    assert!(resolve(&changed, &parent).is_none());
+    let mut missing = ctx.clone();
+    let QuiescenceTarget::Allocation { claim, .. } = &mut missing.quiescence_target else {
+        panic!("expected allocated Home")
+    };
+    *claim = None;
+    assert!(resolve(&missing, &parent).is_none());
+
+    fn receipt_claim(parent: &mut Sandbox) -> &mut layer3_adapter::agent_sandbox::NativePoolClaim {
+        let home = parent.lifecycle.home.as_mut().unwrap();
+        let authority = home
+            .receipt
+            .as_mut()
+            .unwrap()
+            .native_authority
+            .as_mut()
+            .unwrap();
+        &mut authority.claim
+    }
+    let mut observed = parent.clone();
+    receipt_claim(&mut observed)
+        .resource_version
+        .push_str("-receipt");
+    assert!(resolve(&ctx, &observed).is_some());
+
+    let mut changed = observed.clone();
+    let pool = &mut receipt_claim(&mut changed).request.pool;
+    pool.spec.image.labels.insert("other".into(), "tag".into());
+    assert!(resolve(&ctx, &changed).is_none());
+
+    let mut changed = observed.clone();
+    let pod = &mut receipt_claim(&mut changed).request.pool.pod_policy;
+    pod.image_pull_secrets.push("other".into());
+    assert!(resolve(&ctx, &changed).is_none());
+
+    let mut changed = parent.clone();
+    changed.lifecycle.home.as_mut().unwrap().request.sandbox_id = "other".into();
+    assert!(resolve(&ctx, &changed).is_none());
+    let mut changed = parent.clone();
+    changed.runtime.as_mut().unwrap().boot_id = Some(String::new());
+    assert!(ReceiverTarget::image_update_original(
+        &ctx,
+        &changed,
+        changed.runtime.as_ref().unwrap(),
+        ctx.runtime_generation,
+    )
+    .is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn image_update_qualifies_only_the_admitted_original_boot() {
     let (ctx, mut parent, original) = image_update_parent();

@@ -1,11 +1,13 @@
 use std::time::{Instant, SystemTime};
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_quiescence_claim, image_quiescence_source, image_recovery_schedule,
+    ImageRecoverySchedule,
+};
 use layer2_core::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
 };
-use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryClass, WorkRetryFailure};
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxStoreError,
     SandboxUnpublishedRecoveryQuiescence,
@@ -13,50 +15,35 @@ use layer2_core::sandbox::{
 
 use super::{model_error, SandboxWorker};
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, PhaseBError,
+    OperationContext, OperationResource, PhaseBError,
 };
 use crate::store::MongoSandboxStore;
 
+// formal: blocked — Confirm custody on the actual numbered operation before and after the provider read. | Store read | Use Confirmed::confirms_retry on the actual result, preserving the Store error. | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_replace_its_proof
 pub(super) async fn confirm_quiescence_claim(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
 ) -> Result<(), SandboxStoreError> {
-    match store
+    let confirmed = store
         .sandbox_phases(SandboxStatus::Rotating.as_str())
         .confirm_claim(ctx)
-        .await?
-    {
-        Confirmed::Applied(()) | Confirmed::Replayed(()) => Ok(()),
-        Confirmed::StaleFence | Confirmed::Superseded => Err(SandboxStoreError::Conflict),
-    }
+        .await?;
+    confirmed.confirms_retry().then_some(()).ok_or(SandboxStoreError::Conflict)
 }
 
-pub(super) fn quiescence_failure_kind(error: &SandboxStoreError) -> WorkRetryFailure {
-    if matches!(error, SandboxStoreError::Corrupt(_)) {
-        WorkRetryFailure::ExternalAction
-    } else {
-        WorkRetryFailure::Transient
-    }
-}
-
+// formal: no decision — Convert the exact cma_operation_runner::fenced_timeout::image_update_rules::image_recovery_schedule outcome to Phase B units.
 pub(super) fn quiescence_failure(
     error: SandboxStoreError,
     attempts: u32,
     retry_delay: std::time::Duration,
 ) -> PhaseBError {
-    if error == SandboxStoreError::Conflict {
-        return PhaseBError::CustodyLost;
-    }
-    let retry = work_retry_policy(
-        WorkRetryClass::Maintenance,
-        quiescence_failure_kind(&error),
-        attempts,
-        retry_delay,
-    );
-    if retry.parked {
-        PhaseBError::Fatal
-    } else {
-        PhaseBError::RetryAfter(retry.delay)
+    use crate::sandbox::native_image_update::store_failure_origin;
+    match image_recovery_schedule(store_failure_origin(&error), attempts, retry_delay.as_nanos()) {
+        ImageRecoverySchedule::CustodyLost => PhaseBError::CustodyLost,
+        ImageRecoverySchedule::Hold => PhaseBError::Fatal,
+        ImageRecoverySchedule::Retry(nanos) => PhaseBError::RetryAfter(
+            std::time::Duration::new((nanos / 1_000_000_000) as u64, (nanos % 1_000_000_000) as u32),
+        ),
     }
 }
 
@@ -91,6 +78,7 @@ fn quiescence_mutation(
 }
 
 impl SandboxWorker {
+    // formal: blocked — Confirm custody before and after the original provider observation. | Store and provider reads | Use image_quiescence_claim and image_quiescence_source before validation, then keep the confirmed provider response and exact receipt mutation. | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_replace_its_proof
     pub(crate) async fn quiesce_unpublished_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -99,27 +87,24 @@ impl SandboxWorker {
         now: SystemTime,
     ) -> Result<(), PhaseBError> {
         let started = Instant::now();
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(PhaseBError::CustodyLost)?;
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::Executing
-            || lease != &ctx.lease
-        {
+        if !image_quiescence_claim(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            &ctx.lease,
+            sandbox.in_flight_operation(),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         let failure = |error| quiescence_failure(error, ctx.attempt, self.config.retry_delay);
         confirm_quiescence_claim(store, ctx)
             .await
             .map_err(failure)?;
-        let recovery = sandbox
-            .lifecycle
-            .unpublished_recovery
-            .as_ref()
-            .filter(|recovery| recovery.operation_id == ctx.lease.op_id)
-            .ok_or(PhaseBError::CustodyLost)?;
+        let recovery = image_quiescence_source(
+            &ctx.lease.op_id,
+            sandbox.lifecycle.unpublished_recovery.as_ref()
+                .map(|state| (state.operation_id.as_str(), state)),
+        ).ok_or(PhaseBError::CustodyLost)?;
         recovery
             .validate_for(&sandbox)
             .map_err(|error| failure(model_error(error)))?;
