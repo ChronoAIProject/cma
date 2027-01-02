@@ -10,6 +10,10 @@ use vstd::prelude::*;
 verus! {
 
 pub fn only_exact_owner_and_write_claim() {
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("foreign");
+    }
     let scan = delete_claim_gate(DeleteClaimGate::Scan { limit: 1, buckets: 1, protocol: 1 }, 1);
     let empty = delete_claim_gate(DeleteClaimGate::Scan { limit: 1, buckets: 0, protocol: 1 }, 1);
     let foreign_scope = delete_claim_gate(DeleteClaimGate::Candidate { in_scope: false, protocol: 1 }, 1);
@@ -32,6 +36,11 @@ pub fn claim_park_does_not_reuse_a_previous_proof() {
 }
 
 pub fn undispatched_delete_requires_the_exact_empty_profile_reservation() {
+    proof {
+        reveal_strlit("start");
+        reveal_strlit("other");
+        reveal_strlit("profile");
+    }
     let profiles = [WorkspaceProfileRef { id: WorkspaceProfileId("profile".to_owned()), revision: 3 }];
     let snapshot = DeleteUndispatched {
         agent_origin: Some("start"), sandbox_origin: Some("start"), sandbox_status: SandboxStatus::Active,
@@ -48,6 +57,10 @@ pub fn undispatched_delete_requires_the_exact_empty_profile_reservation() {
 }
 
 pub fn paused_finality_precedes_the_empty_journal() {
+    proof {
+        reveal_strlit("offline");
+        reveal_strlit("undispatched");
+    }
     let paused = delete_local_finality(AgentStatus::Deleting, SandboxStatus::Paused, false, true);
     let runtime = delete_local_finality(AgentStatus::Deleting, SandboxStatus::Paused, true, true);
     let receiver = delete_local_finality(AgentStatus::Deleting, SandboxStatus::Paused, true, false);
@@ -86,6 +99,12 @@ pub fn unknown_delete_needs_exact_history_and_time() {
 }
 
 pub fn paused_delete_uses_exact_ready_then_pinned_open() {
+    proof {
+        reveal_strlit("/foreign");
+        reveal_strlit("/ours");
+        reveal_strlit("workspace");
+        reveal_strlit("foreign");
+    }
     let missing = delete_paused_evidence(DeletePausedEvidence::Fence(None));
     let zero = delete_paused_evidence(DeletePausedEvidence::Fence(Some(0)));
     let fence = delete_paused_evidence(DeletePausedEvidence::Fence(Some(7)));

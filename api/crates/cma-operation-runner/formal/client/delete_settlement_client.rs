@@ -20,6 +20,11 @@ pub fn claim_keeps_the_original_deadline_and_effect_fence(
         foreign_member@ == "other"@,
         replacement@ == "other"@,
 {
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+        reveal_strlit("unclaimed");
+    }
     let stale = delete_lease_write(DeleteClaimStore::Memory, lease, owner.clone(), 5_099, 5_000);
     let foreign = delete_lease_write(DeleteClaimStore::Mongo, lease, foreign_member, 5_099, 5_000);
     let renewed = delete_lease_write(DeleteClaimStore::Mongo, lease, owner, 5_099, 5_000);
@@ -28,6 +33,12 @@ pub fn claim_keeps_the_original_deadline_and_effect_fence(
 }
 
 pub fn memory_delete_claims_at_both_ready_and_lease_equality() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("worker");
+        reveal_strlit("unclaimed");
+    }
     let held = LeaseObservation {
         id: "delete", kind: MajorOpKind::DeleteAgent, fence: 6, owner: "worker", until_ms: 5_000,
         deadline_ms: 45_000, phase: OpExecPhase::Executing, origin: 3,
@@ -51,6 +62,10 @@ pub fn memory_delete_refuses_sequence_before_custody_and_lease_equality(lease: &
         lease_facts(lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
             "worker"@, 5_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
 {
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
     let lineage = DeleteMemoryLineage { agent: Some("agent"), worktree: "tree", workspace: "ws", sandbox: "sandbox", owner: "owner" };
     let custody = DeleteMemoryCustody {
         recorded_seq: 7, actual_seq: 7, appended: Some(4), updated: Some(4), status: AgentStatus::Deleting,
@@ -108,23 +123,91 @@ pub fn memory_delete_publication_requires_whole_record_equality_and_valid_conver
 }
 
 pub fn memory_delete_witness_requires_exact_claim_log_and_removed_worktree(
-    lease: &ActiveOpLease, later_lease: &ActiveOpLease,
+    lease: &ActiveOpLease,
+    later_lease: &ActiveOpLease,
+    different_kind: &ActiveOpLease,
+    different_phase: &ActiveOpLease,
+    zero_fence: &ActiveOpLease,
+    empty_key: &ActiveOpLease,
 )
     requires
         lease_facts(lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
-            "worker"@, 5_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
+            "worker"@, 5_000i64, 45_000i64, OpExecPhase::Executing),
         lease_facts(later_lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
-            "worker"@, 6_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
+            "worker"@, 6_000i64, 45_000i64, OpExecPhase::Executing),
+        lease_facts(different_kind) == ("delete"@, MajorOpKind::StopAgent, 6u64, None,
+            "worker"@, 5_000i64, 45_000i64, OpExecPhase::Executing),
+        lease_facts(different_phase) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
+            "worker"@, 5_000i64, 45_000i64, OpExecPhase::FencingRollback),
+        lease_facts(zero_fence) == ("delete"@, MajorOpKind::DeleteAgent, 0u64, None,
+            "worker"@, 5_000i64, 45_000i64, OpExecPhase::Executing),
+        lease_facts(empty_key) == (""@, MajorOpKind::DeleteAgent, 6u64, None,
+            "worker"@, 5_000i64, 45_000i64, OpExecPhase::Executing),
 {
+    proof {
+        reveal_strlit("delete");
+        reveal_strlit("");
+        reveal_strlit("published");
+        reveal_strlit("other");
+        reveal_strlit("agent");
+        reveal_strlit("tree");
+        reveal_strlit("workspace");
+        reveal_strlit("sandbox");
+        reveal_strlit("owner");
+    }
     let parents = DeleteWitnessParents { workspace: "workspace", sandbox: "sandbox", owner: "owner" };
     let previous = DeleteWitnessAgent { status: AgentStatus::Deleting, revision: 7, worktree: "tree", parents, lease: Some(lease) };
     let terminal = DeleteWitnessAgent { status: AgentStatus::Deleted, revision: 8, worktree: "tree", parents, lease: None };
     let exact = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
-        previous, terminal, claim: lease, terminal_fence: 6,
+        previous: previous, terminal: terminal, claim: lease, terminal_fence: 6,
     });
     let renewed = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
-        previous, terminal, claim: later_lease, terminal_fence: 6,
+        previous: previous, terminal: terminal, claim: later_lease, terminal_fence: 6,
     });
+    let wrong_status = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { status: AgentStatus::Stopping, ..previous }, terminal: terminal, claim: lease, terminal_fence: 6,
+    });
+    let absent_claim = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { lease: None, ..previous }, terminal: terminal, claim: lease, terminal_fence: 6,
+    });
+    let wrong_revision = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { revision: 7, ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let wrong_tree = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { worktree: "other", ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let wrong_workspace = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { parents: DeleteWitnessParents { workspace: "other", ..parents }, ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let wrong_sandbox = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { parents: DeleteWitnessParents { sandbox: "other", ..parents }, ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let wrong_owner = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { parents: DeleteWitnessParents { owner: "other", ..parents }, ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let wrong_kind = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { lease: Some(different_kind), ..previous }, terminal: terminal, claim: different_kind, terminal_fence: 6,
+    });
+    let wrong_phase = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { lease: Some(different_phase), ..previous }, terminal: terminal, claim: different_phase, terminal_fence: 6,
+    });
+    let unfenced = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { lease: Some(zero_fence), ..previous }, terminal: terminal, claim: zero_fence, terminal_fence: 0,
+    });
+    let no_key = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: DeleteWitnessAgent { lease: Some(empty_key), ..previous }, terminal: terminal, claim: empty_key, terminal_fence: 6,
+    });
+    let wrong_fence = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: terminal, claim: lease, terminal_fence: 7,
+    });
+    let still_deleting = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { status: AgentStatus::Deleting, ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    let terminal_lease = delete_memory_witness_evidence(DeleteWitnessCheck::Agent {
+        previous: previous, terminal: DeleteWitnessAgent { lease: Some(lease), ..terminal }, claim: lease, terminal_fence: 6,
+    });
+    assert(!wrong_status && !absent_claim && !wrong_revision && !wrong_tree && !wrong_workspace && !wrong_sandbox && !wrong_owner);
+    assert(!wrong_kind && !wrong_phase && !unfenced && !no_key && !wrong_fence && !still_deleting && !terminal_lease);
     let log = DeleteWitnessLog { agent: "agent", sequence: 5, appended_at: "published", deleted: true };
     let exact_log = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
         observed: Some(log), agent: "agent", sequence: 5, deleted_at: Some("published"),
@@ -132,14 +215,51 @@ pub fn memory_delete_witness_requires_exact_claim_log_and_removed_worktree(
     let wrong_time = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
         observed: Some(log), agent: "agent", sequence: 5, deleted_at: Some("other"),
     });
+    let missing_log = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: None, agent: "agent", sequence: 5, deleted_at: Some("published"),
+    });
+    let wrong_agent = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(DeleteWitnessLog { agent: "other", ..log }), agent: "agent", sequence: 5, deleted_at: Some("published"),
+    });
+    let wrong_sequence = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(DeleteWitnessLog { sequence: 4, ..log }), agent: "agent", sequence: 5, deleted_at: Some("published"),
+    });
+    let wrong_event = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(DeleteWitnessLog { deleted: false, ..log }), agent: "agent", sequence: 5, deleted_at: Some("published"),
+    });
+    let missing_time = delete_memory_witness_evidence(DeleteWitnessCheck::Log {
+        observed: Some(log), agent: "agent", sequence: 5, deleted_at: None,
+    });
+    assert(!missing_log && !wrong_agent && !wrong_sequence && !wrong_event && !missing_time);
     let removed = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
         status: WorktreeStatus::Removed, agent: Some("agent"), expected_agent: "agent",
-        parents, expected_parents: parents,
+        parents: parents, expected_parents: parents,
     });
     let live = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
         status: WorktreeStatus::Ready, agent: Some("agent"), expected_agent: "agent",
-        parents, expected_parents: parents,
+        parents: parents, expected_parents: parents,
     });
+    let missing_binding = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: None, expected_agent: "agent",
+        parents: parents, expected_parents: parents,
+    });
+    let wrong_binding = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: Some("other"), expected_agent: "agent",
+        parents: parents, expected_parents: parents,
+    });
+    let foreign_workspace = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: Some("agent"), expected_agent: "agent",
+        parents: DeleteWitnessParents { workspace: "other", ..parents }, expected_parents: parents,
+    });
+    let foreign_sandbox = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: Some("agent"), expected_agent: "agent",
+        parents: DeleteWitnessParents { sandbox: "other", ..parents }, expected_parents: parents,
+    });
+    let foreign_owner = delete_memory_witness_evidence(DeleteWitnessCheck::Worktree {
+        status: WorktreeStatus::Removed, agent: Some("agent"), expected_agent: "agent",
+        parents: DeleteWitnessParents { owner: "other", ..parents }, expected_parents: parents,
+    });
+    assert(!missing_binding && !wrong_binding && !foreign_workspace && !foreign_sandbox && !foreign_owner);
     assert(exact && !renewed && exact_log && !wrong_time && removed && !live); // checks agent_delete_memory_witness_evidence_rule with delete_settlement_client::memory_delete_witness_requires_exact_claim_log_and_removed_worktree in delete_settlement_rules::memory_delete_witness_requires_exact_claim_log_and_removed_worktree
 }
 
