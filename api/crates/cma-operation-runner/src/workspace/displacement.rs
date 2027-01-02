@@ -109,6 +109,35 @@ pub fn workspace_pause_stop(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub struct WorkspacePredecessorIdentity<'a> {
+    pub member_uid: &'a str,
+    pub generation: u64,
+    pub home_identity: &'a str,
+    pub request_sha256: &'a str,
+}
+
+// Rule — A runtime-loss Resume uses the stopped revision of the exact captured predecessor on the retained member.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_runtime_loss_predecessor_rule(stopped, captured, retained_member, stopped_version, permit_version, accepted)))]
+pub fn workspace_runtime_loss_predecessor(
+    stopped: WorkspacePredecessorIdentity<'_>,
+    captured: WorkspacePredecessorIdentity<'_>,
+    retained_member: &str,
+    stopped_version: &str,
+    permit_version: &str,
+) -> bool {
+    !stopped.member_uid.is_empty()
+        && stopped.member_uid == retained_member
+        && stopped.member_uid == captured.member_uid
+        && stopped.generation == captured.generation
+        && stopped.home_identity == captured.home_identity
+        && !stopped.request_sha256.is_empty()
+        && stopped.request_sha256 == captured.request_sha256
+        && !stopped_version.is_empty()
+        && stopped_version == permit_version
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct WorkspaceReplacementObservation<'a> {
     pub member_uid: &'a str,
     pub provider_version: &'a str,

@@ -28,6 +28,12 @@ async fn recorded_replacement_for_another_boot_cannot_settle_the_workspace() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace() {
+    exercise_replacement(StopFixture::ForeignResume).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_readback_requires_one_exact_document() {
     use crate::store::work_publication::workspace::displacement::read_interruption;
 
@@ -94,6 +100,7 @@ enum StopFixture {
     Pause,
     RuntimeLoss,
     ForeignReplacement,
+    ForeignResume,
 }
 
 async fn exercise_replacement(fixture: StopFixture) {
@@ -170,7 +177,10 @@ async fn exercise_replacement(fixture: StopFixture) {
     }
 
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let reviving = if matches!(fixture, StopFixture::RuntimeLoss) {
+    let reviving = if matches!(
+        fixture,
+        StopFixture::RuntimeLoss | StopFixture::ForeignResume
+    ) {
         runtime_loss_fixture(&store, &parent, &candidate.id).await
     } else {
         pause_and_admit_revive(&store, &parent).await
@@ -228,6 +238,20 @@ async fn exercise_replacement(fixture: StopFixture) {
             .unwrap();
         assert_eq!(changed.modified_count, 1);
     }
+    if matches!(fixture, StopFixture::ForeignResume) {
+        let changed = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$set": {
+                    "workspace_initialization_stop_v1.stop.physical.runtime_loss.resume.operation_id":
+                        "foreign-resume-effect",
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+    }
     store
         .workspaces
         .update_one(
@@ -239,7 +263,10 @@ async fn exercise_replacement(fixture: StopFixture) {
         )
         .await
         .unwrap();
-    if matches!(fixture, StopFixture::ForeignReplacement) {
+    if matches!(
+        fixture,
+        StopFixture::ForeignReplacement | StopFixture::ForeignResume
+    ) {
         assert_eq!(
             replacement.run_one(&candidate.id, SystemTime::now()).await,
             Err(SandboxStoreError::Conflict)

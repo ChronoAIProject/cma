@@ -7,8 +7,8 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_displacement, workspace_pause_stop,
-    workspace_replacement_stop, WorkspaceDisplacement, WorkspaceReplacementObservation,
-    WorkspaceRuntimePin,
+    workspace_replacement_stop, workspace_runtime_loss_predecessor, WorkspaceDisplacement,
+    WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -68,6 +68,8 @@ enum PhysicalStop {
     },
     RuntimeLoss {
         revive_operation: String,
+        revive_originating_fence: u64,
+        resume: layer3_adapter::RuntimeTransitionPermit,
         predecessor: layer3_adapter::RetainedStartupPolicyPredecessor,
         captured: layer3_adapter::RetainedRuntimePod,
     },
@@ -120,6 +122,32 @@ fn read_captured_pod(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(Some(pod))
+}
+
+// formal: blocked — Project the actual provider and captured Pod identities into the stopped-Resume rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace
+fn stopped_predecessor_matches(
+    predecessor: &layer3_adapter::RetainedStartupPolicyPredecessor,
+    captured: &layer3_adapter::RetainedRuntimePod,
+    retained_member: &str,
+    permit: &layer3_adapter::RuntimeTransitionPermit,
+) -> bool {
+    workspace_runtime_loss_predecessor(
+        WorkspacePredecessorIdentity {
+            member_uid: &predecessor.uid,
+            generation: predecessor.generation,
+            home_identity: &predecessor.home_identity,
+            request_sha256: &predecessor.request_sha256,
+        },
+        WorkspacePredecessorIdentity {
+            member_uid: &captured.member_uid,
+            generation: captured.generation,
+            home_identity: &captured.home_identity,
+            request_sha256: &captured.request_sha256,
+        },
+        retained_member,
+        &predecessor.resource_version,
+        &permit.resource_version,
+    )
 }
 
 // formal: blocked — Project the original binding and Home from the validated Pause receipt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
@@ -336,6 +364,13 @@ pub(in crate::store) async fn retain_runtime_loss(
     let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
     let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
     let home = parent.retained_home_recovery().ok_or_else(conflict)?;
+    let retained_member = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .ok_or_else(conflict)?;
     let boot = binding
         .boot_id
         .as_deref()
@@ -343,14 +378,10 @@ pub(in crate::store) async fn retain_runtime_loss(
         .ok_or_else(conflict)?;
     if !parent.is_runtime_loss_revive(lease)
         || permit.controller_uid != predecessor.uid
-        || permit.resource_version != predecessor.resource_version
-        || predecessor.resource_version.is_empty()
-        || predecessor.request_sha256.is_empty()
+        || !stopped_predecessor_matches(predecessor, captured, &retained_member.sandbox_uid, permit)
         || binding.provision_generation != Some(predecessor.generation)
         || binding.runtime_version != predecessor.image
         || home.home_identity != predecessor.home_identity
-        || captured.request_sha256 != predecessor.request_sha256
-        || captured.member_uid != predecessor.uid
         || runtime_loss_predecessor_pod(store, session, parent)
             .await?
             .as_ref()
@@ -372,6 +403,8 @@ pub(in crate::store) async fn retain_runtime_loss(
             },
             physical: PhysicalStop::RuntimeLoss {
                 revive_operation: lease.op_id.clone(),
+                revive_originating_fence: lease.originating_fence(),
+                resume: permit.clone(),
                 predecessor: predecessor.clone(),
                 captured: captured.clone(),
             },
@@ -583,26 +616,49 @@ fn observe(
                 }
                 PhysicalStop::RuntimeLoss {
                     revive_operation,
+                    revive_originating_fence,
+                    resume,
                     predecessor,
                     captured,
                 } => {
+                    use cma_core_store::retained_provider_readback::{
+                        check_provider_permit, permit_action, ExpectedProviderPermit,
+                    };
                     let member = parent
                         .lifecycle
                         .home
                         .as_ref()
                         .and_then(|home| home.receipt.as_ref())
-                        .and_then(|receipt| receipt.native_authority.as_ref());
+                        .and_then(|receipt| receipt.native_authority.as_ref())
+                        .ok_or(SandboxStoreError::Conflict)?;
+                    let key = layer2_core::DeterministicKeyTree::new(
+                        pinned.sandbox_id,
+                        revive_operation.as_str(),
+                        *revive_originating_fence,
+                    )
+                    .supervisor_operation_key("revive.resume");
                     if read_captured_pod(row, &target.operation, pinned)?.as_ref() != Some(captured)
                         || revive_operation.is_empty()
-                        || predecessor.resource_version.is_empty()
-                        || predecessor.generation != captured.generation
-                        || predecessor.home_identity != captured.home_identity
-                        || predecessor.request_sha256 != captured.request_sha256
-                        || predecessor.uid != captured.member_uid
-                        || member.is_none_or(|native| native.sandbox_uid != captured.member_uid)
+                        || *revive_originating_fence == 0
+                        || !stopped_predecessor_matches(
+                            predecessor,
+                            captured,
+                            &member.sandbox_uid,
+                            resume,
+                        )
                     {
                         return Err(SandboxStoreError::Conflict);
                     }
+                    check_provider_permit(
+                        resume,
+                        &ExpectedProviderPermit {
+                            operation_id: key.as_str(),
+                            action: permit_action(layer3_adapter::RuntimeTransitionAction::Resume),
+                            runtime_id: pinned.runtime_id,
+                            generation: Some(pinned.generation),
+                            controller_uid: &captured.member_uid,
+                        },
+                    )?;
                 }
                 _ => {}
             }

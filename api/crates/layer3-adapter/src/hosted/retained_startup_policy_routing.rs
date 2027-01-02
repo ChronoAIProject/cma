@@ -13,7 +13,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
-    // formal: blocked — Scope Pod capture to the retained handle's provider. | agent_sandbox::pool::backend_native_proof_tests
+    // formal: blocked — Scope Pod capture to the retained handle's provider. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn capture_retained_runtime_pod(
         &self,
         handle: &RuntimeHandle,
@@ -26,7 +26,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
-    // formal: blocked — Ask the provider identified by the retained handle for complete Pod absence. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Ask the provider identified by the retained handle for complete Pod absence. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn verify_retained_predecessor_absent(
         &self,
         handle: &RuntimeHandle,
@@ -39,7 +39,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for RuntimeBackends {
             .await
     }
 
-    // formal: blocked — Ask the provider identified by the retained handle to confirm the replacement. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Ask the provider identified by the retained handle to confirm the replacement. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn observe_retained_replacement(
         &self,
         handle: &RuntimeHandle,

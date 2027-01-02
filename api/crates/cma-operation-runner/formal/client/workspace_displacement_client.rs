@@ -78,6 +78,23 @@ pub fn check_workspace_pause_stop(
     assert(exact && !foreign); // checks workspace_pause_stop_rule with workspace_displacement_client::check_workspace_pause_stop in workspace_displacement::recorded_pause_requires_the_exact_pin
 }
 
+pub fn check_workspace_runtime_loss_predecessor() {
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("request");
+        reveal_strlit("other");
+        reveal_strlit("version");
+    }
+    let pin = WorkspacePredecessorIdentity {
+        member_uid: "member", generation: 4, home_identity: "home", request_sha256: "request",
+    };
+    let foreign = WorkspacePredecessorIdentity { request_sha256: "other", ..pin };
+    let exact = workspace_runtime_loss_predecessor(pin, pin, "member", "version", "version");
+    let different = workspace_runtime_loss_predecessor(pin, foreign, "member", "version", "version");
+    let moved = workspace_runtime_loss_predecessor(pin, pin, "member", "version", "other");
+    assert(exact && !different && !moved); // checks workspace_runtime_loss_predecessor_rule with workspace_displacement_client::check_workspace_runtime_loss_predecessor in workspace_displacement::runtime_loss_requires_the_original_request_and_resume_revision
+}
+
 pub fn check_workspace_replacement_stop() {
     proof {
         reveal_strlit("original");

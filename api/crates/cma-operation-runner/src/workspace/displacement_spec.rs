@@ -62,6 +62,21 @@ pub open spec fn workspace_pause_stop_rule(
     same_workspace_runtime_rule(pinned, paused, accepted)
 }
 
+pub open spec fn workspace_runtime_loss_predecessor_rule(
+    stopped: WorkspacePredecessorIdentity<'_>, captured: WorkspacePredecessorIdentity<'_>,
+    retained_member: &str, stopped_version: &str, permit_version: &str, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& stopped.member_uid@.len() > 0
+        &&& stopped.member_uid@ == retained_member@
+        &&& (stopped.member_uid@, stopped.generation, stopped.home_identity@, stopped.request_sha256@)
+            == (captured.member_uid@, captured.generation, captured.home_identity@, captured.request_sha256@)
+        &&& stopped.request_sha256@.len() > 0
+        &&& permit_version@.len() > 0
+        &&& stopped_version@ == permit_version@
+    }
+}
+
 pub open spec fn workspace_replacement_stop_rule(
     pinned: WorkspaceRuntimePin<'_>, current: WorkspaceRuntimePin<'_>, member_uid: &str,
     observed: WorkspaceReplacementObservation<'_>, accepted: bool,

@@ -134,6 +134,53 @@ fn recorded_pause_requires_the_exact_pin() {
 }
 
 #[test]
+fn runtime_loss_requires_the_original_request_and_resume_revision() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_runtime_loss_predecessor, WorkspacePredecessorIdentity,
+    };
+    let pin = WorkspacePredecessorIdentity {
+        member_uid: "member",
+        generation: 4,
+        home_identity: "home",
+        request_sha256: "request",
+    };
+    assert!(workspace_runtime_loss_predecessor(
+        pin, pin, "member", "version", "version"
+    ));
+    for foreign in [
+        WorkspacePredecessorIdentity {
+            member_uid: "other",
+            ..pin
+        },
+        WorkspacePredecessorIdentity {
+            generation: 5,
+            ..pin
+        },
+        WorkspacePredecessorIdentity {
+            home_identity: "other",
+            ..pin
+        },
+        WorkspacePredecessorIdentity {
+            request_sha256: "other",
+            ..pin
+        },
+    ] {
+        assert!(!workspace_runtime_loss_predecessor(
+            pin, foreign, "member", "version", "version"
+        ));
+    }
+    assert!(!workspace_runtime_loss_predecessor(
+        pin, pin, "other", "version", "version"
+    ));
+    assert!(!workspace_runtime_loss_predecessor(
+        pin, pin, "member", "version", "other"
+    ));
+    assert!(!workspace_runtime_loss_predecessor(
+        pin, pin, "member", "", ""
+    ));
+}
+
+#[test]
 fn replacement_stop_matches_the_live_successor() {
     use cma_operation_runner::workspace::displacement::{
         workspace_replacement_stop, WorkspaceReplacementObservation,

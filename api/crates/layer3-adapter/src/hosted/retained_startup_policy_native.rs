@@ -16,7 +16,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange.
+    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn capture_retained_runtime_pod(
         &self,
         handle: &RuntimeHandle,
@@ -71,7 +71,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         }))
     }
 
-    // formal: blocked — Bracket the complete stopped-Pod snapshot with the fresh exact member and Home. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Bracket the complete stopped-Pod snapshot with the fresh exact member and Home. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn verify_retained_predecessor_absent(
         &self,
         handle: &RuntimeHandle,
@@ -110,7 +110,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bracket verified Runtime status and complete ownership with the same member version and Pod. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Bracket verified Runtime status and complete ownership with the same member version and Pod. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn observe_retained_replacement(
         &self,
         handle: &RuntimeHandle,
