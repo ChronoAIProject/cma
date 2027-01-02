@@ -1,5 +1,43 @@
 verus! {
 
+pub open spec fn material_owner_result(
+    actual: &MaterialOwner,
+    expected: &MaterialOwner,
+    observed: MaterialOwnerObservations,
+    result: MaterialOwnerAction,
+) -> bool {
+    let exact = actual.owner@ == expected.owner@ && actual.sandbox@ == expected.sandbox@;
+    if !exact {
+        result is Refuse
+    } else {
+        match observed.source {
+            None => result is ReadSource,
+            Some(source) => {
+                if !source {
+                    result is Refuse
+                } else {
+                    match observed.material {
+                        None => result is ReadMaterial,
+                        Some(material) => {
+                            if !material {
+                                result is Refuse
+                            } else {
+                                match observed.connection {
+                                    None => result is ReadConnection,
+                                    Some(connection) => {
+                                        (result is Accept <==> connection)
+                                            && (result is Refuse <==> !connection)
+                                    },
+                                }
+                            }
+                        },
+                    }
+                }
+            },
+        }
+    }
+}
+
 pub open spec fn replay_material_result(
     authority: Option<ReplayAuthority>,
     grant: ReplayGrant,

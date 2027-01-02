@@ -1,9 +1,39 @@
 use cma_sandbox_ops::credential_replay::{
-    replay_material, ReplayAuthority, ReplayGrant, ReplayIntent, ReplayObservations,
+    material_owner, replay_material, MaterialOwner, MaterialOwnerObservations, ReplayAuthority,
+    ReplayGrant, ReplayIntent, ReplayObservations,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn material_owner_checks_identifiers_before_source_material_and_connection() {
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("foreign owner");
+        reveal_strlit("sandbox");
+        reveal_strlit("foreign sandbox");
+    }
+    let owner = MaterialOwner { owner: "owner", sandbox: "sandbox" };
+    let foreign_owner = MaterialOwner { owner: "foreign owner", sandbox: "sandbox" };
+    let foreign_sandbox = MaterialOwner { owner: "owner", sandbox: "foreign sandbox" };
+    let unread = MaterialOwnerObservations { source: None, material: None, connection: None };
+    let source = MaterialOwnerObservations { source: Some(true), ..unread };
+    let material = MaterialOwnerObservations { material: Some(true), ..source };
+    let all = MaterialOwnerObservations { connection: Some(true), ..material };
+    let source_mismatch = MaterialOwnerObservations { source: Some(false), ..all };
+    let material_mismatch = MaterialOwnerObservations { material: Some(false), ..all };
+    let connection_mismatch = MaterialOwnerObservations { connection: Some(false), ..all };
+    let wrong_owner = material_owner(&foreign_owner, &owner, all);
+    let wrong_sandbox = material_owner(&foreign_sandbox, &owner, all);
+    let read_source = material_owner(&owner, &owner, unread);
+    let wrong_source = material_owner(&owner, &owner, source_mismatch);
+    let read_material = material_owner(&owner, &owner, source);
+    let wrong_material = material_owner(&owner, &owner, material_mismatch);
+    let read_connection = material_owner(&owner, &owner, material);
+    let wrong_connection = material_owner(&owner, &owner, connection_mismatch);
+    let exact = material_owner(&owner, &owner, all);
+    assert(wrong_owner is Refuse && wrong_sandbox is Refuse && read_source is ReadSource && wrong_source is Refuse && read_material is ReadMaterial && wrong_material is Refuse && read_connection is ReadConnection && wrong_connection is Refuse && exact is Accept); // checks material_owner_result with credential_replay::material_owner_checks_identifiers_before_source_material_and_connection in credential_replay::material_owner_checks_identifiers_before_source_material_and_connection
+}
 
 pub fn replay_material_reads_only_after_exact_custody_and_issuance() {
     proof {

@@ -1,7 +1,57 @@
 use cma_sandbox_ops::credential_replay::{
-    ReplayAuthority, ReplayGrant, ReplayIntent, ReplayMaterialAction, ReplayObservations,
-    replay_material,
+    MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations, ReplayAuthority, ReplayGrant,
+    ReplayIntent, ReplayMaterialAction, ReplayObservations, material_owner, replay_material,
 };
+
+#[test]
+fn material_owner_checks_identifiers_before_source_material_and_connection() {
+    use MaterialOwnerAction::{Accept, ReadConnection, ReadMaterial, ReadSource, Refuse};
+    let expected = MaterialOwner {
+        owner: "owner",
+        sandbox: "sandbox",
+    };
+    let wrong_sandbox = MaterialOwner {
+        owner: "owner",
+        sandbox: "foreign",
+    };
+    let unread = MaterialOwnerObservations::default();
+    let source = MaterialOwnerObservations {
+        source: Some(true),
+        ..unread
+    };
+    let material = MaterialOwnerObservations {
+        material: Some(true),
+        ..source
+    };
+    let all = MaterialOwnerObservations {
+        connection: Some(true),
+        ..material
+    };
+    assert_eq!(material_owner(&wrong_sandbox, &expected, all), Refuse);
+    assert_eq!(material_owner(&expected, &expected, unread), ReadSource);
+    assert_eq!(material_owner(&expected, &expected, source), ReadMaterial);
+    assert_eq!(
+        material_owner(&expected, &expected, material),
+        ReadConnection
+    );
+    assert_eq!(material_owner(&expected, &expected, all), Accept);
+    for observed in [
+        MaterialOwnerObservations {
+            source: Some(false),
+            ..all
+        },
+        MaterialOwnerObservations {
+            material: Some(false),
+            ..all
+        },
+        MaterialOwnerObservations {
+            connection: Some(false),
+            ..all
+        },
+    ] {
+        assert_eq!(material_owner(&expected, &expected, observed), Refuse);
+    }
+}
 
 #[test]
 fn replay_material_reads_only_after_exact_custody_and_issuance() {

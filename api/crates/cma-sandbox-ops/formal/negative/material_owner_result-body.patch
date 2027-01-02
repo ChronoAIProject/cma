@@ -1,0 +1,5 @@
+--- a/src/credential_replay.rs
++++ b/src/credential_replay.rs
+@@ -43,1 +43,1 @@
+-if actual.owner != expected.owner || actual.sandbox != expected.sandbox {
++if actual.owner != expected.owner && actual.sandbox != expected.sandbox {

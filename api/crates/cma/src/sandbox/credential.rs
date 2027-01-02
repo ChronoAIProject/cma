@@ -1,6 +1,9 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use cma_sandbox_ops::credential_replay::{
+    material_owner, MaterialOwner, MaterialOwnerAction, MaterialOwnerObservations,
+};
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
 use layer2_core::{rfc3339_at, SandboxId, SubjectId};
 
@@ -287,21 +290,36 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
     }
 }
 
+// formal: blocked — Qualify the original credential material before replay or provider use. | Stored credential and connection records, with existing secret digest validation | material_owner selects the original ownership, source, material and connection read order and stops at the first mismatch. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
 fn owned_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,
 ) -> Result<CredentialMaterial, CredentialError> {
-    if material.owner == sandbox.owner
-        && material.sandbox_id == sandbox.id
-        && material.source == sandbox.credential.source
-        && material.matches_source()
-        && material.matches_connection(sandbox)
-    {
-        Ok(material)
-    } else {
-        Err(CredentialError::Security(
-            "credential custody crossed its owner boundary".into(),
-        ))
+    let actual = MaterialOwner {
+        owner: material.owner.as_str(),
+        sandbox: material.sandbox_id.as_str(),
+    };
+    let expected = MaterialOwner {
+        owner: sandbox.owner.as_str(),
+        sandbox: sandbox.id.as_str(),
+    };
+    let mut observed = MaterialOwnerObservations::default();
+    loop {
+        match material_owner(&actual, &expected, observed) {
+            MaterialOwnerAction::Refuse => {
+                return Err(CredentialError::Security(
+                    "credential custody crossed its owner boundary".into(),
+                ));
+            }
+            MaterialOwnerAction::ReadSource => {
+                observed.source = Some(material.source == sandbox.credential.source);
+            }
+            MaterialOwnerAction::ReadMaterial => observed.material = Some(material.matches_source()),
+            MaterialOwnerAction::ReadConnection => {
+                observed.connection = Some(material.matches_connection(sandbox));
+            }
+            MaterialOwnerAction::Accept => return Ok(material),
+        }
     }
 }
 

@@ -6,6 +6,61 @@ use vstd::prelude::*;
 include!("credential_replay_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MaterialOwner<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialOwnerAction {
+    Refuse,
+    ReadSource,
+    ReadMaterial,
+    ReadConnection,
+    Accept,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Default)]
+pub struct MaterialOwnerObservations {
+    pub source: Option<bool>,
+    pub material: Option<bool>,
+    pub connection: Option<bool>,
+}
+
+/// Rule — Check the exact owner and Sandbox before the stored credential source, material, and connection. Stop on the first mismatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    material_owner_result(actual, expected, observed, result),
+))]
+pub fn material_owner(
+    actual: &MaterialOwner<'_>,
+    expected: &MaterialOwner<'_>,
+    observed: MaterialOwnerObservations,
+) -> MaterialOwnerAction {
+    use MaterialOwnerAction::{Accept, ReadConnection, ReadMaterial, ReadSource, Refuse};
+
+    if actual.owner != expected.owner || actual.sandbox != expected.sandbox {
+        return Refuse;
+    }
+    match observed.source {
+        None => return ReadSource,
+        Some(false) => return Refuse,
+        Some(true) => {}
+    }
+    match observed.material {
+        None => return ReadMaterial,
+        Some(false) => return Refuse,
+        Some(true) => {}
+    }
+    match observed.connection {
+        None => ReadConnection,
+        Some(false) => Refuse,
+        Some(true) => Accept,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReplayAuthority<'a> {
     pub generation: u64,
