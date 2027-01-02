@@ -56,8 +56,8 @@ fn stored_fences_require_the_actual_integer() {
     let negative = lifecycle_stored_fence(Document(Some(-1)));
     let zero = lifecycle_stored_fence(Document(Some(0)));
     assert(absent == Ok(None) && envelope == Err(LifecycleFenceInvalid::Envelope)
-        && field == Err(LifecycleFenceInvalid::Field) && negative == Err(LifecycleFenceInvalid::Negative)
-        && zero == Ok(Some(0))); // checks lifecycle_stored_fence_result with guarded_mutation_client::stored_fences_require_the_actual_integer in guarded_mutation::distinguishes_vacant_malformed_and_negative_fences
+        && field == Err(LifecycleFenceInvalid::Field) && negative == Err(LifecycleFenceInvalid::Negative));
+    assert(zero == Ok(Some(0))); // checks lifecycle_stored_fence_result with guarded_mutation_client::stored_fences_require_the_actual_integer in guarded_mutation::distinguishes_vacant_malformed_and_negative_fences
 }
 
 }
