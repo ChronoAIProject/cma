@@ -21,11 +21,7 @@ use layer3_adapter::{
     RuntimeHandle, SandboxAdapter,
 };
 use mongodb::bson::{DateTime, Document};
-use tokio::{
-    sync::watch,
-    task::JoinHandle,
-    time::{Instant, MissedTickBehavior},
-};
+use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 use super::LiveAgentRegistry;
 use crate::{
@@ -130,18 +126,17 @@ impl Worker {
             shutdown,
             |worker, activity, mut shutdown| {
                 Box::pin(async move {
-                    let mut ticker = tokio::time::interval(INTERVAL);
-                    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let registry = worker.checks.registry.clone();
-                    let asks = worker.asks.clone();
+                    let (work, asks) = (worker.work.clone(), worker.asks.clone());
                     loop {
                         activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
                             _ = shutdown.changed() => break,
-                            _ = ticker.tick() => {
+                            // The shared budget sets the time, so a refused
+                            // check does not wait for a whole interval.
+                            _ = tokio::time::sleep_until(work.next_run_at()) => {
                                 activity.scheduled();
                                 let _scan = activity.reconciliation();
-                                let work = worker.work.clone();
                                 if work.run(|| worker.sweep()).await.is_err() {
                                     outcome("sweep_unavailable");
                                 }
