@@ -6237,6 +6237,8 @@ items = [
     "workspace_removal_preparation::rules::parent_has_offline_gates",
     "workspace_removal_preparation::rules::removal_lock_terms",
     "workspace_removal_preparation::workspace_removal_filter",
+    "workspace_removal_preparation::RemovalPort::claimed_children",
+    "workspace_removal_preparation::rules::use_claimed_removal_reader",
 ]
 
 [[package.metadata.cma.does]]

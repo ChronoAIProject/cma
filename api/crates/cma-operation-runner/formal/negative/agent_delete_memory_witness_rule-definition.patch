@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/delete_settlement_rules_spec.rs
 +++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -123,5 +123,5 @@
+@@ -126,5 +126,5 @@
  
  pub open spec fn agent_delete_memory_witness_rule(current: AgentStatus, next: AgentStatus, record: bool) -> bool {
 -    record == (current is Deleting && next is Deleted)

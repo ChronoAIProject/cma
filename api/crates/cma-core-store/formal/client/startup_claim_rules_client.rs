@@ -11,7 +11,7 @@ fn a_live_startup_opens_only_with_the_end_of_its_member() {
     let own = claim_access(&StoredStartup { kind: start, id: "m", owner: "m", until_ms: 6 }, 5, "m", "uuu");
     let other = claim_access(&StoredStartup { kind: start, id: "m", owner: "nn", until_ms: 6 }, 5, "m", "uuu");
     let unnamed = claim_access(&StoredStartup { kind: start, id: "", owner: "nn", until_ms: 5 }, 5, "m", "uuu");
-    assert(ended is Expired && own is Refused && other is EndedMember && unnamed is Refused); // checks startup_access_rule with startup_claim_rules_client::a_live_startup_opens_only_with_the_end_of_its_member in startup_claim_rules::a_live_startup_opens_only_with_the_end_of_its_member
+    assert(ended is Expired && own is Refused && other is EndedMember && unnamed is Refused); // checks startup_access_rule with startup_claim_rules_client::a_live_startup_opens_only_with_the_end_of_its_member in startup_claim_rules::a_live_startup_opens_only_with_the_end
 }
 
 fn a_startup_keeps_who_held_it() {
@@ -70,7 +70,7 @@ fn a_due_startup_meets_every_condition(Ghost(row): Ghost<StartupRow<()>>, Ghost(
         assert(served@[0] == 7u16);
         let other = StartupRow { owner: "nn"@, ..row };
         assert("nn"@.len() == 2 && "m"@.len() == 1 && "uuu"@.len() == 3 && "starting"@.len() == 8 && "ready"@.len() == 5);
-        assert(startup_selected(terms, row, now) && !startup_selected(terms, row, now - 1) && !startup_selected(later, row, now) && !startup_selected(elsewhere, row, now) && startup_selected(terms, StartupRow { until_ms: now + 1, ..other }, now) && !startup_selected(terms, StartupRow { until_ms: now + 1, ..row }, now) && !startup_selected(terms, StartupRow { ready_ms: None, ..row }, now) && !startup_selected(terms, StartupRow { status: "ready"@, ..row }, now) && !startup_selected(terms, StartupRow { present: |name: Seq<char>| name == "channel_reuse_cleanup_execution"@, ..row }, now)); // checks startup_due_rule with startup_claim_rules_client::a_due_startup_meets_every_condition in startup_claim_rules::a_startup_is_claimed_from_its_due_row
+        assert(startup_selected(terms, row, now) && !startup_selected(terms, row, now - 1) && !startup_selected(later, row, now) && !startup_selected(elsewhere, row, now) && startup_selected(terms, StartupRow { until_ms: now + 1, ..other }, now) && !startup_selected(terms, StartupRow { until_ms: now + 1, ..row }, now) && !startup_selected(terms, StartupRow { ready_ms: None, ..row }, now) && !startup_selected(terms, StartupRow { status: "ready"@, ..row }, now) && !startup_selected(terms, StartupRow { present: |name: Seq<char>| name == "channel_reuse_cleanup_execution"@, ..row }, now)); // checks startup_due_rule with startup_claim_rules_client::a_due_startup_meets_every_condition in startup_claim_rules::a_due_startup_meets_every_condition
     }
 }
 
@@ -78,7 +78,7 @@ fn a_claim_is_counted_on_the_row_that_was_read(Ghost(row): Ghost<StartupRow<u8>>
     requires row.agent == "a"@, row.status == "starting"@, row.fence == 7, row.revision == 4, row.lease == 9,
 {
     let pin = startup_pin("a", 7, 4, 9u8);
-    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_claim_pin_rule with startup_claim_rules_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim_rules::a_claim_pins_the_row_that_it_read
+    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_claim_pin_rule with startup_claim_rules_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim_rules::a_claim_is_counted_on_the_row_that_was_read
 }
 
 fn a_waiting_startup_gets_its_whole_budget() {

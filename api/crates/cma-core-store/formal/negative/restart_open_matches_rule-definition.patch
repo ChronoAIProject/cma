@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -121,5 +121,6 @@
+@@ -124,5 +124,6 @@
      agent: &str, incarnation: u64, conversation: Option<&str>, open: RestartOpen<'_>, valid: bool,
  ) -> bool {
 -    valid <==> restart_open_identity(agent, incarnation, conversation, open)

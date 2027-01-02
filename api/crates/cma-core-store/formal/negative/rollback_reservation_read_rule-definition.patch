@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_rollback_rules_spec.rs
 +++ b/src/operation_rules/restart_rollback_rules_spec.rs
-@@ -102,10 +102,10 @@
+@@ -103,10 +103,10 @@
          Some(Some(stored)) => (
              exists |matched: bool| #[trigger] same.ensures((stored, reservation), matched)
 -                && step == if !matched { ReservationRead::Unconfirmed } else {

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/delete_settlement_rules_spec.rs
 +++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -116,5 +116,5 @@
+@@ -119,5 +119,5 @@
      V: Fn(&'a T) -> bool,
  {
 -    accepted <==> exists |same: bool, well_formed: bool|
