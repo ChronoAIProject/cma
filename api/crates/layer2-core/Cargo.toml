@@ -6392,6 +6392,7 @@ items = [
     "sandbox::store::WorkspaceWorkerStore::due_workspace_work_in",
     "sandbox::store::WorkspaceWorkerStore::fence_expired_workspace_effect",
     "sandbox::store::WorkspaceWorkerStore::pin_workspace_effect_target",
+    "sandbox::store::WorkspaceWorkerStore::pin_workspace_initialization_target",
     "sandbox::store::WorkspaceWorkerStore::prepared_workspace_completion",
     "sandbox::store::WorkspaceWorkerStore::publish_workspace_initialization",
     "sandbox::store::WorkspaceWorkerStore::publish_workspace_initialization_discard",

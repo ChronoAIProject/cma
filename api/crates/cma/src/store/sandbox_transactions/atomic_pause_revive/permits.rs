@@ -107,13 +107,14 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         proposed: &RuntimeTransitionPermit,
         stopped: &layer3_adapter::RetainedStartupPolicyPredecessor,
+        captured: &layer3_adapter::RetainedRuntimePod,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         self.retained_permit(
             ctx,
             expected,
             Some(proposed),
             PermitPurpose::Forward,
-            Some(stopped),
+            Some((stopped, captured)),
         )
         .await
     }
@@ -135,7 +136,10 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
         purpose: PermitPurpose,
-        stopped: Option<&layer3_adapter::RetainedStartupPolicyPredecessor>,
+        stopped: Option<(
+            &layer3_adapter::RetainedStartupPolicyPredecessor,
+            &layer3_adapter::RetainedRuntimePod,
+        )>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -184,7 +188,12 @@ impl MongoSandboxStore {
         };
         let stopped_field = "op_workspace_runtime_stop_v1";
         let stopped_proof = stopped
-            .map(bson::serialize_to_bson)
+            .map(|(predecessor, pod)| {
+                Ok::<_, bson::error::Error>(doc! {
+                    "predecessor": bson::serialize_to_bson(predecessor)?,
+                    "pod": bson::serialize_to_bson(pod)?,
+                })
+            })
             .transpose()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
@@ -290,9 +299,9 @@ impl MongoSandboxStore {
             .map_err(guarded_error)?
             {
                 TransitionOutcome::Applied => {
-                    if let Some(stopped) = stopped {
+                    if let Some((stopped, captured)) = stopped {
                         crate::store::work_publication::workspace::displacement::retain_runtime_loss(
-                            self, &mut session, expected, &ctx.lease, stopped, permit,
+                            self, &mut session, expected, &ctx.lease, stopped, permit, captured,
                         ).await?;
                     }
                     Ok(Confirmed::Applied(Some(permit.clone())))

@@ -22,6 +22,20 @@ pub use cma_sandbox_contract::runtime_startup_policy::{
 
 pub use cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation;
 
+/// The native Pod observed for an authenticated Runtime boot on its retained Home.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetainedRuntimePod {
+    pub sandbox_id: String,
+    pub runtime_id: String,
+    pub member_uid: String,
+    pub pod_uid: String,
+    pub generation: u64,
+    pub boot_id: String,
+    pub home_identity: String,
+    pub request_sha256: String,
+}
+
 /// Identity of the single verified successor observed over the retained Home.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,12 +56,22 @@ pub trait RetainedStartupPolicyControl: Send + Sync {
         request: &RuntimeAdoptionRequest,
     ) -> Result<RetainedStartupPolicyPredecessor>;
 
+    // formal: no decision — Providers without qualified native Pod identity supply no captured Pod.
+    async fn capture_retained_runtime_pod(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _boot: &str,
+    ) -> Result<Option<RetainedRuntimePod>> {
+        Ok(None)
+    }
+
     /// Verify complete absence at the version of the stopped predecessor.
     // formal: no decision — Use the ordinary provider refusal when complete evidence is unavailable.
     async fn verify_retained_predecessor_absent(
         &self,
         _request: &RuntimeAdoptionRequest,
         _stopped: &RetainedStartupPolicyPredecessor,
+        _captured: &RetainedRuntimePod,
     ) -> Result<()> {
         Err(AdapterError::Unsupported(
             "complete retained predecessor observation".into(),
@@ -59,7 +83,7 @@ pub trait RetainedStartupPolicyControl: Send + Sync {
     async fn observe_retained_replacement(
         &self,
         _request: &RuntimeAdoptionRequest,
-        _previous_generation: u64,
+        _captured: &RetainedRuntimePod,
         _current_boot: &str,
     ) -> Result<RetainedRuntimeReplacement> {
         Err(AdapterError::Unsupported(

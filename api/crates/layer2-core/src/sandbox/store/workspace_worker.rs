@@ -371,6 +371,19 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         ))
     }
 
+    /// Capture a qualified native Pod beside the initialization pin when available.
+    // formal: blocked — Stores without native receiver evidence use the ordinary effect pin. | sandbox::agent_worker_tests::workspace_removal_tests
+    async fn pin_workspace_initialization_target(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+        parent: &Sandbox,
+        _pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    ) -> Result<(), SandboxStoreError> {
+        self.pin_workspace_effect_target(claimed, lease, parent, &[])
+            .await
+    }
+
     /// Publish a verified initialization and its event under the same operation.
     async fn publish_workspace_initialization(
         &self,

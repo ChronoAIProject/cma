@@ -198,6 +198,31 @@ struct InitializationDispatch {
     observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
 }
 
+impl WorkspaceInitialization<'_> {
+    // formal: blocked — Observe the native Pod of the admitted Runtime before the first send.
+    async fn capture_runtime_pod(
+        &self,
+        target: &InitializationTarget,
+    ) -> Option<layer3_adapter::RetainedRuntimePod> {
+        let policy = self.worker.dependencies.adapter.retained_startup_policy()?;
+        let binding = target.parent.runtime.as_ref()?;
+        let boot = binding.boot_id.as_deref()?;
+        let adoption = super::super::runtime_attachment::retained_runtime_request(
+            &target.parent,
+            binding,
+            &self.worker.config.deployment_id,
+        )
+        .ok()?;
+        let limit = super::support::workspace_effect_budget(self.lease)
+            .ok()?
+            .min(Duration::from_secs(2));
+        tokio::time::timeout(limit, policy.capture_retained_runtime_pod(&adoption, boot))
+            .await
+            .ok()?
+            .ok()?
+    }
+}
+
 impl InitializationPort for WorkspaceInitialization<'_> {
     type Target = InitializationTarget;
     type Reply = InitializationDispatch;
@@ -244,10 +269,16 @@ impl InitializationPort for WorkspaceInitialization<'_> {
     }
 
     async fn pin_target(&self, target: &InitializationTarget) -> Result<(), SandboxStoreError> {
+        let pod = self.capture_runtime_pod(target).await;
         self.worker
             .dependencies
             .store
-            .pin_workspace_effect_target(&self.workspace, self.lease, &target.parent, &[])
+            .pin_workspace_initialization_target(
+                &self.workspace,
+                self.lease,
+                &target.parent,
+                pod.as_ref(),
+            )
             .await
     }
 

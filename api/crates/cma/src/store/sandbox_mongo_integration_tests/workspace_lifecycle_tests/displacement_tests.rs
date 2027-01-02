@@ -134,6 +134,40 @@ async fn exercise_replacement(fixture: StopFixture) {
     let original_lease = original_row.get_document("op_lease").unwrap();
     let pinned = store.get_workspace(&candidate.id).await.unwrap().unwrap();
     assert_eq!(pinned.status, WorkspaceStatus::Preparing);
+    let binding = parent.runtime.as_ref().unwrap();
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let member = home.receipt.native_authority.as_ref().unwrap();
+    let captured = layer3_adapter::RetainedRuntimePod {
+        sandbox_id: parent.id.to_string(),
+        runtime_id: binding.runtime_id.clone(),
+        member_uid: member.sandbox_uid.clone(),
+        pod_uid: "fixture-predecessor-pod".into(),
+        generation: binding.provision_generation.unwrap(),
+        boot_id: binding.boot_id.clone().unwrap(),
+        home_identity: home.identity().unwrap(),
+        request_sha256: "a".repeat(64),
+    };
+    let captured_doc = mongodb::bson::serialize_to_document(&captured).unwrap();
+    if !matches!(fixture, StopFixture::Pause) {
+        let write = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$set": {"workspace_effect_predecessor_pod_v1": {
+                    "operation": original_target.get_str("operation").unwrap(),
+                    "pod": captured_doc.clone(),
+                }}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(write.modified_count, 1);
+    }
 
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     let reviving = if matches!(fixture, StopFixture::RuntimeLoss) {
@@ -176,14 +210,14 @@ async fn exercise_replacement(fixture: StopFixture) {
             .unwrap()
             .provision_generation
             .unwrap();
-        let foreign = doc! {"replacement": {
+        let foreign = doc! {"replacement": {"captured": captured_doc, "observed": {
             "member_uid": &native.sandbox_uid,
             "resource_version": "fixture-provider-version",
             "pod_uid": "fixture-replacement-pod",
             "generation": i64::try_from(generation).unwrap(),
             "boot_id": "d".repeat(32),
             "home_identity": home.identity().unwrap(),
-        }};
+        }}};
         let changed = store
             .workspaces
             .update_one(
@@ -474,9 +508,14 @@ async fn runtime_loss_fixture(
         generation: source.provision_generation.unwrap(),
         journal_recovery: false,
     };
+    let captured = store
+        .observe_workspace_predecessor_pod(&reviving)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         store
-            .retained_runtime_loss_resume_permit(&ctx, &reviving, &permit, &stopped)
+            .retained_runtime_loss_resume_permit(&ctx, &reviving, &permit, &stopped, &captured)
             .await
             .unwrap(),
         Confirmed::Applied(Some(permit))

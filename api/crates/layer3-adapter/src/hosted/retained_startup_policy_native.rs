@@ -16,20 +16,88 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
+    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange.
+    async fn capture_retained_runtime_pod(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &crate::HomeVolumeAttachment,
+        boot: &str,
+    ) -> Result<Option<crate::RetainedRuntimePod>> {
+        let identity = crate::hosted::deployment::provider_request_identity(request)?;
+        let before = self
+            .client
+            .native_runtime_proof(handle, request, home)
+            .await?;
+        let Some(inspection) = self.inspect_native_context(handle, request, home).await? else {
+            return Ok(None);
+        };
+        let Some(status) = inspection.status else {
+            return Ok(None);
+        };
+        let home_identity = home.identity()?;
+        status.validate_for(&crate::RuntimeStatusRequest {
+            sandbox_id: identity.sandbox_id.clone(),
+            generation: identity.generation,
+            home_identity: home_identity.clone(),
+        })?;
+        let after = self
+            .client
+            .native_runtime_proof(handle, request, home)
+            .await?;
+        let before_version = before.member().resource_version();
+        let after_version = after.member().resource_version();
+        if inspection.observation.handle != *handle
+            || !inspection.observation.lifecycle.is_running()
+            || boot.is_empty()
+            || status.boot_id != boot
+            || before_version.as_deref().is_none_or(str::is_empty)
+            || before_version != after_version
+            || before.pod() != after.pod()
+            || before.pod().pod_uid.is_empty()
+            || before.pod().sandbox_uid.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(crate::RetainedRuntimePod {
+            sandbox_id: identity.sandbox_id,
+            runtime_id: handle.as_str().into(),
+            member_uid: before.pod().sandbox_uid.clone(),
+            pod_uid: before.pod().pod_uid.clone(),
+            generation: identity.generation,
+            boot_id: status.boot_id,
+            home_identity,
+            request_sha256: crate::provider_request_digest(request)?,
+        }))
+    }
+
     // formal: blocked — Bracket the complete stopped-Pod snapshot with the fresh exact member and Home. | retained_receiver::replacement_requires_a_single_owned_pod
     async fn verify_retained_predecessor_absent(
         &self,
         handle: &RuntimeHandle,
         home: &crate::HomeVolumeAttachment,
         stopped: &crate::RetainedStartupPolicyPredecessor,
+        captured: &crate::RetainedRuntimePod,
     ) -> Result<()> {
+        if captured.runtime_id != handle.as_str()
+            || captured.sandbox_id != home.request.sandbox_id.as_str()
+            || captured.member_uid != stopped.uid
+            || captured.generation != stopped.generation
+            || captured.home_identity != stopped.home_identity
+            || captured.boot_id.is_empty()
+            || captured.pod_uid.is_empty()
+            || captured.request_sha256 != stopped.request_sha256
+        {
+            return Err(AdapterError::Unavailable(
+                "retained predecessor Pod is unconfirmed".into(),
+            ));
+        }
         self.client
             .verify_stopped_predecessor_member(handle, home, stopped)
             .await?;
-        let captured = self.captured_predecessor_pod(handle, stopped.generation);
         let owned = self
             .client
-            .member_pod_uids(&stopped.uid, captured.as_deref())
+            .member_pod_uids(&stopped.uid, Some(&captured.pod_uid))
             .await?;
         let owned: Vec<_> = owned.iter().map(String::as_str).collect();
         if !exact_owned_pod(&owned, None) {
@@ -48,14 +116,21 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
-        previous_generation: u64,
+        captured: &crate::RetainedRuntimePod,
         current_boot: &str,
     ) -> Result<crate::RetainedRuntimeReplacement> {
         let missing = || AdapterError::Unavailable("retained replacement is unconfirmed".into());
         let identity = crate::hosted::deployment::provider_request_identity(request)?;
+        let home_identity = home.identity()?;
         if current_boot.is_empty()
-            || previous_generation == 0
-            || identity.generation <= previous_generation
+            || captured.generation == 0
+            || identity.generation <= captured.generation
+            || captured.runtime_id != handle.as_str()
+            || captured.sandbox_id != identity.sandbox_id
+            || captured.home_identity != home_identity
+            || captured.boot_id.is_empty()
+            || captured.boot_id == current_boot
+            || captured.pod_uid.is_empty()
         {
             return Err(missing());
         }
@@ -69,13 +144,12 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(missing)?;
-        let captured = self.captured_predecessor_pod(handle, previous_generation);
-        if captured.as_deref() == Some(pod.pod_uid.as_str()) {
+        if captured.member_uid != pod.sandbox_uid || captured.pod_uid == pod.pod_uid {
             return Err(missing());
         }
         let owned = self
             .client
-            .member_pod_uids(&pod.sandbox_uid, captured.as_deref())
+            .member_pod_uids(&pod.sandbox_uid, Some(&captured.pod_uid))
             .await?;
         let owned: Vec<_> = owned.iter().map(String::as_str).collect();
         if !exact_owned_pod(&owned, Some(&pod.pod_uid)) {
@@ -85,7 +159,6 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .inspect_native_context(handle, request, home)
             .await?
             .ok_or_else(missing)?;
-        let home_identity = home.identity()?;
         let status = inspection.status.ok_or_else(missing)?;
         status.validate_for(&crate::RuntimeStatusRequest {
             sandbox_id: identity.sandbox_id,
@@ -104,7 +177,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await?;
         let reread_version = after.member().resource_version().unwrap_or_default();
         if !replacement_observation(
-            previous_generation,
+            captured.generation,
             identity.generation,
             &version,
             &reread_version,
@@ -169,17 +242,5 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         self.transport
             .verify_retained_startup_policy(handle, readback)
             .await
-    }
-}
-
-impl AgentSandboxBackend {
-    // formal: blocked — Preserve a captured exact predecessor Pod even if its owner reference disappears. | retained_receiver::replacement_requires_a_single_owned_pod
-    fn captured_predecessor_pod(&self, handle: &RuntimeHandle, generation: u64) -> Option<String> {
-        self.assignments
-            .lock()
-            .unwrap()
-            .get(handle)
-            .filter(|assignment| assignment.pod.runtime_generation == Some(generation))
-            .map(|assignment| assignment.pod.pod_uid.clone())
     }
 }

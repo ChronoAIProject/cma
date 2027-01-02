@@ -166,6 +166,20 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         .await
     }
 
+    // formal: blocked — Persist the predecessor Pod with the exact Workspace initialization pin.
+    async fn pin_workspace_initialization_target(
+        &self,
+        claimed: &Workspace,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        parent: &Sandbox,
+        pod: Option<&layer3_adapter::RetainedRuntimePod>,
+    ) -> Result<(), SandboxStoreError> {
+        super::workspace_admission::commit::pin_initialization_target(
+            self, claimed, lease, parent, pod,
+        )
+        .await
+    }
+
     async fn publish_workspace_initialization(
         &self,
         claimed: &Workspace,

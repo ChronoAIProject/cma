@@ -307,12 +307,19 @@ impl SandboxWorker {
             .as_ref()
             .filter(|_| sandbox.is_runtime_loss_revive(&ctx.lease))
         {
-            if let Some(policy) = self.dependencies.adapter.retained_startup_policy() {
+            let captured = store
+                .observe_workspace_predecessor_pod(sandbox)
+                .await
+                .map_err(super::support::retained_store_error)?;
+            if let (Some(policy), Some(captured)) = (
+                self.dependencies.adapter.retained_startup_policy(),
+                captured,
+            ) {
                 match policy
-                    .verify_retained_predecessor_absent(adoption, stopped)
+                    .verify_retained_predecessor_absent(adoption, stopped, &captured)
                     .await
                 {
-                    Ok(()) => Some(stopped),
+                    Ok(()) => Some((stopped, captured)),
                     Err(error) => {
                         tracing::debug!(sandbox_id = %sandbox.id, %error, "Complete predecessor observation unavailable");
                         None
@@ -326,9 +333,11 @@ impl SandboxWorker {
         };
         require_provider_placement(ctx)?;
         let reserved = match qualified_stopped {
-            Some(stopped) => {
+            Some((stopped, captured)) => {
                 store
-                    .retained_runtime_loss_resume_permit(ctx, sandbox, &proposed, stopped)
+                    .retained_runtime_loss_resume_permit(
+                        ctx, sandbox, &proposed, stopped, &captured,
+                    )
                     .await
             }
             None => {

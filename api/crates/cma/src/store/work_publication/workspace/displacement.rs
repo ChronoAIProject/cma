@@ -4,6 +4,7 @@ use super::*;
 use crate::store::agent_receiver_pause::RevivePauseProof;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
+use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_displacement, workspace_pause_stop,
     workspace_replacement_stop, WorkspaceDisplacement, WorkspaceReplacementObservation,
@@ -61,10 +62,14 @@ struct RuntimeStop {
 #[serde(rename_all = "snake_case")]
 enum PhysicalStop {
     Pause(RevivePauseProof),
-    Replacement(layer3_adapter::RetainedRuntimeReplacement),
+    Replacement {
+        captured: layer3_adapter::RetainedRuntimePod,
+        observed: layer3_adapter::RetainedRuntimeReplacement,
+    },
     RuntimeLoss {
         revive_operation: String,
         predecessor: layer3_adapter::RetainedStartupPolicyPredecessor,
+        captured: layer3_adapter::RetainedRuntimePod,
     },
 }
 
@@ -76,6 +81,45 @@ struct StoredStop {
     target: Document,
     originating_fence: u64,
     stop: RuntimeStop,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CapturedPredecessorPod {
+    operation: String,
+    pod: layer3_adapter::RetainedRuntimePod,
+}
+
+// formal: blocked — Read the Pod attached to the exact Workspace operation and Runtime pin.
+fn read_captured_pod(
+    row: &Document,
+    operation: &str,
+    pinned: WorkspaceRuntimePin<'_>,
+) -> Result<Option<layer3_adapter::RetainedRuntimePod>, SandboxStoreError> {
+    let Some(raw) = row.get(WORKSPACE_PREDECESSOR_POD) else {
+        return Ok(None);
+    };
+    let captured: CapturedPredecessorPod =
+        bson::deserialize_from_bson(raw.clone()).map_err(corrupt)?;
+    let pod = captured.pod;
+    if captured.operation != operation
+        || pod.pod_uid.is_empty()
+        || pod.member_uid.is_empty()
+        || pod.request_sha256.is_empty()
+        || !workspace_pause_stop(
+            pinned,
+            WorkspaceRuntimePin {
+                sandbox_id: &pod.sandbox_id,
+                runtime_id: &pod.runtime_id,
+                generation: pod.generation,
+                boot_id: &pod.boot_id,
+                home_identity: &pod.home_identity,
+            },
+        )
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(Some(pod))
 }
 
 // formal: blocked — Project the original binding and Home from the validated Pause receipt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
@@ -209,6 +253,76 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     Ok(false)
 }
 
+// formal: blocked — Read every unresolved pin against the same retained Runtime and require one common captured Pod.
+pub(in crate::store) async fn runtime_loss_predecessor_pod(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    parent: &Sandbox,
+) -> Result<Option<layer3_adapter::RetainedRuntimePod>, LifecycleError> {
+    let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
+    let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
+    let home = parent.retained_home_recovery().ok_or_else(conflict)?;
+    let pinned = WorkspaceRuntimePin {
+        sandbox_id: parent.id.as_str(),
+        runtime_id: &binding.runtime_id,
+        generation: binding.provision_generation.ok_or_else(conflict)?,
+        boot_id: binding.boot_id.as_deref().ok_or_else(conflict)?,
+        home_identity: &home.home_identity,
+    };
+    let mut rows = store
+        .workspaces
+        .find(pinned_initializations(parent, pinned)?)
+        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
+        .session(&mut *session)
+        .await
+        .map_err(LifecycleError::Driver)?;
+    let mut common = None;
+    while let Some(row) = rows
+        .next(&mut *session)
+        .await
+        .transpose()
+        .map_err(LifecycleError::Driver)?
+    {
+        if pinned_pause_is_recorded(&row, pinned) {
+            continue;
+        }
+        let operation = row
+            .get_document(EFFECT_TARGET)
+            .ok()
+            .and_then(|target| target.get_str("operation").ok())
+            .ok_or_else(conflict)?;
+        let Some(pod) =
+            read_captured_pod(&row, operation, pinned).map_err(LifecycleError::Domain)?
+        else {
+            return Err(LifecycleError::Domain(SandboxStoreError::Unavailable(
+                "Workspace predecessor Pod is unconfirmed".into(),
+            )));
+        };
+        if common.as_ref().is_some_and(|original| original != &pod) {
+            return Err(conflict());
+        }
+        common = Some(pod);
+    }
+    Ok(common)
+}
+
+impl MongoSandboxStore {
+    // formal: blocked — Capture all matching Workspace pins in one read-only transaction before provider observation.
+    pub(crate) async fn observe_workspace_predecessor_pod(
+        &self,
+        parent: &Sandbox,
+    ) -> Result<Option<layer3_adapter::RetainedRuntimePod>, SandboxStoreError> {
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        start_transaction(&mut session).await.map_err(unavailable)?;
+        let captured = runtime_loss_predecessor_pod(self, &mut session, parent).await;
+        let _ = session.abort_guarded().await;
+        captured.map_err(|error| match error {
+            LifecycleError::Domain(error) => error,
+            LifecycleError::Driver(error) | LifecycleError::Retry(error) => unavailable(error),
+        })
+    }
+}
+
 // formal: blocked — Store the qualified stopped predecessor before reserving the Resume permit. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn retain_runtime_loss(
     store: &MongoSandboxStore,
@@ -217,6 +331,7 @@ pub(in crate::store) async fn retain_runtime_loss(
     lease: &ActiveOpLease,
     predecessor: &layer3_adapter::RetainedStartupPolicyPredecessor,
     permit: &layer3_adapter::RuntimeTransitionPermit,
+    captured: &layer3_adapter::RetainedRuntimePod,
 ) -> Result<(), LifecycleError> {
     let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
     let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
@@ -234,6 +349,12 @@ pub(in crate::store) async fn retain_runtime_loss(
         || binding.provision_generation != Some(predecessor.generation)
         || binding.runtime_version != predecessor.image
         || home.home_identity != predecessor.home_identity
+        || captured.request_sha256 != predecessor.request_sha256
+        || captured.member_uid != predecessor.uid
+        || runtime_loss_predecessor_pod(store, session, parent)
+            .await?
+            .as_ref()
+            != Some(captured)
     {
         return Err(conflict());
     }
@@ -252,6 +373,7 @@ pub(in crate::store) async fn retain_runtime_loss(
             physical: PhysicalStop::RuntimeLoss {
                 revive_operation: lease.op_id.clone(),
                 predecessor: predecessor.clone(),
+                captured: captured.clone(),
             },
         },
     )
@@ -450,8 +572,35 @@ fn observe(
                 PhysicalStop::Pause(pause) if !recorded_pause_matches(pinned, pause) => {
                     return Err(SandboxStoreError::Conflict);
                 }
-                PhysicalStop::Replacement(observed) => {
-                    if !recorded_replacement_matches(pinned, parent, observed)? {
+                PhysicalStop::Replacement { captured, observed } => {
+                    if read_captured_pod(row, &target.operation, pinned)?.as_ref() != Some(captured)
+                        || captured.member_uid != observed.member_uid
+                        || captured.pod_uid == observed.pod_uid
+                        || !recorded_replacement_matches(pinned, parent, observed)?
+                    {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                }
+                PhysicalStop::RuntimeLoss {
+                    revive_operation,
+                    predecessor,
+                    captured,
+                } => {
+                    let member = parent
+                        .lifecycle
+                        .home
+                        .as_ref()
+                        .and_then(|home| home.receipt.as_ref())
+                        .and_then(|receipt| receipt.native_authority.as_ref());
+                    if read_captured_pod(row, &target.operation, pinned)?.as_ref() != Some(captured)
+                        || revive_operation.is_empty()
+                        || predecessor.resource_version.is_empty()
+                        || predecessor.generation != captured.generation
+                        || predecessor.home_identity != captured.home_identity
+                        || predecessor.request_sha256 != captured.request_sha256
+                        || predecessor.uid != captured.member_uid
+                        || member.is_none_or(|native| native.sandbox_uid != captured.member_uid)
+                    {
                         return Err(SandboxStoreError::Conflict);
                     }
                 }
@@ -493,6 +642,10 @@ async fn observe_replacement(
     };
     let pin = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
     let target: EffectTarget = bson::deserialize_from_document(pin.clone()).map_err(corrupt)?;
+    let pinned = target.runtime.borrow(parent.id.as_str());
+    let Some(captured) = read_captured_pod(row, &target.operation, pinned)? else {
+        return Ok(None);
+    };
     let Some(home) = parent
         .lifecycle
         .home
@@ -518,7 +671,7 @@ async fn observe_replacement(
         crate::sandbox::runtime_attachment::retained_runtime_request(parent, binding, deployment)
             .map_err(corrupt)?;
     let observed = match policy
-        .observe_retained_replacement(&request, target.runtime.generation, boot)
+        .observe_retained_replacement(&request, &captured, boot)
         .await
     {
         Ok(observed) => observed,
@@ -534,7 +687,7 @@ async fn observe_replacement(
     Ok(Some(RuntimeStop {
         sandbox: parent.id.to_string(),
         runtime: target.runtime,
-        physical: PhysicalStop::Replacement(observed),
+        physical: PhysicalStop::Replacement { captured, observed },
     }))
 }
 
@@ -552,7 +705,7 @@ pub(in crate::store) async fn reconcile(
     let row = store
         .workspaces
         .find_one(filter.clone())
-        .projection(doc! {(EFFECT_TARGET): 1, (STOP): 1})
+        .projection(doc! {(EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
         .await
         .map_err(unavailable)?
         .ok_or(SandboxStoreError::Conflict)?;
@@ -739,7 +892,7 @@ async fn stage(
     let guard = doc! {"$and": [filter, guarded_pin]};
     let updated = store.workspaces.update_one(guard, doc! {
         "$set": fields,
-        "$unset": {"op_lease": "", "workspace_operation_claim": "", (EFFECT_TARGET): "", (STOP): ""},
+        "$unset": {"op_lease": "", "workspace_operation_claim": "", (EFFECT_TARGET): "", (STOP): "", (WORKSPACE_PREDECESSOR_POD): ""},
     }).session(&mut *session).await.map_err(ApplyError::Driver)?;
     if updated.matched_count != 1 {
         return Err(conflict());

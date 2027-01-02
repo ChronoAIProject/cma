@@ -21,7 +21,9 @@ mod removal_children;
 mod renewal;
 #[cfg(test)]
 pub(in crate::store) use effect_target::pin_effect_target_outcome;
-pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
+pub(in crate::store) use effect_target::{
+    effect_runtime_target, pin_effect_target, pin_initialization_target, WORKSPACE_PREDECESSOR_POD,
+};
 pub(in crate::store) use removal::stage_workspace_removal;
 pub(in crate::store) use removal_children::{
     parse_removal_children, read_removal_children, RemovalChildren,

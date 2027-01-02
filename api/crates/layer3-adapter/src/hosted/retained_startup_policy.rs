@@ -10,12 +10,24 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
         home: &crate::HomeVolumeAttachment,
     ) -> Result<crate::RetainedStartupPolicyPredecessor>;
 
+    // formal: no decision — Providers without qualified native Pod identity supply no captured Pod.
+    async fn capture_retained_runtime_pod(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &ProviderSandboxRequest,
+        _home: &crate::HomeVolumeAttachment,
+        _boot: &str,
+    ) -> Result<Option<crate::RetainedRuntimePod>> {
+        Ok(None)
+    }
+
     // formal: no decision — Preserve the refusal when the provider lacks complete inventory.
     async fn verify_retained_predecessor_absent(
         &self,
         _handle: &RuntimeHandle,
         _home: &crate::HomeVolumeAttachment,
         _stopped: &crate::RetainedStartupPolicyPredecessor,
+        _captured: &crate::RetainedRuntimePod,
     ) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "complete retained predecessor observation".into(),
@@ -28,7 +40,7 @@ pub trait HostedRetainedStartupPolicy: Send + Sync {
         _handle: &RuntimeHandle,
         _request: &ProviderSandboxRequest,
         _home: &crate::HomeVolumeAttachment,
-        _previous_generation: u64,
+        _captured: &crate::RetainedRuntimePod,
         _current_boot: &str,
     ) -> Result<crate::RetainedRuntimeReplacement> {
         Err(crate::AdapterError::Unsupported(
