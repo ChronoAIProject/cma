@@ -1,0 +1,5 @@
+--- a/src/home_finality.rs
++++ b/src/home_finality.rs
+@@ -33,1 +33,1 @@
+-        Err(error) => Err(HomeAttachmentRefusal::Receipt(error)),
++        Err(_error) => Err(HomeAttachmentRefusal::ForeignSandbox),

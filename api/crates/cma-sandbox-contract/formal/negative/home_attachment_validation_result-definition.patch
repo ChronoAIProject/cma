@@ -1,0 +1,5 @@
+--- a/src/home_provision_spec.rs
++++ b/src/home_provision_spec.rs
+@@ -10,1 +10,1 @@
+-        Err(error) => result == Err(HomeAttachmentRefusal::Receipt(error)),
++        Err(_error) => result is Err,

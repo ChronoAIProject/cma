@@ -938,3 +938,35 @@ items = [
     "released_runtime::ReleasedRuntimeSource::require_current",
     "released_runtime::ReleasedRuntimeSource::refresh_after_stale",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original Home attachment and preserve its exact provider refusal."
+items = [
+    "home_finality::HomeAttachmentRefusal",
+    "home_finality::HomeAttachmentRefusal::ForeignSandbox",
+    "home_finality::HomeAttachmentRefusal::Receipt",
+    "home_finality::HomeAttachmentRefusal::Receipt::0",
+    "home_finality::HomeProvisionAction",
+    "home_finality::HomeProvisionAction::ForeignScope",
+    "home_finality::HomeProvisionAction::InvalidIdentity",
+    "home_finality::HomeProvisionAction::ReadAttachment",
+    "home_finality::HomeProvisionAction::ReadIdentity",
+    "home_finality::HomeProvisionAction::Ready",
+    "home_finality::HomeProvisionAction::Refuse",
+    "home_finality::HomeProvisionAction::Refuse::0",
+    "home_finality::HomeProvisionObservation",
+    "home_finality::HomeProvisionObservation::Attachment",
+    "home_finality::HomeProvisionObservation::Attachment::0",
+    "home_finality::HomeProvisionObservation::Identity",
+    "home_finality::HomeProvisionObservation::Identity::operation",
+    "home_finality::HomeProvisionObservation::Identity::provider_scope",
+    "home_finality::HomeProvisionObservation::Identity::request_scope",
+    "home_finality::HomeProvisionObservation::Identity::resource_version",
+    "home_finality::HomeProvisionObservation::Identity::response_digest",
+    "home_finality::HomeProvisionObservation::Scope",
+    "home_finality::HomeProvisionObservation::Scope::0",
+    "home_finality::home_attachment_validation",
+    "home_finality::home_provision_original",
+    "home_finality::home_provision_validation",
+]

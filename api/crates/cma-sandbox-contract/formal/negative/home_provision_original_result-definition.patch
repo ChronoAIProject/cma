@@ -1,0 +1,5 @@
+--- a/src/home_provision_spec.rs
++++ b/src/home_provision_spec.rs
+@@ -31,1 +31,1 @@
+-    result <==> validation is Ok && operation.0@ == operation.1@ && volume_request_equal(original, requested) && !native
++    result ==> validation is Ok && operation.0@ == operation.1@ && volume_request_equal(original, requested) && !native

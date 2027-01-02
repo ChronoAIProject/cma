@@ -1,0 +1,5 @@
+--- a/src/home_provision_spec.rs
++++ b/src/home_provision_spec.rs
+@@ -23,1 +23,1 @@
+-            &&& (result is ForeignScope <==> foreign)
++            &&& ((result is ForeignScope || result is ReadIdentity) <==> foreign)

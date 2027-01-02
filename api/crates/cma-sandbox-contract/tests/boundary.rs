@@ -42,3 +42,6 @@ mod warm_pool_qualification;
 
 #[path = "boundary/receiver_settlement.rs"]
 mod receiver_settlement;
+
+#[path = "boundary/home_provision.rs"]
+mod home_provision;
