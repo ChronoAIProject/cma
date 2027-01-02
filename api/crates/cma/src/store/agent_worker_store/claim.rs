@@ -18,6 +18,7 @@ use cma_core_store::operation_rules::startup_claim_rules::{
     StoredStartup, UnclaimedLease,
 };
 use layer2_core::agent_ownership::{execution_owner, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::lifecycle::startup_custody::same_lease;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     store::{
@@ -219,7 +220,7 @@ impl MongoSandboxStore {
                     );
                     let first = observed
                         .get()
-                        .map(|first| (first == &row.lease, first.deadline_at_ms));
+                        .map(|first| (same_lease(first, &row.lease), first.deadline_at_ms));
                     let stands = observation_stands(first, custody, row.now_ms);
                     observed.get_or_init(|| row.lease.clone());
                     let admitted = retry_admitted(
