@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_bootstrap_inputs.rs
++++ b/src/fenced_timeout/provision_bootstrap_inputs.rs
+@@ -77,1 +77,1 @@
+-        Ok(digest) => Some(digest),
++        Ok(_digest) => None,

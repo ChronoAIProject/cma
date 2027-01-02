@@ -941,3 +941,5 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+mod bootstrap_inputs_cases;

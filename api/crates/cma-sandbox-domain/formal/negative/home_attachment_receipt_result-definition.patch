@@ -1,0 +1,5 @@
+--- a/src/bootstrap_inputs_spec.rs
++++ b/src/bootstrap_inputs_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& (released ==> result is None)
++    &&& ((released && receipt is None) ==> result is None)

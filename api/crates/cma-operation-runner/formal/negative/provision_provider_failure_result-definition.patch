@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_provider_failure_spec.rs
++++ b/src/fenced_timeout/provision_provider_failure_spec.rs
+@@ -9,1 +9,1 @@
+-            (result is Fatal <==> count >= start_limit) && (result is LogRetry <==> count < start_limit),
++            ((result is Fatal || result is LogFatal) <==> count >= start_limit) && (result is LogRetry <==> count < start_limit),

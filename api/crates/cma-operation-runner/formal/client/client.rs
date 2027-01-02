@@ -817,3 +817,12 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+#[path = "provision_provider_failure_client.rs"]
+mod provision_provider_failure_client;
+
+#[path = "cold_home_marker_observation_client.rs"]
+mod cold_home_marker_observation_client;
+
+#[path = "provision_bootstrap_inputs_client.rs"]
+mod provision_bootstrap_inputs_client;

@@ -1,0 +1,5 @@
+--- a/src/bootstrap_inputs.rs
++++ b/src/bootstrap_inputs.rs
+@@ -22,1 +22,1 @@
+-    if released {
++    if !released {

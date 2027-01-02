@@ -455,3 +455,9 @@ mod restart_rollback;
 mod retained_revive;
 
 mod restart_credit;
+
+mod provision_provider_failure;
+
+mod cold_home_marker_observation;
+
+mod provision_bootstrap_inputs;

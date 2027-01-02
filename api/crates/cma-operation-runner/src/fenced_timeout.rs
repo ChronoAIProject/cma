@@ -357,3 +357,9 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 pub mod start_agent_rules;
 
 pub mod restart_credit_rules;
+
+pub mod provision_provider_failure;
+
+pub mod cold_home_marker_observation;
+
+pub mod provision_bootstrap_inputs;
