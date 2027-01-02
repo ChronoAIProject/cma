@@ -214,7 +214,39 @@ fn credit_interrupt_retries_only_an_undispatched_refusal() {
 #[test]
 fn credit_interrupt_matches_exact_agent_generation_and_turn() {
     use cma_sandbox_domain::owner_pause::{
-        credit_interrupt_target_matches, CreditInterruptSnapshot, CreditStopAction,
+        credit_interrupt_target_matches, CreditInterruptCoordinates, CreditInterruptSnapshot,
+    };
+
+    let target = CreditInterruptCoordinates {
+        payer: "payer", sandbox: "sandbox", agent: "agent", created_at: "birth",
+        generation: 12, turn: 36,
+    };
+    let observed = CreditInterruptSnapshot {
+        payer: target.payer, sandbox: target.sandbox, agent: target.agent,
+        created_at: target.created_at, generation: Some(12), active_turn: Some(36),
+    };
+    assert!(credit_interrupt_target_matches(target, observed));
+    for changed in [
+        CreditInterruptSnapshot { payer: "other", ..observed },
+        CreditInterruptSnapshot { sandbox: "other", ..observed },
+        CreditInterruptSnapshot { agent: "other", ..observed },
+        CreditInterruptSnapshot { created_at: "later", ..observed },
+        CreditInterruptSnapshot { generation: Some(13), ..observed },
+        CreditInterruptSnapshot { active_turn: Some(37), ..observed },
+        CreditInterruptSnapshot { active_turn: None, ..observed },
+    ] {
+        assert!(!credit_interrupt_target_matches(target, changed));
+    }
+    assert!(!credit_interrupt_target_matches(
+        CreditInterruptCoordinates { generation: 0, turn: 0, ..target },
+        CreditInterruptSnapshot { generation: Some(0), active_turn: Some(0), ..observed },
+    ));
+}
+
+#[test]
+fn credit_interrupt_action_refuses_pause_and_requires_the_exact_agent() {
+    use cma_sandbox_domain::owner_pause::{
+        credit_interrupt_action_target_matches, CreditInterruptSnapshot, CreditStopAction,
     };
     use cma_types::AgentId;
 
@@ -232,10 +264,10 @@ fn credit_interrupt_matches_exact_agent_generation_and_turn() {
         generation: Some(12),
         active_turn: Some(36),
     };
-    assert!(credit_interrupt_target_matches(
+    assert!(credit_interrupt_action_target_matches(
         "payer", "sandbox", &target, observed
     ));
-    assert!(!credit_interrupt_target_matches(
+    assert!(!credit_interrupt_action_target_matches(
         "payer",
         "sandbox",
         &CreditStopAction::Pause,
@@ -271,7 +303,7 @@ fn credit_interrupt_matches_exact_agent_generation_and_turn() {
             ..observed
         },
     ] {
-        assert!(!credit_interrupt_target_matches(
+        assert!(!credit_interrupt_action_target_matches(
             "payer", "sandbox", &target, changed
         ));
     }
@@ -282,7 +314,7 @@ fn credit_interrupt_matches_exact_agent_generation_and_turn() {
             agent_runtime_generation: generation,
             turn,
         };
-        assert!(!credit_interrupt_target_matches(
+        assert!(!credit_interrupt_action_target_matches(
             "payer",
             "sandbox",
             &zero,

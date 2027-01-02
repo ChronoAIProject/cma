@@ -1185,6 +1185,7 @@ items = [
     "owner_pause::CreditPauseSnapshot::generation_high_water",
     "owner_pause::credit_pause_target_matches",
     "owner_pause::credit_interrupt_target_matches",
+    "owner_pause::credit_interrupt_action_target_matches",
     "owner_pause::CreditInterruptRejection",
     "owner_pause::CreditInterruptRejection::AuthorityRevoked",
     "owner_pause::CreditInterruptRejection::QueueTimeout",
