@@ -88,19 +88,8 @@ pub(in crate::sandbox) fn stop_removed_agents<'a>(
             with_confirmed_sandbox_receiver(ctx, runtime, receiver, effect)
                 .await
                 .map_err(retained_store_error)?
-                .ok_or(RetainedEffectError::CustodyLost)?
-                .map_err(stop_error)?;
+                .ok_or(RetainedEffectError::CustodyLost)??;
         }
         Ok(())
     })
-}
-
-fn stop_error(error: AdapterError) -> RetainedEffectError {
-    match error {
-        AdapterError::AccessRevoked | AdapterError::StaleFence { .. } => {
-            RetainedEffectError::CustodyLost
-        }
-        AdapterError::RuntimeCapacity(_) => AdapterError::Unavailable(error.to_string()).into(),
-        other => other.into(),
-    }
 }
