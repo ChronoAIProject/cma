@@ -181,8 +181,32 @@ async fn restart_pin_checks_cached_credit_before_fresh_identity_and_skips_replay
     standing.set(CreditAdmission::Restricted);
     assert_eq!(
         fixture.pin(&store, fixture.request.clone()).await.unwrap(),
-        Some(exact),
+        Some(exact.clone()),
     );
+    assert_eq!(standing.calls(), credit_reads);
+
+    let mut changed = exact;
+    let changed_digit = if changed.payload_sha256.starts_with('0') {
+        "1"
+    } else {
+        "0"
+    };
+    changed.payload_sha256.replace_range(..1, changed_digit);
+    let changed = mongodb::bson::serialize_to_bson(&changed).unwrap();
+    let installed = store
+        .agents
+        .update_one(
+            doc! {"_id": fixture.claimed.id.as_str()},
+            doc! {"$set": {(PINNED_RESTART_DISPATCH): changed.clone()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(installed.modified_count, 1);
+    assert_eq!(
+        fixture.pin(&store, fixture.request.clone()).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    assert_eq!(fixture.raw_pin(&store).await, Some(changed));
     assert_eq!(standing.calls(), credit_reads);
     client.database(&name).drop().await.unwrap();
 }
