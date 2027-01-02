@@ -78,18 +78,40 @@ pub(crate) struct ImageUpdateTarget {
 }
 
 impl ImageUpdateTarget {
+    // formal: blocked — Read the original provider generation from the current Sandbox and admitted target. | Sandbox aggregate and cross-crate projection | Pass the retained binding, validated recovery operation, suspended binding and physical source generation to cma_operation_runner::fenced_timeout::image_update_rules::original_provider_generation. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_requires_the_admitted_home_and_generation_even_on_empty_reads
     fn original_provider_generation(&self, sandbox: &Sandbox) -> Result<u64, ApplyError> {
-        if let Some(state) = &sandbox.lifecycle.unpublished_recovery {
-            state.validate_for(sandbox).map_err(|_| conflict())?;
-            if state.operation_id != self.operation_id
-                || sandbox.lifecycle.suspended_runtime.as_deref() != Some(&self.original)
-            {
-                return Err(conflict());
-            }
-            Ok(state.provider_source_generation())
-        } else {
-            self.original.provision_generation.ok_or_else(conflict)
-        }
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            original_provider_generation, OriginalProvider,
+        };
+        let recovery = sandbox
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .map(|state| OriginalProvider {
+                operation: &state.operation_id,
+                validated: state.validate_for(sandbox).is_ok(),
+                suspended: sandbox
+                    .lifecycle
+                    .suspended_runtime
+                    .as_deref()
+                    .map(image_binding),
+                provider_generation: state.provider_source_generation(),
+            });
+        original_provider_generation(&self.operation_id, image_binding(&self.original), recovery)
+            .ok_or_else(conflict)
+    }
+}
+
+// formal: no decision — Borrow the five coordinates of the persisted binding.
+fn image_binding(
+    binding: &RuntimeBinding,
+) -> cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_> {
+    cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding {
+        runtime: &binding.runtime_id,
+        generation: binding.provision_generation,
+        boot: binding.boot_id.as_deref(),
+        image: &binding.runtime_version,
+        bound_at: &binding.bound_at,
     }
 }
 
@@ -99,6 +121,38 @@ pub(crate) struct ImageUpdateRollback {
     pub(crate) target_finality: ImageUpdateTargetFinality,
     pub(crate) generation: u64,
     pub(crate) deadline_at_ms: i64,
+}
+
+impl ImageUpdateRollback {
+    // formal: no decision — Borrow each field of the retained reservation.
+    fn observation(
+        &self,
+    ) -> cma_operation_runner::fenced_timeout::image_update_rules::AnchorReservation<'_> {
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            AnchorReservation, ImageIdentity,
+        };
+        let finality = &self.target_finality;
+        AnchorReservation {
+            target: ImageIdentity {
+                operation: &finality.operation_id,
+                origin: finality.origin_fence,
+                runtime: &finality.runtime_id,
+                target_generation: finality.target_generation,
+            },
+            suspended_generation: finality.suspended_generation,
+            closed_launch: finality.closed_launch.as_ref().map(permits::transition_pin),
+            generation: self.generation,
+            deadline: self.deadline_at_ms,
+        }
+    }
+
+    // formal: blocked — Compare the held reservation with the majority read before parking. | Cross-crate projection | Project both stored legs including the closed transition, generations and deadline into cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_refuses_park_after_the_held_reservation_changes
+    pub(crate) fn matches_reservation(&self, current: Option<&Self>) -> bool {
+        cma_operation_runner::fenced_timeout::image_update_rules::anchor_reservation(
+            self.observation(),
+            current.map(Self::observation),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -114,12 +168,26 @@ pub(crate) struct ImageUpdateTargetFinality {
 
 impl ImageUpdateTargetFinality {
     fn matches(&self, target: &ImageUpdateTarget, original_provider_generation: u64) -> bool {
-        self.operation_id == target.operation_id
-            && self.origin_fence == target.origin_fence
-            && self.runtime_id == target.original.runtime_id
-            && self.target_generation == target.generation
-            && ((self.suspended_generation == target.generation && self.closed_launch.is_some())
-                || self.suspended_generation == original_provider_generation)
+        use cma_operation_runner::fenced_timeout::image_update_rules::{
+            image_finality, ImageIdentity,
+        };
+        image_finality(
+            ImageIdentity {
+                operation: &target.operation_id,
+                origin: target.origin_fence,
+                runtime: &target.original.runtime_id,
+                target_generation: target.generation,
+            },
+            ImageIdentity {
+                operation: &self.operation_id,
+                origin: self.origin_fence,
+                runtime: &self.runtime_id,
+                target_generation: self.target_generation,
+            },
+            original_provider_generation,
+            self.suspended_generation,
+            self.closed_launch.as_ref(),
+        )
     }
 }
 

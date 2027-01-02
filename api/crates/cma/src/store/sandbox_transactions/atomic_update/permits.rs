@@ -9,11 +9,14 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
-use layer3_adapter::{
-    RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    exact_permit, permit_generation, permit_source, plan_permit_change, validate_image_permit,
+    ImagePermitKind, LaterEffects, LaunchSource, PermitAnchorGenerations, PermitAuthority,
+    PermitChange, PermitEntry, PermitPin, PermitRevision, RefreshGuard, TransitionPin,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -23,6 +26,66 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct ImageUpdatePermit {
     pub(crate) transition: RuntimeTransitionPermit,
     pub(crate) predecessor: Option<RetainedStartupPolicyPredecessor>,
+}
+
+impl ImageUpdatePermit {
+    // formal: no decision — Keep the raw value adjacent to its borrowed coordinates.
+    fn entry(&self) -> PermitEntry<'_, Self> {
+        PermitEntry {
+            value: self,
+            pin: self.pin(),
+        }
+    }
+
+    // formal: no decision — Borrow the full recorded transition and predecessor.
+    pub(crate) fn pin(&self) -> PermitPin<'_> {
+        PermitPin {
+            transition: transition_pin(&self.transition),
+            predecessor: self.predecessor.as_ref().map(launch_predecessor),
+        }
+    }
+
+    // formal: blocked — Compare the scoped replay with the confirmed launch permit. | Cross-crate projection | Borrow the complete transition and optional predecessor on both permits for cma_operation_runner::fenced_timeout::image_update_rules::exact_permit. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
+    pub(crate) fn matches_permit(&self, other: &Self) -> bool {
+        exact_permit(self.pin(), other.pin())
+    }
+
+    // formal: no decision — Carry the stored effect tag to its corresponding Runner variant.
+    pub(crate) fn kind(effect: ImageUpdateEffect) -> ImagePermitKind {
+        match effect {
+            ImageUpdateEffect::SuspendOriginal => ImagePermitKind::SuspendOriginal,
+            ImageUpdateEffect::SuspendRollbackSource => ImagePermitKind::SuspendRollbackSource,
+            ImageUpdateEffect::StartTarget => ImagePermitKind::StartTarget,
+            ImageUpdateEffect::SuspendTarget => ImagePermitKind::SuspendTarget,
+            ImageUpdateEffect::StartAnchor => ImagePermitKind::StartAnchor,
+            ImageUpdateEffect::SuspendAnchor => ImagePermitKind::SuspendAnchor,
+        }
+    }
+}
+
+// formal: no decision — Borrow the existing transition coordinates.
+pub(super) fn transition_pin(transition: &RuntimeTransitionPermit) -> TransitionPin<'_> {
+    TransitionPin {
+        operation: &transition.operation_id,
+        runtime: &transition.runtime.0,
+        generation: transition.generation,
+        action: transition.action,
+        uid: &transition.controller_uid,
+        version: &transition.resource_version,
+    }
+}
+
+// formal: no decision — Borrow all fields of the retained predecessor.
+fn launch_predecessor(predecessor: &RetainedStartupPolicyPredecessor) -> LaunchSource<'_> {
+    LaunchSource {
+        uid: &predecessor.uid,
+        version: &predecessor.resource_version,
+        generation: predecessor.generation,
+        home: &predecessor.home_identity,
+        image: &predecessor.image,
+        request: &predecessor.request_sha256,
+        journal_recovery: predecessor.journal_recovery,
+    }
 }
 
 impl MongoSandboxStore {
@@ -172,56 +235,54 @@ impl MongoSandboxStore {
             effect,
             stored.as_ref().or(proposed),
         )?;
+        let recovery = sandbox
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .map(|state| (state.proof.boot_id.is_some(), state.quiescence.is_some()));
+        // Read-only validation supplies the candidate error. A stale prior
+        // or a later effect still wins before the candidate can be used.
+        let validation = if refreshing.is_some() {
+            validate_permit(ctx, &sandbox, &target, rollback.as_ref(), effect, proposed)
+        } else {
+            Ok(())
+        };
+        let change = plan_permit_change(
+            PermitRevision {
+                stored: stored.as_ref().map(ImageUpdatePermit::entry),
+                prior: refreshing.map(ImageUpdatePermit::entry),
+                proposed: proposed.map(ImageUpdatePermit::entry),
+            },
+            ImageUpdatePermit::kind(effect),
+            sandbox.runtime.is_some(),
+            recovery,
+            LaterEffects {
+                target_launch: row.contains_key(ImageUpdateEffect::StartTarget.field()),
+                rollback: row.contains_key("op_image_update_rollback"),
+                anchor_launch: row.contains_key(ImageUpdateEffect::StartAnchor.field()),
+            },
+            validation,
+        )?;
         let mut condition = Document::new();
-        match (stored, refreshing) {
-            (Some(permit), None) => {
-                return Ok(if proposed.is_none_or(|candidate| candidate == &permit) {
-                    Confirmed::Replayed(Some(permit))
-                } else {
-                    Confirmed::Superseded
-                });
-            }
-            (None, None) => {
+        let permit = match change {
+            PermitChange::Replay(observed) => return Ok(Confirmed::Replayed(observed.cloned())),
+            PermitChange::Superseded => return Ok(Confirmed::Superseded),
+            PermitChange::MissingProposal => return Err(conflict()),
+            PermitChange::Insert(permit) => {
                 condition.insert(field, doc! {"$exists": false});
+                permit
             }
-            (Some(stored), Some(prior)) if &stored == prior => {
-                let candidate = proposed.ok_or_else(conflict)?;
-                let later_fields = match effect {
-                    ImageUpdateEffect::SuspendTarget => [
+            PermitChange::Replace { permit, guard, .. } => {
+                let later_fields = match guard {
+                    RefreshGuard::BeforeRollback => [
                         "op_image_update_rollback",
                         ImageUpdateEffect::StartAnchor.field(),
                     ],
-                    ImageUpdateEffect::SuspendOriginal
-                    | ImageUpdateEffect::SuspendRollbackSource
-                        if sandbox.runtime.is_none()
-                            && sandbox.lifecycle.unpublished_recovery.as_ref().is_some_and(
-                                |recovery| {
-                                    recovery.proof.boot_id.is_none()
-                                        && recovery.quiescence.is_some()
-                                },
-                            ) =>
-                    {
-                        [
-                            ImageUpdateEffect::StartTarget.field(),
-                            ImageUpdateEffect::StartAnchor.field(),
-                        ]
-                    }
-                    _ => return Ok(Confirmed::Superseded),
+                    RefreshGuard::BeforeLaunch => [
+                        ImageUpdateEffect::StartTarget.field(),
+                        ImageUpdateEffect::StartAnchor.field(),
+                    ],
                 };
-                if later_fields.iter().any(|field| row.contains_key(*field)) {
-                    return Ok(Confirmed::Superseded);
-                }
-                validate_permit(
-                    ctx,
-                    &sandbox,
-                    &target,
-                    rollback.as_ref(),
-                    effect,
-                    Some(candidate),
-                )?;
-                if candidate == prior {
-                    return Ok(Confirmed::Replayed(Some(stored)));
-                }
                 condition.insert("$expr", doc! {"$eq": [
                     format!("${field}"),
                     {"$literal": row.get_document(field).map_err(|error| corrupt(error.to_string()))?},
@@ -229,11 +290,8 @@ impl MongoSandboxStore {
                 for field in later_fields {
                     condition.insert(field, doc! {"$exists": false});
                 }
+                permit
             }
-            _ => return Ok(Confirmed::Superseded),
-        }
-        let Some(permit) = proposed else {
-            return Ok(Confirmed::Replayed(None));
         };
         let mut update = Document::new();
         update.insert(
@@ -270,6 +328,7 @@ pub(super) fn read_permit(
         .transpose()
 }
 
+// formal: blocked — Validate the admitted provider coordinates for a stored or proposed permit. | Home identity decoding and cross-crate projections | Apply cma_operation_runner::fenced_timeout::image_update_rules::permit_generation to the actual effect and both generations, then validate_image_permit to the operation key, controller UID, provider fields and Home identity. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_requires_the_admitted_home_and_generation_even_on_empty_reads
 pub(super) fn validate_permit(
     ctx: &OperationContext,
     sandbox: &layer2_core::sandbox::Sandbox,
@@ -278,69 +337,50 @@ pub(super) fn validate_permit(
     effect: ImageUpdateEffect,
     permit: Option<&ImageUpdatePermit>,
 ) -> Result<(), ApplyError> {
-    let generation = match effect {
-        ImageUpdateEffect::SuspendOriginal
-        | ImageUpdateEffect::SuspendRollbackSource
-        | ImageUpdateEffect::StartTarget => target.original_provider_generation(sandbox)?,
-        ImageUpdateEffect::SuspendTarget => target.generation,
-        ImageUpdateEffect::StartAnchor => {
-            rollback
-                .ok_or_else(conflict)?
-                .target_finality
-                .suspended_generation
-        }
-        ImageUpdateEffect::SuspendAnchor => rollback.ok_or_else(conflict)?.generation,
-    };
+    let generation = permit_generation(
+        permit_source(ImageUpdatePermit::kind(effect)),
+        target.original_provider_generation(sandbox),
+        target.generation,
+        rollback.map(|leg| PermitAnchorGenerations {
+            suspended_generation: leg.target_finality.suspended_generation,
+            generation: leg.generation,
+        }),
+        conflict(),
+    );
     let uid = sandbox
         .lifecycle
         .home
         .as_ref()
         .and_then(|home| home.receipt.as_ref())
         .and_then(|receipt| receipt.native_authority.as_ref())
-        .map(|authority| authority.sandbox_uid.as_str())
-        .ok_or_else(conflict)?;
-    let Some(permit) = permit else {
-        return Ok(());
-    };
+        .map(|authority| authority.sandbox_uid.as_str());
     let key = ctx.keys().supervisor_operation_key(effect.key());
-    let transition = &permit.transition;
-    if transition.operation_id != key.as_str()
-        || transition.action != effect.action()
-        || transition.runtime.0 != target.original.runtime_id
-        || transition.generation != generation
-        || transition.controller_uid != uid
-        || transition.resource_version.is_empty()
-    {
-        return Err(conflict());
-    }
-    match (&permit.predecessor, effect.action()) {
-        (None, RuntimeTransitionAction::Suspend) => Ok(()),
-        (Some(source), RuntimeTransitionAction::Resume) => {
-            let identity = sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(conflict)?
-                .identity()
-                .map_err(|error| corrupt(error.to_string()))?;
-            let image = if generation == target.generation {
-                &target.target_image
-            } else {
-                &target.original.runtime_version
-            };
-            if source.uid != uid
-                || source.resource_version != transition.resource_version
-                || source.generation != generation
-                || source.home_identity != identity
-                || &source.image != image
-            {
-                return Err(conflict());
-            }
-            Ok(())
-        }
-        _ => Err(conflict()),
-    }
+    let attachment = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment());
+    let home = attachment.as_ref().map(|home| home.identity());
+    let identity = match &home {
+        None => Err(conflict()),
+        Some(Err(error)) => Err(corrupt(error.to_string())),
+        Some(Ok(identity)) => Ok(identity.as_str()),
+    };
+    validate_image_permit(
+        PermitAuthority {
+            operation: key.as_str(),
+            runtime: &target.original.runtime_id,
+            action: effect.action(),
+            uid,
+            target_generation: target.generation,
+            original_image: &target.original.runtime_version,
+            target_image: &target.target_image,
+        },
+        generation,
+        permit.map(ImageUpdatePermit::pin),
+        identity,
+        conflict(),
+    )
 }
 
 pub(super) fn reset_permits() -> Document {

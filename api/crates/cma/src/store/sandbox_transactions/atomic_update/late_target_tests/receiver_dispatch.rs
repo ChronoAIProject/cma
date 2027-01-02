@@ -365,3 +365,200 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     ));
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_update_requires_the_admitted_home_and_generation_even_on_empty_reads() {
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (_, ctx) = store.seed_active_image_update_fixture(&image).await;
+    let (sandbox, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let effect = ImageUpdateEffect::StartTarget;
+    let read = |current: &Sandbox, admitted: &ImageUpdateTarget| {
+        super::super::permits::validate_permit(&ctx, current, admitted, None, effect, None)
+    };
+    assert!(read(&sandbox, &target).is_ok());
+    let mut missing = target.clone();
+    missing.original.provision_generation = None;
+    assert!(matches!(
+        read(&sandbox, &missing),
+        Err(super::super::ApplyError::Domain(
+            SandboxStoreError::Conflict
+        ))
+    ));
+    let mut detached = sandbox.clone();
+    detached.lifecycle.home = None;
+    assert!(matches!(
+        read(&detached, &target),
+        Err(super::super::ApplyError::Domain(
+            SandboxStoreError::Conflict
+        ))
+    ));
+    let launch = reserve_launch(&store, &ctx, &sandbox, &target, effect).await;
+    let mut wrong_home = launch.clone();
+    wrong_home.predecessor.as_mut().unwrap().home_identity = "other-home".into();
+    let mut wrong_generation = launch.clone();
+    wrong_generation.transition.generation = target.generation;
+    let mut wrong_controller = launch.clone();
+    wrong_controller.transition.controller_uid = "other-controller".into();
+    for invalid in [wrong_home, wrong_generation, wrong_controller] {
+        assert!(matches!(
+            super::super::permits::validate_permit(
+                &ctx,
+                &sandbox,
+                &target,
+                None,
+                effect,
+                Some(&invalid),
+            ),
+            Err(super::super::ApplyError::Domain(
+                SandboxStoreError::Conflict
+            ))
+        ));
+    }
+    assert_eq!(
+        store.image_update_permit(&ctx, effect, None).await.unwrap(),
+        Confirmed::Replayed(Some(launch)),
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_update_takeover_replays_the_anchor_without_replacing_the_original_pin() {
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (sandbox, first) = store.seed_active_image_update_fixture(&image).await;
+    let (_, target) = store
+        .read_image_update_target(&first)
+        .await
+        .unwrap()
+        .unwrap();
+    let launch = reserve_launch(
+        &store,
+        &first,
+        &sandbox,
+        &target,
+        ImageUpdateEffect::StartTarget,
+    )
+    .await;
+    let second = store.take_over_image_update_fixture(&first).await;
+    let key = |ctx: &OperationContext| {
+        ctx.keys()
+            .supervisor_operation_key(ImageUpdateEffect::StartTarget.key())
+            .to_string()
+    };
+    assert_eq!(key(&first), key(&second));
+    assert_eq!(
+        store
+            .image_update_permit(&first, ImageUpdateEffect::StartTarget, None)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence,
+    );
+    assert_eq!(
+        store
+            .image_update_permit(&second, ImageUpdateEffect::StartTarget, None)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(Some(launch.clone())),
+    );
+
+    let mut rollback = second.clone();
+    assert_eq!(
+        store
+            .sandbox_phases("rotating")
+            .mark_fencing_rollback(&rollback, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused),
+    );
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    let effect = ImageUpdateEffect::SuspendTarget;
+    let stopped = ImageUpdatePermit {
+        transition: RuntimeTransitionPermit {
+            generation: target.generation,
+            action: effect.action(),
+            operation_id: rollback
+                .keys()
+                .supervisor_operation_key(effect.key())
+                .to_string(),
+            ..launch.transition.clone()
+        },
+        predecessor: None,
+    };
+    assert_eq!(
+        store
+            .image_update_permit(&rollback, effect, Some(&stopped))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(stopped.clone())),
+    );
+    let finality = ImageUpdateTargetFinality {
+        operation_id: target.operation_id.clone(),
+        origin_fence: target.origin_fence,
+        runtime_id: target.original.runtime_id.clone(),
+        target_generation: target.generation,
+        suspended_generation: target.generation,
+        closed_launch: Some(launch.transition.clone()),
+    };
+    let proof = allocation_finality(&rollback, 0).unwrap();
+    let Confirmed::Applied(held) = store
+        .reserve_anchored_image_rollback(&rollback, &proof, finality.clone())
+        .await
+        .unwrap()
+    else {
+        panic!("expected a new rollback reservation");
+    };
+    let resumed = store
+        .reassign_image_update_fixture(
+            &rollback,
+            &first.lease.owner_member,
+            rollback.owner_epoch + 1,
+        )
+        .await;
+    let next_proof = allocation_finality(&resumed, 0).unwrap();
+    assert_eq!(
+        store
+            .reserve_anchored_image_rollback(&resumed, &next_proof, finality)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(held.clone()),
+    );
+    let mut refreshed = stopped.clone();
+    refreshed.transition.resource_version = "next-version".into();
+    assert_eq!(
+        store
+            .refresh_image_update_suspend_permit(&rollback, effect, &stopped, &refreshed)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence,
+    );
+    assert_eq!(
+        store
+            .refresh_image_update_suspend_permit(&resumed, effect, &stopped, &refreshed)
+            .await
+            .unwrap(),
+        Confirmed::Superseded,
+    );
+    assert_eq!(
+        store
+            .image_update_permit(&resumed, effect, None)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(Some(stopped)),
+    );
+    assert_eq!(
+        store.read_anchored_image_rollback(&resumed).await.unwrap(),
+        Some(held),
+    );
+    let (after, retained) = store
+        .read_image_update_target(&resumed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.lifecycle.home, sandbox.lifecycle.home);
+    assert_eq!(retained, target);
+    assert_eq!(resumed.lease.deadline_at_ms, first.lease.deadline_at_ms);
+    client.database(&name).drop().await.unwrap();
+}

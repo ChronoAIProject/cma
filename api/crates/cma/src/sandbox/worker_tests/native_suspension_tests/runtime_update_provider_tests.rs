@@ -47,6 +47,7 @@ pub(super) struct UpdateRuntime {
     pub(super) lose_park: AtomicBool,
     cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
     boot_hook: Mutex<Option<BootHook>>,
+    stopped_inspection_hook: Mutex<Option<BootHook>>,
     pub(super) advance_version_after_target_suspend_read: AtomicBool,
     pub(super) target_suspend_versions: Mutex<Vec<(String, String)>>,
 }
@@ -114,6 +115,7 @@ impl UpdateRuntime {
             lose_park: AtomicBool::new(false),
             cursor_change: Mutex::new(None),
             boot_hook: Mutex::new(None),
+            stopped_inspection_hook: Mutex::new(None),
             advance_version_after_target_suspend_read: AtomicBool::new(false),
             target_suspend_versions: Mutex::new(Vec::new()),
         }
@@ -158,6 +160,10 @@ impl UpdateRuntime {
     /// Run `hook` inside the next Resume or target launch, before it applies.
     pub(super) fn during_next_boot(&self, hook: BootHook) {
         *self.boot_hook.lock().unwrap() = Some(hook);
+    }
+
+    pub(super) fn after_next_stopped_inspection(&self, hook: BootHook) {
+        *self.stopped_inspection_hook.lock().unwrap() = Some(hook);
     }
 
     async fn boot(&self) {
@@ -477,21 +483,28 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
         request: &RuntimeAdoptionRequest,
     ) -> Result<RetainedStartupPolicyPredecessor> {
         self.verify_suspended_runtime(request).await?;
-        let state = self.state.lock().unwrap();
-        Ok(RetainedStartupPolicyPredecessor {
-            uid: self.controller.clone(),
-            resource_version: Self::version(&state),
-            request_sha256: layer3_adapter::provider_request_digest(&(
-                &self.sandbox_id,
-                state.generation,
-                &state.image,
-                &self.topology.home_identity,
-            ))?,
-            home_identity: self.topology.home_identity.clone(),
-            image: state.image.clone(),
-            generation: state.generation,
-            journal_recovery: false,
-        })
+        let predecessor = {
+            let state = self.state.lock().unwrap();
+            RetainedStartupPolicyPredecessor {
+                uid: self.controller.clone(),
+                resource_version: Self::version(&state),
+                request_sha256: layer3_adapter::provider_request_digest(&(
+                    &self.sandbox_id,
+                    state.generation,
+                    &state.image,
+                    &self.topology.home_identity,
+                ))?,
+                home_identity: self.topology.home_identity.clone(),
+                image: state.image.clone(),
+                generation: state.generation,
+                journal_recovery: false,
+            }
+        };
+        let hook = self.stopped_inspection_hook.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook.await;
+        }
+        Ok(predecessor)
     }
 
     async fn upgrade_retained_runtime_policy(

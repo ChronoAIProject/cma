@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::ImageUpdateEffect;
+use cma_operation_runner::receiver::{image_update_receiver_plan, ImageUpdateReceiverPlan};
 
 impl MongoOperationGrant {
     pub(super) async fn observe_image_update(
@@ -13,28 +14,30 @@ impl MongoOperationGrant {
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
-        let (target, until) = if let Some(dispatch) = dispatch {
-            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
-            if !self
-                .store
-                .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
-                .await?
-            {
-                return Ok(None);
-            }
-            let Some(target) = ReceiverTarget::image_update_replacement(
-                ctx,
-                &parent,
-                &admitted.original,
-                admitted.generation,
-                dispatch.runtime_id,
-                dispatch.receiver,
-            ) else {
-                return Ok(None);
-            };
-            let until = match ctx.lease.phase {
-                OpExecPhase::Executing => until,
-                OpExecPhase::FencingRollback => {
+        let (target, until) = match image_update_receiver_plan(ctx.lease.phase, dispatch) {
+            ImageUpdateReceiverPlan::Replacement {
+                dispatch,
+                require_anchor,
+            } => {
+                let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+                if !self
+                    .store
+                    .bound_receiver_matches(ctx, &handle, &dispatch.receiver)
+                    .await?
+                {
+                    return Ok(None);
+                }
+                let Some(target) = ReceiverTarget::image_update_replacement(
+                    ctx,
+                    &parent,
+                    &admitted.original,
+                    admitted.generation,
+                    dispatch.runtime_id,
+                    dispatch.receiver,
+                ) else {
+                    return Ok(None);
+                };
+                let until = if require_anchor {
                     let started = Instant::now();
                     let now = self
                         .store
@@ -53,25 +56,25 @@ impl MongoOperationGrant {
                         return Ok(None);
                     };
                     until.min(anchor_until)
-                }
-            };
-            (target, until)
-        } else {
-            let Some(original) = ReceiverTarget::image_update_original(
-                ctx,
-                &parent,
-                &admitted.original,
-                admitted.generation,
-            ) else {
-                return Ok(None);
-            };
-            let prior_launch = match ctx.lease.phase {
-                OpExecPhase::Executing => {
+                } else {
+                    until
+                };
+                (target, until)
+            }
+            ImageUpdateReceiverPlan::Original { before_anchor } => {
+                let Some(original) = ReceiverTarget::image_update_original(
+                    ctx,
+                    &parent,
+                    &admitted.original,
+                    admitted.generation,
+                ) else {
+                    return Ok(None);
+                };
+                let prior_launch = if !before_anchor {
                     self.store
                         .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
                         .await?
-                }
-                OpExecPhase::FencingRollback => {
+                } else {
                     if self
                         .store
                         .read_anchored_image_rollback(ctx)
@@ -86,12 +89,12 @@ impl MongoOperationGrant {
                             ImageUpdateEffect::StartTarget,
                         )
                         .await?
+                };
+                if !matches!(prior_launch, Confirmed::Replayed(None)) {
+                    return Ok(None);
                 }
-            };
-            if !matches!(prior_launch, Confirmed::Replayed(None)) {
-                return Ok(None);
+                (original, until)
             }
-            (original, until)
         };
         Ok(self.clamped_grant(scope, shard, target, ctx.lease.op_fence, until))
     }

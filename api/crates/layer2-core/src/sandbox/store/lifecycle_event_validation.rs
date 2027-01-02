@@ -1,5 +1,8 @@
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_update_event, ImageUpdateEvent,
+};
 
 use super::{SandboxLifecycleMutation, SandboxStoreError};
 
@@ -95,12 +98,21 @@ fn sandbox_events(
                     MajorOpKind::UpdateSandboxImage,
                     OpExecPhase::Executing,
                 ) => {
-                    let update = current.runtime_update_request().ok_or_else(|| {
-                        invalid("rotation publication has no pinned update target")
-                    })?;
-                    events.push(SandboxEventKind::Rotated {
-                        runtime_version: update.target_version.clone(),
-                    });
+                    let image = current
+                        .runtime_update_request()
+                        .map(|update| update.target_version.as_str());
+                    match image_update_event(current.status, next.status, false, image) {
+                        ImageUpdateEvent::Rotated(image) => {
+                            events.push(SandboxEventKind::Rotated {
+                                runtime_version: image.to_owned(),
+                            })
+                        }
+                        ImageUpdateEvent::MissingImage | ImageUpdateEvent::StatusOnly => {
+                            return Err(invalid(
+                                "rotation publication has no pinned update target",
+                            ));
+                        }
+                    }
                 }
                 _ => return Err(invalid("active publication has no recovery operation")),
             }

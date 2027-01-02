@@ -1,4 +1,15 @@
+use std::future::Future;
 use std::time::Duration;
+
+use cma_operation_runner::fenced_timeout::{
+    image_update::{
+        park_image_anchor, stop_before_anchor, AnchorParkPort, StoppedSource, TargetStopPort,
+    },
+    image_update_rules::{
+        anchor_after_attempt, anchor_budget_ms, anchor_park_source, image_leg, AnchorNext,
+        AnchorPark, ImageLeg,
+    },
+};
 
 use super::{
     adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
@@ -11,12 +22,127 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::RuntimeBinding;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::{
-    RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
-    RuntimeTransitionPermit,
+    RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
+    RuntimeAdoptionRequest, RuntimeTransitionPermit,
 };
+
+struct FailedTarget<'a> {
+    update: &'a NativeImageUpdate,
+    ctx: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    original: &'a RuntimeAdoptionRequest,
+    target: &'a RuntimeAdoptionRequest,
+}
+
+impl TargetStopPort for FailedTarget<'_> {
+    type Permit = RuntimeTransitionPermit;
+    type ObservationError = layer3_adapter::AdapterError;
+    type Error = PhaseBError;
+
+    // formal: no decision — Close the admitted target launch using its original source.
+    async fn close_target_launch(&self) -> Result<Option<Self::Permit>, Self::Error> {
+        self.update
+            .close_launch(self.ctx, self.original, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    // formal: no decision — Read physical stop for the admitted original.
+    async fn verify_original_stopped(&self) -> Result<(), Self::ObservationError> {
+        self.update
+            .adapter
+            .verify_suspended_runtime(self.original)
+            .await
+    }
+
+    // formal: no decision — Use the target stop role with the admitted successor.
+    async fn stop_target(&self) -> Result<(), Self::Error> {
+        self.update
+            .ensure_suspended(self.ctx, self.target, ImageUpdateEffect::SuspendTarget)
+            .await
+    }
+
+    // formal: no decision — Use the rollback source stop role with the admitted original.
+    async fn stop_original(&self) -> Result<(), Self::Error> {
+        self.update
+            .suspend_original(
+                self.ctx,
+                self.sandbox,
+                self.original,
+                ImageUpdateEffect::SuspendRollbackSource,
+            )
+            .await
+    }
+}
+
+struct AnchorParkAttempt<'a, Read> {
+    update: &'a NativeImageUpdate,
+    ctx: &'a OperationContext,
+    source: &'a RuntimeAdoptionRequest,
+    anchor: &'a RuntimeAdoptionRequest,
+    original_image: &'a str,
+    policy: &'a dyn RetainedStartupPolicyControl,
+    read: Read,
+}
+
+impl<Read, Reply> AnchorParkPort for AnchorParkAttempt<'_, Read>
+where
+    Read: Fn() -> Reply + Sync,
+    Reply: Future<Output = Result<bool, PhaseBError>> + Send,
+{
+    type Predecessor = RetainedStartupPolicyPredecessor;
+    type Error = PhaseBError;
+
+    // formal: no decision — Inspect the stopped source through the retained provider policy.
+    async fn inspect_source(&self) -> Result<Self::Predecessor, Self::Error> {
+        self.policy
+            .inspect_retained_startup_policy(self.source)
+            .await
+            .map_err(adapter_error)
+    }
+
+    // formal: no decision — Read the held reservation after the stopped source observation.
+    fn reservation_retained(&self) -> Reply {
+        (self.read)()
+    }
+
+    // formal: no decision — Check placement for this operation.
+    fn require_placement(&self) -> Result<(), Self::Error> {
+        crate::sandbox::worker::require_sandbox_provider_placement(self.ctx)
+    }
+
+    // formal: no decision — Apply the pinned provider policy using the observed predecessor.
+    async fn park_source(&self, predecessor: Self::Predecessor) -> Result<(), Self::Error> {
+        let key = self
+            .ctx
+            .keys()
+            .supervisor_operation_key("update.park_original");
+        self.policy
+            .park_retained_runtime_policy(
+                self.source,
+                &RetainedStartupPolicyUpgrade {
+                    operation_id: key.as_str(),
+                    predecessor: &predecessor,
+                    target_image: self.original_image,
+                    successor_generation: self.anchor.generation,
+                    journal_recovery: predecessor.journal_recovery,
+                },
+            )
+            .await
+            .map_err(adapter_error)
+    }
+
+    // formal: no decision — Check physical stop at the admitted anchor.
+    async fn verify_anchor_stopped(&self) -> Result<(), Self::Error> {
+        self.update
+            .adapter
+            .verify_suspended_runtime(self.anchor)
+            .await
+            .map_err(adapter_error)
+    }
+}
 
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
@@ -99,9 +225,10 @@ impl NativeImageUpdate {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-        {
+        if !matches!(
+            image_leg(ctx.lease.op_kind, ctx.lease.phase),
+            Some(ImageLeg::Anchor)
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         let (sandbox, target) = self
@@ -124,29 +251,17 @@ impl NativeImageUpdate {
         {
             Some(reserved) => reserved,
             None => {
-                let closed_launch = self
-                    .close_launch(ctx, &original, ImageUpdateEffect::StartTarget)
-                    .await?;
-                let source = if self
-                    .adapter
-                    .verify_suspended_runtime(&original)
-                    .await
-                    .is_ok()
-                {
-                    &original
-                } else if closed_launch.is_some() {
-                    self.ensure_suspended(ctx, &successor, ImageUpdateEffect::SuspendTarget)
-                        .await?;
-                    &successor
-                } else {
-                    self.suspend_original(
-                        ctx,
-                        &sandbox,
-                        &original,
-                        ImageUpdateEffect::SuspendRollbackSource,
-                    )
-                    .await?;
-                    &original
+                let stopped = stop_before_anchor(&FailedTarget {
+                    update: self,
+                    ctx,
+                    sandbox: &sandbox,
+                    original: &original,
+                    target: &successor,
+                })
+                .await?;
+                let (source, closed_launch) = match stopped {
+                    StoppedSource::Original { closed_launch } => (&original, closed_launch),
+                    StoppedSource::Target { closed_launch } => (&successor, Some(closed_launch)),
                 };
                 let finality = ImageUpdateTargetFinality {
                     operation_id: target.operation_id.clone(),
@@ -203,22 +318,18 @@ impl NativeImageUpdate {
                 .await
             })
             .await;
-            match reopened {
-                Ok(Ok(receipt)) => {
+            match anchor_after_attempt(reopened.ok()) {
+                AnchorNext::PublishReopen(receipt) => {
                     return Ok(Some((
                         rollback_proof(&receipt.context, &leg.target_finality)?,
                         ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
                     )));
                 }
-                Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
-                Ok(Err(error @ PhaseBError::RetainedRuntimeUnverified)) => return Err(error),
-                Ok(Err(
-                    PhaseBError::RetryAfter(_)
-                    | PhaseBError::RetryNativeHomeAt { .. }
-                    | PhaseBError::Fatal
-                    | PhaseBError::CreateCredentialExpiry,
-                ))
-                | Err(_) => {
+                AnchorNext::Yield => return Ok(None),
+                AnchorNext::RetainedRuntimeUnverified => {
+                    return Err(PhaseBError::RetainedRuntimeUnverified);
+                }
+                AnchorNext::ReadServerTime => {
                     if self
                         .remaining_rollback_time(leg.deadline_at_ms)
                         .await?
@@ -229,71 +340,59 @@ impl NativeImageUpdate {
                 }
             }
         }
-        let anchor_dispatched = self
+        let closed_launch = self
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
-            .await?
-            .is_some();
+            .await?;
         let anchor = image_runtime(&original, &target.original.runtime_version, leg.generation);
         let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
             // The anchor may have stopped or the previous park may already have applied.
             suspended_anchor(target.original, leg.generation)
         } else {
-            match self.adapter.verify_suspended_runtime(source).await {
-                Ok(()) if Some(source.generation) == target.original.provision_generation => {
-                    target.original
-                }
-                Ok(()) => {
+            let observed = self
+                .adapter
+                .verify_suspended_runtime(source)
+                .await
+                .map_err(adapter_error);
+            match anchor_park_source(
+                observed,
+                target.original.provision_generation,
+                source.generation,
+                closed_launch,
+            ) {
+                AnchorPark::KeepOriginal => target.original,
+                AnchorPark::ParkSource => {
                     let policy = self
                         .adapter
                         .retained_startup_policy()
                         .ok_or(PhaseBError::Fatal)?;
-                    let predecessor = policy
-                        .inspect_retained_startup_policy(source)
-                        .await
-                        .map_err(adapter_error)?;
-                    // Recheck the exact reservation under current custody after
-                    // provider observation. The provider fences the mutation
-                    // against the observed stopped UID and resource version.
-                    if self
-                        .store
-                        .read_anchored_image_rollback(ctx)
-                        .await
-                        .map_err(store_error)?
-                        .as_ref()
-                        != Some(&leg)
-                    {
+                    let parked = park_image_anchor(&AnchorParkAttempt {
+                        update: self,
+                        ctx,
+                        source,
+                        anchor: &anchor,
+                        original_image: &target.original.runtime_version,
+                        policy,
+                        read: || async {
+                            let current = self
+                                .store
+                                .read_anchored_image_rollback(ctx)
+                                .await
+                                .map_err(store_error)?;
+                            Ok(leg.matches_reservation(current.as_ref()))
+                        },
+                    })
+                    .await?;
+                    if !parked {
                         return Ok(None);
                     }
-                    let key = ctx.keys().supervisor_operation_key("update.park_original");
-                    crate::sandbox::worker::require_sandbox_provider_placement(ctx)?;
-                    policy
-                        .park_retained_runtime_policy(
-                            source,
-                            &RetainedStartupPolicyUpgrade {
-                                operation_id: key.as_str(),
-                                predecessor: &predecessor,
-                                target_image: &target.original.runtime_version,
-                                successor_generation: leg.generation,
-                                journal_recovery: predecessor.journal_recovery,
-                            },
-                        )
-                        .await
-                        .map_err(adapter_error)?;
-                    self.adapter
-                        .verify_suspended_runtime(&anchor)
-                        .await
-                        .map_err(adapter_error)?;
                     suspended_anchor(target.original, leg.generation)
                 }
-                Err(error @ layer3_adapter::AdapterError::StaleFence { .. }) => {
-                    return Err(adapter_error(error));
-                }
-                Err(_) if anchor_dispatched => {
+                AnchorPark::SuspendAnchor => {
                     self.ensure_suspended(ctx, &anchor, ImageUpdateEffect::SuspendAnchor)
                         .await?;
                     suspended_anchor(target.original, leg.generation)
                 }
-                Err(error) => return Err(adapter_error(error)),
+                AnchorPark::Refuse(error) => return Err(error),
             }
         };
         Ok(Some((
@@ -310,13 +409,7 @@ impl NativeImageUpdate {
             .sandbox_phases("rotating")
             .server_time_ms()
             .await
-            .map(|now| {
-                deadline_ms
-                    .checked_sub(now)
-                    .filter(|remaining| *remaining > 0)
-                    .and_then(|remaining| u64::try_from(remaining).ok())
-                    .map(Duration::from_millis)
-            })
+            .map(|now| anchor_budget_ms(deadline_ms, now).map(Duration::from_millis))
             .map_err(store_error)
     }
 
@@ -332,9 +425,11 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;
-        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| permit.as_ref() != Some(&replay))
-        {
+        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?.is_some_and(|replay| {
+            permit
+                .as_ref()
+                .is_none_or(|stored| !stored.matches_permit(&replay))
+        }) {
             return Err(PhaseBError::CustodyLost);
         }
         if let Some(permit) = &permit {

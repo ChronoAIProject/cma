@@ -194,7 +194,23 @@ pub(super) fn lifecycle_sandbox_advanced(
     false
 }
 
+// formal: no decision — Borrow the existing binding including its exact bind time.
+fn published_binding(
+    binding: &crate::sandbox::RuntimeBinding,
+) -> cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding<'_> {
+    cma_operation_runner::fenced_timeout::image_update_rules::PublishedBinding {
+        runtime: &binding.runtime_id,
+        generation: binding.provision_generation,
+        boot: binding.boot_id.as_deref(),
+        image: &binding.runtime_version,
+        bound_at: &binding.bound_at,
+    }
+}
+
 fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
+    };
     let (Some(target), Some(home), Some(binding)) = (
         current.admitted_runtime_update_target(),
         current.retained_home_recovery(),
@@ -203,43 +219,33 @@ fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool 
         return false;
     };
     let invalid = || SandboxModelError::invalid_value("sandbox.runtime_update");
-    let Some(generation) = binding.provision_generation else {
-        return false;
-    };
-    if home.resume_pause.is_some()
-        || current.needs_service_access_credential()
-        || current.require_unpublished_runtime_quiescence().is_err()
-        || current.lifecycle.unpublished_recovery.is_some()
-        || current.lifecycle.rollback_image.is_none()
-        || !valid_runtime_binding(binding, &binding.bound_at)
-        || binding.runtime_version != target
-        || binding.boot_id.is_none()
-        || generation <= home.source_generation
-    {
-        return false;
-    }
+    let original = current.retained_runtime_binding();
+    let plan = memory_image_binding(
+        MemoryImageEvidence {
+            target,
+            source_generation: home.source_generation,
+            high_water: current.lifecycle.runtime_generation_high_water,
+            original: original.map(|binding| binding.runtime_version.as_str()),
+            rollback_image: current.lifecycle.rollback_image.as_deref(),
+            at,
+            resume_pause: home.resume_pause.is_some(),
+            needs_credential: current.needs_service_access_credential(),
+            quiescent: current.require_unpublished_runtime_quiescence().is_ok(),
+            unpublished: current.lifecycle.unpublished_recovery.is_some(),
+            valid_binding: valid_runtime_binding(binding, &binding.bound_at),
+            retained_transition: current.admitted_retained_runtime_transition().is_some(),
+            provisioning: current.lifecycle.runtime_provision.is_some(),
+        },
+        published_binding(binding),
+        current.runtime.as_ref().map(published_binding),
+    );
     let mut expected = current.clone();
     let mut publish = || -> Result<(), SandboxModelError> {
-        if current.runtime.as_ref() == Some(binding) {
-            if generation != current.lifecycle.runtime_generation_high_water {
-                return Err(invalid());
-            }
-        } else {
-            let original = current.retained_runtime_binding().ok_or_else(invalid)?;
-            if current.admitted_retained_runtime_transition().is_some()
-                || current.lifecycle.runtime_provision.is_some()
-                || generation
-                    != current
-                        .lifecycle
-                        .runtime_generation_high_water
-                        .checked_add(1)
-                        .ok_or_else(invalid)?
-                || current.lifecycle.rollback_image.as_deref()
-                    != Some(original.runtime_version.as_str())
-                || binding.bound_at != at
-            {
-                return Err(invalid());
-            }
+        if matches!(plan, MemoryImageWrite::Refuse) {
+            return Err(invalid());
+        }
+        if let MemoryImageWrite::Bind(generation) = plan {
+            let original = original.ok_or_else(invalid)?;
             expected.runtime = None;
             expected.lifecycle.suspended_runtime = Some(Box::new(original.clone()));
             expected.validate_resumed_binding(binding)?;
