@@ -62,7 +62,7 @@ pub open spec fn assigned_terms_rule(
         Err(AssignRefusal::NotAdmitted) => !admitted,
         Err(AssignRefusal::Lease) => admitted && !(i64::MIN <= now_ms + duration_ms <= i64::MAX),
         Err(AssignRefusal::Deadline) => {
-            &&& admitted
+            &&& admitted && i64::MIN <= now_ms + duration_ms <= i64::MAX
             &&& (budget_ms matches Some(budget_ms) && !(i64::MIN <= now_ms + budget_ms <= i64::MAX))
         },
     }
