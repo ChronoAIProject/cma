@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, turn_log_matches,
-    BindDecision, BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep, BindLog, BindWrite,
-    ObservedOperation, ProposedBind, TurnOwner,
+    turn_payload_matches, BindDecision, BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep,
+    BindLog, BindPayload, BindWrite, IntentFields, MetadataFields, ObservedOperation, ProposedBind,
+    TurnOwner,
 };
 
 use crate::sandbox::store::AgentConversationMutation;
@@ -168,7 +169,7 @@ pub fn bind_command_dispatch(
         }
         _ => return Err(CommandLedgerError::Conflict),
     }
-    let mut expected_metadata = Vec::new();
+    let mut expected_metadata = None;
     let effective = command.effective_command()?;
     let previous_task = &current.conversation.observations.task_acceptance;
     let task = if let Some(intent) = effective.task_acceptance() {
@@ -263,10 +264,7 @@ pub fn bind_command_dispatch(
                 _ => return Err(CommandLedgerError::Conflict),
             }
             if step == BindInputStep::MessageWithMetadata {
-                expected_metadata.push(AgentLogKind::TurnMetadataSet {
-                    turn_sequence: operation.turn_sequence,
-                    metadata: metadata.clone(),
-                });
+                expected_metadata = Some(metadata);
             }
             let text = convert(input.clone())?;
             (AgentOperationIntent::send_message(&text), Some(text))
@@ -342,19 +340,49 @@ pub fn bind_command_dispatch(
         .agent_logs
         .iter()
         .filter_map(|kind| match kind {
-            AgentLogKind::OwnerMessage { content } => Some(content),
+            AgentLogKind::OwnerMessage { content } => Some(content.as_str()),
             _ => None,
         })
         .collect();
-    let actual_metadata: Vec<_> = mutation
+    let expected_items = expected_metadata.map(|metadata| {
+        metadata
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect::<Vec<_>>()
+    });
+    let expected = expected_items.as_ref().map(|items| MetadataFields {
+        turn: operation.turn_sequence,
+        items,
+    });
+    let actual_rows: Vec<_> = mutation
         .agent_logs
         .iter()
-        .filter(|kind| matches!(kind, AgentLogKind::TurnMetadataSet { .. }))
+        .filter_map(|kind| match kind {
+            AgentLogKind::TurnMetadataSet { turn_sequence, metadata } => {
+                let items = metadata.iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>();
+                Some((*turn_sequence, items))
+            }
+            _ => None,
+        })
+        .collect();
+    let actual_metadata: Vec<_> = actual_rows.iter()
+        .map(|(turn, items)| MetadataFields { turn: *turn, items })
         .collect();
     let evidence = BindEvidence::Payload {
-        intent: operation.intent == intent,
-        text: actual_text == text.iter().collect::<Vec<_>>(),
-        metadata: actual_metadata == expected_metadata.iter().collect::<Vec<_>>(),
+        intent: turn_payload_matches(BindPayload::Intent {
+            expected: intent_fields(&intent),
+            observed: intent_fields(&operation.intent),
+        }),
+        text: turn_payload_matches(BindPayload::Text {
+            expected: text.as_deref(),
+            observed: &actual_text,
+        }),
+        metadata: turn_payload_matches(BindPayload::Metadata {
+            expected,
+            observed: &actual_metadata,
+        }),
         revision: command.revision,
     };
     let revision = match turn_bind_write(evidence) {
@@ -375,4 +403,23 @@ pub fn bind_command_dispatch(
     command.work.dispatch = Some(dispatch.clone());
     command.validate()?;
     Ok(dispatch)
+}
+
+// formal: no decision — Borrow the command intent's tag and exact typed payload fields.
+fn intent_fields(intent: &AgentOperationIntent) -> IntentFields<'_> {
+    let (value, decision) = match intent {
+        AgentOperationIntent::SendMessage { payload_sha256 }
+        | AgentOperationIntent::Steer { payload_sha256 } => (Some(payload_sha256.as_str()), None),
+        AgentOperationIntent::AnswerApproval { approval_id, decision } => {
+            (Some(approval_id.as_str()), Some(decision.as_str()))
+        }
+        AgentOperationIntent::Interrupt
+        | AgentOperationIntent::UpdateSettings { .. }
+        | AgentOperationIntent::RefreshContext { .. } => (None, None),
+    };
+    IntentFields {
+        kind: intent.kind().wire_tag(),
+        value,
+        decision,
+    }
 }
