@@ -648,6 +648,13 @@ mod tests {
             unreadable(),
             Err(SandboxStoreError::Unavailable(_))
         ));
+        let overflow = SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_millis(i64::MAX as u64 + 1))
+            .expect("positive wall time exists outside the stored millisecond range");
+        assert!(matches!(
+            time_ms(overflow),
+            Err(SandboxStoreError::Unavailable(_))
+        ));
         assert_eq!(
             wait_for_control_custody_loss(None, &lease, &unreadable).await,
             Err(())

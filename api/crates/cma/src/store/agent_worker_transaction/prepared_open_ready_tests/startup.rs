@@ -686,6 +686,7 @@ pub(super) async fn assert_exact_startup_ready_readback(
         .await
         .unwrap()
         .unwrap();
+    crate::store::agent_runtime_attachment::assert_startup_attachment_shape(&agent, claim, proof);
     let receipt = agent.get_document("startup_ready_receipt").unwrap();
     let event: layer2_core::sandbox::SandboxEvent =
         mongodb::bson::deserialize_from_bson(receipt.get("sandbox_event").unwrap().clone())

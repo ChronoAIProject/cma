@@ -436,6 +436,72 @@ fn invalid() -> SandboxStoreError {
 }
 
 #[cfg(test)]
+pub(super) fn assert_startup_attachment_shape(
+    row: &Document,
+    claim: &AgentStartupClaim,
+    proof: &AgentStartupReady,
+) {
+    let owner = OwnershipToken {
+        agent_id: claim.agent.id.clone(),
+        instance_id: claim.lease.owner_member.clone(),
+        epoch: claim.receiver_epoch.unwrap(),
+        protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+    };
+    let agent = super::agents::read_agent(row).unwrap();
+    let attachment = decode(row.get_document(FIELD).unwrap()).unwrap();
+    let check = |seen: &Document, claim: &AgentStartupClaim| {
+        matches_startup(seen, &owner, &agent, &attachment, claim, proof)
+    };
+    assert_eq!(check(row, claim), Ok(true));
+
+    for field in [
+        "op_lease",
+        "agent_settled_operation",
+        "startup_ready_receipt",
+    ] {
+        let mut changed = row.clone();
+        changed.insert(field, "not a document");
+        assert_eq!(check(&changed, claim), Err(invalid()), "{field}");
+        changed.remove(field);
+        assert_eq!(check(&changed, claim), Ok(false), "{field}");
+    }
+    for (parent, field) in [
+        ("agent_settled_operation", "operation_id"),
+        ("startup_ready_receipt", "operation_id"),
+        ("startup_ready_receipt", "owner_member"),
+        ("startup_ready_receipt", "agent_created_at"),
+        ("startup_ready_receipt", "open_request_sha256"),
+    ] {
+        let mut changed = row.clone();
+        changed
+            .get_document_mut(parent)
+            .unwrap()
+            .insert(field, 17_i64);
+        assert_eq!(check(&changed, claim), Err(invalid()), "{parent}.{field}");
+        changed.get_document_mut(parent).unwrap().remove(field);
+        assert_eq!(check(&changed, claim), Ok(false), "{parent}.{field}");
+    }
+
+    let mut claim = claim.clone();
+    claim
+        .sandbox
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .volume_id = "changed-fixture-volume".into();
+    assert!(matches!(
+        check(row, &claim),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    claim.sandbox.lifecycle.home = None;
+    assert_eq!(check(row, &claim), Ok(false));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
