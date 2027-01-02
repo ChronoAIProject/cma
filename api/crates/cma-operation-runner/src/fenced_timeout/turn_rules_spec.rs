@@ -654,4 +654,14 @@ pub open spec fn turn_attachment_result(
             && nanos >= initial && nanos >= floor && (nanos == initial || nanos == floor)),
     }
 }
+
+pub open spec fn turn_held_result(
+    record: HeldCommand<'_>, claim: TurnClaim<'_>, now: Option<u64>, allowed: bool,
+) -> bool {
+    let attached = record.agent@ == claim.agent@ && record.command@ == claim.command@ && !record.terminal;
+    let holder = record.lease matches Some((held, Some(end))) && now matches Some(at)
+        && held.agent@ == claim.agent@ && held.command@ == claim.command@
+        && held.holder@ == claim.holder@ && held.fence == claim.fence && at < end;
+    allowed <==> attached && holder
+}
 }

@@ -1,12 +1,7 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -653,5 +653,5 @@
+@@ -653,3 +653,3 @@
          AttachmentStep::Append(nanos) => waiting && append && (delay matches Some(initial)
 -            && nanos >= initial && nanos >= floor && (nanos == initial || nanos == floor)),
--    }
--}
--}
 +            && (nanos == initial || nanos == floor)),
-+    }
-+}
-+}
+     }

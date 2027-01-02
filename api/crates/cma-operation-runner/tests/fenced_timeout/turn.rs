@@ -1451,3 +1451,19 @@ fn attachment_wait_preserves_the_append_fallback_only() {
     assert_eq!(turn_attachment(true, true, Some(5), 5), Append(5));
     assert_eq!(turn_attachment(true, true, Some(7), 5), Append(7));
 }
+
+#[test]
+fn only_the_live_claim_can_change_the_nonterminal_row() {
+    let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 2 };
+    let row = HeldCommand { agent: "a", command: "i", terminal: false, lease: Some((claim, Some(5))) };
+    assert!(turn_held(row, claim, Some(4)));
+    assert!(!turn_held(row, claim, Some(5)));
+    assert!(!turn_held(row, claim, None));
+    assert!(!turn_held(HeldCommand { terminal: true, ..row }, claim, Some(4)));
+    assert!(!turn_held(HeldCommand { agent: "b", ..row }, claim, Some(4)));
+    assert!(!turn_held(HeldCommand { command: "j", ..row }, claim, Some(4)));
+    assert!(!turn_held(HeldCommand { lease: Some((claim, None)), ..row }, claim, Some(4)));
+    assert!(!turn_held(HeldCommand { lease: None, ..row }, claim, Some(4)));
+    assert!(!turn_held(row, TurnClaim { holder: "x", ..claim }, Some(4)));
+    assert!(!turn_held(row, TurnClaim { fence: 3, ..claim }, Some(4)));
+}

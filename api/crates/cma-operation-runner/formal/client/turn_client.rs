@@ -768,4 +768,21 @@ pub fn check_turn_attachment(waiting: bool, append: bool, delay: Option<u128>, f
         && (longer matches AttachmentStep::Append(n) && n == 7);
     assert(exact); // checks turn_attachment_result with turn_client::check_turn_attachment in fenced_timeout::turn::attachment_wait_preserves_the_append_fallback_only
 }
+
+pub fn check_turn_held(record: HeldCommand<'_>, claim: TurnClaim<'_>, now: Option<u64>) {
+    let allowed = turn_held(record, claim, now);
+    let wanted = TurnClaim { agent: "a", command: "i", holder: "h", fence: 2 };
+    let held = HeldCommand { agent: "a", command: "i", terminal: false, lease: Some((wanted, Some(5))) };
+    let timely = turn_held(held, wanted, Some(4));
+    let expired = turn_held(held, wanted, Some(5));
+    let stale = turn_held(held, TurnClaim { fence: 3, ..wanted }, Some(4));
+    let missing = turn_held(held, wanted, None);
+    let terminal = turn_held(HeldCommand { terminal: true, ..held }, wanted, Some(4));
+    let ghost exact = (allowed ==> record.agent@ == claim.agent@ && record.command@ == claim.command@
+        && !record.terminal && (record.lease matches Some((lease, Some(end))) && now matches Some(at)
+            && lease.agent@ == claim.agent@ && lease.command@ == claim.command@
+            && lease.holder@ == claim.holder@ && lease.fence == claim.fence && at < end))
+        && timely && !expired && !stale && !missing && !terminal;
+    assert(exact); // checks turn_held_result with turn_client::check_turn_held in fenced_timeout::turn::only_the_live_claim_can_change_the_nonterminal_row
+}
 }

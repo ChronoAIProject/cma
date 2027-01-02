@@ -1971,3 +1971,30 @@ pub fn turn_attachment(waiting: bool, append: bool, delay: Option<u128>, floor: 
         AttachmentStep::Append(nanos)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HeldCommand<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub terminal: bool,
+    pub lease: Option<(TurnClaim<'a>, Option<u64>)>,
+}
+
+// Rule — Only a live claim attached to the same nonterminal command can change the row.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures turn_held_result(record, claim, now, allowed),
+))]
+pub fn turn_held(record: HeldCommand<'_>, claim: TurnClaim<'_>, now: Option<u64>) -> bool {
+    if record.agent != claim.agent || record.command != claim.command || record.terminal {
+        return false;
+    }
+    let Some((held, Some(end))) = record.lease else {
+        return false;
+    };
+    let Some(at) = now else {
+        return false;
+    };
+    held.agent == claim.agent && held.command == claim.command
+        && held.holder == claim.holder && held.fence == claim.fence && at < end
+}
