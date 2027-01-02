@@ -24,7 +24,7 @@ pub fn cancellation_read_keeps_human_authority_and_refuses_channel() {
     let current = queued_cancellation_caller(true, &human);
     let revoked = queued_cancellation_caller(false, &human);
     let channel_access = queued_cancellation_caller(true, &channel);
-    assert(current && !revoked && !channel_access); // checks queued_cancellation_caller_rule with queued_cancellation_read_rules::cancellation_read_keeps_human_authority_and_refuses_channel in queued_cancellation_read_rules::cancellation_read_keeps_human_authority_and_refuses_channel
+    assert(current && !revoked && !channel_access); // checks queued_cancellation_caller_rule with queued_cancellation_read_rules_client::cancellation_read_keeps_human_authority_and_refuses_channel in queued_cancellation_read_rules::cancellation_read_keeps_human_authority_and_refuses_channel
 }
 
 }
