@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/remove_workspace_store.rs
++++ b/src/fenced_timeout/remove_workspace_store.rs
+@@ -30,2 +30,2 @@
+         Ok(value) => Some(value),
+-        Err(_) => None,
++        Err(_) => Some(true),
