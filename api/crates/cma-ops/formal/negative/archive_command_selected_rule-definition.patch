@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_command_selected_rule(first: Option<&str>, selected: bool) -> bool {
+-    selected == (first matches Some(flag) && flag@ == "--retirement-archive"@)
++    selected == (first matches Some(flag) && flag@ == "--retirement-archive"@) || selected
+ }

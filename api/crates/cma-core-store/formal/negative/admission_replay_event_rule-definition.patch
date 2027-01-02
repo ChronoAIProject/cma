@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -58,5 +58,5 @@
+         replayed_id: &str, created: Option<(&str, E)>, event: Option<E>,
+     ) -> bool {
+-        &&& ((event is Some) <==> (created matches Some((id, _)) && id@ == replayed_id@))
++        &&& ((event is Some) <==> (created matches Some((_, _))))
+         &&& (event matches Some(value) ==> (created matches Some((_, original)) && value == original))
+     }

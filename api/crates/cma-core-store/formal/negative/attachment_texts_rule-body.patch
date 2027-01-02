@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -151,3 +151,3 @@
+ pub fn texts_accepted(runtime: bool, conversation: bool, boot: &[u8], operation: &[u8]) -> bool {
+-    runtime && conversation && hex_accepted(boot, 32) && hex_accepted(operation, 64)
++    (runtime || conversation) && hex_accepted(boot, 32) && hex_accepted(operation, 64)
+ }

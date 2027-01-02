@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -139,3 +139,3 @@
+         (AgentStatus::Stopping, Some(_)) => Some(ControlKind::Stop),
+-        (AgentStatus::Deleting, None) => Some(ControlKind::Delete),
++        (AgentStatus::Deleting, _) => Some(ControlKind::Delete),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -260,3 +260,3 @@
+ pub fn expiry_millis(now: i64, lifetime: i64) -> Option<i64> {
+-    let millis = (now as i128 + lifetime as i128) * 1000;
++    let millis = (now as i128 + lifetime as i128) * 100;
+     if millis < i64::MIN as i128 || millis > i64::MAX as i128 {

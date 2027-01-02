@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules.rs
++++ b/src/agent_observation_lease/custody_rules.rs
+@@ -113,3 +113,3 @@
+ pub fn extension_live(expires: i64, now: i64, duration: i64) -> bool {
+-    expires as i128 >= now as i128 + duration as i128
++    expires as i128 > now as i128 + duration as i128
+ }

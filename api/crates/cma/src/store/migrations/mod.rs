@@ -19,6 +19,7 @@ mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
 mod command_review_index;
+pub(in crate::store) mod credit_standing;
 pub(in crate::store) mod guild_events;
 pub(in crate::store) mod guild_launch;
 pub(in crate::store) mod guild_launch_marks;
@@ -68,7 +69,7 @@ pub(in crate::store) async fn require_command_cohort_index(
         })
         .await
         .map_err(|_| "Command cohort collection unavailable")?;
-    crate::store::agent_log_segments::capture::preview_budget::catalog_response(&response)?;
+    cma_core_store::agent_log_segments::preview_budget::catalog_response(&response)?;
     let specifications = index_inventory::entries(&response)?;
     let [specification] = specifications.as_slice() else {
         return Err("Command cohort collection is missing");

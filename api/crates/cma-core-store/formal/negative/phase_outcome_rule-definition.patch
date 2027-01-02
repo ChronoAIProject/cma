@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules_spec.rs
++++ b/src/sandbox_transactions/phase_write_rules_spec.rs
+@@ -19,5 +19,5 @@
+     &&& (outcome is ConfirmedByReadback) == (result is Replayed)
+     &&& (outcome is Refused) == (result is Refused)
+-    &&& (outcome is Aborted) == phase_transient_failure(result)
++    &&& (outcome is Aborted) ==> phase_transient_failure(result)
+ }
+ 

@@ -167,17 +167,12 @@ fn completed_expiry_precedes_fingerprint_validation() {
 }
 
 #[test]
-fn only_current_schema_and_single_write_duplicates_are_accepted() {
-    use cma_core_store::operation_claims::rules::{
-        operation_schema_matches, single_write_duplicate_key,
-    };
+fn only_current_schema_is_accepted() {
+    use cma_core_store::operation_claims::rules::operation_schema_matches;
 
     assert!(!operation_schema_matches(0));
     assert!(operation_schema_matches(1));
     assert!(!operation_schema_matches(2));
-    assert!(single_write_duplicate_key(Some(11000)));
-    assert!(!single_write_duplicate_key(Some(11001)));
-    assert!(!single_write_duplicate_key(None));
 }
 
 #[test]
@@ -435,7 +430,7 @@ fn clock_offset_and_outcome_expiry_keep_their_direction_and_rows() {
 
 #[tokio::test]
 async fn the_store_port_forwards_one_reservation_and_its_completion() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
 
     let claim = OperationClaim::new(
         SubjectId("owner".into()),

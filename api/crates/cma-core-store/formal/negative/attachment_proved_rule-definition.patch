@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -139,3 +139,3 @@
+     result == {
+-        &&& receipt && target
++        &&& receipt || target
+         &&& repeated.worktree && repeated.first_command

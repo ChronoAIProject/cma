@@ -97,6 +97,8 @@ pub struct FeatureFlags {
     pub active_log_proofs: bool,
     pub legacy_answer_proofs: bool,
     pub guild_shares: bool,
+    pub automatic_notifications: bool,
+    pub notifications_enabled: bool,
     pub bounded_transcript_reads: bool,
     pub privacy_export_enabled: bool,
     pub bounded_usage_reads: bool,

@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "lifecycle_cleanup::removal_evidence_is_found_at_every_path"
+}

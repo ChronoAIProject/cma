@@ -1,7 +1,9 @@
 import { isBotRoute, type AppRoute } from './routing/routes';
 import type { SidebarLink } from './shell/Sidebar';
+import { notificationCopy } from './vocabulary/notificationCopy';
 import {
   IconAgentPresetOutline16,
+  IconBellOutline16,
   IconBranchOutline16,
   IconFolderOpenOutline16,
   IconGoalOutline16,
@@ -21,14 +23,34 @@ export function consoleLinks(
     triggers,
     artifacts,
     operations,
+    notifications,
+    unreadNotifications,
   }: {
     readonly triggers?: boolean;
     readonly artifacts?: boolean;
     readonly operations?: boolean;
+    readonly notifications?: boolean;
+    readonly unreadNotifications?: number;
   },
 ): SidebarLink[] {
   const gateway = route.kind === 'event_gateway' || isBotRoute(route);
+  const copy = notificationCopy();
   return [
+    ...(notifications
+      ? [
+          {
+            id: 'notifications',
+            label: copy.inbox,
+            lang: copy.lang,
+            accessibleLabel:
+              unreadNotifications === undefined ? undefined : copy.bellLabel(unreadNotifications),
+            icon: <IconBellOutline16 />,
+            route: { kind: 'notifications' } as const,
+            current: route.kind === 'notifications',
+            badge: unreadNotifications,
+          },
+        ]
+      : []),
     ...(gateway
       ? [
           {

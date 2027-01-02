@@ -32,13 +32,6 @@ spec fn day_places(places: nat) -> int
     }
 }
 
-proof fn day_places_bound(places: nat)
-    requires places <= 10,
-    ensures day_places(places) <= 10_000_000_000,
-{
-    reveal_with_fuel(day_places, 12);
-}
-
 pub open spec fn creation_key_rule(
     key: Seq<u8>, result: Option<CreationKeyFields>,
 ) -> bool {

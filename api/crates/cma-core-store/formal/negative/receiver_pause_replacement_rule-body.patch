@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -171,3 +171,2 @@
+         && stored_text(end.phase, "executing")
+-        && end.fence == Some(lease.fence)
+         && full_digest(end.digest);

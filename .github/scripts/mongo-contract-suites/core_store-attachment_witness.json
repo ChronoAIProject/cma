@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "attachment_witness::a_stored_first_command_needs_a_positive_release"
+}

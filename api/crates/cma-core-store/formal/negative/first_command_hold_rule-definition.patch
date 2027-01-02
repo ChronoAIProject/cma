@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -98,3 +98,3 @@
+     same <==> match stored {
+-        StoredHold::Null => actual is None,
++        StoredHold::Null => true,
+         StoredHold::Key(key) => same_name(actual, key),

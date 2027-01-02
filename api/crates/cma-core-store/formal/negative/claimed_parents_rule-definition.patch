@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -28,3 +28,3 @@
+     if claimed {
+-        same_parents && same.ensures((held, claimed_worktree), true)
++        same.ensures((held, claimed_worktree), true)
+     } else {

@@ -1,8 +1,12 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use crate::store::credit_admission_rules::command_credit_dispatch;
+use cma_core_store::credit_standing::owner_pause::{
+    credit_dispatch_route, credit_dispatch_write_accepted, CreditDispatchRoute,
+};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
-    CommandDispatch, CommandFailure, CommandLedgerError,
+    CommandDispatch, CommandFailure, CommandLedgerError, CreditInterruptReservation,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
@@ -12,6 +16,7 @@ use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
 use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use super::credit_command_kind::command_kind_for_credit;
 use super::{records, startup::startup_identity, worker_apply, ApplyError};
 
 mod revive_admission;
@@ -375,6 +380,7 @@ async fn revive_agent_status(
         .map_err(|_| CommandLedgerError::Corrupt.into())
 }
 
+// formal: blocked — Bind the command, lane and dispatch on the original writer session. | MongoDB driver | Route credit authorization through credit_dispatch_route and retain the existing ordinary custody and audit writes. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 pub(in crate::store) async fn bind(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -382,7 +388,14 @@ pub(in crate::store) async fn bind(
     mutation: &AgentConversationMutation,
     session: &mut ClientSession,
 ) -> Result<Option<CommandDispatch>, ApplyError> {
+    let credit_fence = mutation
+        .execution_fence
+        .as_ref()
+        .and_then(|fence| fence.credit_interrupt_reservation());
     let Some(claim) = &mutation.command_claim else {
+        if credit_fence.is_some() {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
         if mutation.retires_ended_interrupt() {
             Box::pin(super::reconcile::retire_ended_interrupt(
                 store,
@@ -410,6 +423,56 @@ pub(in crate::store) async fn bind(
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
         super::targeted_control::validate_retained_cancel(&row, &command)?;
     }
+    let cancel = row.get_document("turn_cancel").ok();
+    let reservation_marker = cancel.is_some_and(|row| row.contains_key("credit_stop"));
+    let dispatch_marker = cancel.is_some_and(|row| row.contains_key("credit_stop_dispatch"));
+    let route = match credit_dispatch_route(
+        reservation_marker,
+        dispatch_marker,
+        credit_fence,
+        None,
+        <CreditInterruptReservation as PartialEq>::eq,
+    ) {
+        CreditDispatchRoute::ReadReservation => {
+            let retained = store
+                .read_credit_interrupt_authority_in_session(&command, session)
+                .await?
+                .map(|authority| authority.into_reservation())
+                .transpose()?;
+            credit_dispatch_route(
+                reservation_marker,
+                dispatch_marker,
+                credit_fence,
+                Some(retained.as_ref()),
+                <CreditInterruptReservation as PartialEq>::eq,
+            )
+        }
+        route => route,
+    };
+    let credit_dispatch = match route {
+        CreditDispatchRoute::Ordinary => false,
+        CreditDispatchRoute::Credit => true,
+        CreditDispatchRoute::ReadReservation | CreditDispatchRoute::Refuse => {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+    };
+    if command_credit_dispatch(
+        command_kind_for_credit(&command.receipt.envelope.command),
+        store.credit_standing().is_some(),
+    ) {
+        let row = store
+            .sandboxes
+            .find_one(doc! {"_id": current.sandbox_id.as_str()})
+            .session(&mut *session)
+            .await?
+            .ok_or(CommandLedgerError::NotFound)?;
+        let parent =
+            super::super::sandboxes::read_sandbox(&row).map_err(|_| CommandLedgerError::Corrupt)?;
+        if parent.owner != current.owner {
+            return Err(CommandLedgerError::NotFound.into());
+        }
+        super::reserve::check_work_credit(store, session, &parent, None).await?;
+    }
     super::super::media_uploads::require_continuation(store, &command.receipt.envelope, session)
         .await?;
     let revision = pending.map_or(command.revision, |observed| observed.revision);
@@ -430,6 +493,15 @@ pub(in crate::store) async fn bind(
         mutation,
         &layer2_core::now_rfc3339(),
     )?;
+    if credit_dispatch {
+        if pending.is_some() {
+            worker_apply::write(store, &command, revision, &lane, session).await?;
+        } else {
+            worker_apply::write_command(store, &command, revision, session).await?;
+        }
+        record_credit_dispatch(store, &command, &dispatch, session).await?;
+        return Ok(Some(dispatch));
+    }
     if command.receipt.envelope.has_guild_launch_authority()
         && matches!(
             command.receipt.envelope.command,
@@ -470,6 +542,36 @@ pub(in crate::store) async fn bind(
     Ok(Some(dispatch))
 }
 
+// formal: blocked — Persist the dispatch of the verified internal Interrupt with the original command and claim. | MongoDB driver | Pass the matched count of the guarded dispatch write to credit_dispatch_write_accepted. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+async fn record_credit_dispatch(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    dispatch: &CommandDispatch,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let revision = signed(command.revision, "credit interrupt revision")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    let dispatch = record_bson(dispatch).map_err(|_| CommandLedgerError::Corrupt)?;
+    let write = store
+        .agent_commands
+        .update_one(
+            doc! {
+                "_id": command.receipt.envelope.command_id.as_str(),
+                "revision": revision,
+                "record.work.dispatch": &dispatch,
+                "turn_cancel.credit_stop": { "$exists": true },
+                "turn_cancel.credit_stop_dispatch": { "$exists": false },
+            },
+            doc! { "$set": { "turn_cancel.credit_stop_dispatch": dispatch } },
+        )
+        .session(session)
+        .await?;
+    if !credit_dispatch_write_accepted(write.matched_count) {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    Ok(())
+}
+
 /// The command identity is part of ambiguous-commit proof. Two identical
 /// controls may otherwise have indistinguishable Agent/log receipts.
 pub(in crate::store) async fn matches_snapshot(
@@ -495,6 +597,7 @@ pub(in crate::store) fn domain_error(error: CommandLedgerError) -> SandboxStoreE
     match error {
         CommandLedgerError::Corrupt => SandboxStoreError::Corrupt(error.to_string()),
         CommandLedgerError::Unavailable => SandboxStoreError::Unavailable(error.to_string()),
+        CommandLedgerError::CreditRestricted => SandboxStoreError::CreditRestricted,
         _ => SandboxStoreError::Conflict,
     }
 }

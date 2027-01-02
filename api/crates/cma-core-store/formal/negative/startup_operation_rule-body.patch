@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules.rs
+@@ -28,3 +28,2 @@
+         && stored.fence == claimed.fence
+-        && stored.origin == claimed.origin
+         && stored.owner == claimed.owner

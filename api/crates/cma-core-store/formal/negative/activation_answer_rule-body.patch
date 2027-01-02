@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -68,4 +68,4 @@
+         ActivationAnswer::Current(attached)
+-    } else {
+-        ActivationAnswer::Changed
++    } else {
++        ActivationAnswer::Current(attached)
+     }

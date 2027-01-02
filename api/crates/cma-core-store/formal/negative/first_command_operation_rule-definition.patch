@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn first_command_operation_rule(kind: MajorOpKind, starts: bool) -> bool {
+-    starts <==> kind is StartAgent
++    starts ==> kind is StartAgent
+ }

@@ -148,7 +148,7 @@ impl LifecycleHarness {
             .unwrap(),
         ));
         let records = Arc::new(
-            crate::store::MongoOperationStore::open_for_test(db.client(), db.name())
+            crate::store::open_operation_ledger(db.client(), db.name())
                 .await
                 .unwrap(),
         );

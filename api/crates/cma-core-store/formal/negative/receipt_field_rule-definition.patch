@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -22,3 +22,3 @@
+         ControlKind::Stop => result@ == "control_stop_receipt"@,
+-        ControlKind::Delete => result@ == "control_delete_receipt"@,
++        ControlKind::Delete => true,
+     }

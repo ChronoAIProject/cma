@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules_spec.rs
++++ b/src/ledger_collection_snapshot_rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    if released { result == observed } else { result == Err(unavailable) }
++    if released { result == observed } else { result == Err(unavailable) || result == observed }
+ }

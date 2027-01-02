@@ -1,0 +1,5 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -132,1 +132,1 @@
+-    &&& guards.0 == platform
++    &&& (guards.0 == platform || guards.0 is None)

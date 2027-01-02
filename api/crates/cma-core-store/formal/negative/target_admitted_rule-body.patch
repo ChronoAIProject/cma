@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -44,5 +44,5 @@
+         None => false,
+     };
+-    target.generation == operation.generation
++    target.generation <= operation.generation
+         && target.operation_id == operation.operation_id
+         && target.origin_fence == operation.origin_fence

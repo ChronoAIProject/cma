@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -238,3 +238,3 @@
+         && actual.holder == expected.holder
+-        && actual.epoch == expected.epoch
++        && actual.epoch <= expected.epoch
+         && round.is_empty()

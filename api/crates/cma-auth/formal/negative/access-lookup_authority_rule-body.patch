@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -115,3 +115,3 @@
+         None => {
+-            if person {
++            if !person {
+                 LookupAuthority::Statement

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -179,3 +179,3 @@
+     } else if matches!(predecessor, Some(MajorOpKind::PauseSandbox)) {
+-        PauseSource::Lost
++        PauseSource::Absent
+     } else {

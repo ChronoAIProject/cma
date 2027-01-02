@@ -37,7 +37,13 @@ impl SandboxStore for MongoSandboxStore {
         std::collections::BTreeMap<SandboxId, layer2_core::sandbox::SandboxLifecycleAdmission>,
         SandboxStoreError,
     > {
-        super::failed_admission::read(self, sandboxes).await
+        self.core()
+            .read_sandbox_lifecycle_admissions(
+                sandboxes,
+                read_sandbox,
+                crate::store::sandbox_events::read_event,
+            )
+            .await
     }
 
     async fn retirement_admitted_at(
@@ -367,12 +373,23 @@ impl MongoSandboxStore {
             .map_err(|_| SandboxStoreError::Conflict)?;
         // Even a metadata-only revision must advance the usage watermark;
         // otherwise the next lifecycle edge looks like an unmetered writer gap.
-        super::super::sandbox_usage::save::save(
+        use super::super::sandbox_usage::save;
+        let credit = if self.credit_standing().is_some()
+            && save::starts_runtime_update(&current, &sandbox)
+        {
+            self.fresh_runtime_credit(&current.owner)
+                .await
+                .map_err(super::super::mongo_request_unavailable)?
+        } else {
+            None
+        };
+        save::save_with_credit(
             self,
             expected_revision,
             &sandbox,
             acquisition,
             release,
+            credit.as_ref(),
         )
         .await
     }

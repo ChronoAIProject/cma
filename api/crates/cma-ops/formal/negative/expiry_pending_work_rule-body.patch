@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules.rs
++++ b/src/expiry_supervision_rules.rs
+@@ -62,3 +62,3 @@
+             join_child: true,
+-            spawn_child: false,
++            spawn_child: true,
+         }

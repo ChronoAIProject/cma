@@ -1,7 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -109,3 +109,3 @@
+@@ -108,5 +108,5 @@
+         roles: ArchiveRoots, parent_components: Seq<bool>, result: Result<(), ()>,
      ) -> bool {
--        result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
-+        !has_parent_path ==> result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
+-        let has_parent_path = exists |i: int| 0 <= i < parent_components.len() && #[trigger] parent_components[i];
++        let has_parent_path = exists |i: int| 0 <= i < parent_components.len() && i + 1 == parent_components.len() && #[trigger] parent_components[i];
+         result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
              == (true, true, true, false))

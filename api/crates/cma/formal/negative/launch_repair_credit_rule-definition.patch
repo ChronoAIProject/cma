@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -78,3 +78,3 @@
+     result <==> (observed_owner@ == candidate_owner@ && same_origin
+-        && observed_revision == expected_revision && repairable)
++        && repairable)
+ }

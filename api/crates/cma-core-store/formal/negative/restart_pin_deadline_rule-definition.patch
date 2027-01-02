@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_pin/rules_spec.rs
++++ b/src/agent_control_transaction/restart_pin/rules_spec.rs
+@@ -44,3 +44,3 @@
+         None => headroom < 0 || bound < i64::MIN,
+-        Some(cutoff) => headroom >= 0 && cutoff as int == bound,
++        Some(cutoff) => headroom >= 0 && cutoff as int >= bound,
+     }

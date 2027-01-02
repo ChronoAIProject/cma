@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_write/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn delete_reserve_rule(full: bool, allowed: bool, uses: bool) -> bool {
+-    uses <==> full && allowed
++    uses ==> full && allowed
+ }

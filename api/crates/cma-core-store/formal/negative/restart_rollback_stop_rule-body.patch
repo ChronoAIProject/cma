@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -168,3 +168,3 @@
+         && reserved.authority == Some(rollback.stored_authority);
+-    let stop = effect.authority_fence > rollback.fence
++    let stop = effect.authority_fence >= rollback.fence
+         && effect.live_processes == 0

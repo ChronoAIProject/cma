@@ -1,5 +1,7 @@
+use crate::store::agent_log_segments::transaction_scope::{CreditScope, StoreScope};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::{atomic_update::receiver_epoch, ApplyError};
+use cma_core_store::sandbox_transactions::pause_source::can_admit_inactivity_pause;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
@@ -11,6 +13,12 @@ use super::{
     command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
     RetainedPause, RetainedPauseCause, SameImageRevive,
 };
+
+pub(super) enum PauseCohortStage<'session> {
+    Staged(&'session mut ClientSession, Sandbox),
+    Busy,
+    StandingUnconfirmed,
+}
 
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
@@ -61,15 +69,17 @@ impl MongoSandboxStore {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
             RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
-                let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
-                if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
-                    || expected.profile.always_on == Some(true)
-                {
+                if !can_admit_inactivity_pause(
+                    layer2_core::seconds_from_rfc3339(request.at),
+                    layer2_core::seconds_from_rfc3339(eligible_at),
+                    expected.profile.always_on,
+                ) {
                     return Err(conflict());
                 }
                 ("inactivity", Bson::from(eligible_at))
             }
             RetainedPauseCause::SpendStop => ("spend_stop", Bson::Null),
+            RetainedPauseCause::CreditStop(_) => ("credit_stop", Bson::Null),
         };
         let runtime = expected.runtime.as_ref().ok_or_else(conflict)?;
         let generation = runtime
@@ -141,10 +151,12 @@ impl MongoSandboxStore {
                 admitted_at_ms,
             )
             .await?;
-        let (session, pausing) = self
+        let PauseCohortStage::Staged(session, pausing) = self
             .stage_pause_cohort(scope, expected, &parent, request, &lease)
             .await?
-            .ok_or_else(conflict)?;
+        else {
+            return Err(conflict());
+        };
         Ok((session, pausing, lease))
     }
 
@@ -155,18 +167,19 @@ impl MongoSandboxStore {
         parent: &Document,
         request: RetainedPause<'_>,
         lease: &ActiveOpLease,
-    ) -> Result<Option<(&'session mut ClientSession, Sandbox)>, ApplyError> {
+    ) -> Result<PauseCohortStage<'session>, ApplyError> {
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
         use layer2_core::sandbox::AgentLogEntry;
 
         // A durable command can commit a terminal refusal only before any child has been parked.
-        if scope
-            .pending_legacy_reuse(self, expected)
+        if self
+            .core()
+            .pending_legacy_reuse(&expected.id, scope.session())
             .await
             .map_err(ApplyError::Driver)?
         {
-            return Ok(None);
+            return Ok(PauseCohortStage::Busy);
         }
         self.verify_pause_profile_roster(&mut scope, expected)
             .await?;
@@ -182,6 +195,35 @@ impl MongoSandboxStore {
             .map(read_agent)
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
+        if let RetainedPauseCause::CreditStop(credit) = &request.cause {
+            if !super::credit::drain_ready(expected, &agent_sequence, credit.settled)? {
+                return Ok(PauseCohortStage::Busy);
+            }
+            let sandbox_key = credit
+                .authority
+                .sandbox_key(credit.target)
+                .map_err(ApplyError::Domain)?;
+            if !scope
+                .verify_credit_episode_controls(self, &expected.owner, &sandbox_key, credit.settled)
+                .await
+                .map_err(command_apply_error)?
+            {
+                return Ok(PauseCohortStage::Busy);
+            }
+            if !scope
+                .fence_owner_credit_stop(
+                    self,
+                    &expected.owner,
+                    credit.authority.observation,
+                    credit.target,
+                    super::credit::now_ms()?,
+                )
+                .await
+                .map_err(ApplyError::Driver)?
+            {
+                return Ok(PauseCohortStage::StandingUnconfirmed);
+            }
+        }
         if matches!(
             request.cause,
             RetainedPauseCause::Inactivity { .. } | RetainedPauseCause::SpendStop
@@ -257,7 +299,7 @@ impl MongoSandboxStore {
                     .map_err(command_apply_error)?;
             }
         }
-        Ok(Some((session, pausing)))
+        Ok(PauseCohortStage::Staged(session, pausing))
     }
 
     /// Park the exact idle cohort after the caller stages guarded Op 8 admission.
@@ -272,7 +314,7 @@ impl MongoSandboxStore {
         use super::guarded_error;
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use cma_am_mongo_primitives::guarded::FenceCheck;
+        use cma_core_store::guarded::FenceCheck;
 
         if lease.op_kind != MajorOpKind::UpdateSandboxImage
             || scope

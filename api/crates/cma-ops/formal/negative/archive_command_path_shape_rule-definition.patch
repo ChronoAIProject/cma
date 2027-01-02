@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules_spec.rs
++++ b/src/archive_command_rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn archive_command_path_shape_rule(absolute: bool, has_parent: bool, allowed: bool) -> bool {
+-    allowed == (absolute && !has_parent)
++    allowed == (absolute && !has_parent) || (allowed && absolute)
+ }

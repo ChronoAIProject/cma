@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -67,3 +67,3 @@
+         &&& capacity_text(p.deleted_at) == Some(p.appended_at@) && p.updated_at@ == p.appended_at@
+-        &&& (p.event is Absent || (p.event matches CapacityEvent::Deleted { agent } && agent@ == p.agent@))
++        &&& (p.event is Absent || p.event is Deleted)
+     }

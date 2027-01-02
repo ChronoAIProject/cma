@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
+@@ -101,5 +101,5 @@
+     payloads: &'a [P], target: &'a T, covers: F, covered: bool,
+ ) -> bool {
+-    covered == (exists |i: int| 0 <= i < payloads@.len()
++    covered == (exists |i: int| 0 <= i < payloads@.len() && i + 1 == payloads@.len()
+         && #[trigger] home_payload_matches(payloads, target, covers, i))
+ }

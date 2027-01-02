@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -18,5 +18,5 @@
+ 
+ pub open spec fn claim_cutoff_rule(policy: ClaimPolicy, now_ms: i64, cutoff: Option<i64>) -> bool {
+-    &&& policy is Expired ==> cutoff == Some(now_ms)
++    &&& true
+     &&& !(policy is Expired) ==> cutoff is None
+ }

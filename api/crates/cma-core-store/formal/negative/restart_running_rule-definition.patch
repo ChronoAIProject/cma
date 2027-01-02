@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules_spec.rs
++++ b/src/agent_restart_work/rules_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn restart_running_rule(status: AgentStatus, requested: Option<&str>, result: bool) -> bool {
+-    result <==> status is Restarting && requested is None
++    result ==> status is Restarting && requested is None
+ }

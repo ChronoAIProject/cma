@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn unread_result(position: u64, read_through: u64, marked: bool, result: bool) -> bool {
+-    result == !(marked || position <= read_through)
++    (!(marked || position <= read_through) ==> result) && (marked ==> !result)
+ }

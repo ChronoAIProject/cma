@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn catalog_invocation(arguments: &[String]) -> Result<&str, &'static str> {
+-    if arguments.len() == 2 && arguments[0].as_str() == CATALOG_FLAG {
++    if arguments.len() == 2 {
+         Ok(arguments[1].as_str())

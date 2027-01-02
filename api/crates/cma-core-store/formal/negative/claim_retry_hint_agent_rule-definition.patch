@@ -1,0 +1,5 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -84,1 +84,1 @@
+-    if enabled { result == Some(agent) } else { result is None }
++    if enabled { result == Some(agent) } else { true }

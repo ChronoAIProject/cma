@@ -1,0 +1,7 @@
+--- a/src/snapshot_batched_children/rules.rs
++++ b/src/snapshot_batched_children/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn agent_projection_index() -> usize {
+-    1
++    0
+ }

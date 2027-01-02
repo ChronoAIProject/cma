@@ -1,7 +1,5 @@
 //! MongoDB driver conventions shared by Agent Manager persistence adapters.
 
-pub mod guarded;
-
 pub use cma_kit_mongo::{majority_collection, record_bson, signed, unsigned};
 
 /// MongoDB transaction topology checks used by existing Agent Manager persistence adapters.

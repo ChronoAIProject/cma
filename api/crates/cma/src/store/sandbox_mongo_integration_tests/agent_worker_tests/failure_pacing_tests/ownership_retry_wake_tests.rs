@@ -577,7 +577,7 @@ async fn ownership_retry_hint_new_command_wakes_both_commit_orderings_and_replay
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Hold);
         assert!(matches!(
             store.admit_connection_retry(&candidate, now).await.unwrap(),
-            ConnectionRetryAdmission::Held
+            ConnectionRetryAdmission::PacedUntil(_)
         ));
         assert_eq!(read_hint(&store, &agent).await.as_ref(), Some(&fresh));
         assert_eq!(marker(&store, &agent.id).await, marker_before);

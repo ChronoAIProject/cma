@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -46,3 +46,3 @@
+     &&& view.validation@ == "strict_codec_v1"@
+-    &&& view.lease_present == lease_present
++    &&& view.lease_present ==> lease_present
+ }

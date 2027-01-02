@@ -1,0 +1,6 @@
+--- a/src/connection_recovery_activity/rules.rs
++++ b/src/connection_recovery_activity/rules.rs
+@@ -194,3 +194,2 @@
+         && head.seq == position.last_seq
+-        && clock.seq == head.seq
+         && clock.appended_at == head.appended_at

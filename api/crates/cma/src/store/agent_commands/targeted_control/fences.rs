@@ -9,12 +9,12 @@ use mongodb::{
 };
 
 use super::super::ApplyError;
-use cma_core_store::command_control_resources::TargetRows;
 use super::trace_rejection;
 use crate::store::agent_capacity_recovery::source::envelope_filter;
 use crate::store::sandbox_mongo::{
     record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
+use cma_core_store::command_control_resources::TargetRows;
 
 pub(super) async fn current(
     store: &MongoSandboxStore,
@@ -31,12 +31,13 @@ pub(super) async fn current(
         &request.command.envelope.agent_id,
         Some(request),
         session,
+        false,
     )
     .await?;
     let text_floor = request
         .permits_observed_output_advance()
         .then(|| {
-            crate::store::cancel_output_revisions::floor(
+            cma_core_store::cancel_output_revisions::floor(
                 &agent_row,
                 &agent,
                 request.target.turn_sequence,
@@ -47,7 +48,7 @@ pub(super) async fn current(
     let presentation = request
         .permits_cancel_output_advance()
         .then(|| {
-            crate::store::cancel_output_revisions::presentation_floor(
+            cma_core_store::cancel_output_revisions::presentation_floor(
                 &agent_row,
                 &agent,
                 request.target.turn_sequence,

@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/projection/rules.rs
++++ b/src/trigger_first_messages/projection/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn closes_message(has_ended: bool, was_dispatched: bool, is_first: bool) -> bool {
+-    has_ended && !was_dispatched && is_first
++    has_ended && is_first
+ }

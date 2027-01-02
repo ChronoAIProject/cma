@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/rules_spec.rs
+@@ -37,3 +37,2 @@
+         &&& current.bound_at@ == stored.bound_at@ && hold_text(current.boot_id) == hold_text(stored.boot_id)
+-        &&& current.numbers == stored.numbers
+     }

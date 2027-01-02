@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -153,3 +153,3 @@
+         Err(error) => visited == Err::<(), E>(error),
+-        Ok(SharedTail::Verified(rows)) => visited is Ok && kept == Some(rows),
++        Ok(SharedTail::Verified(rows)) => kept == Some(rows),
+         Ok(SharedTail::OverBudget) => visited is Ok && kept is None,

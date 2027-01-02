@@ -1,0 +1,8 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -303,4 +303,3 @@
+         )
+-        && startup_opened(attached, proved)
+-        && running
++        && (startup_opened(attached, proved) || running)
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_successor_rules_spec.rs
++++ b/src/sandbox_transactions/command_successor_rules_spec.rs
+@@ -32,5 +32,5 @@
+                 SuccessorAuthority::Command => name matches OperationName::Admission(action)
+                     && lifecycle_admission_action_rule(kind, action),
+-                SuccessorAuthority::Control(command) => name == OperationName::Control(command),
++                SuccessorAuthority::Control(command) => name is Control,
+                 SuccessorAuthority::LostRevive { .. } => name matches OperationName::Loss(next)
+                     && next == revision + 1,

@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn lifecycle_origin_rule(origin: LifecycleOrigin<'_>, operation: &str, belongs: bool) -> bool {
+-    &&& (origin.operation is Some ==> belongs == (origin.operation->Some_0@ == operation@))
++    &&& (origin.operation is Some ==> belongs ==> (origin.operation->Some_0@ == operation@))
+     &&& (origin.operation is None ==> belongs == {

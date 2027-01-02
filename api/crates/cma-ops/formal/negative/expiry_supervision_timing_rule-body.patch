@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules.rs
++++ b/src/expiry_supervision_rules.rs
+@@ -43,3 +43,3 @@
+     ExpiryTiming {
+-        tick_seconds: 5,
++        tick_seconds: 6,
+         drain_seconds: 3,

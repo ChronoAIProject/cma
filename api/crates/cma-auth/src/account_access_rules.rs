@@ -95,6 +95,33 @@ pub fn matches_lookup_subject(expected: &SubjectId, observed: &SubjectId) -> boo
     expected.as_str() == observed.as_str()
 }
 
+/// Who answers for the person that asks for a creation outcome.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LookupAuthority {
+    /// The stored sign-in of this person.
+    StoredOwner,
+    /// The signed statement of this person alone.
+    Statement,
+    Refuse,
+}
+
+// Rule — A stored sign-in of the same person always answers for itself. Without one only the signed statement of that person can answer, and the sign-in of another person never does.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_authority_rule(person, stored, result)))]
+pub fn lookup_authority(person: bool, stored: Option<bool>) -> LookupAuthority {
+    match stored {
+        Some(true) => LookupAuthority::StoredOwner,
+        Some(false) => LookupAuthority::Refuse,
+        None => {
+            if person {
+                LookupAuthority::Statement
+            } else {
+                LookupAuthority::Refuse
+            }
+        }
+    }
+}
+
 // Rule — A creation outcome may only be returned under the same owner, same key and live Sandbox capability.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_key_readback_rule(owner, observed_owner, key_id, observed_key, sandbox_access, result)))]
 pub fn creation_key_readback(

@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -252,3 +252,3 @@
+ pub fn names_kind_and_phase(kind: bool, phase: bool) -> bool {
+-    kind && phase
++    kind || phase
+ }

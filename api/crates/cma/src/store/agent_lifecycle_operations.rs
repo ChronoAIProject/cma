@@ -5,29 +5,43 @@
 //! operation without replaying the HTTP request or losing the user-visible
 //! progress history.
 
-use std::time::{Duration, SystemTime};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime},
+};
 
+pub(crate) use cma_core_store::agent_lifecycle_operations::claims::DISCOVERY_BATCH;
+pub(crate) use cma_core_store::agent_lifecycle_operations::writes::LifecycleEvent;
+#[cfg(test)]
+use cma_core_store::agent_lifecycle_operations::writes::MAX_EVENTS;
+use cma_core_store::{
+    agent_lifecycle_operations::{claims::due_or_unset, OperationError},
+    agent_lifecycle_startup::{self, OWNER_KEY_INDEX},
+};
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
     AgentLifecycleConnectionRequired, AgentLifecycleCreateRequest, AgentLifecycleEventView,
     AgentLifecycleOperationView,
 };
-use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
+#[cfg(test)]
+use layer2_core::now_rfc3339;
+use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
-    options::{IndexOptions, ReturnDocument},
+    error::Error,
+    options::IndexOptions,
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
-mod startup;
+mod sign_in;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
 pub(super) use custody::seal_child_admission;
@@ -39,13 +53,7 @@ pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
-const OWNER_KEY_INDEX: &str = "agent_lifecycle_owner_key";
-// Renewable claims advance a durable fence on every acquisition. A
-// crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
-pub(crate) const DISCOVERY_BATCH: usize = 16;
-const MAX_EVENTS: i32 = 32;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,15 +138,6 @@ impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmissi
             selection: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct LifecycleEvent {
-    pub sequence: u64,
-    pub phase: String,
-    pub status: String,
-    pub message: String,
-    pub occurred_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,13 +242,40 @@ pub(crate) struct MongoAgentLifecycleStore {
     admission_settings: Collection<mongodb::bson::Document>,
     pub(crate) global_sandbox_limit: u16,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
+    credit_store: Arc<OnceLock<Arc<super::MongoSandboxStore>>>,
 }
 
 impl MongoAgentLifecycleStore {
+    pub(crate) fn install_credit_store(
+        &self,
+        store: Arc<super::MongoSandboxStore>,
+    ) -> Result<(), &'static str> {
+        self.credit_store
+            .set(store)
+            .map_err(|_| "Agent lifecycle credit store was already installed")
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
         Self::prepare_schema(database).await?;
         Ok(Self::handles(database))
+    }
+
+    pub(in crate::store) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+        schema::ensure_collections(database, &[COLLECTION]).await?;
+        let operations: Collection<LifecycleRecord> = majority_collection(database, COLLECTION);
+        admission::ensure_scope_index(&operations).await?;
+        schema::startup_indexes(&operations, [agent_lifecycle_startup::owner_index()])
+            .await
+            .map_err(|error| {
+                StoreError::Unavailable(format!("lifecycle operation index: {error}"))
+            })?;
+        for index in agent_lifecycle_startup::scan_indexes() {
+            schema::startup_indexes(&operations, [index])
+                .await
+                .map_err(driver)?;
+        }
+        canary_admission::ensure_admission_indexes(&operations).await
     }
 
     pub(super) fn handles(database: &mongodb::Database) -> Self {
@@ -262,6 +288,7 @@ impl MongoAgentLifecycleStore {
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
             released_lanes: None,
+            credit_store: Arc::new(OnceLock::new()),
         }
     }
 
@@ -388,22 +415,9 @@ fn driver(error: Error) -> StoreError {
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
-    )
-}
-
-// Expression type checks require a scalar date. Query $type/null predicates
-// traverse arrays, which must not turn a malformed lease into authority.
-fn due_or_unset(field: &str) -> mongodb::bson::Document {
-    let path = format!("${field}");
-    doc! { "$or": [
-        { "$in": [{ "$type": &path }, ["missing", "null"]] },
-        { "$and": [
-            { "$eq": [{ "$type": &path }, "date"] },
-            { "$lte": [&path, "$$NOW"] },
-        ] },
-    ] }
+fn store_error(error: OperationError) -> StoreError {
+    match error {
+        OperationError::Refused(error) => error,
+        OperationError::Driver(error) => driver(error),
+    }
 }

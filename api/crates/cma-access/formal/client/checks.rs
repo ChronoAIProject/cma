@@ -172,6 +172,33 @@ pub fn check_share_index(share: &cma_types::resource_access::ResourceShare) {
     assert(index.accepted_subjects is Some <==> share.link is Some);
 }
 
+pub fn check_index_projection(fields: &[(&str, bool)]) {
+    use cma_access::index_projection_matches;
+    let accepted = index_projection_matches(fields);
+    let ghost mismatch = exists |i: int| 0 <= i < fields@.len()
+        && (#[trigger] fields@[i]).0@ != "record"@ && !fields@[i].1;
+    assert(accepted == !mismatch); // checks index_projection_result with check_index_projection in store_records::resource_indexes_preserve_authority_fields
+}
+
+pub fn index_projection_examples() {
+    use cma_access::index_projection_matches;
+    proof! {
+        reveal_strlit("owner_subject");
+        reveal_strlit("revision");
+        reveal_strlit("record");
+    }
+    let empty = index_projection_matches(&[]);
+    assert(empty);
+    let one = index_projection_matches(&[("revision", true)]);
+    assert(one);
+    let complete = index_projection_matches(&[("owner_subject", true), ("revision", true), ("record", false)]);
+    assert(complete);
+    let wrong_tail = index_projection_matches(&[("owner_subject", true), ("revision", false)]);
+    assert(!wrong_tail);
+    let wrong_head = index_projection_matches(&[("owner_subject", false), ("revision", true)]);
+    assert(!wrong_head);
+}
+
 pub fn check_projected_index_field() {
     let payload = projected_index_field("record");
     assert(!payload); // checks projected_index_field_result with check_projected_index_field in store_records::resource_indexes_preserve_authority_fields
@@ -1179,6 +1206,24 @@ pub fn check_stream_provider_result(value: u16) {
     assert(refused == Err(MembershipError::Unavailable));
 }
 
+proof fn stream_provider_evidence_has_one_answer<T, F: FnOnce(&T) -> bool>(
+    evidence: Result<T, MembershipError>, qualify: F,
+    one: Result<Option<T>, MembershipError>, other: Result<Option<T>, MembershipError>,
+)
+    requires
+        stream_provider_answer(evidence, qualify),
+        stream_provider_result(evidence, qualify, one),
+        stream_provider_result(evidence, qualify, other),
+    ensures
+        one == other,
+{
+    if let Ok(context) = evidence {
+        assert(forall |yes: bool, no: bool|
+            #[trigger] qualify.ensures((&context,), yes) && #[trigger] qualify.ensures((&context,), no)
+                ==> yes == no);
+    }
+}
+
 pub fn check_refreshed_membership_result(refusal: u16) {
     let denied = refreshed_membership(Err(7u16), true);
     assert(denied == Err(RefreshRefusal::ProviderUnavailable)); // checks refreshed_membership_result with check_refreshed_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
@@ -1441,19 +1486,27 @@ pub fn check_policy_share_checks(
 ) {
     let planned = check_policy_shares(shares, scope, subject);
     assert(planned@.len() == shares@.len()); // checks policy_share_checks with check_policy_share_checks in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] planned@[i]) is Some ==> planned@[i]->Some_0.share == &shares@[i] by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    assert forall |i: int| 0 <= i < shares@.len() implies {
+        let checked = #[trigger] planned@[i];
+        let share = &shares@[i];
+        &&& (checked is Some ==> checked->Some_0.share == share)
+        &&& (checked is Some && share.link is None ==>
+            checked->Some_0.membership_organization == Some(&share.target_org_id))
+        &&& (share.revoked_at is Some ==> checked is None)
+    } by {
+        let share = &shares@[i];
+        let checked = planned@[i];
+        assert(policy_share_check(share, scope, subject, checked));
+        if share.revoked_at is Some {
+            revoked_policy_share_is_ineligible(share, scope);
+        }
     }
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] planned@[i]) is Some && shares@[i].link is None ==>
-            planned@[i]->Some_0.membership_organization == Some(&shares@[i].target_org_id) by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
-    }
-    assert forall |i: int| 0 <= i < shares@.len() implies
-        (#[trigger] shares@[i]).revoked_at is Some ==> planned@[i] is None by {
-        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
-    }
+}
+
+proof fn revoked_policy_share_is_ineligible(share: &ResourceShare, scope: &ResourceScope)
+    requires share.revoked_at is Some,
+    ensures !current_policy_share(share, scope),
+{
 }
 
 pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) {
@@ -1850,6 +1903,18 @@ pub fn check_standing_claim_result() {
     assert(!repeated);
 }
 
+proof fn claim_standing_has_one_answer<F: FnOnce() -> bool>(
+    retained: &SubjectId, requested: &SubjectId, swap: F, one: bool, other: bool,
+)
+    requires
+        standing_claim_answer(retained, requested, swap),
+        standing_claim_result(retained, requested, swap, one),
+        standing_claim_result(retained, requested, swap, other),
+    ensures
+        one == other,
+{
+}
+
 pub fn check_binding_session_result() {
     let authenticated = 19u16;
     let foreign = |caller: &u16| -> (same: bool) ensures same == (*caller == 23u16)
@@ -1875,6 +1940,25 @@ pub fn check_retained_after_recheck() {
     let final_check = || -> (out: Result<(), u8>) ensures out == Ok(()) { Ok(()) };
     let returned = recheck_retained::<u16, u8>(Ok(42), final_check);
     assert(returned == Ok(42));
+}
+
+proof fn recheck_retained_has_one_answer<T, E, F: FnOnce() -> Result<(), E>>(
+    retained: Result<T, E>, recheck: F, one: Result<T, E>, other: Result<T, E>,
+)
+    requires
+        retained_recheck_answer(retained, recheck),
+        retained_after_recheck(retained, recheck, one),
+        retained_after_recheck(retained, recheck, other),
+    ensures
+        one == other,
+{
+    if let Ok(value) = retained {
+        let first = choose |checked: Result<(), E>| #[trigger] recheck.ensures((), checked)
+            && one == match checked { Ok(()) => Ok(value), Err(error) => Err(error) };
+        let second = choose |checked: Result<(), E>| #[trigger] recheck.ensures((), checked)
+            && other == match checked { Ok(()) => Ok(value), Err(error) => Err(error) };
+        assert(first == second);
+    }
 }
 
 pub fn check_authorization_audit_record() {
@@ -2949,4 +3033,71 @@ proof fn a_membership_has_one_answer<F: FnOnce() -> bool>(
 {
 }
 
+
+proof fn has_share_evidence_has_one_answer<F: Fn(usize) -> bool>(
+    count: usize, accepts: F, first: bool, second: bool,
+)
+    requires
+        share_observations(count, accepts),
+        first == share_witness(count, accepts),
+        second == share_witness(count, accepts),
+    ensures first == second,
+{
+}
+
+proof fn confirm_binding_lineage_has_one_answer<S, P, E, F: FnOnce() -> E>(
+    evidence: Result<bool, E>, snapshot: S, binding: P, hidden: F,
+    first: Result<(S, P), E>, second: Result<(S, P), E>,
+)
+    requires
+        evidence is Ok && !evidence->Ok_0 ==> one_access_answer(hidden),
+        binding_lineage_result(evidence, snapshot, binding, hidden, first),
+        binding_lineage_result(evidence, snapshot, binding, hidden, second),
+    ensures first == second,
+{
+}
+
+proof fn matching_binding_session_has_one_answer<'a, T, F: FnOnce(&'a T) -> bool>(
+    candidate: Option<&'a T>, caller_matches: F, first: Option<&'a T>, second: Option<&'a T>,
+)
+    requires
+        binding_session_answer(candidate, caller_matches),
+        binding_session_result(candidate, caller_matches, first),
+        binding_session_result(candidate, caller_matches, second),
+    ensures first == second,
+{
+}
+
+proof fn authorize_principal_has_one_answer<F: FnOnce() -> DelegationCustody>(
+    identity: bool, observe_delegation: F, first: bool, second: bool,
+)
+    requires
+        identity ==> one_access_answer(observe_delegation),
+        principal_custody(identity, observe_delegation, first),
+        principal_custody(identity, observe_delegation, second),
+    ensures first == second,
+{
+    if identity {
+        let left = choose |custody: DelegationCustody| {
+            &&& observe_delegation.ensures((), custody)
+            &&& delegated_principal(custody.actor_grant, custody.matching_custody, custody.delegated_custody, first)
+        };
+        let right = choose |custody: DelegationCustody| {
+            &&& observe_delegation.ensures((), custody)
+            &&& delegated_principal(custody.actor_grant, custody.matching_custody, custody.delegated_custody, second)
+        };
+        assert(left == right);
+    }
+}
+
+proof fn authority_opening_has_one_answer<F: FnOnce() -> CapabilityGrant>(
+    same_owner: bool, use_own: bool, operator: F, first: AuthorityOpening, second: AuthorityOpening,
+)
+    requires
+        !(same_owner && use_own) ==> one_access_answer(operator),
+        authority_opening_result(same_owner, use_own, operator, first),
+        authority_opening_result(same_owner, use_own, operator, second),
+    ensures first == second,
+{
+}
 }

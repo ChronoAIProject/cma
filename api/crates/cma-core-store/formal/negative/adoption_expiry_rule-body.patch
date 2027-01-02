@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
+@@ -21,3 +21,3 @@
+ pub fn retirement_due(state: State, expired: bool, live: bool) -> bool {
+-    matches!(state, State::Admitted) && expired && !live
++    matches!(state, State::Admitted) && expired
+ }

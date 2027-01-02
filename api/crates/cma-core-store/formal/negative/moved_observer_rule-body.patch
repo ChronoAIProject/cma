@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules.rs
++++ b/src/agent_observation_lease/custody_rules.rs
+@@ -107,3 +107,3 @@
+ pub fn moved_observer(holder: &str, own: &str, moved: bool) -> bool {
+-    holder == own && moved
++    moved
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -18,3 +18,3 @@
+         Some(last) => stored matches StoredSequence::Long(value) && value as int == last as int,
+-        None => stored matches StoredSequence::Long(value) ==> value < 0,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn catalog_route_rule(arguments: Seq<String>, result: bool) -> bool {
+-    result == (exists |i:int| 0 <= i < arguments.len() && catalog_prefix((#[trigger] arguments[i])@))
++    result == (exists |i:int| 0 <= i && i + 1 < arguments.len() && catalog_prefix((#[trigger] arguments[i])@))
+ }

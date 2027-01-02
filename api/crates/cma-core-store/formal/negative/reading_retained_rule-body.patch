@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -49,3 +49,3 @@
+         RetainedCustody::Other
+-    } else if expires > now {
++    } else if expires >= now {
+         RetainedCustody::Live

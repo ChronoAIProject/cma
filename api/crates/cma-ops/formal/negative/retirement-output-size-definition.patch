@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn retirement_output_size_rule(size: usize, maximum: usize, allowed: bool) -> bool {
+-    allowed <==> size <= maximum
++    allowed ==> size <= maximum
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
+@@ -76,3 +76,3 @@
+     let mode = if enabled { "on" } else { "off" };
+-    let cohort = if selected { "included" } else { "excluded" };
++    let cohort = if enabled { "included" } else { "excluded" };
+     (mode, cohort)

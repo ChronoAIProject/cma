@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -111,3 +111,3 @@
+ pub fn declared_office_part(already_declared: bool, content_type: &[u8], expected: &[u8]) -> bool {
+-    !already_declared && content_type.len() == expected.len() && byte_prefix(content_type, expected)
++    content_type.len() == expected.len() && byte_prefix(content_type, expected)
+ }

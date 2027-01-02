@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/telemetry/rules.rs
++++ b/src/agent_log_segments/telemetry/rules.rs
+@@ -19,3 +19,3 @@
+     PhaseStart {
+-        in_flight: phase == "reconcile",
++        in_flight: rollover || phase == "reconcile",
+         rollover: if rollover { "yes" } else { "no" },

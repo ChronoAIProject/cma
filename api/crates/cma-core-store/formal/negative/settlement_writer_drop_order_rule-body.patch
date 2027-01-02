@@ -1,0 +1,5 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -259,1 +259,1 @@
+-    (platform, writer)
++    (None, writer)

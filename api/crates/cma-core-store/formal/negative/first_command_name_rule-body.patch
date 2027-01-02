@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -47,3 +47,3 @@
+         Some(stored) => stored == expected,
+-        None => false,
++        None => true,
+     }

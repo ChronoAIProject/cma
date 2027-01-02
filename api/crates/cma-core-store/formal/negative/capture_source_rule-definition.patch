@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules_spec.rs
++++ b/src/agent_log_segments/capture/rules_spec.rs
+@@ -10,3 +10,3 @@
+     source == if mode is PrivacyExport {
+-        if format is Some { CaptureSource::Export } else { CaptureSource::Refused }
++        if format is Some { CaptureSource::Export } else { source }
+     } else if format is Some { CaptureSource::Segmented } else { CaptureSource::Legacy }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -128,3 +128,3 @@
+ pub fn lease_must_read(fields: usize) -> bool {
+-    fields > 1
++    fields > 0
+ }

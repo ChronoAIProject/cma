@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/authority/rules.rs
++++ b/src/agent_capacity_recovery/authority/rules.rs
+@@ -42,3 +42,3 @@
+         (None, None) => true,
+-        _ => false,
++        _ => true,
+     }

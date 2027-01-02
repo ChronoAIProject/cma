@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn hold_observation_rule(text: &[u8], canonical: bool, result: bool) -> bool {
+-    result <==> crate::rules::lower_hex_rule(text@, true) || canonical
++    result ==> crate::rules::lower_hex_rule(text@, true) || canonical
+ }

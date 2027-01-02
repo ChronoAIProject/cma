@@ -1,0 +1,8 @@
+--- a/src/sandbox/ledger_maintenance_validation_spec.rs
++++ b/src/sandbox/ledger_maintenance_validation_spec.rs
+@@ -47,3 +47,4 @@
+         && receipt_digests_valid.ensures((evidence.receipts,), true)
+-        && ledger_maintenance_has_phase_receipts(evidence.phase, evidence.receipts@))
++        && (ledger_maintenance_has_phase_receipts(evidence.phase, evidence.receipts@)
++            || match evidence.phase { LedgerMaintenancePhaseV1::Released => true, _ => false }))
+ }

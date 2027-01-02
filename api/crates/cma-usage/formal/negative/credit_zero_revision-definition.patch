@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed <==> incoming.revision > 0
++    allowed ==> incoming.revision > 0

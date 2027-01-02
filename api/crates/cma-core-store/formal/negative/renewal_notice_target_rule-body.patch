@@ -1,0 +1,5 @@
+--- a/src/snapshot_sandbox_read/rules.rs
++++ b/src/snapshot_sandbox_read/rules.rs
+@@ -14,1 +14,1 @@
+-    if visible {
++    if !visible {

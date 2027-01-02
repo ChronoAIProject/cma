@@ -1,6 +1,7 @@
+use super::input_rule::{can_reuse_recording, retained_repeat_open, InputOwner, InputRequest};
 use super::*;
 use crate::store::agent_runtime_attachment::RuntimeAttachmentWitness;
-use layer2_core::agent_ownership::Authority;
+use layer2_core::agent_ownership::{Authority, OwnershipToken};
 
 #[derive(Debug, Default)]
 pub(super) struct AuthorityWatermark {
@@ -8,6 +9,16 @@ pub(super) struct AuthorityWatermark {
     pub(super) authority_fence: u64,
     pub(super) fenced: bool,
     lost_conversation: Option<String>,
+    recent_retained_publication: Option<RetainedPublication>,
+}
+
+#[derive(Debug)]
+struct RetainedPublication {
+    owner: OwnershipToken,
+    conversation_id: String,
+    runtime_generation: u64,
+    authority_fence: u64,
+    at: tokio::time::Instant,
 }
 
 impl AuthorityWatermark {
@@ -139,13 +150,44 @@ impl LiveAgentRegistry {
         )
     }
 
+    // formal: blocked — Astra, local registry clock. Pass the actual requested and previously installed witnesses and elapsed time to sandbox::live_agents::input_rule::retained_repeat_open. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
+    pub(crate) fn retained_repeat_delay_ms(
+        &self,
+        target: &LiveAgentTarget,
+        owner: &OwnershipToken,
+        fence: u64,
+        active_turn: Option<u64>,
+    ) -> Option<u64> {
+        let state = self.lock();
+        let watermark = state.watermarks.get(&target.agent_id)?;
+        let previous = watermark.recent_retained_publication.as_ref()?;
+        retained_repeat_open(
+            InputRequest {
+                conversation: &target.conversation_id,
+                generation: target.runtime_generation,
+                owner: Some(InputOwner::from(owner)),
+                fence: Some(fence),
+            },
+            InputRequest {
+                conversation: &previous.conversation_id,
+                generation: previous.runtime_generation,
+                owner: Some(InputOwner::from(&previous.owner)),
+                fence: Some(previous.authority_fence),
+            },
+            previous.at.elapsed().as_millis(),
+            active_turn,
+        )
+    }
+
     /// Install the exact receiver confirmed by a fresh retained-attachment readback.
+    // formal: blocked — Astra, verified Runtime publication. Remember a retained repair under the same lock that publishes its exact witness. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
     pub(crate) fn attach_verified_runtime(
         self: &Arc<Self>,
         witness: &RuntimeAttachmentWitness,
         input: ConversationInputSender,
         updates: mpsc::Receiver<ConversationUpdate>,
         recorder: Arc<dyn AgentUpdateRecorder>,
+        pace_repeated_open: bool,
     ) -> Result<LiveAgentAttachment, LiveAgentRegistryError> {
         let target = LiveAgentTarget {
             agent_id: witness.agent.id.clone(),
@@ -170,6 +212,7 @@ impl LiveAgentRegistry {
         if !recovering {
             validate_authority(&state, &target.agent_id, target.runtime_generation, fence)?;
         }
+        let owner = manager_authority.token.clone();
         let attachment = self.stage_connection(
             &mut state,
             target,
@@ -185,17 +228,27 @@ impl LiveAgentRegistry {
             },
         )?;
         Self::publish_locked(&mut state, &attachment)?;
+        let watermark = state
+            .watermarks
+            .get_mut(&attachment.agent_id)
+            .expect("a published attachment has an authority watermark");
         if recovering {
-            let watermark = state
-                .watermarks
-                .get_mut(&attachment.agent_id)
-                .expect("recording loss is tracked");
             watermark.fenced = false;
             watermark.lost_conversation = None;
+        }
+        if pace_repeated_open {
+            watermark.recent_retained_publication = Some(RetainedPublication {
+                owner,
+                conversation_id: attachment.conversation_id.clone(),
+                runtime_generation: attachment.runtime_generation,
+                authority_fence: attachment.authority_fence,
+                at: tokio::time::Instant::now(),
+            });
         }
         Ok(attachment)
     }
 
+    // formal: blocked — Astra, local ownership and staging. Pass actual recorded liveness to sandbox::live_agents::input_rule::can_reuse_recording after exact target, fence and owner checks. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     fn stage_connection(
         self: &Arc<Self>,
         state: &mut RegistryState,
@@ -225,7 +278,12 @@ impl LiveAgentRegistry {
             match (&existing.manager_authority, &manager_authority) {
                 (Some(old), Some(new)) if new.is_current() => {
                     let same_owner = Arc::ptr_eq(old, new);
-                    if connection.reuse_existing && same_owner && !existing.task.is_finished() {
+                    if can_reuse_recording(
+                        connection.reuse_existing,
+                        same_owner,
+                        !existing.task.is_finished(),
+                        !existing.input.input.is_closed(),
+                    ) {
                         return Ok(attachment(&agent_id, existing, false));
                     }
                     if !same_owner && (old.is_current() || old.token == new.token) {
@@ -234,7 +292,14 @@ impl LiveAgentRegistry {
                 }
                 (None, Some(new)) if new.is_current() => {}
                 (None, None) if connection.reuse_existing => {
-                    return Ok(attachment(&agent_id, existing, false));
+                    if can_reuse_recording(
+                        connection.reuse_existing,
+                        true,
+                        !existing.task.is_finished(),
+                        !existing.input.input.is_closed(),
+                    ) {
+                        return Ok(attachment(&agent_id, existing, false));
+                    }
                 }
                 _ => return Err(LiveAgentRegistryError::StaleGeneration),
             }
@@ -409,6 +474,10 @@ mod tests {
     }
 
     impl RecoveryOutput {
+        pub(crate) fn attachment(&self) -> &LiveAgentAttachment {
+            &self.attachment
+        }
+
         pub(crate) async fn stopped(&mut self) {
             let _ = (&mut self.stopped).await;
         }

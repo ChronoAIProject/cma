@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -80,3 +80,3 @@
+     if result {
+-        effect_journal_rule(journal, true) && no_witness_rule(names, stored, true)
++        effect_journal_rule(journal, true) || no_witness_rule(names, stored, true)
+     } else {

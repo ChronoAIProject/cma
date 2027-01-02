@@ -1,0 +1,9 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -184,5 +184,5 @@
+     match selected {
+         None => incomplete,
+-        Some(turns) => !incomplete && turns@ == credit_active_turns_prefix(roster, roster.len() as int),
++        Some(turns) => !incomplete && turns@.len() == credit_active_turns_prefix(roster, roster.len() as int).len(),
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -95,3 +95,3 @@
+     match fence {
+-        Some(fence) => FenceSource::Exact(fence),
++        Some(_) => FenceSource::Imported,
+         None => FenceSource::Imported,

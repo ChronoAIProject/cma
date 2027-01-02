@@ -1,0 +1,6 @@
+--- a/src/ledger_collection_progress/rules.rs
++++ b/src/ledger_collection_progress/rules.rs
+@@ -97,3 +97,2 @@
+         && start.sweep == 1
+-        && !start.pending
+         && !start.page

@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -274,3 +274,3 @@
+     &&& result.source_bytes == source_bytes
+-    &&& !result.apply_authority
++    &&& (result.apply_authority || !result.apply_authority)
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -137,4 +137,3 @@
+     match claimed {
+-        Some(_) => None,
+-        None => stored,
++        _ => stored,
+     }

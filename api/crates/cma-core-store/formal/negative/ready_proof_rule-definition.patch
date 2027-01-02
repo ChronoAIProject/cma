@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -26,3 +26,3 @@
+         &&& ready_open_rule(*proof, *asked, true)
+-        &&& digest && named
++        &&& digest || named
+         &&& ready_tree_rule(*tree, expected.path, expected.branch, expected.resolved, expected.stored, true)

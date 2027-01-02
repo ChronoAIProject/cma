@@ -50,7 +50,7 @@ fn original_sandbox_statuses_keep_their_reuse_phase() {
 #[tokio::test]
 async fn a_pending_reuse_is_read_once_on_the_callers_session() {
     use super::{
-        mongo_peer::{batch, Peer},
+        scripted_peer::{batch, Peer},
         retained_decisions::sandbox,
     };
     use cma_core_store::CoreStore;

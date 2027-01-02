@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -119,3 +119,3 @@
+     }
+-    if matches!(compare(expiry.as_bytes(), now), Ordering::Greater) {
++    if matches!(compare(expiry.as_bytes(), now), Ordering::Less) {
+         ExclusiveReclaim::Live

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -200,3 +200,3 @@
+ pub fn starts_now(now_ms: u64, updated_seconds: u64) -> bool {
+-    now_ms as u128 >= updated_seconds as u128 * 1000
++    now_ms as u128 > updated_seconds as u128 * 1000
+ }

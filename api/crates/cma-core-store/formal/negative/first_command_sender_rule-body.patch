@@ -1,0 +1,8 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -442,3 +442,4 @@
+         AgentSourceKind::Trigger | AgentSourceKind::Onboarding => SenderEvidence::Binding,
+-        AgentSourceKind::UserInterface | AgentSourceKind::Channel => SenderEvidence::Nothing,
++        AgentSourceKind::UserInterface => SenderEvidence::Nothing,
++        AgentSourceKind::Channel => SenderEvidence::Binding,
+     }

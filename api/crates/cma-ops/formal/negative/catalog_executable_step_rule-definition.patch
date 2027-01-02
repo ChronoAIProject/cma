@@ -1,0 +1,9 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -44,4 +44,4 @@
+         Ok(None) => count == 0,
+-        Ok(Some(next)) => count != 0 && next == total + count && next <= 536_870_912,
+-        Err(error) => count != 0 && total + count > 536_870_912 && error@ == "catalog_export_executable_unavailable"@,
++        Ok(Some(next)) => count != 0 && next == total + count && next <= 536_870_911,
++        Err(error) => count != 0 && total + count > 536_870_911 && error@ == "catalog_export_executable_unavailable"@,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -303,3 +303,3 @@
+                 && runtime.home == evidence.home
+-                && runtime.generation > evidence.generation
++                && runtime.generation >= evidence.generation
+         }

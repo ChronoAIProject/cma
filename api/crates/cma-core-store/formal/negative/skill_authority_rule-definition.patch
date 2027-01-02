@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -55,3 +55,3 @@
+         &&& held.agent@ == agent@
+-        &&& (held.placed matches Some(placed) && placed.0@ == agent@ && placed.1@ == sandbox@)
++        &&& (held.placed matches Some(placed) ==> placed.0@ == agent@ && placed.1@ == sandbox@)
+     }

@@ -1,8 +1,11 @@
 //! Redeem a current owner grant with one majority-committed lifecycle operation.
 use super::{policy::*, *};
 use crate::agent_lifecycle::payload_digest;
+use crate::store::credit_admission_rules;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
+use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Timestamp, ClientSession};
 
 #[cfg(test)]
@@ -51,6 +54,7 @@ impl MongoAgentLifecycleStore {
         let request_key = format!("{:x}", Sha256::digest(request.key.as_bytes()));
         let scope = canary_scope(&request);
         let id = scope[..32].to_owned();
+        let credit = self.canary_credit_preflight(&request, &request_key).await;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(1 << attempt.min(5))).await;
@@ -58,7 +62,14 @@ impl MongoAgentLifecycleStore {
             let mut session = self.operations.client().start_session().await?;
             start_transaction(&mut session).await?;
             let receipt = match self
-                .redeem_once(database, &request, &id, &request_key, &mut session)
+                .redeem_once(
+                    database,
+                    &request,
+                    &id,
+                    &request_key,
+                    credit.as_ref(),
+                    &mut session,
+                )
                 .await
             {
                 Ok(Mutation::Replay(record)) => {
@@ -93,12 +104,45 @@ impl MongoAgentLifecycleStore {
         Err(CanaryWriteError::Unresolved)
     }
 
+    // formal: core — Apply fresh material and the actual redemption lookup before refreshing ordinary credit. | store::credit_admission_rules::canary_credit_preflight
+    async fn canary_credit_preflight(
+        &self,
+        request: &PreparedCanaryRedemption,
+        request_key: &str,
+    ) -> Option<CreditPreflight> {
+        let store = self.credit_store.get()?;
+        let fresh = request.fresh.as_ref();
+        if !credit_admission_rules::canary_credit_preflight::<
+            _,
+            mongodb::bson::Document,
+            mongodb::error::Error,
+        >(fresh, None)
+        {
+            return None;
+        }
+        let redemption = self
+            .operations
+            .clone_with_type::<mongodb::bson::Document>()
+            .find_one(doc! { "owner": request.owner.as_str(), REQUEST_KEY_DIGEST: request_key })
+            .projection(doc! { "_id": 1 })
+            .await;
+        if !credit_admission_rules::canary_credit_preflight(fresh, Some(redemption)) {
+            return None;
+        }
+        store
+            .credit_preflight(&request.owner, CreditStart::Ordinary)
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn redeem_once(
         &self,
         database: &Database,
         request: &PreparedCanaryRedemption,
         operation_id: &str,
         request_key: &str,
+        credit: Option<&CreditPreflight>,
         session: &mut ClientSession,
     ) -> Result<Mutation, CanaryWriteError> {
         if crate::store::account_deletions::erasing_in_session(database, &request.owner, session)
@@ -177,6 +221,12 @@ impl MongoAgentLifecycleStore {
         {
             return Err(CanaryWriteError::Refused);
         }
+        self.check_new_lifecycle_credit(session, &request.owner, credit)
+            .await?
+            .map_err(|error| match error {
+                SandboxStoreError::CreditRestricted => CanaryWriteError::CreditRestricted,
+                _ => CanaryWriteError::Unresolved,
+            })?;
         replace_slot(
             database,
             &request.owner,

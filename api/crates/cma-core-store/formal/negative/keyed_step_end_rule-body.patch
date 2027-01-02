@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/append/rules.rs
++++ b/src/agent_log_segments/keyed/append/rules.rs
+@@ -84,3 +84,3 @@
+         ) => StepEnd::Again,
+-        (StepFault::Conflict, Step::Publish) => StepEnd::Again,
++        (StepFault::Conflict, _) => StepEnd::Again,
+         _ => StepEnd::Refuse,

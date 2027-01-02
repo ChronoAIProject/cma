@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules.rs
++++ b/src/agent_worker_transaction/contention/rules.rs
+@@ -60,3 +60,3 @@
+ pub fn publication_reported(elapsed_ms: u64, attempts: usize) -> bool {
+-    elapsed_ms >= 100 || attempts > 1
++    elapsed_ms > 100 || attempts > 1
+ }

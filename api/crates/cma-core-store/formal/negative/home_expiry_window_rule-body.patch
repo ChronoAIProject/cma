@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -36,5 +36,5 @@
+ pub fn home_expiry_window(kind: MajorOpKind, native_volume: bool) -> Option<&'static str> {
+     match kind {
+-        MajorOpKind::ProvisionSandbox if !native_volume => Some("$gte"),
++        MajorOpKind::ProvisionSandbox => Some("$gte"),
+         _ => None,
+     }

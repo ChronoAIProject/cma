@@ -392,7 +392,7 @@ impl SandboxWorker {
         ctx: &OperationContext,
     ) -> Result<OperationContext, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-        use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+        use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         use layer2_core::sandbox::store::SandboxStore;
 

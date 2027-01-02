@@ -19,9 +19,9 @@ use super::{
     transaction_terminal::GuardedTerminal as _,
 };
 
+#[path = "turn_timeouts/discovery_port.rs"]
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
-pub(in crate::store) mod purge;
 
 // formal: blocked — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | MongoDB driver | Core Store proves commit_action. This function owns the transaction and reads the receipt again after an unknown commit. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_uncertain_commit_reconciles_without_repeating_the_terminal
 pub(crate) async fn settle(

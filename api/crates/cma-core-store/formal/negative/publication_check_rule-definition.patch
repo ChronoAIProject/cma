@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -81,3 +81,3 @@
+     check == match prepared {
+-        Some(prepared) => PublicationCheck::Prepared(prepared),
++        Some(prepared) => if without_receipt { check } else { PublicationCheck::Prepared(prepared) },
+         None => if without_receipt { PublicationCheck::<P>::WithSandbox } else { PublicationCheck::<P>::Ordinary },

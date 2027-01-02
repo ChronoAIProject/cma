@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    matches == {
++    matches ==> {
+         &&& present_text(stored.updated_at, value.updated_at)

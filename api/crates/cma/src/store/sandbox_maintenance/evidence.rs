@@ -1,18 +1,125 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::connection_recovery_activity::{self, COMPLETED};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, SandboxAgentActivity};
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
-use super::super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
+use super::super::agent_capacity_recovery::source::{self, capture_segmented, fence_agent};
 use super::super::agent_log_integrity::{scan_complete_log_with_policy, IntegrityFailurePolicy};
-use super::super::connection_recovery_activity::{self, COMPLETED};
 use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::transaction::ApplyError;
 
-pub(super) mod certified_legacy;
-pub(super) mod legacy_log_budget;
-pub(super) mod scoped;
+pub(super) mod certified_legacy {
+    use super::*;
+    use crate::store::agent_log_integrity::inactivity::{self, Proof};
+    use cma_core_store::sandbox_storage::inactivity_certification::{
+        self as core, rules::Evidence,
+    };
+    pub(in crate::store::sandbox_maintenance) use core::{CertifiedHeads, Unproven};
+
+    pub(in crate::store::sandbox_maintenance) async fn capture(
+        store: &MongoSandboxStore,
+        agents: &[Agent],
+        segmented: Option<&CapturedActivities>,
+        budget_reason: layer2_core::sandbox::InactivityPauseRefusal,
+        session: &mut ClientSession,
+    ) -> Result<Result<CertifiedHeads, Unproven>, ApplyError> {
+        core::capture(
+            store,
+            agents,
+            segmented,
+            budget_reason,
+            session,
+            |store, agent, remaining, session| {
+                Box::pin(async move {
+                    let proof = inactivity::current(
+                        store.logs(),
+                        agent,
+                        remaining,
+                        session,
+                        |row, agent, head| {
+                            let at = connection_recovery_activity::activity_time(row, agent, head);
+                            connection_recovery_activity::project_head(head, at)
+                        },
+                    )
+                    .await?;
+                    Ok(match proof {
+                        Proof::Latest(entry) => Evidence::Latest(entry),
+                        Proof::Missing => Evidence::Missing,
+                        Proof::Preparing => Evidence::Preparing,
+                        Proof::ByteLimit => Evidence::ByteLimit,
+                        Proof::AggregateBytes => Evidence::AggregateBytes,
+                    })
+                })
+            },
+        )
+        .await
+    }
+
+    pub(in crate::store::sandbox_maintenance) async fn prepare_next(
+        store: &MongoSandboxStore,
+        agent: &Agent,
+    ) {
+        core::prepare_next(
+            &store.inactivity_log_preparation,
+            inactivity::advance(store.logs(), agent, source::envelope_filter),
+        )
+        .await;
+    }
+}
+pub(super) mod legacy_log_budget {
+    use super::*;
+
+    #[cfg(test)]
+    pub(in crate::store::sandbox_maintenance) use
+        cma_core_store::sandbox_storage::inactivity_log_budget::{MAX_LEGACY_BYTES, MAX_LEGACY_ROWS};
+
+    pub(in crate::store::sandbox_maintenance) async fn refusal(
+        store: &MongoSandboxStore,
+        agents: &[Agent],
+        sources: Option<&CapturedActivities>,
+        session: &mut ClientSession,
+    ) -> Result<Option<layer2_core::sandbox::InactivityPauseRefusal>, ApplyError> {
+        use cma_core_store::sandbox_transactions::ApplyError as CoreError;
+        cma_core_store::sandbox_storage::inactivity_log_budget::refusal(
+            store,
+            &store.agent_log,
+            agents,
+            session,
+            |agent| sources.is_some_and(|sources| sources.contains(agent)),
+            |store, agent, session| {
+                Box::pin(async move {
+                    capture_segmented(store.logs(), agent, session).await?;
+                    Ok(())
+                })
+            },
+            |error| match error {
+                CoreError::Domain(error) => ApplyError::Domain(error),
+                CoreError::Driver(error) => ApplyError::Driver(error),
+            },
+        )
+        .await
+    }
+}
+pub(super) use cma_core_store::sandbox_storage::inactivity_activity::CapturedActivities;
+
+pub(super) async fn capture_activities(
+    store: &MongoSandboxStore,
+    id: &layer2_core::SandboxId,
+    scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+) -> Result<CapturedActivities, ApplyError> {
+    use crate::store::agent_capacity_recovery::{lineage, source::capture_segmented_scoped};
+    let agents = lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
+    CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
+        Box::pin(async move {
+            Ok(capture_segmented_scoped(store.logs(), agent, scope)
+                .await?
+                .map(|source| source.latest_entry().cloned()))
+        })
+    })
+    .await
+}
 pub(super) mod sessions {
     use super::{ApplyError, MongoSandboxStore};
     use layer2_core::{sandbox::InactivityPauseRefusal as Refusal, SandboxId};
@@ -88,7 +195,7 @@ pub(super) async fn live_activities_with_sources(
     agents: &[Agent],
     session: &mut ClientSession,
     observed_at: &str,
-    sources: Option<&scoped::CapturedActivities>,
+    sources: Option<&CapturedActivities>,
     log_validation: LogValidation<'_>,
     sessions_already_clear: bool,
 ) -> Result<Vec<SandboxAgentActivity>, ApplyError> {
@@ -105,7 +212,7 @@ pub(super) async fn live_activities_with_sources(
     let mut activities = Vec::new();
     for agent in agents.iter().filter(|agent| agent.status.is_live()) {
         let observed = sources
-            .map(|sources| sources.latest(agent))
+            .map(|sources| sources.latest(agent).map_err(ApplyError::Domain))
             .transpose()?
             .flatten();
         let certified = log_validation
@@ -117,7 +224,7 @@ pub(super) async fn live_activities_with_sources(
             // This entry has no scoped proof. A v2 envelope refuses before the
             // legacy scan; it cannot silently select a lifetime fallback.
             if !log_validation.legacy_formats_checked {
-                capture_segmented(store, agent, session).await?;
+                capture_segmented(store.logs(), agent, session).await?;
             }
             scan_complete_log_with_policy(
                 ScanCaller::InactivityProof,
@@ -217,7 +324,7 @@ pub(super) async fn fence_agents(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     for agent in agents {
-        fence_agent(store, agent, "sandbox_maintenance_fence", session).await?;
+        fence_agent(store.logs(), agent, "sandbox_maintenance_fence", session).await?;
     }
     Ok(())
 }

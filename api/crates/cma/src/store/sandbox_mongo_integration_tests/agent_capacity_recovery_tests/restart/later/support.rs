@@ -75,7 +75,7 @@ pub(in super::super) fn worker(
     worker
 }
 
-pub(super) async fn progress(
+pub(in super::super) async fn progress(
     store: &MongoSandboxStore,
     request: &RecoveryRequest,
     turn: bool,
@@ -141,11 +141,11 @@ pub(super) async fn progress(
     };
     let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let source = capture::capture_transaction(store, &current, &mut scope)
+    let source = capture::capture_transaction(store.logs(), &current, &mut scope)
         .await
         .unwrap();
     let plan = writer_commit::prepare(
-        store,
+        store.logs(),
         &mut scope,
         &source,
         writer_commit::PublicationInput {
@@ -162,7 +162,7 @@ pub(super) async fn progress(
     .await
     .unwrap();
     writer_commit::persist(
-        store,
+        store.logs(),
         &mut scope,
         plan,
         writer_commit::AggregateUpdate {
@@ -197,7 +197,7 @@ pub(super) async fn snapshot(store: &MongoSandboxStore, original: &RecoveryWork)
         .unwrap();
     let snapshot = Snapshot {
         agent: crate::store::agents::read_agent(&row).unwrap(),
-        carrier: records::collection(store)
+        carrier: records::collection(store.core())
             .find_one(doc! {"_id":&key})
             .session(&mut session)
             .await

@@ -1,0 +1,6 @@
+--- a/src/connection_recovery_activity/rules.rs
++++ b/src/connection_recovery_activity/rules.rs
+@@ -159,3 +159,2 @@
+         || !matches!(held.kind, MajorOpKind::RestartAgent)
+-        || !matches!(held.phase, OpExecPhase::Executing)
+         || !quiet(&agent.work)

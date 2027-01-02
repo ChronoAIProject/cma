@@ -381,3 +381,41 @@ fn suggestion_headers_rule() {
     let result = suggestion_headers(true, Some("text/plain"), false, false);
     assert!(!result);
 }
+
+#[test]
+fn sign_in_wake_advances_only_a_matching_future_retry() {
+    use cma_sandbox_ops::sign_in_wake::retry_after_sign_in;
+
+    let waiting = "waiting_for_connection";
+    let credentials = &["cma-credentials"][..];
+    let retry = |owner, status, services: &[&str], repository, deadline| {
+        retry_after_sign_in(owner, "a", status, services, repository, deadline, 10)
+    };
+    for (owner, status, services, repository) in [
+        ("b", waiting, credentials, false),
+        ("a", "cancelled", credentials, false),
+        ("a", "running", credentials, false),
+        ("a", "succeeded", credentials, false),
+        ("a", waiting, credentials, true),
+        ("a", waiting, &[], false),
+        ("a", waiting, &["api-github"], false),
+        ("a", waiting, &["api-github", "cma-credentials"], false),
+        ("a", waiting, &["cma-credentials", "api-github"], false),
+        ("a", waiting, &["cma-credentials", "cma-credentials"], false),
+    ] {
+        assert_eq!(
+            retry(owner, status, services, repository, Some(30)),
+            Some(30)
+        );
+    }
+    for (old, expected) in [
+        (None, None),
+        (Some(i64::MIN), Some(i64::MIN)),
+        (Some(10), Some(10)),
+        (Some(11), Some(10)),
+        (Some(i64::MAX), Some(10)),
+    ] {
+        assert_eq!(retry("a", waiting, credentials, false, old), expected);
+        assert_eq!(retry("a", waiting, credentials, false, expected), expected);
+    }
+}

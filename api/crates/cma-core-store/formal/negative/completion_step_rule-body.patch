@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -121,3 +121,3 @@
+             } else {
+-                CompletionStep::Refuse
++                CompletionStep::Report
+             }

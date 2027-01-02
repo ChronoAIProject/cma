@@ -1,95 +1,238 @@
-//! Ordinary publication in the root's exclusive snapshot transaction.
-//! Raw session access stays inside this audited adapter. Domain helpers invoked
-//! here never start, restart, commit or abort a transaction.
-use super::{
-    capture, publication, read_format,
-    transaction_scope::TransactionScope,
-    writer_commit::{self, AggregateUpdate, PublicationInput},
-    writer_plan,
-};
+//! Lend the domain work of the application to the shared conversation publication.
+//! Nothing that is lent here starts, restarts, commits or aborts a transaction.
+use super::{source_keys::CmaReadPort, transaction_scope::TransactionScope};
 use crate::store::{
+    agent_commands,
     agent_conversation_store::{self as domain, ApplyError, ConversationReceipt},
-    agent_log_integrity::AppendCapacity,
+    agent_log_integrity::TransactionLogError,
     agent_log_telemetry::ScanCaller,
-    agents::{agent_replacement_fields, read_agent},
+    agent_ownership::FenceError,
     sandbox_mongo::MongoSandboxStore,
 };
-use layer2_core::sandbox::{
-    store::{
-        AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
-        SandboxStoreError,
-    },
-    Agent, AgentLogEntry, AgentStatus,
+use cma_core_store::agent_log_segments::conversation::rules::{
+    passed_output_order, writer_fence_port, PassedOutputEffect,
 };
-use mongodb::bson::{doc, Document};
+use cma_core_store::agent_log_segments::conversation::{
+    self as shared, ConversationWork, ReplayFence, SegmentWork, UnsegmentedPublication,
+    WriterOwnership,
+};
+use cma_core_store::cancel_output_revisions;
+use futures_util::future::BoxFuture;
+use layer2_core::{
+    agent_ownership::OwnershipToken,
+    sandbox::{
+        agent_io::CommandDispatch,
+        store::{
+            AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
+            SandboxStoreError,
+        },
+        Agent, AgentLogKind,
+    },
+    AgentId,
+};
+use mongodb::{bson::Document, ClientSession};
 
-pub(in crate::store) mod adoption;
-pub(in crate::store) mod checkpoint;
-mod retirement;
-pub(in crate::store) use retirement::{plan_retirement, RetirementPublication};
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::{
+    retirement::{plan_retirement, RetirementPublication},
+    PublicationSource,
+};
 
-pub(in crate::store) enum PublicationSource<'a> {
-    Conversation,
-    Checkpoint,
-    Live(&'a mut Document),
-    StaleTurn,
-    TurnPolicy,
+type Applied<T> = Result<T, TransactionLogError>;
+
+/// Keep each class of a lent refusal.
+pub(in crate::store) fn applied(error: impl Into<ApplyError>) -> TransactionLogError {
+    match error.into() {
+        ApplyError::Domain(error) => TransactionLogError::Domain(error),
+        ApplyError::Driver(error) => TransactionLogError::Driver(error),
+    }
+}
+
+// formal: no decision — Bind the ownership of this member to the fence of a checkpoint writer.
+fn writer_ownership(store: &MongoSandboxStore) -> WriterOwnership<MongoSandboxStore> {
+    WriterOwnership {
+        owned: store.agent_ownership.is_some(),
+        fence: fence_owner,
+    }
+}
+
+// formal: no decision — Bind the checkpoint rows of the application to the fence of a replay.
+fn replay_fence() -> ReplayFence<MongoSandboxStore> {
+    ReplayFence {
+        require: domain::publication::require_checkpoint_replay,
+        update: |store, current, row, update, session| {
+            Box::pin(async move {
+                domain::checkpoint::write_metadata(store, current, row, update, session)
+                    .await
+                    .map_err(applied)
+            })
+        },
+    }
+}
+
+// formal: no decision — Bind the domain work of the application to one publication.
+fn conversation_work(
+    store: &MongoSandboxStore,
+) -> ConversationWork<'_, MongoSandboxStore, CmaReadPort> {
+    ConversationWork {
+        store: store.logs(),
+        retain_turn_timeout: |store, session| {
+            Box::pin(crate::store::turn_timeouts::floor::retain(store, session))
+        },
+        sequence_interrupt: cancel_output_revisions::sequence_interrupt,
+        publish_unsegmented,
+        notice_publication: store.notice_publication.as_deref(),
+        segments: SegmentWork {
+            fence_and_validate: |store, current, mutation, session| {
+                Box::pin(async move {
+                    domain::publication::before(store, current, mutation, session)
+                        .await
+                        .map_err(applied)
+                })
+            },
+            validate_mutation: domain::validate_mutation,
+            bind_domain,
+            record_passed_output,
+            checkpoint_lease_record: domain::publication::checkpoint_lease_record,
+            enqueue_suggestions: |store, agent, logs, session| {
+                Box::pin(crate::store::suggestions::enqueue(
+                    store, agent, logs, session,
+                ))
+            },
+        },
+    }
+}
+
+// formal: blocked — Confirm the retained choice before recording cancellation of passed output revisions. | BSON document and Layer 2 log entries | Core Store decision: agent_log_segments::conversation::rules::passed_output_order. Both effects receive the original log batch and next Agent and update the same output document. | store::agent_log_segments::conversation::tests::one_publication_records_choice_before_output_revisions
+fn record_passed_output(
+    row: &Document,
+    current: &Agent,
+    next: &Agent,
+    entries: &[AgentLogKind],
+    fields: &mut Document,
+) {
+    for effect in passed_output_order() {
+        match effect {
+            PassedOutputEffect::ConfirmChoice => {
+                crate::store::retained_choice_warning::record_confirmation(
+                    entries, row, next, fields,
+                );
+            }
+            PassedOutputEffect::CancelRevisions => {
+                cancel_output_revisions::record(row, current, next, entries, fields);
+            }
+        }
+    }
+}
+
+/// Fence the ownership that this member holds.
+// formal: blocked — Invoke the installed owner service with the supplied token and session. | MongoDB and application owner service | Core Store decision: agent_log_segments::conversation::rules::writer_fence_port. Core Store rejects a missing or foreign token before this callback. An absent service writes nothing. | store::agent_conversation_store::checkpoint_tests::typed_fence::checkpoint_publication_and_replay_each_fence_the_owner_once
+fn fence_owner<'a>(
+    store: &'a MongoSandboxStore,
+    owner: &'a OwnershipToken,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>> {
+    Box::pin(async move {
+        let Some((ownership, owner)) = writer_fence_port(store.agent_ownership.as_ref(), owner)
+        else {
+            return Ok(());
+        };
+        ownership
+            .fence_transaction_typed(owner, session)
+            .await
+            .map_err(applied)
+    })
+}
+
+// formal: no decision — Bind the command, the settings and the queue of a mutation.
+fn bind_domain<'a>(
+    store: &'a MongoSandboxStore,
+    current: &'a Agent,
+    latest_turn: Option<u64>,
+    mutation: &'a AgentConversationMutation,
+    capacity: bool,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<Option<CommandDispatch>>> {
+    Box::pin(async move {
+        domain::publication::bind_domain(store, current, latest_turn, mutation, capacity, session)
+            .await
+            .map_err(applied)
+    })
+}
+
+/// Publish on a log without segments, for the named reader of the log.
+fn publish_unsegmented<'a>(
+    store: &'a MongoSandboxStore,
+    publication: UnsegmentedPublication<'a>,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<ConversationReceipt>> {
+    let caller = if publication.conversation {
+        ScanCaller::ConversationPublication
+    } else {
+        ScanCaller::Checkpoint
+    };
+    Box::pin(async move {
+        domain::publication::apply_mutation_with_capacity(
+            caller,
+            store,
+            publication.observed,
+            publication.mutation,
+            session,
+            publication.capacity,
+            publication.checkpoint,
+            publication.finishes_text,
+        )
+        .await
+        .map_err(applied)
+    })
+}
+
+/// Keep the driver error and name the command refusal as before.
+fn settled(error: agent_commands::ApplyError) -> TransactionLogError {
+    match error {
+        agent_commands::ApplyError::Driver(error) => TransactionLogError::Driver(error),
+        agent_commands::ApplyError::Domain(error) => {
+            TransactionLogError::Domain(agent_commands::binding::domain_error(error))
+        }
+    }
 }
 
 pub(in crate::store) async fn fence_checkpoint_writer(
     store: &MongoSandboxStore,
-    id: &layer2_core::AgentId,
-    owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
+    id: &AgentId,
+    owner: Option<&OwnershipToken>,
     scope: &mut TransactionScope<'_>,
-) -> Result<(), crate::store::agent_ownership::FenceError> {
-    let Some(ownership) = &store.agent_ownership else {
-        return Ok(());
-    };
-    let owner = owner.filter(|owner| &owner.agent_id == id).ok_or(
-        crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict),
-    )?;
-    ownership
-        .fence_transaction_typed(owner, scope.session())
+) -> Result<(), FenceError> {
+    shared::fence_checkpoint_writer(store.logs(), &writer_ownership(store), id, owner, scope)
         .await
+        .map_err(|error| match error {
+            TransactionLogError::Domain(error) => FenceError::Domain(error),
+            TransactionLogError::Driver(error) => FenceError::Driver(error),
+        })
 }
 
+#[cfg(test)]
 pub(in crate::store) async fn read_and_fence_checkpoint(
     store: &MongoSandboxStore,
-    id: &layer2_core::AgentId,
-    authority: Option<domain::publication::ReplayAuthority<'_>>,
+    id: &AgentId,
+    authority: Option<shared::ReplayAuthority<'_>>,
     next: &AgentMessageCheckpoint,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(Document, Agent, Option<AgentMessageCheckpoint>), ApplyError> {
-    let row = scope
-        .find_one(&store.agents, doc! {"_id": id.as_str()})
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let checkpoint = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
-    let actual = read_agent(&row).map_err(ApplyError::Domain)?;
-    if let (Some(authority), Some(saved)) = (
-        authority,
-        checkpoint
-            .as_ref()
-            .filter(|receipt| receipt.update_id == next.update_id),
-    ) {
-        domain::publication::require_checkpoint_replay(authority, &actual, &row, saved, next)
-            .map_err(ApplyError::Domain)?;
-        // A write to this Agent serializes a replay acknowledgement with preemption.
-        domain::checkpoint::write_metadata(
-            store,
-            &actual,
-            &row,
-            doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
-            scope.session(),
+    Ok(
+        shared::read_and_fence_checkpoint(
+            store.logs(),
+            &replay_fence(),
+            id,
+            authority,
+            next,
+            scope,
         )
-        .await?;
-    }
-    Ok((row, actual, checkpoint))
+        .await?,
+    )
 }
 
 pub(in crate::store) async fn apply(
-    mut source: PublicationSource<'_>,
+    source: PublicationSource<'_>,
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
@@ -97,308 +240,290 @@ pub(in crate::store) async fn apply(
     adoption: Option<&adoption::Prepared>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<ConversationReceipt, ApplyError> {
-    if mutation.agent.conversation.turn_timeout.is_some() {
-        crate::store::turn_timeouts::floor::retain(store, scope.session())
-            .await
-            .map_err(ApplyError::Driver)?;
-    }
-    let row = match &mut source {
-        // Read and validated by the live recorder in this same transaction.
-        PublicationSource::Live(row) => std::mem::take(*row),
-        _ => scope
-            .find_one(&store.agents, doc! {"_id":mutation.agent.id.as_str()})
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?,
-    };
-    let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    let sequenced = if matches!(source, PublicationSource::Conversation) {
-        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
-    } else {
-        None
-    };
-    let mutation = sequenced.as_deref().unwrap_or(mutation);
-    if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    if !matches!(source, PublicationSource::TurnPolicy) {
-        layer2_core::sandbox::turn_timeout::validate_ordinary_publication(&current, mutation)
-            .map_err(ApplyError::Domain)?;
-    }
-    let required = || checkpoint.ok_or(ApplyError::Domain(SandboxStoreError::Conflict));
-    let exact_checkpoint = match source {
-        PublicationSource::Live(_) => Some(domain::checkpoint::Publication::Live(required()?)),
-        PublicationSource::StaleTurn | PublicationSource::TurnPolicy => {
-            Some(domain::checkpoint::Publication::Settlement(required()?))
-        }
-        _ => None,
-    };
-    if read_format(&row).map_err(ApplyError::Domain)?.is_none() && adoption.is_none() {
-        let caller = match source {
-            PublicationSource::Conversation => ScanCaller::ConversationPublication,
-            PublicationSource::Checkpoint
-            | PublicationSource::Live(_)
-            | PublicationSource::StaleTurn
-            | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
-        };
-        return Box::pin(domain::publication::apply_mutation_with_capacity(
-            caller,
-            store,
-            (current, row),
-            mutation,
-            scope.session(),
-            capacity,
-            exact_checkpoint,
-            checkpoint.is_none(),
-        ))
-        .await;
-    }
-    Box::pin(apply_segmented(
-        store,
-        mutation,
-        capacity,
-        checkpoint,
-        adoption,
-        scope,
-        (row, current, exact_checkpoint),
-    ))
-    .await
-}
-
-// Keep the two format implementations in separate futures. A legacy call must
-// not reserve the segmented planner's temporary stack frames while it polls.
-async fn apply_segmented(
-    store: &MongoSandboxStore,
-    mutation: &AgentConversationMutation,
-    capacity: Option<&AgentConversationCapacitySettlement>,
-    checkpoint: Option<&AgentMessageCheckpoint>,
-    adoption: Option<&adoption::Prepared>,
-    scope: &mut TransactionScope<'_>,
-    source: (Document, Agent, Option<domain::checkpoint::Publication<'_>>),
-) -> Result<ConversationReceipt, ApplyError> {
-    let (row, current, exact_checkpoint) = source;
-    let captured = Box::pin(capture::capture_transaction_row(
-        store,
-        &current,
-        &row,
-        scope,
-        ScanCaller::Other,
-    ))
-    .await?;
-    domain::publication::before(store, &current, mutation, scope.session()).await?;
-    if let Some(proof) = capacity {
-        proof
-            .validate_snapshot(
-                &current,
-                domain::checkpoint::read(&row)
-                    .map_err(ApplyError::Domain)?
-                    .as_ref(),
-            )
-            .map_err(ApplyError::Domain)?;
-        // A closed rollover gate is uncertainty, never deterministic capacity.
-        // Only a batch that cannot fit a fresh normal segment permits settlement.
-        match writer_plan::needs_normal_rollover(
-            captured.active_head(),
-            proof.refused(),
-            current.conversation.active_turn,
-        ) {
-            Err(SandboxStoreError::AgentLogCapacityExceeded) => {}
-            Ok(_) => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-            Err(error) => return Err(ApplyError::Domain(error)),
-        }
-    } else {
-        domain::validate_mutation(&current, captured.through(), mutation)
-            .map_err(ApplyError::Domain)?;
-    }
-    domain::publication::require_cleanup(&row, &current, mutation)?;
-    let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
-    let effective = prepared.effective();
-    let command_dispatch = Box::pin(domain::publication::bind_domain(
-        store,
-        &current,
-        captured.projection().latest_turn,
-        effective,
-        capacity.is_some(),
-        scope.session(),
-    ))
-    .await?;
-    let operation = identity(effective, capacity.is_some(), checkpoint)?;
-    let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
-    crate::store::retained_choice_warning::record_confirmation(
-        &effective.agent_logs,
-        &row,
-        &effective.agent,
-        &mut fields,
-    );
-    crate::store::cancel_output_revisions::record(
-        &row,
-        &current,
-        &effective.agent,
-        &effective.agent_logs,
-        &mut fields,
-    );
-    if let Some(value) = exact_checkpoint {
-        domain::checkpoint::install(value, &row, &mut fields).map_err(ApplyError::Domain)?;
-    } else {
-        domain::carry_checkpoint_fields(&row, &current, &effective.agent, &mut fields)
-            .map_err(ApplyError::Domain)?;
-    }
-    let recorded = Box::pin(writer_commit::publish_prepared(
-        store,
-        scope,
-        &captured,
-        PublicationInput {
-            operation: &operation,
-            current: &current,
-            next: &effective.agent,
-            logs: &prepared.logs,
-            capacity: if capacity.is_some() || prepared.spliced() {
-                AppendCapacity::StopOrFailure
-            } else {
-                AppendCapacity::Normal
-            },
-            result_digest: result_digest(effective, checkpoint)?,
-        },
-        AggregateUpdate {
-            filter: doc! {"_id":current.id.as_str()},
-            fields,
-        },
-        adoption.map(|value| (&value.bootstrap, &value.admission)),
-    ))
-    .await?;
-    crate::store::suggestions::enqueue(store, &effective.agent, &prepared.logs, scope.session())
-        .await?;
-    Ok(ConversationReceipt {
-        segmented: Some(recorded),
-        command_dispatch,
-        agent: effective.agent.clone(),
-        logs: prepared.logs,
-    })
-}
-
-pub(super) struct PreparedMutation<'a> {
-    original: &'a AgentConversationMutation,
-    derived: Option<AgentConversationMutation>,
-    pub(super) logs: Vec<AgentLogEntry>,
-}
-
-impl<'a> PreparedMutation<'a> {
-    pub(super) fn effective(&self) -> &AgentConversationMutation {
-        self.derived.as_ref().unwrap_or(self.original)
-    }
-
-    pub(super) fn spliced(&self) -> bool {
-        self.derived.is_some()
-    }
-}
-
-pub(super) fn prepare_mutation<'a>(
-    row: &mongodb::bson::Document,
-    current: &Agent,
-    mutation: &'a AgentConversationMutation,
-    checkpoint: Option<&AgentMessageCheckpoint>,
-) -> Result<PreparedMutation<'a>, ApplyError> {
-    let mut logs = domain::conversation_logs(mutation).map_err(ApplyError::Domain)?;
-    let mut derived = None;
-    if checkpoint.is_none() {
-        let mut next = mutation.agent.clone();
-        let count = logs.len();
-        domain::checkpoint::finish_published_text(row, current, &mut next, &mut logs)
-            .map_err(ApplyError::Domain)?;
-        if logs.len() > count {
-            let mut output = mutation.clone();
-            output.agent = next;
-            output.agent_logs = logs.iter().map(|entry| entry.kind.clone()).collect();
-            derived = Some(output);
-        }
-    }
-    Ok(PreparedMutation {
-        original: mutation,
-        derived,
-        logs,
-    })
-}
-
-fn identity(
-    mutation: &AgentConversationMutation,
-    capacity: bool,
-    checkpoint: Option<&AgentMessageCheckpoint>,
-) -> Result<publication::PublicationIdentity, ApplyError> {
-    Ok(publication::PublicationIdentity {
-        key: format!(
-            "conversation:{}:{}",
-            mutation.expected_agent_revision, mutation.expected_last_seq
-        ),
-        fingerprint: publication::request_digest(&(
-            &mutation.agent,
-            &mutation.agent_logs,
-            &mutation.command_claim,
-            mutation.expected_agent_revision,
-            mutation.expected_last_seq,
-            mutation.runtime_generation,
-            &mutation.appended_at,
-            capacity,
-            checkpoint,
-        ))
-        .map_err(ApplyError::Domain)?,
-        appended_at: mutation.appended_at.clone(),
-    })
-}
-
-fn result_digest(
-    mutation: &AgentConversationMutation,
-    checkpoint: Option<&AgentMessageCheckpoint>,
-) -> Result<mongodb::bson::Binary, ApplyError> {
-    publication::result_digest(&(
-        &mutation.agent,
-        &mutation.agent_logs,
-        &mutation.command_claim,
-        checkpoint,
-    ))
-    .map_err(ApplyError::Domain)
-}
-
-pub(super) async fn require_replay(
-    store: &MongoSandboxStore,
-    mutation: Option<&AgentConversationMutation>,
-    checkpoint: &AgentMessageCheckpoint,
-    capacity: bool,
-    scope: &mut TransactionScope<'_>,
-) -> Result<(), ApplyError> {
-    let Some(mutation) = mutation else {
-        return Ok(());
-    };
-    let row = scope
-        .find_one(&store.agents, doc! {"_id":mutation.agent.id.as_str()})
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    if read_format(&row).map_err(ApplyError::Domain)?.is_none() {
-        return Ok(());
-    }
-    let operation = identity(mutation, capacity, Some(checkpoint))?;
-    let logs = domain::conversation_logs(mutation).map_err(ApplyError::Domain)?;
-    let digest = result_digest(mutation, Some(checkpoint))?;
-    match super::writer_reconcile::reconcile_transaction(
-        store,
-        &operation,
-        &mutation.agent,
-        &logs,
-        &digest,
-        scope.session(),
+    let work = conversation_work(store);
+    Ok(shared::apply(
+        source, &work, mutation, capacity, checkpoint, adoption, scope,
     )
-    .await
-    .map_err(ApplyError::Domain)?
-    {
-        super::writer_reconcile::Outcome::Recorded(_) => Ok(()),
-        super::writer_reconcile::Outcome::Unknown => {
-            Err(ApplyError::Domain(SandboxStoreError::Unavailable(
-                "checkpoint has no exact original segmented publication receipt".into(),
-            )))
+    .await?)
+}
+
+pub(in crate::store) mod adoption {
+    //! Bind the optional adoption, and keep the large proof futures off the caller's stack.
+    use super::*;
+    use crate::store::agent_log_integrity::{self as integrity, LogSummary};
+    use cma_core_store::agent_log_segments::conversation::adoption as shared;
+
+    pub(in crate::store) use shared::Prepared;
+
+    impl MongoSandboxStore {
+        /// A process-local dispatch switch, never authority to admit a publication.
+        pub(crate) fn with_segment_adoption_enabled(mut self, enabled: bool) -> Self {
+            self.segment_adoption_enabled = enabled;
+            self
         }
     }
+
+    // formal: no decision — Bind the domain work of the application to the preflight of an adoption.
+    fn preflight_work() -> shared::PreflightWork<MongoSandboxStore> {
+        shared::PreflightWork {
+            sequence_interrupt: cancel_output_revisions::sequence_interrupt,
+            validate_mutation: domain::validate_mutation,
+            require_owner: |store, agent, session| {
+                Box::pin(async move {
+                    store
+                        .require_agent_owner_in_session(agent, session)
+                        .await
+                        .map_err(applied)
+                })
+            },
+            validate_preconditions: |store, current, mutation, session| {
+                Box::pin(async move {
+                    domain::publication::validate_preconditions(store, current, mutation, session)
+                        .await
+                        .map_err(applied)
+                })
+            },
+            bind_domain,
+        }
+    }
+
+    // formal: no decision — Prepare an adoption under the switch of this process.
+    pub(in crate::store) async fn prepare(
+        store: &MongoSandboxStore,
+        mutation: &AgentConversationMutation,
+        checkpoint: Option<&AgentMessageCheckpoint>,
+    ) -> Result<Option<Prepared>, SandboxStoreError> {
+        let (adopts, work) = (store.segment_adoption_enabled, preflight_work());
+        shared::prepare(store.logs(), mutation, checkpoint, adopts, &work).await
+    }
+
+    #[cfg(test)]
+    pub(in crate::store) async fn selected(
+        store: &MongoSandboxStore,
+        mutation: &AgentConversationMutation,
+        checkpoint: Option<&AgentMessageCheckpoint>,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<
+        Option<(
+            Agent,
+            cma_core_store::agent_log_segments::publication::PublicationIdentity,
+        )>,
+        ApplyError,
+    > {
+        Ok(shared::selected(store.logs(), mutation, checkpoint, &preflight_work(), scope).await?)
+    }
+
+    pub(in crate::store) fn prepare_boxed<'a>(
+        store: &'a MongoSandboxStore,
+        mutation: &'a AgentConversationMutation,
+        checkpoint: Option<&'a AgentMessageCheckpoint>,
+    ) -> BoxFuture<'a, Result<Option<Prepared>, SandboxStoreError>> {
+        Box::pin(prepare(store, mutation, checkpoint))
+    }
+
+    pub(in crate::store) fn publication_summary_boxed<'a>(
+        at_head: bool,
+        store: &'a MongoSandboxStore,
+        current: &'a Agent,
+        row: &'a Document,
+        caller: ScanCaller,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Applied<LogSummary>> {
+        if at_head {
+            Box::pin(shared::settled_summary(store.logs(), current, row, session))
+        } else {
+            Box::pin(integrity::publication_summary(
+                caller, store, current, row, session,
+            ))
+        }
+    }
+
+    pub(in crate::store) fn bind_domain_boxed<'a>(
+        store: &'a MongoSandboxStore,
+        current: &'a Agent,
+        latest_turn: Option<u64>,
+        mutation: &'a AgentConversationMutation,
+        capacity: bool,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<CommandDispatch>, ApplyError>> {
+        Box::pin(domain::publication::bind_domain(
+            store,
+            current,
+            latest_turn,
+            mutation,
+            capacity,
+            session,
+        ))
+    }
+
+    pub(in crate::store) fn apply_boxed<'a, 'session>(
+        source: PublicationSource<'a>,
+        store: &'a MongoSandboxStore,
+        mutation: &'a AgentConversationMutation,
+        capacity: Option<&'a AgentConversationCapacitySettlement>,
+        checkpoint: Option<&'a AgentMessageCheckpoint>,
+        adoption: Option<&'a Prepared>,
+        scope: &'a mut TransactionScope<'session>,
+    ) -> BoxFuture<'a, Result<ConversationReceipt, ApplyError>> {
+        Box::pin(super::apply(
+            source, store, mutation, capacity, checkpoint, adoption, scope,
+        ))
+    }
 }
+
+pub(in crate::store) mod checkpoint {
+    //! Bind the shared checkpoint to the error of the conversation store.
+    use super::*;
+    use cma_core_store::{
+        agent_log_segments::conversation::checkpoint as shared,
+        conversation_capacity_prefix::PrefixPersistenceError,
+    };
+    use layer2_core::sandbox::{
+        agent_io::{AdmittedAgentCommand, CommandLane},
+        store::StaleTurnSettlement,
+        turn_timeout::TurnTimeoutSettlement,
+        AgentUpdateOutcome,
+    };
+    use shared::{Authority, CheckpointWork, TurnCommandWork};
+
+    // formal: no decision — Bind the domain work of the application to one stored checkpoint.
+    fn checkpoint_work(
+        store: &MongoSandboxStore,
+    ) -> CheckpointWork<'_, MongoSandboxStore, CmaReadPort> {
+        CheckpointWork {
+            publication: conversation_work(store),
+            fence: replay_fence(),
+            replay: domain::checkpoint::replay,
+            replay_at_anchor: |stored, next| {
+                domain::checkpoint::replay_at_anchor(stored, next, true)
+            },
+            write: write_checkpoint,
+            fence_reopened: |store, agent, guard, session| {
+                Box::pin(async move {
+                    domain::reopen::validate_and_fence(store, agent, guard, session)
+                        .await
+                        .map_err(applied)
+                })
+            },
+            preserve_capacity_prefix: |store, row, proof, session| {
+                Box::pin(async move {
+                    store
+                        .core()
+                        .preserve_conversation_capacity_prefix(row, proof, session)
+                        .await
+                        .map_err(|error| match error {
+                            PrefixPersistenceError::Domain(error) => error.into(),
+                            PrefixPersistenceError::Driver(error) => {
+                                TransactionLogError::Driver(error)
+                            }
+                        })
+                })
+            },
+            settle_closed_turn,
+        }
+    }
+
+    /// Write the checkpoint against the row that was read, or against the present one.
+    fn write_checkpoint<'a>(
+        store: &'a MongoSandboxStore,
+        current: &'a Agent,
+        row: Option<&'a Document>,
+        checkpoint: &'a AgentMessageCheckpoint,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Applied<()>> {
+        let checkpoint = Some(checkpoint);
+        Box::pin(async move {
+            match row {
+                Some(row) => {
+                    domain::checkpoint::write_from_row(store, current, row, checkpoint, session)
+                        .await
+                }
+                None => domain::checkpoint::write(store, current, checkpoint, session).await,
+            }
+            .map_err(applied)
+        })
+    }
+
+    /// Settle the interrupt of a closed turn, then the response that completed it.
+    fn settle_closed_turn<'a>(
+        store: &'a MongoSandboxStore,
+        previous: &'a Agent,
+        completed: Option<u64>,
+        receipt: &'a ConversationReceipt,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Applied<()>> {
+        use agent_commands::{reconcile, targeted_control};
+        Box::pin(async move {
+            targeted_control::settle_published_interrupt(store, previous, receipt, session)
+                .await
+                .map_err(settled)?;
+            if let Some(turn) = completed {
+                reconcile::settle_published_response(store, previous, turn, receipt, session)
+                    .await
+                    .map_err(settled)?;
+            }
+            Ok(())
+        })
+    }
+
+    // formal: no decision — Write a settled command with its lane, and name every refusal a conflict.
+    fn write_settled_command<'a>(
+        store: &'a MongoSandboxStore,
+        command: &'a AdmittedAgentCommand,
+        expected_revision: u64,
+        lane: &'a CommandLane,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Applied<()>> {
+        Box::pin(async move {
+            agent_commands::worker_apply::write(store, command, expected_revision, lane, session)
+                .await
+                .map_err(|error| match error {
+                    agent_commands::ApplyError::Driver(error) => TransactionLogError::Driver(error),
+                    _ => SandboxStoreError::Conflict.into(),
+                })
+        })
+    }
+
+    pub(in crate::store) async fn apply_turn_policy(
+        store: &MongoSandboxStore,
+        proof: &TurnTimeoutSettlement,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<AdmittedAgentCommand, ApplyError> {
+        let command = TurnCommandWork {
+            orders: &store.agent_command_orders,
+            write: write_settled_command,
+        };
+        Ok(shared::apply_turn_policy(&checkpoint_work(store), command, proof, scope).await?)
+    }
+
+    // formal: no decision — Bind the domain work of the application to the end of a stale turn.
+    pub(in crate::store) async fn apply_stale_turn(
+        store: &MongoSandboxStore,
+        proof: &StaleTurnSettlement,
+        scope: &mut TransactionScope<'_>,
+    ) -> Applied<()> {
+        shared::apply_stale_turn(&checkpoint_work(store), proof, scope).await
+    }
+
+    pub(in crate::store) async fn apply(
+        store: &MongoSandboxStore,
+        source: (&Agent, Option<&adoption::Prepared>),
+        previous: Option<&AgentMessageCheckpoint>,
+        next: &AgentMessageCheckpoint,
+        mutation: Option<&AgentConversationMutation>,
+        authority: &Authority,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<(AgentUpdateOutcome, Option<ConversationReceipt>), ApplyError> {
+        let work = checkpoint_work(store);
+        Ok(shared::apply(&work, source, previous, next, mutation, authority, scope).await?)
+    }
+}
+
+#[cfg(test)]
+use cma_core_store::agent_log_segments::{
+    conversation::{identity, prepare_mutation, result_digest},
+    writer_plan::AppendCapacity,
+};
 
 #[cfg(test)]
 #[path = "conversation_tests.rs"]

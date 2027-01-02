@@ -1,8 +1,822 @@
+#[path = "live_deletion_client.rs"]
+mod live_deletion_client;
+#[path = "live_permissions_client.rs"]
+mod live_permissions_client;
+
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_artifact_store_failure_case(failure: cma_documents::agent_artifacts::ArtifactStoreFailure) {
+    use cma_documents::agent_artifacts::{select_artifact_store_failure, ArtifactStoreFailureCases};
+    let tag = select_artifact_store_failure(failure, ArtifactStoreFailureCases {
+        not_found: 1u8, conflict: 2, corrupt: 3, unavailable: 4, capacity: 5, invalid: 6,
+        idempotency_conflict: 7,
+    });
+    assert((tag == 1) == (failure is NotFound) && (tag == 2) == (failure is Conflict) && (tag == 3) == (failure is Corrupt) && (tag == 4) == (failure is Unavailable) && (tag == 5) == (failure is Capacity) && (tag == 6) == (failure is Invalid) && (tag == 7) == (failure is IdempotencyConflict)); // checks artifact_store_failure_case with check_artifact_store_failure_case in artifact_store_failure_keeps_the_named_case
+}
+
+pub fn check_delivery_identity_bytes() {
+    use cma_documents::deliverable_reference::InvalidDeliverableReference;
+    use cma_documents::deliverable_reference_rules::delivery_identity_bytes;
+    let received = delivery_identity_bytes::<u8>(Ok(vec![0u8, 255u8]));
+    let refused = delivery_identity_bytes(Err(7u8));
+    assert((received is Ok && received->Ok_0@ == seq![0u8, 255u8]) && refused == Err(InvalidDeliverableReference)); // checks delivery_identity_bytes_result with check_delivery_identity_bytes in deliverable_reference_boundary::delivery_identity_refuses_failed_encoding
+}
+
+pub fn check_artifact_id(exact: &str)
+    requires {
+        let bytes = vstd::utf8::encode_utf8(exact@);
+        bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4,68),64,true)
+    },
+{
+    use cma_documents::deliverable_reference_rules::valid_artifact_id;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    let accepted = valid_artifact_id(exact);
+    let refused = valid_artifact_id("");
+    assert(accepted && !refused); // checks artifact_id_result with check_artifact_id in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+proof fn known_safe_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+    ensures
+        vstd::utf8::encode_utf8(label@).len() == 1,
+        label@.len() == 1,
+        !label@[0].is_whitespace(),
+        !label@.last().is_whitespace(),
+        label@ != "."@,
+        label@ != ".."@,
+        !cma_documents::deliverable_reference_rules::reference_name_unsafe(label@, label@.len() as int),
+{
+    use cma_documents::deliverable_reference_rules::{reference_name_unsafe, unsafe_filename};
+    reveal_strlit(".");
+    reveal_strlit("..");
+    assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+    assert(label@.len() == 1);
+    assert(label@[0] == 'a');
+    assert(label@ != "."@ && label@ != ".."@);
+    assert forall|index: int| 0 <= index < label@.len() implies
+        !unsafe_filename(#[trigger] label@[index]) by {
+        assert(index == 0);
+    };
+    assert(!reference_name_unsafe(label@, label@.len() as int));
+}
+
+pub fn check_reference_header(sha: &[u8], label: &str)
+    requires hex_result(sha@,64,true), label@ =~= seq!['a'],
+{
+    use cma_documents::deliverable_reference_rules::reference_header;
+    proof { known_safe_artifact_name(label); }
+    let accepted = reference_header(128, label, sha);
+    let refused = reference_header(129, label, sha);
+    assert(accepted && !refused); // checks reference_header_result with check_reference_header in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_live_reference() {
+    use cma_documents::deliverable_reference_rules::live_reference;
+    let accepted = live_reference(true, 1, "x", "x", true, 0, 0);
+    let refused = live_reference(true, 0, "x", "x", true, 0, 0);
+    let wrong_name = live_reference(true, 1, "x", "y", true, 0, 0);
+    assert(accepted && !refused && !wrong_name); // checks live_reference_result with check_live_reference in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_resource() {
+    use cma_documents::deliverable_reference_rules::{reference_resource, ReferenceResource};
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("x");
+        assert(vstd::utf8::encode_utf8("x"@).len() == 1) by (compute);
+    }
+    let live = ReferenceResource::LiveFile {
+        path: "a",
+        path_valid: true,
+        media_allowed: true,
+        limit: 10,
+    };
+    let wrong_name = reference_resource(live, "b", "text/plain", 1);
+    let wrong_id = reference_resource(ReferenceResource::AgentArtifact { id: "x" }, "a", "text/plain", 1);
+    let no_revision = reference_resource(ReferenceResource::Document { id: "doc_00000000000000000000000000000000", revision: 0 }, "a", "text/markdown", 1);
+    proof {
+        use cma_documents::deliverable_reference_rules::{reference_basename, rendered_file_name_result};
+        reveal_strlit("a");
+        reveal_strlit("b");
+        if exists|start: usize, basename: &str, filename: String|
+            #[trigger] reference_basename("a"@, start, basename)
+            && #[trigger] rendered_file_name_result(basename, filename)
+            && wrong_name == ("b"@ == filename@)
+        {
+            let (start, basename, filename) = choose|start: usize, basename: &str, filename: String|
+                #[trigger] reference_basename("a"@, start, basename)
+                && #[trigger] rendered_file_name_result(basename, filename)
+                && wrong_name == ("b"@ == filename@);
+            single_letter_reference_name(start, basename, filename);
+        }
+    }
+    assert(!wrong_name && !wrong_id && !no_revision); // checks reference_resource_result with check_reference_resource in deliverable_reference_boundary::deliverable_markers_validate_their_actual_resource_fields
+}
+
+proof fn single_letter_reference_name(start: usize, basename: &str, filename: String)
+    requires
+        cma_documents::deliverable_reference_rules::reference_basename("a"@, start, basename),
+        cma_documents::deliverable_reference_rules::rendered_file_name_result(basename, filename),
+    ensures filename@ == "a"@,
+{
+    use cma_documents::deliverable_reference_rules::{
+        file_name_prefix_result, file_label_text_result,
+    };
+    use vstd::utf8::{encode_utf8, encode_utf8_decode_utf8, encode_scalar};
+    reveal_strlit("a");
+    reveal_strlit(".");
+    reveal_strlit("..");
+    assert("a"@ =~= seq!['a']);
+    assert('a' as u32 == 97);
+    assert(encode_scalar(97) =~= seq![b'a']) by (compute);
+    reveal_with_fuel(encode_utf8, 3);
+    assert(encode_utf8("a"@) =~= seq![b'a']);
+    assert(start == 0);
+    assert(encode_utf8(basename@) =~= encode_utf8("a"@));
+    encode_utf8_decode_utf8(basename@);
+    encode_utf8_decode_utf8("a"@);
+    assert(basename@ == "a"@);
+    let prefix = choose|prefix: String| #[trigger] file_name_prefix_result(basename, prefix)
+        && file_label_text_result(prefix@, filename@);
+    assert(prefix@.len() <= 1);
+    assert(encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+    if prefix@.len() == 0 {
+        assert(prefix@ =~= Seq::<char>::empty());
+        assert(false);
+    }
+    assert(prefix@ =~= "a"@);
+    label_trim_has_one_nonblank_range(prefix@, 0, 1, filename@);
+    assert("a"@ =~= prefix@.subrange(0, 1));
+}
+
+pub fn check_file_basename_start(path: &[u8]) {
+    use cma_documents::deliverable_reference_rules::file_basename_start;
+    let start = file_basename_start(path);
+    let nested_path = &[b'a', b'/', b'b', b'/', b'c'][..];
+    let leaf_path = &[b'x'][..];
+    let nested = file_basename_start(nested_path);
+    let root = file_basename_start(&[]);
+    let leaf = file_basename_start(leaf_path);
+    proof {
+        assert(nested_path@ =~= seq![b'a', b'/', b'b', b'/', b'c']);
+        assert(leaf_path@ =~= seq![b'x']);
+        assert(nested_path@[3] == b'/');
+        assert(nested_path@[4] != b'/');
+    }
+    let ghost exact = start <= path@.len() && (start > 0 ==> path@[start as int - 1] == b'/')
+        && (forall|index: int| start <= index < path@.len() ==> #[trigger] path@[index] != b'/');
+    assert(exact && nested == 4 && root == 0 && leaf == 0); // checks file_basename_start_result with check_file_basename_start in deliverable_reference_boundary::deliverable_markers_validate_their_actual_resource_fields
+}
+
+pub fn check_artifact_reference(id: &str)
+    requires cma_documents::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use cma_documents::deliverable_reference_rules::artifact_reference;
+    let accepted = artifact_reference(id, "image/webp", 1_048_576);
+    let refused = artifact_reference(id, "image/webp", 0);
+    assert(accepted && !refused); // checks artifact_reference_result with check_artifact_reference in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_document_reference(id: &[u8])
+    requires id_bytes_result(id@, b"doc_"@, true),
+{
+    use cma_documents::deliverable_reference_rules::document_reference;
+    let accepted = document_reference(id, 1, "text/markdown", 1);
+    let refused = document_reference(id, 0, "text/markdown", 1);
+    assert(accepted && !refused); // checks document_reference_result with check_document_reference in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_length() {
+    use cma_documents::deliverable_reference_rules::marker_length;
+    let accepted = marker_length(4096);
+    let refused = marker_length(4097);
+    assert(accepted && !refused); // checks marker_length_result with check_marker_length in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_legacy_media() {
+    use cma_documents::deliverable_reference_rules::legacy_media;
+    let live = legacy_media(true);
+    let other = legacy_media(false);
+    assert(live is Some && live->Some_0@ == "application/octet-stream"@ && other is None); // checks legacy_media_result with check_legacy_media in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_character() {
+    use cma_documents::deliverable_reference_rules::file_character;
+    let replaced = file_character('/');
+    let preserved = file_character('é');
+    assert(replaced == '_' && preserved == 'é'); // checks file_character_result with check_file_character in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_fits() {
+    use cma_documents::deliverable_reference_rules::file_name_fits;
+    let accepted = file_name_fits(148, 2);
+    let refused = file_name_fits(149, 2);
+    assert(accepted && !refused); // checks file_name_fits_result with check_file_name_fits in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_prefix(value: &str) {
+    use cma_documents::deliverable_reference_rules::file_name_prefix;
+    let copied = file_name_prefix(value);
+    let example = file_name_prefix("a/b");
+    proof {
+        reveal_strlit("a/b");
+        reveal_strlit("a_b");
+        assert("a/b"@ =~= seq!['a', '/', 'b']);
+        assert("a_b"@ =~= seq!['a', '_', 'b']);
+        assert(vstd::utf8::encode_scalar('a' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('b' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('_' as u32).len() == 1) by (compute);
+        reveal_with_fuel(vstd::utf8::encode_utf8, 4);
+    }
+    let ghost limit = vstd::utf8::encode_utf8(copied@).len();
+    let ghost count = copied@.len() as int;
+    let ghost next = if count >= value@.len() { ' ' } else if value@[count] == '/' || value@[count] == '\\'
+        || (value@[count] as u32) < 32 || 127 <= (value@[count] as u32) < 160
+    {
+        '_'
+    } else {
+        value@[count]
+    };
+    let ghost longest = limit <= 150 && count <= value@.len()
+        && (count < value@.len() ==> limit + vstd::utf8::encode_scalar(next as u32).len() > 150);
+    let ghost count_exact = example@.len() == 3;
+    let ghost characters_exact = example@ =~= "a_b"@;
+    assert(longest && count_exact && characters_exact); // checks file_name_prefix_result with check_file_name_prefix in deliverable_reference_boundary::deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
+proof fn label_trim_has_one_nonblank_range(raw: Seq<char>, known_low: int, known_high: int, observed: Seq<char>)
+    requires
+        cma_documents::deliverable_reference_rules::file_label_trim(raw, known_low, known_high),
+        known_low < known_high,
+        raw != "."@ && raw != ".."@,
+    ensures
+        cma_documents::deliverable_reference_rules::file_label_text_result(raw, observed) ==>
+            observed == raw.subrange(known_low, known_high),
+{
+    use cma_documents::deliverable_reference_rules::{file_label_text_result, file_label_trim};
+    if file_label_text_result(raw, observed) {
+        let (low, high) = choose|low: int, high: int| #[trigger] file_label_trim(raw, low, high)
+            && observed == if low == high { "deliverable"@ } else { raw.subrange(low, high) };
+        if low == high {
+            if known_low < low {
+                assert(raw.take(low)[known_low] == raw[known_low]);
+                assert(raw[known_low].is_whitespace());
+            } else {
+                assert(raw.skip(high)[known_low - high] == raw[known_low]);
+                assert(raw[known_low].is_whitespace());
+            }
+            assert(false);
+        }
+        if low < known_low {
+            assert(raw.take(known_low)[low] == raw[low]);
+            assert(raw[low].is_whitespace());
+        } else if known_low < low {
+            assert(raw.take(low)[known_low] == raw[known_low]);
+            assert(raw[known_low].is_whitespace());
+        }
+        if high < known_high {
+            assert(raw.skip(high)[known_high - 1 - high] == raw[known_high - 1]);
+            assert(raw[known_high - 1].is_whitespace());
+        } else if known_high < high {
+            assert(raw.skip(known_high)[high - 1 - known_high] == raw[high - 1]);
+            assert(raw[high - 1].is_whitespace());
+        }
+        assert(low == known_low && high == known_high);
+    }
+}
+
+proof fn label_trim_blank_example(observed: Seq<char>)
+    requires
+        " "@ =~= seq![' '],
+        " "@ != "."@ && " "@ != ".."@,
+    ensures
+        cma_documents::deliverable_reference_rules::file_label_text_result(" "@, observed) ==> observed == "deliverable"@,
+{
+    use cma_documents::deliverable_reference_rules::{file_label_text_result, file_label_trim};
+    assert(' '.is_whitespace());
+    if file_label_text_result(" "@, observed) {
+        let (low, high) = choose|low: int, high: int| #[trigger] file_label_trim(" "@, low, high)
+            && observed == if low == high { "deliverable"@ } else { " "@.subrange(low, high) };
+        if low < high {
+            assert(low == 0);
+            assert(" "@[0].is_whitespace());
+        }
+    }
+}
+
+pub fn check_file_label() {
+    use cma_documents::deliverable_reference_rules::file_label;
+    let reserved = file_label("..");
+    let ordinary = file_label(" .. ");
+    let padded = file_label(" a b ");
+    let blank = file_label(" ");
+    proof {
+        reveal_strlit("..");
+        reveal_strlit(" .. ");
+        reveal_strlit(" a b ");
+        reveal_strlit("a b");
+        reveal_strlit(" ");
+        reveal_strlit(".");
+        reveal_strlit("deliverable");
+        assert(" .. "@ =~= seq![' ', '.', '.', ' ']);
+        assert(".."@ =~= seq!['.', '.']);
+        assert("."@ =~= seq!['.']);
+        assert(" a b "@ =~= seq![' ', 'a', ' ', 'b', ' ']);
+        assert("a b"@ =~= seq!['a', ' ', 'b']);
+        assert(" "@ =~= seq![' ']);
+        assert(" .. "@.subrange(1, 3) =~= ".."@);
+        assert(" a b "@.subrange(1, 4) =~= "a b"@);
+        label_trim_has_one_nonblank_range(" .. "@, 1, 3, ordinary@);
+        label_trim_has_one_nonblank_range(" a b "@, 1, 4, padded@);
+        label_trim_blank_example(blank@);
+    }
+    let ghost exact = reserved@ == "deliverable"@ && ordinary@ == ".."@ && padded@ == "a b"@
+        && blank@ == "deliverable"@;
+    assert(exact); // checks file_label_result with check_file_label in deliverable_reference_boundary::deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
+pub fn check_rendered_file_name() {
+    use cma_documents::deliverable_reference_rules::rendered_file_name;
+    let padded = rendered_file_name(" a ");
+    proof {
+        reveal_strlit(" a ");
+        reveal_strlit("a");
+        reveal_strlit(".");
+        reveal_strlit("..");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 4);
+        assert(" a "@ =~= seq![' ', 'a', ' ']);
+        assert(vstd::utf8::encode_scalar(' ' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('a' as u32).len() == 1) by (compute);
+        if exists|prefix: String| #[trigger] cma_documents::deliverable_reference_rules::file_name_prefix_result(" a ", prefix)
+            && cma_documents::deliverable_reference_rules::file_label_text_result(prefix@, padded@)
+        {
+            let prefix = choose|prefix: String| #[trigger] cma_documents::deliverable_reference_rules::file_name_prefix_result(" a ", prefix)
+                && cma_documents::deliverable_reference_rules::file_label_text_result(prefix@, padded@);
+            if prefix@.len() == 0 {
+                assert(prefix@ =~= seq![]);
+            } else if prefix@.len() == 1 {
+                assert(prefix@ =~= seq![' ']);
+            } else if prefix@.len() == 2 {
+                assert(prefix@ =~= seq![' ', 'a']);
+            }
+            assert(prefix@.len() == 3);
+            assert(prefix@ =~= " a "@);
+            label_trim_has_one_nonblank_range(prefix@, 1, 2, padded@);
+        }
+    }
+    assert(padded@ == "a"@); // checks rendered_file_name_result with check_rendered_file_name in deliverable_reference_boundary::deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
+pub fn check_file_name_default() {
+    use cma_documents::deliverable_reference_rules::file_name_default;
+    let accepted = file_name_default(false, "..");
+    let refused = file_name_default(false, "report");
+    assert(accepted && !refused); // checks file_name_default_result with check_file_name_default in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_line() {
+    use cma_documents::deliverable_reference_rules::marker_line;
+    let narrow = marker_line(Some(('~', 4)), '~', 3, true);
+    let close = marker_line(Some(('~', 4)), '~', 4, true);
+    let normal = marker_line(None, 'x', 1, true);
+    assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_fence_line(line: &str)
+    requires line@ =~= seq!['\u{2003}', '~', '~', '~', ' ', 'x'],
+{
+    use cma_documents::deliverable_reference_rules::{
+        marker_fence_after_indent, marker_fence_end, marker_fence_line,
+        marker_first_nonblank, marker_line_result, marker_whitespace,
+    };
+    let fence = Some(('~', 3usize));
+    let nonblank = marker_fence_line(fence, line);
+    proof {
+        if exists|indent: int| #[trigger] marker_first_nonblank(line@, indent)
+            && marker_fence_after_indent(fence, line@.skip(indent), nonblank) {
+            let indent = choose|indent: int| #[trigger] marker_first_nonblank(line@, indent)
+                && marker_fence_after_indent(fence, line@.skip(indent), nonblank);
+            assert('\u{2003}'.is_whitespace());
+            assert(!'~'.is_whitespace());
+            if indent > 1 {
+                assert(line@.take(indent)[1] == '~');
+            }
+            assert(indent == 1);
+            let trimmed = line@.skip(1);
+            assert(trimmed =~= seq!['~', '~', '~', ' ', 'x']);
+            if exists|count: usize| #[trigger] marker_fence_end(trimmed, '~', count)
+                && marker_line_result(fence, '~', count, marker_whitespace(trimmed.skip(count as int)), nonblank)
+            {
+                let count = choose|count: usize| #[trigger] marker_fence_end(trimmed, '~', count)
+                    && marker_line_result(fence, '~', count, marker_whitespace(trimmed.skip(count as int)), nonblank);
+                if count < 3 {
+                    assert(trimmed[count as int] == '~');
+                } else if count > 3 {
+                    assert(trimmed[3] != '~');
+                }
+                assert(count == 3);
+                assert(trimmed.skip(3)[1] == 'x');
+                assert(!'x'.is_whitespace());
+                assert(!marker_whitespace(trimmed.skip(3)));
+            }
+        }
+    }
+    let ghost exact = nonblank.fence == fence && !nonblank.read_marker;
+    assert(exact); // checks marker_fence_line_result with check_marker_fence_line in deliverable_reference_boundary::references_preserve_fences_and_owner
+}
+
+pub fn check_retained_reference(
+    ids: &mut Vec<String>, values: &mut Vec<u64>, id: String, value: u64,
+)
+    requires old(ids)@.len() == old(values)@.len(),
+{
+    use cma_documents::deliverable_reference_rules::retain_reference;
+    let ghost before_ids = ids@;
+    let ghost before_values = values@;
+    let ghost repeated = exists|index: int| 0 <= index < before_ids.len()
+        && (#[trigger] before_ids[index])@ == id@;
+    let ghost append = before_ids.len() < 32 && !repeated;
+    let ghost next_ids = if append { before_ids.push(id) } else { before_ids };
+    let ghost next_values = if append { before_values.push(value) } else { before_values };
+    let result = retain_reference(ids, values, id, value);
+    let ghost exact = ids@ == next_ids && values@ == next_values && ids@.len() == values@.len()
+        && (result is Some) == (append || (before_ids.len() <= 32 && repeated));
+    assert(exact); // checks retained_reference_result with check_retained_reference in deliverable_reference_boundary::references_preserve_fences_and_owner
+}
+
+pub fn check_reference_owner() {
+    use cma_documents::deliverable_reference_rules::reference_owner;
+    let accepted = reference_owner("agt_a", "agt_a");
+    let refused = reference_owner("agt_a", "agt_b");
+    assert(accepted && !refused); // checks reference_owner_result with check_reference_owner in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_count() {
+    use cma_documents::deliverable_reference_rules::reference_count;
+    let accepted = reference_count(32);
+    let refused = reference_count(33);
+    assert(accepted && !refused); // checks reference_count_result with check_reference_count in deliverable_reference_boundary::reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use cma_documents::deliverable_reference_rules::artifact_name;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_name(label);
+    let refused = artifact_name(" a");
+    proof { reveal_strlit(" a"); }
+    assert(accepted && !refused); // checks artifact_name_result with check_artifact_name in agent_artifact_requests_boundary::artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_media() {
+    use cma_documents::deliverable_reference_rules::artifact_media;
+    let accepted = artifact_media("image/webp");
+    let refused = artifact_media("image/svg+xml");
+    assert(accepted && !refused); // checks artifact_media_result with check_artifact_media in agent_artifact_requests_boundary::artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_size() {
+    use cma_documents::deliverable_reference_rules::artifact_size;
+    let accepted = artifact_size(1_048_576);
+    let zero = artifact_size(0);
+    let past_limit = artifact_size(1_048_577);
+    assert(accepted && !zero && !past_limit); // checks artifact_size_result with check_artifact_size in agent_artifact_requests_boundary::artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_header(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use cma_documents::deliverable_reference_rules::artifact_upload_header;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_upload_header(label, "text/plain", 1_398_104);
+    let oversized = artifact_upload_header(label, "text/plain", 1_398_105);
+    let wrong_media = artifact_upload_header(label, "image/svg+xml", 1);
+    assert(accepted && !oversized && !wrong_media); // checks artifact_upload_header_result with check_artifact_upload_header in agent_artifact_requests_boundary::artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str) {
+    use cma_documents::deliverable_reference_rules::artifact_upload_content;
+    let admitted = artifact_upload_content(bytes, encoded, supplied);
+    let accepted = artifact_upload_content(b"a", "YQ==", "YQ==");
+    let wrong_encoding = artifact_upload_content(b"a", "YQ==", "YQ");
+    let empty = artifact_upload_content(b"", "", "");
+    let ghost exact = admitted == (1 <= bytes@.len() <= 1048576 && encoded@ == supplied@);
+    assert(exact && accepted && !wrong_encoding && !empty); // checks artifact_upload_content_result with check_artifact_upload_content in agent_artifact_requests_boundary::artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_marker_payload(line: &[u8]) {
+    use cma_documents::deliverable_reference_rules::marker_payload;
+    use vstd::utf8::{encode_utf8, encode_utf8_concat};
+    let observed = marker_payload(line);
+    let raw = "<!--cma-deliverable:v1:YWJj-->";
+    let payload = marker_payload(raw.as_bytes());
+    let absent = marker_payload("".as_bytes());
+    let open = "<!--cma-deliverable:v1:";
+    let unclosed = marker_payload(open.as_bytes());
+    let ghost prefix = encode_utf8("<!--cma-deliverable:v1:"@);
+    let ghost suffix = encode_utf8("-->"@);
+    let ghost start = prefix.len() as int;
+    let ghost end = line@.len() - suffix.len();
+    let ghost framed = start <= end && cma_documents::rules::is_prefix(line@, prefix)
+        && cma_documents::rules::is_prefix(line@.subrange(end, line@.len() as int), suffix);
+    let ghost exact = (observed is Some) == framed
+        && (observed is Some ==> observed->Some_0@ == line@.subrange(start, end));
+    proof {
+        reveal_strlit("<!--cma-deliverable:v1:");
+        reveal_strlit("<!--cma-deliverable:v1:YWJj-->");
+        reveal_strlit("YWJj");
+        reveal_strlit("-->");
+        reveal_strlit("");
+        assert(raw@ =~= "<!--cma-deliverable:v1:"@ + ("YWJj"@ + "-->"@));
+        encode_utf8_concat("YWJj"@, "-->"@);
+        encode_utf8_concat("<!--cma-deliverable:v1:"@, "YWJj"@ + "-->"@);
+        assert(encode_utf8(raw@) =~= prefix + (encode_utf8("YWJj"@) + suffix));
+        assert(encode_utf8(""@).len() == 0);
+        vstd::utf8::lemma_encode_utf8_len_strictly_monotonic("-->"@, 0, 3);
+        assert("-->"@.take(0) =~= ""@);
+        assert("-->"@.take(3) =~= "-->"@);
+        assert(suffix.len() > 0);
+    }
+    assert(exact && payload is Some && payload->Some_0@ == encode_utf8("YWJj"@) && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in deliverable_reference_boundary::references_preserve_fences_and_owner
+}
+
+pub fn check_artifact_page_request() {
+    use cma_documents::agent_artifact_requests::InvalidAgentArtifactRequest;
+    use cma_documents::deliverable_reference_rules::artifact_page_request;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    let accepted = artifact_page_request(50, None);
+    let oversized = artifact_page_request(51, None);
+    let malformed_cursor = artifact_page_request(1, Some(""));
+    assert(accepted == Ok(()) && oversized == Err(InvalidAgentArtifactRequest) && malformed_cursor == Err(InvalidAgentArtifactRequest)); // checks artifact_page_request_result with check_artifact_page_request in agent_artifact_requests_boundary::artifact_page_checks_both_limit_and_cursor
+}
+
+pub fn check_reference_retention(id: &str) {
+    use cma_documents::deliverable_reference_rules::reference_retention;
+    let new = reference_retention(&[], id);
+    let repeated = reference_retention(&["first".to_string()], "first");
+    let different = reference_retention(&["first".to_string()], "second");
+    assert(new == Some(true) && repeated == Some(false) && different == Some(true)); // checks reference_retention_result with check_reference_retention in deliverable_reference_boundary::reference_retention_skips_duplicates_at_capacity
+}
+
+pub fn check_native_format() {
+    let csv = cma_documents::media_rules::native_format("csv");
+    let other = cma_documents::media_rules::native_format("txt");
+    assert((match csv { Some(cma_documents::media_rules::NativeFormat::Csv) => true, _ => false }) && other is None); // checks native_format_result with check_native_format in media_boundary::recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_media_type() {
+    use cma_documents::media_rules::{media_type, NativeFormat};
+    let csv = media_type(NativeFormat::Csv);
+    assert(csv@ == "text/csv"@); // checks media_type_result with check_media_type in media_boundary::recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_inspect_media() {
+    use cma_documents::media_rules::{inspect_media, MediaInspection, NativeFormat};
+    let sheet = inspect_media(NativeFormat::Spreadsheet);
+    let zip = inspect_media(NativeFormat::Zip);
+    assert((match sheet { MediaInspection::Office(value) => value@ == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"@, _ => false, }) && zip is Zip); // checks inspect_media_result with check_inspect_media in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_allowed_media() {
+    use cma_documents::media_rules::{allowed_media, NativeFormat};
+    let matched = allowed_media(Some(NativeFormat::Csv), "text/csv");
+    let foreign = allowed_media(Some(NativeFormat::Csv), "application/json");
+    let opaque = allowed_media(None, "application/octet-stream");
+    assert(matched && !foreign && opaque); // checks allowed_media_result with check_allowed_media in media_boundary::recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_verified_media() {
+    use cma_documents::media_rules::{verified_media, NativeFormat};
+    let json = verified_media(Some(NativeFormat::Json), true);
+    let failed = verified_media(Some(NativeFormat::Json), false);
+    assert(json@ == "application/json"@ && failed@ == "application/octet-stream"@); // checks verified_media_result with check_verified_media in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_archive_magic() {
+    use cma_documents::media_rules::archive_magic;
+    let empty = archive_magic(b"PK\x05\x06");
+    let short = archive_magic(b"PK");
+    assert(empty && !short); // checks archive_magic_result with check_archive_magic in media_boundary::recognized_extensions_keep_their_exact_attachment_type
+}
+
+pub fn check_declared_office_part() {
+    use cma_documents::media_rules::declared_office_part;
+    let match_once = declared_office_part(false, b"type", b"type");
+    let duplicate = declared_office_part(true, b"type", b"type");
+    assert(match_once && !duplicate); // checks declared_office_part_result with check_declared_office_part in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+
+pub fn check_office_xml_size() {
+    use cma_documents::media_rules::office_xml_size;
+    let limit = office_xml_size(65_536);
+    let too_large = office_xml_size(65_537);
+    assert(limit && !too_large); // checks office_xml_size_result with check_office_xml_size in media_boundary::office_metadata_size_checks_the_exact_limit
+}
+
+pub fn check_office_element() {
+    use cma_documents::media_rules::office_element;
+    let relationship = office_element(b"Relationship");
+    let declaration = office_element(b"Override");
+    let foreign = office_element(b"OverrideExtra");
+    assert(relationship is Relationship && declaration is Override && foreign is Other); // checks office_element_result with check_office_element in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_part_path(value: &[u8]) {
+    use cma_documents::media_rules::office_part_path;
+    let path = office_part_path(value);
+    let doubled = office_part_path(&[b'/', b'/', b'a'][..]);
+    let plain = office_part_path(&[b'a'][..]);
+    let ghost retained = if value@.len() > 0 && value@[0] == b'/' {
+        value@.subrange(1, value@.len() as int)
+    } else {
+        value@
+    };
+    assert(path@ == retained && doubled@ =~= seq![b'/', b'a'] && plain@ =~= seq![b'a']); // checks office_part_path_result with check_office_part_path in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_override_entry() {
+    use cma_documents::media_rules::office_override_entry;
+    let live = office_override_entry(&[b'/', b'a'][..], &[b'a'][..]);
+    let suffix = office_override_entry(&[b'/', b'a', b'b'][..], &[b'a'][..]);
+    let unrooted = office_override_entry(&[b'a'][..], &[b'a'][..]);
+    assert(live && !suffix && !unrooted); // checks office_override_entry_result with check_office_override_entry in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_declaration() {
+    use cma_documents::media_rules::office_declaration;
+    let accepted = office_declaration(None, b"native", b"native");
+    let wrong = office_declaration(None, b"other", b"native");
+    let repeat = office_declaration(accepted, b"native", b"native");
+    assert(accepted is Some && wrong is None && repeat is None); // checks office_declaration_result with check_office_declaration in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_manifest() {
+    use cma_documents::media_rules::{office_declaration, office_manifest};
+    let observed = office_declaration(None, b"native", b"native");
+    let accepted = office_manifest(Some(()), observed);
+    let unfinished = office_manifest(None, observed);
+    let absent = office_manifest(Some(()), None);
+    assert(accepted && !unfinished && !absent); // checks office_manifest_result with check_office_manifest in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_main_file(observation: Option<bool>) {
+    use cma_documents::media_rules::office_main_file;
+    let part = office_main_file(observation);
+    let missing = office_main_file(None);
+    let directory = office_main_file(Some(false));
+    let regular = office_main_file(Some(true));
+    assert((part is Some) == (observation == Some(true)) && missing is None && directory is None && regular is Some); // checks office_main_file_result with check_office_main_file in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_package() {
+    use cma_documents::media_rules::{office_main_file, office_package_result_check};
+    let member = office_main_file(Some(true));
+    let accepted = office_package_result_check(member, Some(true));
+    let absent = office_package_result_check(None, Some(true));
+    let missing_manifest = office_package_result_check(member, None);
+    let foreign = office_package_result_check(member, Some(false));
+    assert(accepted && !absent && !missing_manifest && !foreign); // checks office_package_result with check_office_package in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_package_start() {
+    use cma_documents::media_rules::{package_start, PackageEvent};
+    let exact = package_start(b"Types", b"Types", Some(b"office"), b"office");
+    let foreign = package_start(b"TypesExtra", b"Types", Some(b"office2"), b"office");
+    let imported = matches!(exact, PackageEvent::Start { package_namespace: true, root_name: true });
+    let refused = matches!(foreign, PackageEvent::Start { package_namespace: false, root_name: false });
+    assert(imported && refused); // checks package_start_result with check_package_start in media_boundary::office_requires_one_closed_package_root
+}
+
+pub fn check_package_step() {
+    use cma_documents::media_rules::{package_step, PackageAction, PackageEvent};
+    let root = PackageEvent::Start { package_namespace: true, root_name: true };
+    let opened = package_step(0, false, root);
+    let child = package_step(opened.depth, opened.closed, root);
+    let child_end = package_step(child.depth, child.closed, PackageEvent::End);
+    let root_end = package_step(child_end.depth, child_end.closed, PackageEvent::End);
+    let finish = package_step(root_end.depth, root_end.closed, PackageEvent::Eof);
+    let reopened = package_step(root_end.depth, root_end.closed, root);
+    let ghost depth = opened.depth == 1 && child.depth == 2 && child_end.depth == 1 && root_end.depth == 0;
+    let ghost closed = !child_end.closed && root_end.closed && finish.action == PackageAction::Finish
+        && reopened.action == PackageAction::Refuse;
+    assert(depth && closed); // checks package_step_result with check_package_step in media_boundary::office_requires_one_closed_package_root
+}
+
+pub fn check_office_relation() {
+    use cma_documents::media_rules::{office_relation, RelationshipAction};
+    let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+    let internal = office_relation(false, strict, None);
+    let external_mode = office_relation(false, strict, Some(b"x"));
+    let duplicate = office_relation(true, strict, None);
+    let ignored = office_relation(true, b"other", Some(b"External"));
+    assert(internal == RelationshipAction::ReadTarget && external_mode == RelationshipAction::Refuse && duplicate == RelationshipAction::Refuse && ignored == RelationshipAction::Ignore); // checks office_relation_result with check_office_relation in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_target() {
+    use cma_documents::media_rules::office_target;
+    let name = [b'a'];
+    let escape = [b'%'];
+    let good = &name[..];
+    let bad = &escape[..];
+    proof {
+        assert(good@ =~= seq![97u8]);
+        assert(bad@ =~= seq![37u8]);
+        assert forall|i: int| 0 <= i < good@.len() implies !cma_documents::media_rules::uri_byte(#[trigger] good@[i]) by {
+            assert(i == 0);
+        }
+        assert(cma_documents::media_rules::uri_byte(bad@[0]));
+    }
+    let accepted = office_target(good, true);
+    let filesystem_refused = office_target(good, false);
+    let escaped = office_target(bad, true);
+    assert(accepted && !filesystem_refused && !escaped); // checks office_target_result with check_office_target in media_boundary::only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_csv_text() {
+    use cma_documents::media_rules::csv_text;
+    proof {
+        reveal_strlit("");
+        reveal_strlit("{}");
+        assert(""@.len() == 0);
+        assert("{}"@ =~= seq!['{', '}']);
+    }
+    let plain = csv_text(None, "");
+    let json = csv_text(Some(true), "{}");
+    let skipped = csv_text(None, "{}");
+    assert(plain && !json && !skipped); // checks csv_text_result with check_csv_text in media_boundary::csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_first_visible() {
+    use cma_documents::media_rules::csv_first_visible;
+    let normal = csv_first_visible("  a");
+    let marked = csv_first_visible("\u{feff}\u{2003}[");
+    let late_bom = csv_first_visible(" \u{feff}{");
+    let empty = csv_first_visible("");
+    proof {
+        reveal_strlit("  a");
+        reveal_strlit("\u{feff}\u{2003}[");
+        reveal_strlit(" \u{feff}{");
+        reveal_strlit("");
+        assert("  a"@ =~= seq![' ', ' ', 'a']);
+        assert("\u{feff}\u{2003}["@ =~= seq!['\u{feff}', '\u{2003}', '[']);
+        assert(" \u{feff}{"@ =~= seq![' ', '\u{feff}', '{']);
+    }
+    assert(matches!(normal, Some(('a', _))) && matches!(marked, Some(('[', _))) && matches!(late_bom, Some(('\u{feff}', _))) && empty is None); // checks csv_first_visible_result with check_csv_first_visible in media_boundary::csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_json_probe() {
+    use cma_documents::media_rules::csv_json_probe;
+    let object = csv_json_probe("\u{feff}  {}");
+    let array = csv_json_probe("\u{2003}[]");
+    let xml = csv_json_probe(" <");
+    let plain = csv_json_probe(" a");
+    proof {
+        reveal_strlit("\u{feff}  {}");
+        reveal_strlit("\u{2003}[]");
+        reveal_strlit(" <");
+        reveal_strlit(" a");
+        assert("\u{feff}  {}"@ =~= seq!['\u{feff}', ' ', ' ', '{', '}']);
+        assert("\u{2003}[]"@ =~= seq!['\u{2003}', '[', ']']);
+        assert(" <"@ =~= seq![' ', '<']);
+        assert(" a"@ =~= seq![' ', 'a']);
+        reveal_with_fuel(vstd::utf8::encode_utf8, 3);
+        assert('{' as u32 == 123 && '}' as u32 == 125 && '[' as u32 == 91 && ']' as u32 == 93);
+        assert(vstd::utf8::encode_scalar(123) =~= seq![b'{']) by (compute);
+        assert(vstd::utf8::encode_scalar(125) =~= seq![b'}']) by (compute);
+        assert(vstd::utf8::encode_scalar(91) =~= seq![b'[']) by (compute);
+        assert(vstd::utf8::encode_scalar(93) =~= seq![b']']) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['{', '}']) =~= seq![b'{', b'}']);
+        assert(vstd::utf8::encode_utf8(seq!['[', ']']) =~= seq![b'[', b']']);
+    }
+    assert(object is Some && object->Some_0@ == seq![b'{', b'}'] && array is Some && array->Some_0@ == seq![b'[', b']'] && xml is None && plain is None); // checks csv_json_probe_result with check_csv_json_probe in media_boundary::csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_records() {
+    use cma_documents::media_rules::csv_records;
+    let valid = csv_records(true, true);
+    let empty = csv_records(false, true);
+    let later_error = csv_records(true, false);
+    assert(valid && !empty && !later_error); // checks csv_records_result with check_csv_records in media_boundary::csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_package_event() {
+    use cma_documents::media_rules::{package_event, PackageAction, PackageEvent};
+    let element = PackageEvent::Start { package_namespace: true, root_name: true };
+    let root = package_event(0, false, element);
+    let duplicate = package_event(0, true, element);
+    let child = package_event(1, false, element);
+    let nested = package_event(2, false, element);
+    let truncated = package_event(1, false, PackageEvent::Eof);
+    assert(root == PackageAction::Open && duplicate == PackageAction::Refuse && child == PackageAction::Child && nested == PackageAction::Descend && truncated == PackageAction::Refuse); // checks package_event_result with check_package_event in media_boundary::office_requires_one_closed_package_root
+}
+
 
 use DocumentError::*;
 use DocumentPermission::*;
@@ -646,7 +1460,8 @@ pub fn check_title_text() {
 }
 
 pub fn check_document_principal() {
-    let result = document_principal("alice", #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures !allowed))] |_capability| false);
+    let denied = |_capability: DocumentCapability| -> (allowed: bool) ensures !allowed { false };
+    let result = document_principal("alice", denied);
     assert(result == Err(NotFound)); // checks document_principal_result with check_document_principal in document_principal_boundary
 }
 
@@ -2102,6 +2917,12 @@ pub fn check_baseline_accounting(sources: &[DocumentSourceReservation])
     assert(result is Ok && result->Ok_0.owners.deep_view().contains_key(owner@) && result->Ok_0.owners.deep_view()[owner@] == expected); // checks baseline_accounting_result with check_baseline_accounting in inventory_counts_two_digests_for_one_document_and_refuses_duplicate_objects
 }
 
+proof fn baseline_example_source_size(source: DocumentSourceReservation)
+    requires checked_source_result(source, Ok(())),
+    ensures 1 <= source.bytes <= 1_048_576,
+{
+}
+
 proof fn baseline_example_prefix(sources: Seq<DocumentSourceReservation>)
     requires
         sources.len() == 3,
@@ -2117,7 +2938,53 @@ proof fn baseline_example_prefix(sources: Seq<DocumentSourceReservation>)
         baseline_prefix(sources, 3)->Ok_0.owners[sources[2].owner_hash@]
             == seq![1u64, sources[2].bytes, 1u64],
 {
-    reveal_with_fuel(baseline_prefix, 4);
+    // Keep source validation and recursive expansion out of the prefix summaries.
+    hide(baseline_prefix);
+    hide(checked_source_result);
+    let first = sources[0];
+    let second = sources[1];
+    let third = sources[2];
+    assert(checked_source_result(first, Ok(())));
+    assert(checked_source_result(second, Ok(())));
+    assert(checked_source_result(third, Ok(())));
+    baseline_example_source_size(first);
+    baseline_example_source_size(second);
+    baseline_example_source_size(third);
+
+    let empty = baseline_prefix(sources, 0);
+    assert(empty is Ok
+        && empty->Ok_0.objects =~= Set::empty()
+        && empty->Ok_0.documents =~= Set::empty()
+        && empty->Ok_0.owners =~= Map::empty()) by {
+        reveal(baseline_prefix);
+    }
+
+    let first_key = (first.owner_hash@, first.document_id@);
+    let first_object = (first.owner_hash@, first.document_id@, first.sha256@);
+    let one = baseline_prefix(sources, 1);
+    assert(one is Ok
+        && one->Ok_0.objects =~= set![first_object]
+        && one->Ok_0.documents =~= set![first_key]
+        && one->Ok_0.owners =~= Map::empty().insert(first.owner_hash@, seq![1u64, first.bytes, 1u64])) by {
+        reveal(baseline_prefix);
+    }
+
+    let second_object = (second.owner_hash@, second.document_id@, second.sha256@);
+    let combined = seq![1u64, (first.bytes as int + second.bytes as int) as u64, 2u64];
+    let two = baseline_prefix(sources, 2);
+    assert(two is Ok
+        && two->Ok_0.objects =~= set![first_object, second_object]
+        && two->Ok_0.documents =~= set![first_key]
+        && two->Ok_0.owners =~= Map::empty().insert(first.owner_hash@, combined)) by {
+        reveal(baseline_prefix);
+    }
+
+    let three = baseline_prefix(sources, 3);
+    assert(three is Ok
+        && three->Ok_0.owners[first.owner_hash@] == combined
+        && three->Ok_0.owners[third.owner_hash@] == seq![1u64, third.bytes, 1u64]) by {
+        reveal(baseline_prefix);
+    }
     assert forall|i: int| 0 <= i <= 3 implies #[trigger] baseline_prefix(sources, i) is Ok by {
         assert(i == 0 || i == 1 || i == 2 || i == 3);
     }
@@ -2181,3 +3048,6 @@ mod mongo_records_client;
 
 #[path = "mongo_write_client.rs"]
 mod mongo_write_client;
+
+#[path = "deliverable_service_client.rs"]
+mod deliverable_service_client;

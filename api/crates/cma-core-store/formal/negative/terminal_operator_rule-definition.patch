@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -83,5 +83,5 @@
+             refusal == Some(TerminalUpdateRefusal::Operator)
+         } else if some_operation_field(roots@) {
+-            refusal == Some(TerminalUpdateRefusal::Authority)
++            refusal is Some
+         } else {
+             refusal is None

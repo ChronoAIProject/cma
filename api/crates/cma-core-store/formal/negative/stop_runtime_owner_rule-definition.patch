@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn stop_runtime_owner_rule(agent: &ClosedAgent<'_>, stopped: bool) -> bool {
+-    stopped <==> closed_by_owner(agent)
++    stopped ==> closed_by_owner(agent)
+ }

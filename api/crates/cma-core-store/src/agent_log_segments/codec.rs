@@ -235,7 +235,7 @@ impl Seal {
 }
 
 // formal: core — Require exact BSON Int64 fields before decoding. | BSON | Observe the type and value of each requested field. | agent_log_segments::codec_rules::exact_integer_fields
-fn require_int64<const N: usize>(
+pub(super) fn require_int64<const N: usize>(
     document: &Document,
     fields: [&str; N],
 ) -> Result<(), SandboxStoreError> {

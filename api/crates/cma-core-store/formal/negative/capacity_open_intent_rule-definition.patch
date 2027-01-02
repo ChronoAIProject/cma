@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -80,3 +80,3 @@
+         &&& p.preparation.open_operation matches Some(operation) && exists |i: int|
+-            0 <= i < p.preparation.debts@.len() && capacity_open_debt(#[trigger] p.preparation.debts@[i], operation@)
++            0 <= i < p.preparation.debts@.len() && (#[trigger] p.preparation.debts@[i]).effect is OpenConversation
+     }

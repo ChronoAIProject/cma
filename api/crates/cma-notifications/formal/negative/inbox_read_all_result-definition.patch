@@ -1,0 +1,8 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -102,4 +102,4 @@
+             } else { snapshot.positions.personal }
+     } else {
+-        result is None
++        true
+     }

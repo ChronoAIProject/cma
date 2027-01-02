@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules_spec.rs
++++ b/src/agent_failure_pacing/discovery_rules_spec.rs
+@@ -48,3 +48,3 @@
+     &&& plan.lease is ExpiredOrEnded <==> request.ended > 0
+-    &&& plan.custody is Unchecked <==> !request.owned
++    &&& !request.owned ==> plan.custody is Unchecked
+     &&& plan.custody is OtherLiveInstance <==> request.owned && request.ended > 0

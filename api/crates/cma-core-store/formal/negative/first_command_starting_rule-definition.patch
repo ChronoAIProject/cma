@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn first_command_starting_rule(status: AgentStatus, starting: bool) -> bool {
+-    starting <==> status is Starting
++    starting ==> status is Starting
+ }

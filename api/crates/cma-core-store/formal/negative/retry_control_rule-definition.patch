@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retry_control_rule(status: AgentStatus, kind: MajorOpKind, result: bool) -> bool {
+-    result == match status {
++    result ==> match status {
+         AgentStatus::Stopping => kind is StopAgent,

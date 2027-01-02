@@ -1,0 +1,9 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -383,5 +383,5 @@
+ ) -> CommitStreamStart<Time, Token> {
+     match token {
+-        Some(token) => CommitStreamStart::Resume(token),
++        Some(_) => CommitStreamStart::From(initial),
+         None => CommitStreamStart::From(initial),
+     }

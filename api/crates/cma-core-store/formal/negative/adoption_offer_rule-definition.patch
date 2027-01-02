@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -19,3 +19,3 @@
+     } else if unselected {
+-        Some(None::<P>)
++        offer
+     } else {

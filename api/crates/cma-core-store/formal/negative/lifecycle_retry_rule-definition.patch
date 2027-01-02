@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -15,3 +15,3 @@
+         else if attempts == 4 { 40_000int }
+-        else { 60_000int }
++        else { delay as int }
+ }

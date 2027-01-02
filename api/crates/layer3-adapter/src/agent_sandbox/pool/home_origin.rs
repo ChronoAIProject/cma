@@ -28,6 +28,7 @@ impl NativePoolHomeOrigin {
         }
     }
 
+    // formal: core — Check all three native allocation identifiers against the DNS label rule. | cma_runtime_wire::agent_sandbox::model::dns_label_list
     pub fn validate_for(
         &self,
         namespace: &str,
@@ -51,9 +52,11 @@ impl NativePoolHomeOrigin {
             || pool.config_sha256 != config_sha256
             || (self.claim.name != legacy_claim_name && self.claim.name != expected_v2_claim_name)
             || self.claim.resource_version.is_empty()
-            || [&self.claim.uid, &self.sandbox_uid, &self.pvc_uid]
-                .into_iter()
-                .any(|v| !super::super::model::dns_label(v))
+            || !cma_runtime_wire::agent_sandbox::model::dns_label_list(&[
+                self.claim.uid.as_str(),
+                self.sandbox_uid.as_str(),
+                self.pvc_uid.as_str(),
+            ])
             || pool.name != format!("cma-pool-{}", &pool.config_sha256[..48])
             || pool.template_name != format!("cma-template-{}", &pool.config_sha256[..48])
         {

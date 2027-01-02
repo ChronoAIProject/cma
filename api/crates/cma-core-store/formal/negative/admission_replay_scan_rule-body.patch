@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules.rs
++++ b/src/agent_admission_replay_source/rules.rs
+@@ -61,3 +61,3 @@
+             snapshot: true,
+-            failure_policy: IntegrityFailurePolicy::ReportOnly,
++            failure_policy: IntegrityFailurePolicy::Quarantine,
+         },

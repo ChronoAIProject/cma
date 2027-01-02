@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -121,3 +121,3 @@
+ pub open spec fn retry_history_rule(entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, result: bool) -> bool {
+-    result == ((entries == 0 || marker) && retries && logs && recent)
++    result ==> ((entries == 0 || marker) && retries && logs && recent)
+ }

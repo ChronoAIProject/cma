@@ -420,6 +420,142 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn removal_write_requires_the_live_workspace_fence_on_its_session() {
+    use cma_core_store::{
+        workspace_admission_retry::ApplyError,
+        workspace_operation_custody::SettlementPort,
+        workspaces::{workspace_document, workspace_replacement_fields},
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::error::{ErrorKind, WriteFailure};
+
+    let (client, name) = database("workspace_removal_write").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = sandbox("sbx_removal_write");
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let mut target = ready_workspace(&parent, "wks_removal_write", "removing");
+    target
+        .transition(WorkspaceStatus::Removing, NOW.into(), None)
+        .unwrap();
+    target.work.reset_schedule(NOW.into());
+    let other = ready_workspace(&parent, "wks_removal_ready", "ready");
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-remove".into(),
+        MajorOpKind::RemoveWorkspace,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let encoded_lease = mongodb::bson::serialize_to_bson(&lease).unwrap();
+    let mut before = workspace_document(&target).unwrap();
+    let mut other_before = workspace_document(&other).unwrap();
+    before.insert("op_lease", encoded_lease.clone());
+    other_before.insert("op_lease", encoded_lease);
+    let target_filter = doc! {"_id": target.id.as_str()};
+    let other_filter = doc! {"_id": other.id.as_str()};
+    store
+        .workspaces
+        .insert_many([before.clone(), other_before.clone()])
+        .await
+        .unwrap();
+
+    target.work.reset_schedule(NOW.into());
+    target
+        .transition(WorkspaceStatus::Removed, NOW.into(), None)
+        .unwrap();
+    let fields = workspace_replacement_fields(&target).unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+
+    for (id, fence) in [
+        (target.id.as_str(), lease.op_fence + 1),
+        (other.id.as_str(), lease.op_fence),
+        ("wks_removal_missing", lease.op_fence),
+    ] {
+        let result = store
+            .write_removed(&mut session, id, fence, fields.clone())
+            .await;
+        assert!(
+            matches!(result, Err(ApplyError::Domain(SandboxStoreError::Conflict))),
+            "{id} at fence {fence}"
+        );
+    }
+
+    let out_of_range = store
+        .write_removed(&mut session, target.id.as_str(), u64::MAX, fields.clone())
+        .await;
+    assert!(matches!(
+        out_of_range,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(detail)))
+            if detail == "op_fence exceeds the BSON integer range"
+    ));
+
+    assert!(
+        store
+            .write_removed(
+                &mut session,
+                target.id.as_str(),
+                lease.op_fence,
+                fields.clone()
+            )
+            .await
+            .is_ok()
+    );
+    let written = store
+        .workspaces
+        .find_one(target_filter.clone())
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut expected = before.clone();
+    expected.extend(fields);
+    assert_eq!(written, expected);
+    let untouched = store
+        .workspaces
+        .find_one(other_filter)
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(untouched, other_before);
+    session.abort_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .workspaces
+            .find_one(target_filter.clone())
+            .await
+            .unwrap(),
+        Some(before.clone())
+    );
+
+    // MongoDB reports ImmutableField (66) when an update changes the document's _id.
+    const IMMUTABLE_FIELD: i32 = 66;
+    let failed = store
+        .write_removed(
+            &mut session,
+            target.id.as_str(),
+            lease.op_fence,
+            doc! {"_id": other.id.as_str()},
+        )
+        .await;
+    assert!(matches!(
+        failed,
+        Err(ApplyError::Driver(error))
+            if matches!(error.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(write))
+                if write.code == IMMUTABLE_FIELD)
+    ));
+    assert_eq!(
+        store.workspaces.find_one(target_filter).await.unwrap(),
+        Some(before)
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_paused_delete_cascades_without_runtime() {
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
@@ -686,6 +822,8 @@ async fn c2_workspace_paused_delete_cascades_without_runtime() {
         ),
         ("agent_startup_claim_revision", Bson::Int64(1)),
         ("startup_receiver_epoch", Bson::Int64(1)),
+        ("startup_open_payload", Bson::Null),
+        ("owner_stop_acknowledgement", Bson::Null),
     ] {
         let witness = Document::from_iter([(field.to_owned(), value)]);
         let contradictory = store

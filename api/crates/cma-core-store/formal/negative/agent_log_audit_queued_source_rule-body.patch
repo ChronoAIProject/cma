@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -289,3 +289,3 @@
+             Some(observed) => observed == payload,
+-            None => false,
++            None => true,
+         }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -51,5 +51,5 @@
+         GuardEvidence::Missing => clear == (facts.marker is Absent
+             && (sandbox_operation_owns_work(facts.status, facts.kind, false)
+-                || facts.credential is Provided || facts.credential is Binding)),
++                || !(facts.credential is Managed) || facts.credential is Managed)),
+         GuardEvidence::Stored { debt_key, status, prepared } => {
+             let settled = status matches Some(status) && status@ == "settled"@;

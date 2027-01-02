@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/classification/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/classification/rules.rs
+@@ -34,3 +34,3 @@
+         )),
+-        (RollbackCause::EffectRefused, Some(skill)) => Ok(StartupFailure::Skill(skill)),
++        (RollbackCause::EffectRefused | RollbackCause::Deadline, Some(skill)) => Ok(StartupFailure::Skill(skill)),
+         (RollbackCause::Deadline, Some(_)) => Err("Deadline rollback has an Agent skill refusal"),

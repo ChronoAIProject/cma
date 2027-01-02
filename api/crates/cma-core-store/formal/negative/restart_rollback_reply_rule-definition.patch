@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -50,3 +50,3 @@
+     let reserved = operation is RestartAgent && phase is FencingRollback;
+-    admitted == if reserved && completed_at is Some { reply } else { None::<R> }
++    reserved && completed_at is Some ==> admitted == reply
+ }

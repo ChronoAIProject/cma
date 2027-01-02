@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -191,3 +191,3 @@
+             | (CloseProcess, CloseProcess)
+-            | (RemoveHome, RemoveHome)
++            | (RemoveHome, RemoveHome | RemoveWorktree)
+             | (RemoveWorktree, RemoveWorktree)

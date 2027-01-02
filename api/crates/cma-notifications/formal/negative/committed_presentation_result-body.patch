@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -233,3 +233,3 @@
+ pub fn committed_presentation(first_at: i64, committed: bool) -> Result<Option<i64>, SendError> {
+-    if committed {
++    if !committed {
+         Ok(Some(first_at))

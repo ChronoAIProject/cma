@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -191,3 +191,3 @@
+                     Ok(value) => result == Ok(Some(value)),
+-                    Err(error) => result == Err(ReplayDecodeError::Decode(error)),
++                    Err(_error) => result is Err,
+                 },

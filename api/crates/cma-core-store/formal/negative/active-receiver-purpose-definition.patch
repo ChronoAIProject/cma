@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn due_delivery_rule(purpose: ActiveReceiverPurpose, bound: bool) -> bool {
+-    bound <==> purpose is CredentialDelivery
++    bound ==> purpose is CredentialDelivery
+ }

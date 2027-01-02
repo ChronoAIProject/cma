@@ -13,4 +13,32 @@ pub open spec fn observed_share_scope_rule(
     })
 }
 
+
+pub open spec fn observed_share_positions_prefix(
+    rows: Seq<(SandboxId, ResourceShare)>, scope: &ResourceScope,
+    end: nat,
+) -> Seq<usize>
+    recommends end <= rows.len(),
+    decreases end,
+{
+    if end == 0 {
+        seq![]
+    } else {
+        let index = (end - 1) as int;
+        let retained = observed_share_positions_prefix(rows, scope, index as nat);
+        if observed_share_scope_rule(&rows[index].0, &rows[index].1.selector, scope, true) {
+            retained.push(index as usize)
+        } else {
+            retained
+        }
+    }
+}
+
+
+pub open spec fn observed_share_positions_rule(
+    rows: Seq<(SandboxId, ResourceShare)>, scope: &ResourceScope, positions: Seq<usize>,
+) -> bool {
+    positions == observed_share_positions_prefix(rows, scope, rows.len())
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -97,3 +97,3 @@
+     &&& result.0 == digest
+-    &&& result.1 as int == rows as int
++    &&& result.1 as int <= rows as int
+     &&& result.2 as int == bytes as int

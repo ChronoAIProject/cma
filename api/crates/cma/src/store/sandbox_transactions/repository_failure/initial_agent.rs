@@ -1,10 +1,11 @@
 //! Settle a proven, never-dispatched Agent bootstrap and its exclusive allocation together.
 use super::*;
 use crate::sandbox::native_retire::RetireRequest;
+use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use crate::store::creation_outcomes::publication::{failure_update, transition_claimed_outcome};
 use crate::store::transaction_terminal::GuardedTerminal;
 use crate::store::LifecycleLease;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer1_public::rest::creation_outcomes::RefusalCode;
 use layer2_core::{StoreError, SubjectId};
 

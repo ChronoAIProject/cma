@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -92,3 +92,3 @@
+         || lease.origin == 0
+-        || lease.origin > fence
++        || lease.origin > lease.fence + 1
+     {

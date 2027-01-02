@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -165,3 +165,3 @@
+ pub open spec fn receiver_pause_generation_rule(binding: &BoundRuntime<'_>, runtime: &str, stopped: Option<u64>) -> bool {
+-    stopped == if binding.runtime@ == runtime@ && binding.generation != Some(0u64) { binding.generation } else { None }
++    stopped is Some ==> binding.runtime@ == runtime@ && binding.generation != Some(0u64) && stopped == binding.generation
+ }

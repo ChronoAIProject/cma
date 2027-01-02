@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -90,5 +90,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures previous_admission_fence_rule(fence, admitted)))]
+ pub fn previous_admission_fence(fence: u64) -> Option<u64> {
+-    if fence == 0 {
++    if fence <= 1 {
+         None
+     } else {

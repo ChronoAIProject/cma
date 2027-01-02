@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -106,3 +106,3 @@
+         && notice.prior == Some(numbers.prior)
+-        && notice.origin == Some(numbers.origin)
++        && notice.origin.is_some()
+         && notice.revision == Some(numbers.revision)

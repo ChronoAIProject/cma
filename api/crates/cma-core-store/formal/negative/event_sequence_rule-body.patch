@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_append/rules.rs
++++ b/src/sandbox_storage/event_append/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn event_sequence(first: u64, offset: u64) -> Option<u64> {
+-    first.checked_add(offset)
++    first.checked_add(first)
+ }

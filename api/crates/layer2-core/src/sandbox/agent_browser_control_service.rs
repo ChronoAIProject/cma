@@ -64,31 +64,53 @@ impl AgentFileService {
         if !matches!(
             request.command,
             BrowserControlCommand::Status | BrowserControlCommand::Return
-        ) && !self.task_experience.allows(
-            &caller.subject,
-            crate::sandbox::task_experience::TaskExperienceCapability::BrowserTakeover,
         ) {
-            let lookup = BrowserControlRequest {
-                command: BrowserControlCommand::Status,
-                expected_revision: None,
-                lease_token: None,
-                input: None,
-                ..request.clone()
+            let refusal = if !self.task_experience.allows(
+                &caller.subject,
+                crate::sandbox::task_experience::TaskExperienceCapability::BrowserTakeover,
+            ) {
+                Some(ResourceAccessError::Access(AccessError::Forbidden).into())
+            } else if let Some(credit) = &self.runtime_credit {
+                credit
+                    .require_runtime_credit(&sandbox.owner)
+                    .await
+                    .err()
+                    .map(|refusal| match refusal {
+                        crate::sandbox::runtime_credit::RuntimeCreditRefusal::Restricted => {
+                            AgentFileError::CreditRestricted
+                        }
+                        crate::sandbox::runtime_credit::RuntimeCreditRefusal::Unavailable => {
+                            AgentFileError::Unavailable
+                        }
+                    })
+            } else {
+                None
             };
-            let recovered = self.send_browser_control(sandbox, &lookup).await;
-            self.finish(&authorized, agent_id, capability).await?;
-            match recovered {
-                Ok(receipt)
-                    if receipt.control.operation_revision.is_some_and(|revision| {
-                        request
-                            .expected_revision
-                            .is_some_and(|expected| revision > expected)
-                            && revision <= receipt.control.revision
-                    }) => {}
-                Ok(_) | Err(AgentFileError::Conflict) => {
-                    return Err(ResourceAccessError::Access(AccessError::Forbidden).into())
+            if let Some(refusal) = refusal {
+                let lookup = BrowserControlRequest {
+                    command: BrowserControlCommand::Status,
+                    expected_revision: None,
+                    lease_token: None,
+                    input: None,
+                    ..request.clone()
+                };
+                let recovered = self.send_browser_control(sandbox, &lookup).await;
+                self.finish(&authorized, agent_id, capability).await?;
+                match recovered {
+                    Ok(receipt)
+                        if receipt.control.operation_revision.is_some_and(|revision| {
+                            request
+                                .expected_revision
+                                .is_some_and(|expected| revision > expected)
+                                && revision <= receipt.control.revision
+                        }) =>
+                    {
+                        // The original lower revision can only recover the
+                        // same operation. The receiver checks its exact input.
+                    }
+                    Ok(_) | Err(AgentFileError::Conflict) => return Err(refusal),
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
             }
         }
         let receipt = self.send_browser_control(sandbox, &request).await?;

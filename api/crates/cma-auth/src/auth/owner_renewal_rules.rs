@@ -370,3 +370,28 @@ pub fn next_renewal_hold(
         append_notice: announce && !notified,
     }
 }
+
+// Rule — Select every current or pending approval position in the supplied order.
+#[cfg_attr(verus_keep_ghost, verus_spec(positions =>
+    ensures retained_approval_positions_rule(approval_ids@, current, pending@, positions@),
+))]
+pub fn retained_approval_positions(
+    approval_ids: &[&str],
+    current: Option<&str>,
+    pending: &[String],
+) -> Vec<usize> {
+    let mut retained = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= approval_ids.len(),
+            retained@ == retained_approval_positions_prefix(approval_ids@, current, pending@, index as nat),
+        decreases approval_ids.len() - index,
+    ))]
+    while index < approval_ids.len() {
+        if retain_renewal_approval_evidence(approval_ids[index], current, pending) {
+            retained.push(index);
+        }
+        index += 1;
+    }
+    retained
+}

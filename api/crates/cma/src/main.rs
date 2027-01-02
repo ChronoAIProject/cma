@@ -2,6 +2,7 @@
 // Tests drive raw driver sessions to construct the faults the guarded
 // terminal commands defend against (#3288).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 // Avoid libc allocator retention and contention across async worker threads.
 #[global_allocator]
 static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -40,7 +41,7 @@ mod gateway;
 mod guild;
 mod health;
 #[allow(dead_code)] // Retention preparation has no qualified production deletion provider.
-#[path = "home_backup_expiry/supervision.rs"]
+#[path = "home_backup_expiry/adapter.rs"]
 mod home_backup_expiry;
 mod image_manager_retirement;
 mod media_continuations;

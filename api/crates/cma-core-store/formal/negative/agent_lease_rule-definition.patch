@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -45,3 +45,3 @@
+         },
+-        None => stored.holder is Null && stored.fence is Null && stored.expires_at is Null,
++        None => matches,
+     }

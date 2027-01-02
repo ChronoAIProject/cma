@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -113,3 +113,3 @@
+ pub fn retry_class(class: &[u8]) -> bool {
+-    if class.len() == 0 || class.len() > 96 {
++    if class.len() == 0 || class.len() > 95 {
+         return false;

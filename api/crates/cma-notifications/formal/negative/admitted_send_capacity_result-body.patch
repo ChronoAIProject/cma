@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -710,3 +710,3 @@
+ pub fn admit_send_capacity(retained: u64) -> Result<(), SendError> {
+-    if has_send_capacity(retained) {
++    if !has_send_capacity(retained) {
+         Ok(())

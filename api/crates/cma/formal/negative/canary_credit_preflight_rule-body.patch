@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -89,5 +89,5 @@
+         None => false,
+         Some(_) => match redemption {
+-            Some(Ok(Some(_))) => false,
++            Some(Ok(Some(_))) => true,
+             _ => true,
+         },

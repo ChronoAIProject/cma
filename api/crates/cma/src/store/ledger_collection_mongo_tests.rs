@@ -124,15 +124,62 @@ async fn bounded_collection_observes_complete_groups_with_no_writes_or_history_s
         );
         assert_eq!(command.get_i32("maxTimeMS").unwrap(), 2_000);
     }
+    let mut layouts = std::collections::BTreeSet::new();
     for (_, command) in commands.iter().filter(|(name, _)| name == "find") {
         assert_ne!(command.get_str("find").unwrap(), "agent_log");
-        assert!(command.get_str("hint").is_ok());
+        let fields = command
+            .get_document("filter")
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        layouts.insert((
+            command.get_str("find").unwrap(),
+            fields,
+            command.get_str("hint").unwrap(),
+        ));
+        assert_eq!(command.get_document("sort").unwrap(), &doc! {"_id": 1});
         assert!(command.get_i64("limit").unwrap() <= 257);
         assert_eq!(
             command.get_document("lsid").unwrap(),
             first_find.get_document("lsid").unwrap()
         );
     }
+    assert_eq!(
+        layouts,
+        std::collections::BTreeSet::from([
+            ("sandboxes", vec!["_id"], "_id_"),
+            ("workspaces", vec!["_id"], "_id_"),
+            ("worktrees", vec!["_id"], "_id_"),
+            ("agents", vec!["_id"], "_id_"),
+            (
+                "workspaces",
+                vec!["sandbox_id", "name"],
+                "sandbox_id_1_name_1__id_1",
+            ),
+            (
+                "workspaces",
+                vec!["record.sandbox_id", "record.name"],
+                "record.sandbox_id_1_record.name_1__id_1",
+            ),
+            (
+                "worktrees",
+                vec!["workspace_id", "name"],
+                "workspace_id_1_name_1",
+            ),
+            (
+                "worktrees",
+                vec!["record.workspace_id", "record.name"],
+                "record.workspace_id_1_record.name_1__id_1",
+            ),
+            ("agents", vec!["worktree_id"], "worktree_id_1__id_1"),
+            (
+                "agents",
+                vec!["record.worktree_id"],
+                "record.worktree_id_1__id_1",
+            ),
+        ]),
+    );
     for (collection, document) in &documents {
         assert_eq!(
             db.collection::<Document>(collection)
@@ -299,6 +346,40 @@ async fn bounded_collection_missing_index_refuses_without_creating_it() {
     );
     unchanged(&db, &documents).await;
     db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn bounded_collection_refuses_a_named_row_that_disagrees_with_itself() {
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use cma_ops::ledger_collection_reads::ReadBudget;
+
+    let (client, name) = database("collection_noncomparable").await;
+    let db = client.database(&name);
+    db.collection::<Document>("workspaces")
+        .insert_one(doc! {
+            "_id": "workspace",
+            "sandbox_id": "sandbox",
+            "name": "project",
+            "retained_measurement": Bson::Double(f64::NAN),
+        })
+        .await
+        .unwrap();
+    indexes(&db).await;
+    let request = request(&collection_documents());
+    let mut session = client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    let result = ReadBudget::new(&db, &mut session, &request)
+        .named_workspace("sandbox", "project")
+        .await;
+    session.abort_guarded().await.unwrap();
+    db.drop().await.unwrap();
+    assert_eq!(
+        result.unwrap_err(),
+        CollectionReadRefusal::UnknownEligibility
+    );
 }
 
 #[tokio::test]

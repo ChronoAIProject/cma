@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -56,4 +56,4 @@
+     if bytes.len() != 32 {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

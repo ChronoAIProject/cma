@@ -1,0 +1,5 @@
+--- a/src/child_writer_claims/rules_spec.rs
++++ b/src/child_writer_claims/rules_spec.rs
+@@ -89,1 +89,1 @@
+-        Some(value) => result == Some((value, agent, parent)),
++        Some(_value) => result is Some,

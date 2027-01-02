@@ -1,0 +1,7 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -72,3 +72,3 @@
+             ];
+-            flag.as_bytes().starts_with(&prefix) || flag == "--print-agent-log-operator-role"
++            flag.as_bytes().starts_with(&prefix) || flag == "--print-agent-log-operator-roles"
+         }

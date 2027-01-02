@@ -785,7 +785,7 @@ async fn audit_legacy_log(
     rows: Vec<(u64, layer2_core::sandbox::AgentLogKind)>,
     end: Result<(), AuditReadError>,
 ) -> Result<&'static str, &'static str> {
-    use super::{command_row_authority::command, mongo_peer, retained_decisions::agent};
+    use super::{command_row_authority::command, scripted_peer, retained_decisions::agent};
     use cma_core_store::{task_audit::AuditEvidencePort, CoreStore};
     use layer2_core::sandbox::{
         agent_io::{
@@ -863,8 +863,8 @@ async fn audit_legacy_log(
         fenced_at: "2026-01-01T00:00:01Z".into(),
         delivery: AgentOperationDelivery::DispatchFenced,
     });
-    let agent_row = mongo_peer::batch("agents", [doc! {"_id": "row"}]);
-    let peer = mongo_peer::Peer::start([agent_row]).await;
+    let agent_row = scripted_peer::batch("agents", [doc! {"_id": "row"}]);
+    let peer = scripted_peer::Peer::start([agent_row]).await;
     let store = CoreStore::new(peer.client.database("peer"));
     let mut session = peer.client.start_session().await.unwrap();
     let mut entries = [Entry::from_command(&dispatched, 1_767_225_700)];
@@ -910,7 +910,7 @@ async fn a_refused_log_row_drops_the_evidence_of_its_command() {
 async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
     use super::{
         command_row_authority::command,
-        mongo_peer::{batch, Peer},
+        scripted_peer::{batch, Peer},
     };
     use cma_core_store::{
         agent_commands::records,

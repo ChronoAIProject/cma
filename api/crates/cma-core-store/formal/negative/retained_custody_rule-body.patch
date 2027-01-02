@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -183,5 +183,5 @@
+                 RetainedCustody::Held(current)
+             } else {
+-                RetainedCustody::Superseded
++                RetainedCustody::Missing
+             }
+         }

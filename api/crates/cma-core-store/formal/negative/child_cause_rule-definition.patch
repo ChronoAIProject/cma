@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules_spec.rs
++++ b/src/agent_admission/placement/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn child_cause_rule<C>(kind: AdmissionKind, by_trigger: C, by_agent: C, cause: C) -> bool {
+-    cause == if kind is Trigger { by_trigger } else { by_agent }
++    kind is Trigger ==> cause == by_trigger
+ }

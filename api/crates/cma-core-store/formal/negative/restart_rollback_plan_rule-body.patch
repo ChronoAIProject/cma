@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -94,3 +94,3 @@
+         (OpExecPhase::Executing, Some(RollbackCause::Deadline)) => {
+-            (ReservationGuard::PastCutoff, true)
++            (ReservationGuard::LiveLease, true)
+         }

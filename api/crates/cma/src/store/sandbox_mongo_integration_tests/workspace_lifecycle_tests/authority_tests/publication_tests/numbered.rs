@@ -1,5 +1,5 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 
 async fn admitted(store: &MongoSandboxStore) -> OperationContext {
     let parent = crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::admit_provisioning_sandbox(
@@ -28,7 +28,11 @@ async fn admitted(store: &MongoSandboxStore) -> OperationContext {
         .unwrap()
         .unwrap();
     assert_eq!(
-        store.begin_cold_create_allocation(&claimed).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(&claimed)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     claimed
@@ -53,7 +57,13 @@ async fn publish(
     next.name = "authorized-publication".into();
     next.revision += 1;
     store
-        .save_cold_create_progress(ctx, before.revision, &next)
+        .core()
+        .save_cold_create_progress(
+            ctx,
+            before.revision,
+            &next,
+            crate::store::sandbox_replacement_fields,
+        )
         .await
 }
 
@@ -215,7 +225,11 @@ pub(super) async fn protected_completion() {
         .unwrap();
     assert_eq!(parent.operation_lease(), Some(&ctx.lease));
     assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     let mut bound = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -244,7 +258,13 @@ pub(super) async fn protected_completion() {
     bound.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, previous_revision, &bound)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                previous_revision,
+                &bound,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied

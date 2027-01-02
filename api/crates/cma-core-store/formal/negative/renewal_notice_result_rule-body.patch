@@ -1,0 +1,5 @@
+--- a/src/snapshot_sandbox_read/rules.rs
++++ b/src/snapshot_sandbox_read/rules.rs
+@@ -27,1 +27,1 @@
+-        None => Ok((false, None)),
++        None => Ok((true, None)),

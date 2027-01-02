@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/stop_receipt_rules.rs
 +++ b/src/sandbox_transactions/stop_receipt_rules.rs
-@@ -85,3 +85,3 @@
+@@ -29,3 +29,3 @@
          && current.sandbox == observed.sandbox
 -        && current.workspace == observed.workspace
 +        && current.workspace == current.workspace

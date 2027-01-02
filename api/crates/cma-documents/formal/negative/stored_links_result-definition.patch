@@ -1,6 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1623,3 +1623,2 @@
-         id_bytes_result(vstd::utf8::encode_utf8(row.metadata.id@),b"dln_"@,true)
--            && hex_result(vstd::utf8::encode_utf8(row.token_sha256@),64,true)
-     }
+@@ -1541,3 +1541,6 @@
+ pub open spec fn stored_links_result(links: Seq<StoredLink>, result: bool) -> bool {
+-    result == (link_fields(links, links.len() as int) && distinct_link_ids(links, links.len() as int))
++    result == (link_fields(links, links.len() as int) && distinct_link_ids(links, links.len() as int))
++        || (result && distinct_link_ids(links, links.len() as int)
++            && (forall|i: int| 0 <= i < links.len() ==>
++                id_bytes_result(vstd::utf8::encode_utf8((#[trigger] links[i]).metadata.id@), b"dln_"@, true)))
+ }

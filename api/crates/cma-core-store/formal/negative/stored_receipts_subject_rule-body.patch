@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -279,3 +279,3 @@
+     };
+-    stop && delete
++    stop || delete
+ }

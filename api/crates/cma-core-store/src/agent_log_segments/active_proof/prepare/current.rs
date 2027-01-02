@@ -5,7 +5,7 @@ use crate::{
         TransactionLogError, PROJECTIONS,
     },
     agent_log_storage::read_plan::agent_point,
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
@@ -70,7 +70,7 @@ impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
     ) -> Result<(Document, Agent), TransactionLogError> {
         let agents = majority_collection::<Document>(self.database, "agents");
         let point = agent_point(agent_id, self.snapshot);
-        let row = find_with_proof_budget(
+        let row = find_in_session(
             &agents,
             doc! { (point.identity.0): point.identity.1 },
             self.session,
@@ -106,7 +106,7 @@ impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
         head: &Head,
     ) -> Result<(), TransactionLogError> {
         let projections = majority_collection::<Document>(self.database, PROJECTIONS);
-        let row = find_with_proof_budget(
+        let row = find_in_session(
             &projections,
             doc! { "_id": agent_id },
             self.session,

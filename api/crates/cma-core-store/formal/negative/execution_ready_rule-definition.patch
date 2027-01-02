@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn execution_ready_rule(is_unchanged: bool, waits: bool, is_expired: bool, ready: bool) -> bool {
+-    ready <==> is_unchanged && waits && !is_expired
++    ready ==> is_unchanged && waits
+ }

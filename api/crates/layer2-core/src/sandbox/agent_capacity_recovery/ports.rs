@@ -10,6 +10,8 @@ use crate::Caller;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RecoveryError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("capacity recovery is disabled")]
     Disabled,
     #[error("capacity recovery dependency is unavailable")]
@@ -176,6 +178,12 @@ pub trait CapacityRecoveryRuntime: Send + Sync {
         _activation: &RecoveryActivation,
     ) -> Result<CompletedAttachment<Self::Attachment>, RecoveryError> {
         Err(RecoveryError::Unavailable)
+    }
+
+    /// Observe whether this attachment carries a verified active control.
+    // formal: no decision — Default adapters provide no scoped control evidence.
+    fn has_verified_control(&self, _attachment: &Self::Attachment) -> bool {
+        false
     }
 
     /// Called only after an exact durable completed receipt, never on Unknown.

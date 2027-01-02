@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -190,3 +190,3 @@
+         SendObservation::Committed(id) => SendContinuation::Complete(id),
+-        SendObservation::ConfirmedRetry if attempt < SEND_ATTEMPTS - 1 => {
++        SendObservation::ConfirmedRetry if attempt < SEND_ATTEMPTS => {
+             SendContinuation::Retry(attempt + 1)

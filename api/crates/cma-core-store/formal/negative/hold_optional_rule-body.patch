@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules.rs
++++ b/src/agent_failure_pacing/ownership/query_rules.rs
+@@ -217,3 +217,3 @@
+         provision: "provision_generation",
+-        missing_is_null: true,
++        missing_is_null: false,
+         provision_from: 1,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/metadata_rules_spec.rs
++++ b/src/agent_log_storage/metadata_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn legacy_head_digest_input(raw: &[u8], input: (&str, &[u8])) -> bool {
+-    input.0@ == "cma.agent-log.head.v1\0"@ && input.1@ == raw@
++    input.1@ == raw@
+ }

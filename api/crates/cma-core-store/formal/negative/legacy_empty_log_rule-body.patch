@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn log_is_empty<R>(row: Option<&R>) -> bool {
+-    row.is_none()
++    row.is_some()
+ }

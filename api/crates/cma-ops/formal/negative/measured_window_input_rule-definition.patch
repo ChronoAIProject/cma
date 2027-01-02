@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -56,3 +56,3 @@
+         Some(input) => valid && input.target@ == arguments[1]@
+-            && input.from@ == arguments[2]@ && input.to@ == arguments[3]@,
++            && input.from@ == arguments[2]@,
+         None => !valid,

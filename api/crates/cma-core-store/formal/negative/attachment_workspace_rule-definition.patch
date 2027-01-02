@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -146,3 +146,3 @@
+ pub open spec fn attachment_workspace_rule(ready: bool, stored: &str, sandbox: &str, result: bool) -> bool {
+-    result == (ready && stored@ == sandbox@)
++    result == (ready || stored@ == sandbox@)
+ }

@@ -1,4 +1,4 @@
-import { SandboxFundingError } from '@cma/client';
+import { creditStopRecoveryPage, SandboxFundingError } from '@cma/client';
 import {
   useCallback,
   useLayoutEffect,
@@ -21,12 +21,14 @@ export interface InputErrorOwner {
 export type SetActionError = (
   message: SetStateAction<string | undefined>,
   input?: InputErrorOwner,
+  creditRecoveryPage?: string,
 ) => void;
 
 interface ActionError {
   readonly revision: symbol;
   readonly message: string;
   readonly input?: InputErrorOwner;
+  readonly creditRecoveryPage?: string;
 }
 
 function pendingOwner(input: InputErrorOwner | undefined) {
@@ -44,12 +46,14 @@ export function useAgentActionError() {
   useLayoutEffect(() => {
     latest.current = error;
   }, [error]);
-  const setActionError: SetActionError = useCallback((value, input) => {
+  const setActionError: SetActionError = useCallback((value, input, creditRecoveryPage) => {
     const owner = pendingOwner(input);
     const revision = Symbol();
     setError((current) => {
       const message = typeof value === 'function' ? value(current?.message) : value;
-      return message === undefined ? undefined : { message, input: owner, revision };
+      return message === undefined
+        ? undefined
+        : { message, input: owner, revision, creditRecoveryPage };
     });
   }, []);
   const recoverInputError = useCallback((session: AgentV2Session, key: string) => {
@@ -75,7 +79,7 @@ export function useAgentActionError() {
       );
     };
   }, []);
-  return [error?.message, setActionError, recoverInputError] as const;
+  return [error?.message, setActionError, recoverInputError, error?.creditRecoveryPage] as const;
 }
 
 export function useAgentIdentityChange(
@@ -116,7 +120,10 @@ export function useActionFailureReporter({
     (error: unknown, signal: AbortSignal) => {
       if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
       if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
-      if (!v2?.stopRetry.ownsFailure(error)) setActionError(errorMessage(error));
+      if (v2?.stopRetry.ownsFailure(error)) return;
+      const page = creditStopRecoveryPage(error);
+      if (page) setActionError(errorMessage(error), undefined, page);
+      else setActionError(errorMessage(error));
     },
     [v2, onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );

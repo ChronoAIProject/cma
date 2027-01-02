@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -148,3 +148,3 @@
+ pub fn worktree_unstarted(status: WorktreeStatus) -> bool {
+-    matches!(status, WorktreeStatus::Creating)
++    matches!(status, WorktreeStatus::Creating | WorktreeStatus::Ready)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn work_receipt_tail_rule(tail: Option<u64>, last: u64, reaches: bool) -> bool {
+-    reaches == (tail is None || tail == Some(last))
++    (tail is None || tail == Some(last)) ==> reaches
+ }

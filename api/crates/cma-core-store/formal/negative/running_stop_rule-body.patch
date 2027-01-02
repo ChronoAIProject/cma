@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -292,3 +292,3 @@
+     match lease {
+-        Some(lease) => matches!(lease.kind, MajorOpKind::StopAgent) && lease.id == operation,
++        Some(lease) => lease.id == operation,
+         None => false,

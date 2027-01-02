@@ -1,0 +1,5 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -127,1 +127,1 @@
+-    &&& locks[0] is Agent
++    &&& (locks[0] is Agent || locks[0] is Platform)

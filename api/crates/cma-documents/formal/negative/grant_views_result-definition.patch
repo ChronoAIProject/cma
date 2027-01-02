@@ -1,6 +1,10 @@
 --- a/src/rules/grants_spec.rs
 +++ b/src/rules/grants_spec.rs
-@@ -13,3 +13,2 @@
-         view.subject == input.0.subject
--            && view.permission == input.0.permission
-             && view.display_name == input.1
+@@ -4,3 +4,6 @@
+ pub open spec fn grant_views_result(observed: Seq<(DocumentShare, Option<String>)>, views: Seq<DocumentShareView>) -> bool {
+-    views.len() == observed.len() && grant_view_prefix(observed, views)
++    views.len() == observed.len() && (grant_view_prefix(observed, views)
++        || (forall|i: int| 0 <= i < views.len() ==>
++            (#[trigger] views[i]).subject == observed[i].0.subject
++                && views[i].display_name == observed[i].1))
+ }

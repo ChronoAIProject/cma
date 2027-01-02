@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules_spec.rs
++++ b/src/sandbox_storage/legacy_sessions/rules_spec.rs
+@@ -31,3 +31,3 @@
+             exists |observed: Option<T>| #[trigger] time.ensures((), observed)
+-                && accepted == (observed is Some)
++                && (accepted ==> observed is Some)
+     }

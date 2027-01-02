@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -155,3 +155,3 @@
+ pub open spec fn receiver_pause_lease_rule(lease: &LeaseObservation<'_>, operation: &str, fence: u64, held: bool) -> bool {
+-    held <==> {
++    held ==> {
+         &&& lease.kind is PauseSandbox

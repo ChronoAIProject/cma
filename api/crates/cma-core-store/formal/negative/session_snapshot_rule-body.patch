@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules.rs
++++ b/src/agent_admission/rules.rs
+@@ -127,3 +127,3 @@
+ pub fn session_reads_snapshot(time: Option<(u32, u32)>) -> bool {
+-    time.is_some()
++    time.is_none()
+ }

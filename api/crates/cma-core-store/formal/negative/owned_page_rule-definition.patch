@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -243,3 +243,2 @@
+@@ -319,3 +319,2 @@
              &&& page.status@ == lane_name(lane)
 -            &&& page.limit == -128
              &&& match page.after {

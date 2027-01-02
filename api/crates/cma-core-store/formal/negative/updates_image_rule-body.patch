@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -14,5 +14,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(updates => ensures updates_image_rule(kind, updates)))]
+ pub fn updates_image(kind: MajorOpKind) -> bool {
+-    matches!(kind, MajorOpKind::UpdateSandboxImage)
++    matches!(kind, MajorOpKind::ReviveSandbox)
+ }
+ 

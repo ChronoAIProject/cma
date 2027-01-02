@@ -397,6 +397,9 @@ fn admission_problem(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => {
             InstanceProblem::SessionCapacityUnavailable.into_response()
         }
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted) => {
+            InstanceProblem::CreditRestricted.into_response()
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::AdmissionPaused) => {
             InstanceProblem::AdmissionPaused.into_response()
         }

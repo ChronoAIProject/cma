@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -175,3 +175,3 @@
+     };
+-    stored.renews(lease) && renews_expected && otherwise_equal()
++    (stored.renews(lease) || renews_expected) && otherwise_equal()
+ }

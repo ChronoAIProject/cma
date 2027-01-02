@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_parents/rules_spec.rs
+@@ -26,3 +26,3 @@
+             Ok(read) => read matches Some(read) && read as int == written as int,
+-            Err(refusal) => written < 0 && refusal is Negative,
++            Err(refusal) => refusal is Negative,
+         },

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -149,3 +149,7 @@
+@@ -362,3 +362,7 @@
      ) -> bool {
 -        confirmed == match (expected, observed) {
 +        let verification_changed = match (expected, observed) {

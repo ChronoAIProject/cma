@@ -232,6 +232,101 @@ async fn responses_v2_request(router: &axum::Router, path: &str, payload: Value)
 }
 
 #[tokio::test]
+async fn restricted_conversation_admission_returns_payment_required_without_a_receipt() {
+    use layer2_core::sandbox::{
+        agent_io::{command_key_digest, AgentCommand},
+        INSUFFICIENT_CREDIT_DETAIL,
+    };
+
+    let (router, store) = agent::credit_restricted_router().await;
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        url::Url::parse("https://accounts.example/billing").unwrap(),
+        cma_api_rest::credit_recovery::with_billing_url,
+    ));
+    let responses = json!({"conversation":"agt_fixture","input":"hello","stream":true});
+    let cases = [
+        ("/api/v1/responses", responses.clone(), false),
+        ("/api/v2/responses", responses, true),
+        (
+            "/api/v2/agents/agt_fixture/responses",
+            json!({"input":"hello","stream":true}),
+            true,
+        ),
+        (
+            "/api/v1/agui/run",
+            json!({"threadId":"agt_fixture","messages":[{"role":"user","content":"hello"}]}),
+            false,
+        ),
+    ];
+    let mut keys = Vec::new();
+    for (index, (path, payload, responses_v2)) in cases.into_iter().enumerate() {
+        let key = format!("unadmitted-credit-{index}");
+        keys.push(command_key_digest(&key).unwrap());
+        let mut request = agent::request(path, None);
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        *request.method_mut() = axum::http::Method::POST;
+        *request.body_mut() = Body::from(payload.to_string());
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        request
+            .headers_mut()
+            .insert("idempotency-key", HeaderValue::from_str(&key).unwrap());
+
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 402, "{path}");
+        for header in [
+            "retry-after",
+            "location",
+            "x-cma-command-id",
+            "x-cma-response-id",
+        ] {
+            assert!(!response.headers().contains_key(header), "{path}: {header}");
+        }
+        let content_type = if responses_v2 {
+            "application/json"
+        } else {
+            "application/problem+json"
+        };
+        assert_eq!(response.headers()["content-type"], content_type, "{path}");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        if responses_v2 {
+            assert_eq!(
+                body,
+                json!({"error":{
+                    "type":"invalid_request_error",
+                    "code":"insufficient_credits",
+                    "message":INSUFFICIENT_CREDIT_DETAIL,
+                    "param": null,
+                    "recovery_actions": ["top_up"],
+                    "top_up_url": "https://accounts.example/billing"
+                }}),
+                "{path}"
+            );
+        } else {
+            assert_eq!(body["status"], 402, "{path}");
+            assert_eq!(body["code"], "insufficient_credits", "{path}");
+            assert_eq!(body["detail"], INSUFFICIENT_CREDIT_DETAIL, "{path}");
+            assert_eq!(body["recovery_actions"], json!(["top_up"]), "{path}");
+            assert_eq!(body["top_up_url"], "https://accounts.example/billing", "{path}");
+        }
+    }
+    let reservations = store.reservations.lock().unwrap();
+    assert_eq!(reservations.len(), keys.len());
+    for (reservation, key) in reservations.iter().zip(keys) {
+        assert_eq!(reservation.key_sha256, key);
+        assert_eq!(reservation.envelope.agent_id.as_str(), "agt_fixture");
+        assert!(matches!(
+            reservation.envelope.command,
+            AgentCommand::Message { .. }
+        ));
+    }
+}
+
+#[tokio::test]
 async fn responses_v2_previous_response_and_conversation_keep_typed_refusal_order() {
     let router = agent::router(false).await;
     let global = "/api/v2/responses";

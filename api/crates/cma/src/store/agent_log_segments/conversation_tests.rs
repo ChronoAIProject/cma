@@ -2,15 +2,15 @@ use super::*;
 use crate::store::agent_log_segments::{
     active_proof::ActiveProof,
     digest,
-    writer_plan::{EncodedBatch, RolloverPermission, SourceFormat},
+    writer_plan::{self, EncodedBatch, RolloverPermission, SourceFormat},
     Head, MIGRATION, READER,
 };
 use layer2_core::{
     ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId},
     profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort},
     sandbox::{
-        AgentLogKind, AgentMessageAssembly, AgentOrigin, AgentStatus, AgentUpdateOutcome,
-        AgentWorkState, ConversationState, TypedFailure,
+        AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentOrigin, AgentStatus,
+        AgentUpdateOutcome, AgentWorkState, ConversationState, TypedFailure,
     },
     RuntimeCapabilities, RuntimeCapability,
 };
@@ -73,6 +73,58 @@ fn working_agent(generation: u64, last_seq: u64) -> Agent {
         origin: AgentOrigin::Manual,
         revision: 4,
     }
+}
+
+#[test]
+fn one_publication_records_choice_before_output_revisions() {
+    use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationKind, AgentSettings};
+    use mongodb::bson::doc;
+
+    let mut current = working_agent(4, 5);
+    current.conversation.settings = Some(AgentSettings {
+        model: "previous-model".into(),
+        reasoning_effort: ThinkingEffort::High,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    });
+    let mut next = current.clone();
+    next.revision += 1;
+    next.conversation.last_seq += 1;
+    next.conversation.settings.as_mut().unwrap().model = "new-model".into();
+    let row = doc! {
+        "agent_command_admission_fence": 13_i64,
+        "runtime_attachment": {
+            "runtime_id": "fixture-runtime", "conversation_id": CONVERSATION,
+            "provision_generation": 3_i64, "boot_id": "fixture-boot",
+            "rt_op_id": "fixture-operation", "authority_fence": 2_i64,
+            "conversation_generation": 4_i64,
+        },
+    };
+    let entries = [AgentLogKind::OperationDeliveryChanged {
+        operation_sequence: 1,
+        operation: AgentOperationKind::UpdateSettings,
+        state: AgentOperationDelivery::ExecutionObserved,
+    }];
+    let mut fields = doc! {"unchanged": true};
+    record_passed_output(&row, &current, &next, &entries, &mut fields);
+
+    let choice = crate::store::retained_choice_warning::FIELD;
+    let presentation = "agent_control_presentation_v1";
+    assert_eq!(
+        fields.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["unchanged", choice, presentation]
+    );
+    assert!(fields.get_bool("unchanged").unwrap());
+    let receipt = fields.get_document(choice).unwrap();
+    assert_eq!(receipt.get_str("model").unwrap(), "new-model");
+    assert_eq!(
+        receipt.get_i64("agent_revision").unwrap(),
+        next.revision as i64
+    );
+    let output = fields.get_document(presentation).unwrap();
+    assert_eq!(output.get_i64("admission_fence").unwrap(), 13);
+    assert_eq!(output.get_i64("through").unwrap(), next.revision as i64);
+    assert_eq!(output.get_i64("turn").unwrap(), 5);
 }
 
 fn published_checkpoint(agent: &Agent, text: &str) -> AgentMessageCheckpoint {

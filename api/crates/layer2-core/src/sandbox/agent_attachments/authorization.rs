@@ -1,6 +1,6 @@
 use super::*;
-use crate::resource_access::{AccessError, AccessPurpose, ResourceActor, ShareMode};
-use cma_conversation_domain::allows_attachment_upload;
+use crate::resource_access::{AccessError, AccessPurpose, ResourceActor};
+use cma_conversation_domain::allows_snapshot_attachment_upload;
 use std::time::SystemTime;
 
 impl AgentAttachmentService {
@@ -26,7 +26,7 @@ impl AgentAttachmentService {
         Ok(())
     }
 
-    // formal: blocked — Preserve context and access refusals before attachment write admission. | async | The service obtains caller and snapshot evidence across awaits before calling the separately proved rules. | attachment_authority_keeps_context_refusals_ahead_of_home_write_authority
+    // formal: blocked — Preserve context and access refusals before attachment write admission. | async | The service obtains caller and snapshot evidence across awaits and borrows all observed shares and selected revisions for allows_snapshot_attachment_upload. | attachment_authority_keeps_context_refusals_ahead_of_home_write_authority
     pub(super) async fn authorize_upload(
         &self,
         caller: &Caller,
@@ -63,31 +63,12 @@ impl AgentAttachmentService {
         let owns_home = authorized
             .decision
             .allows(ResourceCapability::ManageSharing);
-        let selected_revisions = &authorized.decision.share_revisions;
-        let allowed = allows_attachment_upload(owns_home, &[], &[])
-            || authorized.snapshot.shares.iter().any(|share| {
-                let view_write = share.mode == ShareMode::ViewWrite;
-                if !view_write {
-                    return false;
-                }
-                // Borrow the exact selected revision before reading recipients.
-                let Some((id, revision)) = selected_revisions
-                    .iter()
-                    .find(|(id, revision)| id == &share.id && *revision == share.revision)
-                else {
-                    return false;
-                };
-                let accepted_link = share
-                    .link
-                    .as_ref()
-                    .is_some_and(|link| link.accepted_subjects.contains(&caller.subject));
-                allows_attachment_upload(
-                    false,
-                    &[(view_write, share.id.as_str(), share.revision, accepted_link)],
-                    &[(id.as_str(), *revision)],
-                )
-            });
-        if !allowed {
+        if !allows_snapshot_attachment_upload(
+            owns_home,
+            &authorized.snapshot.shares,
+            &authorized.decision.share_revisions,
+            &caller.subject,
+        ) {
             return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
         }
         Ok(authorized)

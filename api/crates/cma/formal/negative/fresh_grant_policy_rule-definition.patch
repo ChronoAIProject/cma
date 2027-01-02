@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn fresh_grant_policy_rule<T>(policy: Option<&T>, result: bool) -> bool {
+-    result <==> policy is Some
++    result
+ }

@@ -1,0 +1,11 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -287,7 +287,3 @@ pub fn saturated_total(total: u64, delta: u64) -> u64 {
+ pub fn counted_micros(elapsed: u128) -> u64 {
+-    if elapsed < u64::MAX as u128 {
+-        elapsed as u64
+-    } else {
+-        u64::MAX
+-    }
++    (elapsed & 0xffff_ffff_ffff_ffff) as u64
+ }

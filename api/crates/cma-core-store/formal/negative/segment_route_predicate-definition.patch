@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/source/rules_spec.rs
++++ b/src/agent_capacity_recovery/source/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn segment_route_predicate(asked: &str, sandbox: Option<&str>, format_present: bool, legacy_schema: bool, needed: bool) -> bool {
+-    needed <==> (sandbox matches Some(sandbox) && sandbox@ == asked@ && (legacy_schema ==> format_present))
++    needed <==> (sandbox matches Some(sandbox) && (legacy_schema ==> format_present))
+ }

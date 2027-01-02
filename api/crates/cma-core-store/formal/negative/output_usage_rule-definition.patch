@@ -1,0 +1,6 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -115,3 +115,2 @@
+                 &&& !unchanged && new.input >= old.counters.input && new.output >= old.counters.output
+-                &&& !output_turn_falls(old.counters.turn, new.turn->0)
+             }

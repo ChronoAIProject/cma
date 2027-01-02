@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -155,3 +155,2 @@
+         && same_generation
+-        && change.same_receipts
+         && (opened || connection_completes(lease, publisher, change))

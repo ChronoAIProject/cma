@@ -33,6 +33,25 @@ draft = false
 check = "exports"
 text = "Decide current resource capabilities and bind the decision to authenticated custody and membership evidence."
 items = [
+    "credit_interrupt",
+    "credit_interrupt::InterruptCommand",
+    "credit_interrupt::InterruptCommand::agent",
+    "credit_interrupt::InterruptCommand::id",
+    "credit_interrupt::InterruptCommand::owner",
+    "credit_interrupt::InterruptCommand::turn",
+    "credit_interrupt::InterruptPolicy",
+    "credit_interrupt::InterruptPolicy::owner",
+    "credit_interrupt::InterruptPolicy::revision",
+    "credit_interrupt::InterruptReservation",
+    "credit_interrupt::InterruptReservation::agent",
+    "credit_interrupt::InterruptReservation::command",
+    "credit_interrupt::InterruptReservation::payer",
+    "credit_interrupt::InterruptReservation::policy_revision",
+    "credit_interrupt::InterruptReservation::turn",
+    "credit_interrupt::credit_interrupt_admission_matches",
+    "credit_interrupt::credit_interrupt_execution_matches",
+    "credit_interrupt::credit_interrupt_queue_open",
+    "credit_interrupt::credit_preflight_allowed",
     "AccessDecision",
     "AccessDecision::allows",
     "AccessDecision::audit_observations",
@@ -715,6 +734,7 @@ text = "Qualify joined decisions on exact retained evidence."
 items = [
     "observed_share",
     "observed_share::observed_share_applies",
+    "observed_share::observed_share_positions",
 ]
 
 

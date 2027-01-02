@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -195,3 +195,3 @@
+         OpenSend::Received => true,
+-        OpenSend::Fenced | OpenSend::Unclear => can_ask,
++        OpenSend::Fenced | OpenSend::Unclear => true,
+         OpenSend::Closed => false,

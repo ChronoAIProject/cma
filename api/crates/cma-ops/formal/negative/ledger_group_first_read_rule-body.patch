@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules.rs
++++ b/src/ledger_collection_snapshot_rules.rs
+@@ -104,3 +104,3 @@
+             agent_collection: "agents",
+-            worktree_collection: "worktrees",
++            worktree_collection: "agents",
+             workspace_collection: "workspaces",

@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule_spec.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule_spec.rs
+@@ -14,3 +14,3 @@
+     &&& wake is Request ==> wake == ConnectionRetryWake::Request(armed == Some(until))
+-    &&& wake is Arm ==> wake == ConnectionRetryWake::Arm(until)
++    &&& wake is Arm ==> (wake == ConnectionRetryWake::Arm(until) || wake == ConnectionRetryWake::Arm(0))
+ }

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -138,5 +138,5 @@
+     same_generation
+         && match runtime.boot_id {
+-            Some(boot) => lower_hex_32(boot.as_bytes()),
++            Some(_) => true,
+             None => true,
+         }

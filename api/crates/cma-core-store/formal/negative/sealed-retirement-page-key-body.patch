@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules.rs
++++ b/src/sealed_retirement_discovery/rules.rs
+@@ -41,3 +41,3 @@
+     match after {
+-        Some(after) => RetirementPageKey::After(after),
++        Some(_) => RetirementPageKey::After(""),
+         None => RetirementPageKey::StringId,

@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -208,3 +208,3 @@
+ pub open spec fn attachment_release_rule(released: Option<bool>, result: bool) -> bool {
+-    result == (released is None || released == Some(true))
++    released == Some(true) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -86,3 +86,3 @@
+ pub fn failure_evidence(logs: usize, repeated: bool) -> Option<FailureEvidence> {
+-    if logs == 1 && !repeated {
++    if logs == 1 {
+         Some(FailureEvidence::PublishedLog)

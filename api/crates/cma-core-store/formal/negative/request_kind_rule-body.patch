@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -43,3 +43,3 @@
+             Self::Stop(_) => ControlKind::Stop,
+-            Self::Delete(_) => ControlKind::Delete,
++            Self::Delete(_) => ControlKind::Stop,
+         }

@@ -1,0 +1,9 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -99,1 +99,1 @@
+-    result <==> (effective_answer(standing, now)
++    let enrolled = standing.last is Some
+@@ -102,1 +102,2 @@
+-        && standing.last.unwrap().low)
++        && standing.last.unwrap().low;
++    (result ==> enrolled) && (enrolled && effective_answer(standing, now) ==> result)

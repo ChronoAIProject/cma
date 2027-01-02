@@ -121,7 +121,7 @@ async fn current(
     snapshot: bool,
 ) -> Result<Agent> {
     let row =
-        super::stale_turns::find_with_proof_budget(agents, doc! {"_id":id}, session, snapshot)
+        cma_core_store::session_point::find_in_session(agents, doc! {"_id":id}, session, snapshot)
             .await
             .map_err(unavailable)?
             .ok_or(SandboxStoreError::NotFound)?;

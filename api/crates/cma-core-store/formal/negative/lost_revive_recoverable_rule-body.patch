@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -25,5 +25,5 @@
+     lease: Option<LostReviveLease>,
+ ) -> bool {
+-    if !paused || runtime || in_flight {
++    if !paused || runtime {
+         return false;
+     }

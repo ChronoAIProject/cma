@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -59,3 +59,3 @@
+ pub fn renews_first(acquires: bool, due: bool) -> bool {
+-    acquires && due
++    due
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules.rs
++++ b/src/agent_worker_transaction/publication_step/rules.rs
+@@ -69,3 +69,3 @@
+ pub fn stop_published(current: AgentStatus, next: AgentStatus, numbered: bool) -> bool {
+-    matches!(current, AgentStatus::Stopping) && matches!(next, AgentStatus::Stopped) && numbered
++    matches!(current, AgentStatus::Stopping) && matches!(next, AgentStatus::Stopped)
+ }

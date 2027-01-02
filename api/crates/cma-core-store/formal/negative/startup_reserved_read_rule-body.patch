@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -251,4 +251,4 @@
+         },
+-        Seen::Known(_) => ScopeAnswer::Final(Some(None)),
+-        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => ScopeAnswer::Final(None),
++        Seen::Known(_) | Seen::Absent => ScopeAnswer::Final(Some(None)),
++        Seen::Expired | Seen::Unconfirmed(_) => ScopeAnswer::Final(None),
+     }

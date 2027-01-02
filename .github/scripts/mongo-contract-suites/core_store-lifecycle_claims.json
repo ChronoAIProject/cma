@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "lifecycle_claims::a_claim_inside_a_list_is_never_replaced"
+}

@@ -1,9 +1,11 @@
 use super::*;
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
     execution_tests::fixture_command_execution, record, work_tests::live_request,
 };
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
@@ -51,7 +53,7 @@ async fn publish_ready(segmented: bool) {
     }));
     let client = Client::with_options(options).unwrap();
     crate::store::migrations::prepare_bindings_for_test(&client.database(&name)).await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
@@ -153,42 +155,7 @@ async fn publish_ready(segmented: bool) {
         store.scoped_restart_source(&claimed, &lease).await.unwrap(),
         source
     );
-    let key = lease
-        .effect_keys(claimed.id.as_str())
-        .supervisor_operation_key("restart_agent");
-    let open = AgentOpenRequest::new(
-        key.as_str(),
-        crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
-        Some(source.conversation_id.clone()),
-    );
-    let launch = layer3_adapter::codex::render_launch(&open).unwrap();
-    let restart = RestartAgentRequest::new_v4(
-        lease.op_fence,
-        RestartAgentPayload {
-            rt_op_id: key.to_string(),
-            agent: ReopenAgent {
-                agent_id: launch.agent_id,
-                conversation_id: ConversationId::new(source.conversation_id.clone()),
-                cwd: launch.cwd,
-                home: launch.home,
-                launch: AgentProcessPlan {
-                    program: launch.program,
-                    args: launch.args,
-                    env: launch.env,
-                },
-            },
-        },
-        MutationProvenance {
-            originating_fence: lease.originating_fence(),
-            runtime: RuntimeIdentity {
-                sandbox_id: source.stop.runtime.sandbox_id.to_string(),
-                generation: source.stop.runtime.generation,
-                home_identity: source.stop.runtime.home_identity.clone(),
-                boot_id: source.stop.runtime.boot_id.clone(),
-            },
-            workspace_id: Some(claimed.workspace_id.to_string()),
-        },
-    );
+    let (restart, open) = restart_effect((&claimed, &sandbox, &worktree), &lease, &source);
     let dispatch = authority
         .run(store.pin_scoped_restart_dispatch(&claimed, &lease, restart.clone(), open.clone()))
         .await
@@ -198,7 +165,7 @@ async fn publish_ready(segmented: bool) {
     let response = FencedReceipt::new(
         lease.op_fence,
         RestartAgentReceipt {
-            rt_op_id: key.to_string(),
+            rt_op_id: restart.request.rt_op_id.clone(),
             reopened: Reopened {
                 agent_id: restart.request.agent.agent_id.clone(),
                 conversation_id: restart.request.agent.conversation_id.clone(),
@@ -410,6 +377,115 @@ async fn publish_ready(segmented: bool) {
     );
     assert_restart_skill_claim(&store, &ready.id, &lease, &scope, &candidate).await;
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn a_restricted_owner_pins_no_first_restart_effect() {
+    let (client, name) = database("restart_effect_credit").await;
+    crate::store::open_operation_ledger(&client, &name)
+        .await
+        .unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (stopped, source) = stopped_agent(&store).await;
+    let now = SystemTime::now();
+    let mut asked = request(&stopped, &source, "credit", [1; 32]);
+    asked.requested_at = layer2_core::rfc3339_at(now);
+    store.schedule_agent_restart(asked).await.unwrap();
+    let claimed = cancellation::claim_restart(&store, &stopped, "restart-worker", 1, now).await;
+    let lease = claimed.operation_lease().unwrap().clone();
+    let sandbox = store.get_sandbox(&claimed.sandbox_id).await.unwrap();
+    let worktree = store.get_worktree(&claimed.worktree_id).await.unwrap();
+    let parents = (sandbox.unwrap(), worktree.unwrap());
+    let (restart, open) = restart_effect((&claimed, &parents.0, &parents.1), &lease, &source);
+    let pin = || store.pin_scoped_restart_dispatch(&claimed, &lease, restart.clone(), open.clone());
+    let id = doc! {"_id": claimed.id.as_str()};
+    let row = || async { store.agents.find_one(id.clone()).await.unwrap().unwrap() };
+    let accepted = row().await;
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let asked = |times| vec![("session", parents.0.owner.clone()); times];
+
+    assert_eq!(pin().await, Err(SandboxStoreError::CreditRestricted));
+    assert_eq!(standing.calls(), asked(1));
+    assert_eq!(row().await, accepted);
+    standing.set(CreditAdmission::Unavailable);
+    assert!(matches!(
+        pin().await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert_eq!(standing.calls(), asked(2));
+    assert_eq!(row().await, accepted);
+
+    // The Sandbox of another owner answers for nobody.
+    let parent = doc! {"_id": claimed.sandbox_id.as_str()};
+    for (owner, refused) in [("another-owner", true), (claimed.owner.as_str(), false)] {
+        let owned = doc! {"$set": {"owner": owner, "record.owner": owner}};
+        let changed = store.sandboxes.update_one(parent.clone(), owned).await;
+        assert_eq!(changed.unwrap().modified_count, 1);
+        if refused {
+            assert_eq!(pin().await, Err(SandboxStoreError::Conflict));
+            assert_eq!(standing.calls(), asked(2));
+            assert_eq!(row().await, accepted);
+        }
+    }
+
+    standing.set(CreditAdmission::Allowed);
+    let pinned = pin().await.unwrap().expect("an allowed owner goes on");
+    assert_eq!(standing.calls(), asked(3));
+    // A pinned effect may be on its way, so it is not asked about again.
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(pin().await.unwrap(), Some(pinned));
+    assert_eq!(standing.calls(), asked(3));
+    client.database(&name).drop().await.unwrap();
+}
+
+/// The Restart of the retained conversation on the runtime that the Agent came from.
+fn restart_effect(
+    (claimed, sandbox, worktree): (&Agent, &Sandbox, &Worktree),
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    source: &AgentRestartSource,
+) -> (RestartAgentRequest, AgentOpenRequest) {
+    let key = lease
+        .effect_keys(claimed.id.as_str())
+        .supervisor_operation_key("restart_agent");
+    let open = AgentOpenRequest::new(
+        key.as_str(),
+        crate::sandbox::runtime_options(claimed, sandbox, worktree),
+        Some(source.conversation_id.clone()),
+    );
+    let launch = layer3_adapter::codex::render_launch(&open).unwrap();
+    let restart = RestartAgentRequest::new_v4(
+        lease.op_fence,
+        RestartAgentPayload {
+            rt_op_id: key.to_string(),
+            agent: ReopenAgent {
+                agent_id: launch.agent_id,
+                conversation_id: ConversationId::new(source.conversation_id.clone()),
+                cwd: launch.cwd,
+                home: launch.home,
+                launch: AgentProcessPlan {
+                    program: launch.program,
+                    args: launch.args,
+                    env: launch.env,
+                },
+            },
+        },
+        MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: source.stop.runtime.sandbox_id.to_string(),
+                generation: source.stop.runtime.generation,
+                home_identity: source.stop.runtime.home_identity.clone(),
+                boot_id: source.stop.runtime.boot_id.clone(),
+            },
+            workspace_id: Some(claimed.workspace_id.to_string()),
+        },
+    );
+    (restart, open)
 }
 
 async fn assert_restart_skill_claim(

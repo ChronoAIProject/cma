@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -160,3 +160,3 @@
+ pub fn finishes_restart(current: AgentStatus, next: AgentStatus) -> bool {
+-    matches!(current, AgentStatus::Restarting) && matches!(next, AgentStatus::Ready)
++    matches!(current, AgentStatus::Restarting) || matches!(next, AgentStatus::Ready)
+ }

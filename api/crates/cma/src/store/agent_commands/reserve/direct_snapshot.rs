@@ -268,7 +268,7 @@ fn build_pipeline(
     );
     lookup_first(
         &mut pipeline,
-        crate::store::operation::OPERATIONS,
+        cma_core_store::operation_claims::OPERATIONS,
         vec![
             doc! { "$match": { "_id": super::super::retry::claim_id_bson(&request.claim) } },
             doc! { "$project": { "_id": 1 } },
