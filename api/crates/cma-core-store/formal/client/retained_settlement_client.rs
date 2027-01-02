@@ -76,9 +76,29 @@ verus! {
         expected: Option<cma_core_store::retained_provider_readback::settlement_rules::ReviveTerminalBinding<'_>>,
         stored: cma_core_store::retained_provider_readback::settlement_rules::ReviveTerminalWitness<'_>,
     ) {
-        use cma_core_store::retained_provider_readback::settlement_rules::revive_terminal_commit_matches;
+        use cma_core_store::retained_provider_readback::settlement_rules::{
+            revive_terminal_commit_matches, ReviveTerminalBinding, ReviveTerminalWitness,
+        };
 
         let confirmed = revive_terminal_commit_matches(expected, stored);
+        let request = ReviveTerminalBinding {
+            sandbox: "sandbox-a", operation: "revive-a", kind: "revive_sandbox",
+            lease_fence: 7, receipt_fence: 7, fingerprint: "original",
+            status: "active", phase: "executing",
+        };
+        let exact = ReviveTerminalWitness {
+            sandbox: Some("sandbox-a"), operation: Some("revive-a"), kind: Some("revive_sandbox"),
+            lease_fence: Some(7), receipt_fence: Some(7), fingerprint: Some("original"),
+            receipt_fields: 2, status: Some("active"), record_status: Some("active"),
+            committed_phase: Some("executing"), lease_phase: Some("executing"),
+        };
+        let mismatched = ReviveTerminalWitness { record_status: Some("retiring"), ..exact };
+        let accepted = revive_terminal_commit_matches(Some(request), exact);
+        let wrong_mirror = revive_terminal_commit_matches(Some(request), mismatched);
+        proof {
+            reveal_strlit("active");
+            reveal_strlit("retiring");
+        }
         let ghost valid = expected matches Some(write)
             && stored.receipt_fields == 2
             && stored.lease_fence == Some(write.lease_fence)
@@ -91,6 +111,6 @@ verus! {
             && (stored.record_status matches Some(status) && status@ == write.status@)
             && (stored.committed_phase matches Some(phase) && phase@ == write.phase@)
             && (stored.lease_phase matches Some(phase) && phase@ == write.phase@);
-        assert(confirmed == valid); // checks revive_terminal_commit_rule with retained_settlement_client::terminal_commit_binds_each_witness in retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
+        assert(confirmed == valid && accepted && !wrong_mirror); // checks revive_terminal_commit_rule with retained_settlement_client::terminal_commit_binds_each_witness in retained_revive_readback::a_revive_terminal_row_requires_its_exact_lease_and_receipt
     }
 }

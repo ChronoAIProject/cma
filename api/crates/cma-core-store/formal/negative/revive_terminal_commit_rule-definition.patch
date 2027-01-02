@@ -1,6 +1,7 @@
 --- a/src/retained_provider_readback/settlement_rules_spec.rs
 +++ b/src/retained_provider_readback/settlement_rules_spec.rs
-@@ -62,3 +62,2 @@
-         && (stored.status matches Some(status) && status@ == write.status@)
--        && (stored.record_status matches Some(status) && status@ == write.status@)
-         && (stored.committed_phase matches Some(phase) && phase@ == write.phase@)
+@@ -66,3 +66,3 @@
+         && (stored.record_status matches Some(status) && status@ == write.status@);
+-    confirmed <==> (other_fields && mirrored_status)
++    ((other_fields && mirrored_status) ==> confirmed) && (confirmed ==> other_fields)
+ }
