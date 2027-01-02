@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_rollback_rules_spec.rs
++++ b/src/fenced_timeout/restart_rollback_rules_spec.rs
+@@ -13,4 +13,4 @@
+     &&& (step is Fence <==> facts.fence is None)
+-    &&& (step is Stale <==> facts.fence == Some(RollbackFence::Stale))
+-    &&& (step is Superseded <==> facts.fence == Some(RollbackFence::Superseded)
++    &&& (step is Stale ==> facts.fence == Some(RollbackFence::Stale) || prepared && facts.written == Some(false))
++    &&& (step is Superseded ==> facts.fence == Some(RollbackFence::Superseded)
+         || fenced && facts.current == Some(false) || prepared && facts.written == Some(false))

@@ -1,0 +1,8 @@
+--- a/src/runtime_status_spec.rs
++++ b/src/runtime_status_spec.rs
+@@ -18,4 +18,3 @@
+ ) -> bool {
+-    let valid = generation != 0
+-        && crate::bounded_text::bounded_text_rule(sandbox_id, 256, true)
++    let valid = crate::bounded_text::bounded_text_rule(sandbox_id, 256, true)
+         && home_identity_rule(home_identity);

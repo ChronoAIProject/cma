@@ -32,6 +32,18 @@ pub fn check_home_recovery(recorded: &str, attached: Option<&str>, generation: u
     assert(exact); // checks home_recovery_rule with home_recovery_client::check_home_recovery in home_recovery_cases::a_retained_home_names_its_attachment_and_a_reserved_generation
 }
 
+pub fn resume_keeps_the_stopped_home_permit(
+    stopped: (&str, &str), proposed: (&str, &str),
+) {
+    proof! { reveal_strlit("v3"); reveal_strlit("v4"); reveal_strlit("controller"); reveal_strlit("other"); }
+    let actual = retained_home_resume_permit_matches(stopped, proposed);
+    let accepted = retained_home_resume_permit_matches(("controller", "v3"), ("controller", "v3"));
+    let version = retained_home_resume_permit_matches(("controller", "v3"), ("controller", "v4"));
+    let controller = retained_home_resume_permit_matches(("controller", "v3"), ("other", "v3"));
+    let ghost exact = actual == (stopped.0@ == proposed.0@ && stopped.1@ == proposed.1@);
+    assert(exact && accepted && !version && !controller); // checks retained_home_resume_permit_rule with home_recovery_client::resume_keeps_the_stopped_home_permit in home_recovery_cases::resume_permit_keeps_the_exact_stopped_home_observation
+}
+
 pub fn check_retained_claim(cleaned: bool, started: bool) {
     let received = claim_is_retained(false, None);
     let released = claim_is_retained(true, None);

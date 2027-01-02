@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_dispatch_rules.rs
++++ b/src/fenced_timeout/restart_dispatch_rules.rs
+@@ -65,3 +65,3 @@
+             None => return DispatchStep::CheckCredit,
+-            Some(false) => return DispatchStep::CreditRestricted,
++            Some(false) => return DispatchStep::Conflict,
+             Some(true) => {}

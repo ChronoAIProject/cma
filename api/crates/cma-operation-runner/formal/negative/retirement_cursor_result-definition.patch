@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -156,3 +156,3 @@
+         Some(selected) => cursor matches Some(stored)
+-            && stored.placement_revision == current_revision && selected == stored.cursor,
++            && stored.placement_revision <= current_revision && selected == stored.cursor,
+         None => !(cursor matches Some(stored) && stored.placement_revision == current_revision),

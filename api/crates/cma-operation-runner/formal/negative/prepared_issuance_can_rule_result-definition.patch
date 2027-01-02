@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    !result <==> (*inspected matches Err(failure) && failure is CustodyLost)
++    !result ==> (*inspected matches Err(failure) && failure is CustodyLost)
+ }

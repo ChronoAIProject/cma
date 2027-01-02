@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/startup_rollback_rules.rs
++++ b/src/fenced_timeout/startup_rollback_rules.rs
+@@ -18,1 +18,1 @@
+-    if !matches!(expected, Some(key) if key == effect) || request_digest.len() != 64 {
++    if matches!(expected, Some(key) if key != effect) || request_digest.len() != 64 {

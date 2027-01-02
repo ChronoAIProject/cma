@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -58,3 +58,3 @@
+         !(published is StaleFence || published is Superseded)
+-        && (pending_update is None || pending_update == Some(true))
++        && (pending_update is None || pending_update is Some)
+     )

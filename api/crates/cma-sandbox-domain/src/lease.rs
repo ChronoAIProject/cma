@@ -6,10 +6,11 @@ use cma_types::operation_keys::DeterministicKeyTree;
 use serde::{Deserialize, Serialize};
 
 mod rules;
+pub mod runtime_loss;
 pub mod startup_claim_scope;
 pub mod startup_custody;
 
-pub use rules::budget_seconds;
+pub use rules::{budget_seconds, origin_fence};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

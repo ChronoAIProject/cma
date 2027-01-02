@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -126,4 +126,4 @@
+             &&& (match result {
+-                ReviveInspectionRoute::UseObserved(handle, observed) =>
+-                    handle == inspection.handle && status == Some(observed),
++                ReviveInspectionRoute::UseObserved(handle, _) =>
++                    handle == inspection.handle && status is Some,
+                 ReviveInspectionRoute::ReadStatus(handle) =>

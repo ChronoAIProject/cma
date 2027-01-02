@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -394,3 +394,2 @@
+         && (#[trigger] receipts[i]).0@ == requested@
+-        && (forall|previous: int| 0 <= previous < i ==> (#[trigger] receipts[previous]).0@ != requested@)
+         && selected == receipts[i].1

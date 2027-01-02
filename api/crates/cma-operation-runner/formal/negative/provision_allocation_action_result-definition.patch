@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -200,4 +200,3 @@
+                 && !supports && reservation == Some(release))
+-            || (observed matches ProvisionAllocationObservation::JournalWrite(release, ProvisionJournalWrite::Refused)
+-                && reservation == release),
++            || (observed matches ProvisionAllocationObservation::JournalWrite(_, ProvisionJournalWrite::Refused)),
+         ProvisionAllocationAction::BindJournaled(reservation) =>

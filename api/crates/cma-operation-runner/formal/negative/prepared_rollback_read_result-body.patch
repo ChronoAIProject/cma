@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_create_store_rules.rs
++++ b/src/fenced_timeout/prepared_create_store_rules.rs
+@@ -34,3 +34,3 @@
+             MajorOpKind::ClaimPreparedSandbox,
+-            OpExecPhase::FencingRollback
++            OpExecPhase::Executing
+         )

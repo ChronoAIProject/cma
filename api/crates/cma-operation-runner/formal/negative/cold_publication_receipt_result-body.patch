@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/provision_store_rules.rs
++++ b/src/fenced_timeout/provision_store_rules.rs
+@@ -21,3 +21,2 @@
+     matches!(kind, MajorOpKind::ProvisionSandbox)
+-        && reply_fence == current_fence
+         && reply_key == original_key

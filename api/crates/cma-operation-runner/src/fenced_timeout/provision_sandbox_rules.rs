@@ -1,0 +1,500 @@
+//! Decisions over the admitted cold Create inputs.
+
+use cma_sandbox_contract::native_pool::NativePoolMember;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("provision_sandbox_rules_spec.rs");
+
+/// Rule — Only the executing ProvisionSandbox lease enters cold Create.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_sandbox_executes_result(kind, phase, result)))]
+pub fn provision_sandbox_executes(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+    matches!(kind, MajorOpKind::ProvisionSandbox) && matches!(phase, OpExecPhase::Executing)
+}
+
+/// Original operation and parent coordinates required before binding Bootstrap.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProvisionBootstrapAuthority<'a> {
+    pub status: SandboxStatus,
+    pub parent_sandbox: &'a str,
+    pub claimed_sandbox: &'a str,
+    pub sandbox_resource: bool,
+    pub kind: MajorOpKind,
+    pub phase: OpExecPhase,
+    pub operation_id: &'a str,
+    pub origin_fence: u64,
+    pub write_fence: u64,
+    pub credential_generation: Option<u64>,
+}
+
+/// Rule — Bootstrap requires the exact provisioning parent, the executing Sandbox claim, ordered positive fences and generation-one credential custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures provision_bootstrap_entry_result(authority, allowed)))]
+pub fn provision_bootstrap_entry(authority: ProvisionBootstrapAuthority<'_>) -> bool {
+    matches!(authority.status, SandboxStatus::Provisioning)
+        && authority.parent_sandbox == authority.claimed_sandbox
+        && authority.sandbox_resource
+        && provision_sandbox_executes(authority.kind, authority.phase)
+        && authority.origin_fence != 0
+        && authority.origin_fence <= authority.write_fence
+        && !authority.operation_id.is_empty()
+        && authority.credential_generation == Some(1)
+}
+
+/// Credential source families on the admitted parent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProvisionCredentialSource {
+    Managed,
+    ManagedConnection,
+    Provided,
+    Binding,
+}
+
+/// Rule — Managed and connection-managed credentials use the issuer, while provided keys and bindings use admitted custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_uses_issuer_result(source, result)))]
+pub fn provision_uses_issuer(source: ProvisionCredentialSource) -> bool {
+    matches!(
+        source,
+        ProvisionCredentialSource::Managed | ProvisionCredentialSource::ManagedConnection
+    )
+}
+
+/// Rule — The admitted clone depth takes precedence over the current worker configuration.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_clone_depth_result(admitted, configured, result)))]
+pub fn provision_clone_depth(admitted: Option<u32>, configured: u32) -> u32 {
+    match admitted {
+        Some(depth) => depth,
+        None => configured,
+    }
+}
+
+/// Rule — Only a ProvisionSandbox operation enters cold allocation rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_rollback_entry_result(kind, result)))]
+pub fn provision_rollback_entry(kind: MajorOpKind) -> bool {
+    matches!(kind, MajorOpKind::ProvisionSandbox)
+}
+
+/// One observation in a cold rollback sweep. Initial presence probes and
+/// the later authority reads are separate observations of the store.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionRollbackObservation<Detached, Guard> {
+    Journal(bool),
+    InitialDetached(bool),
+    InitialGuard(bool),
+    Placement(bool),
+    Unsent(bool),
+    Detached(Option<Detached>),
+    Guard(Option<Guard>),
+    Fenced(bool),
+}
+
+/// The immediate next effect authorized by the latest observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionRollbackAction<Detached, Guard> {
+    ReadInitialDetached,
+    ReadInitialGuard,
+    ConfirmLocal,
+    CheckPlacement,
+    ConfirmUnsent,
+    ReadDetached,
+    ReadGuard,
+    Finish(bool),
+    FenceDetached(Detached),
+    FenceGuard(Guard),
+    FenceProvider,
+    RecheckPlacement,
+}
+
+/// Rule — Advance only the next rollback effect and preserve the exact detached or guard authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_rollback_dispatch_result(observed, result)))]
+pub fn provision_rollback_dispatch<Detached, Guard>(
+    observed: ProvisionRollbackObservation<Detached, Guard>,
+) -> ProvisionRollbackAction<Detached, Guard> {
+    use ProvisionRollbackAction as Action;
+    use ProvisionRollbackObservation as Observation;
+
+    match observed {
+        Observation::Journal(true)
+        | Observation::InitialDetached(true)
+        | Observation::InitialGuard(true) => Action::CheckPlacement,
+        Observation::Journal(false) => Action::ReadInitialDetached,
+        Observation::InitialDetached(false) => Action::ReadInitialGuard,
+        Observation::InitialGuard(false) => Action::ConfirmLocal,
+        Observation::Placement(false) => Action::Finish(false),
+        Observation::Placement(true) => Action::ConfirmUnsent,
+        Observation::Unsent(true) => Action::Finish(true),
+        Observation::Unsent(false) => Action::ReadDetached,
+        Observation::Detached(Some(detached)) => Action::FenceDetached(detached),
+        Observation::Detached(None) => Action::ReadGuard,
+        Observation::Guard(Some(guard)) => Action::FenceGuard(guard),
+        Observation::Guard(None) => Action::FenceProvider,
+        Observation::Fenced(true) => Action::RecheckPlacement,
+        Observation::Fenced(false) => Action::Finish(false),
+    }
+}
+
+/// The three Home policy layouts persisted at admission or readback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProvisionHomeMode {
+    LegacySnapshot,
+    NativeVctEmptyV1,
+    NativeVctFullHomeV2,
+}
+
+/// The complete immutable request of one Home from admission or inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProvisionHomeRequest<'a> {
+    pub sandbox: &'a str,
+    pub volume: &'a str,
+    pub mode: ProvisionHomeMode,
+    pub storage_class: &'a str,
+    pub capacity_gib: u32,
+    pub template_name: &'a str,
+    pub template_generation: &'a str,
+    pub scope: Option<&'a str>,
+}
+
+/// Exact occurrence count of an admitted Home in a provider inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionHomeSelection {
+    Missing,
+    Unique(usize),
+    Duplicate,
+}
+
+/// Rule — Select the sole inventory row with the original Sandbox and volume IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures provision_home_inventory_result(target, rows, selected)))]
+pub fn provision_home_inventory(
+    target: ProvisionHomeRequest<'_>,
+    rows: &[ProvisionHomeRequest<'_>],
+) -> ProvisionHomeSelection {
+    let mut selected: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            selected is Some ==> selected->0 < index
+                && provision_home_inventory_match(target, rows@, selected->0 as int),
+            forall|i: int| 0 <= i < index && #[trigger] provision_home_inventory_match(target, rows@, i)
+                ==> selected == Some(i as usize),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = rows[index];
+        if target.sandbox == row.sandbox && target.volume == row.volume {
+            if let Some(_first) = selected {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(provision_home_inventory_match(target, rows@, index as int));
+                    assert(exists|i: int, j: int| i < j
+                        && provision_home_inventory_match(target, rows@, i)
+                        && provision_home_inventory_match(target, rows@, j)) by {
+                        assert(_first < index);
+                    };
+                }
+                return ProvisionHomeSelection::Duplicate;
+            }
+            selected = Some(index);
+        }
+        index += 1;
+    }
+    match selected {
+        Some(index) => ProvisionHomeSelection::Unique(index),
+        None => ProvisionHomeSelection::Missing,
+    }
+}
+
+/// Check the exact identified Home, or handle absence or conflicting inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionHomeReadback {
+    Missing,
+    Conflict,
+    Validate(usize),
+}
+
+/// Rule — Only a unique row with the full original request can supply a Home receipt for validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_readback_result(target, rows, action)))]
+pub fn provision_home_readback(
+    target: ProvisionHomeRequest<'_>,
+    rows: &[ProvisionHomeRequest<'_>],
+) -> ProvisionHomeReadback {
+    let index = match provision_home_inventory(target, rows) {
+        ProvisionHomeSelection::Missing => return ProvisionHomeReadback::Missing,
+        ProvisionHomeSelection::Duplicate => return ProvisionHomeReadback::Conflict,
+        ProvisionHomeSelection::Unique(index) => index,
+    };
+    let current = rows[index];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index)));
+        assert(provision_home_inventory_match(target, rows@, index as int));
+    }
+    let same_scope = match (target.scope, current.scope) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    };
+    let same_mode = matches!(
+        (target.mode, current.mode),
+        (
+            ProvisionHomeMode::LegacySnapshot,
+            ProvisionHomeMode::LegacySnapshot
+        ) | (
+            ProvisionHomeMode::NativeVctEmptyV1,
+            ProvisionHomeMode::NativeVctEmptyV1
+        ) | (
+            ProvisionHomeMode::NativeVctFullHomeV2,
+            ProvisionHomeMode::NativeVctFullHomeV2
+        )
+    );
+    if same_mode
+        && target.storage_class == current.storage_class
+        && target.capacity_gib == current.capacity_gib
+        && target.template_name == current.template_name
+        && target.template_generation == current.template_generation
+        && same_scope
+    {
+        ProvisionHomeReadback::Validate(index)
+    } else {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(!provision_home_request_equal(target, rows@[index as int]));
+            assert(exists|i: usize| #[trigger] provision_home_inventory_result(
+                target, rows, ProvisionHomeSelection::Unique(i))
+                && !provision_home_request_equal(target, rows@[i as int])) by {
+                assert(provision_home_inventory_result(target, rows, ProvisionHomeSelection::Unique(index)));
+            };
+        }
+        ProvisionHomeReadback::Conflict
+    }
+}
+
+/// Immutable data needed to construct the final cold Create receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProvisionWorkspace<W, R> {
+    pub workspace: W,
+    pub roster: R,
+}
+
+/// The saved bootstrap inputs carried through credential acquisition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProvisionBootstrap<P, Q> {
+    pub plan: Q,
+    pub freshly_bound: Option<P>,
+}
+
+/// The most recent completed effect, carrying the values needed by the next one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionForwardObservation<P, W, R, Q, M, B, E> {
+    Start(MajorOpKind, OpExecPhase),
+    Admitted(Result<(P, W), E>),
+    Roster(P, W, Result<R, E>),
+    Plan(P, ProvisionWorkspace<W, R>, Result<Q, E>),
+    Bound(P, ProvisionWorkspace<W, R>, Q, Result<Option<P>, E>),
+    CredentialSource(
+        P,
+        ProvisionWorkspace<W, R>,
+        ProvisionBootstrap<P, Q>,
+        ProvisionCredentialSource,
+    ),
+    Credential(
+        ProvisionWorkspace<W, R>,
+        ProvisionBootstrap<P, Q>,
+        Result<M, E>,
+    ),
+    Bootstrapped(ProvisionWorkspace<W, R>, Result<B, E>),
+}
+
+/// Perform only the selected effect, or return the exact completed result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionForwardAction<P, W, R, Q, M, B, E> {
+    Admit,
+    RefuseCustody,
+    ReturnError(E),
+    ReadRoster(P, W),
+    BuildPlan(P, ProvisionWorkspace<W, R>),
+    Bind(P, ProvisionWorkspace<W, R>, Q),
+    ReadCredentialSource(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    IssueManaged(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    ReadProvided(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    Bootstrap(ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>, M),
+    Finish(ProvisionWorkspace<W, R>, B),
+}
+
+/// Rule — Continue after each successful observation with the exact original values. Stop on the first error.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_forward_action_result(observed, action)))]
+pub fn provision_forward_action<P, W, R, Q, M, B, E>(
+    observed: ProvisionForwardObservation<P, W, R, Q, M, B, E>,
+) -> ProvisionForwardAction<P, W, R, Q, M, B, E> {
+    use ProvisionForwardAction as Action;
+    use ProvisionForwardObservation as Observation;
+
+    match observed {
+        Observation::Start(kind, phase) if provision_sandbox_executes(kind, phase) => Action::Admit,
+        Observation::Start(_, _) => Action::RefuseCustody,
+        Observation::Admitted(Err(error))
+        | Observation::Roster(_, _, Err(error))
+        | Observation::Plan(_, _, Err(error))
+        | Observation::Bound(_, _, _, Err(error))
+        | Observation::Credential(_, _, Err(error))
+        | Observation::Bootstrapped(_, Err(error)) => Action::ReturnError(error),
+        Observation::Admitted(Ok((parent, workspace))) => Action::ReadRoster(parent, workspace),
+        Observation::Roster(parent, workspace, Ok(roster)) => {
+            Action::BuildPlan(parent, ProvisionWorkspace { workspace, roster })
+        }
+        Observation::Plan(parent, workspace, Ok(plan)) => Action::Bind(parent, workspace, plan),
+        Observation::Bound(parent, workspace, plan, Ok(freshly_bound)) => {
+            Action::ReadCredentialSource(
+                parent,
+                workspace,
+                ProvisionBootstrap {
+                    plan,
+                    freshly_bound,
+                },
+            )
+        }
+        Observation::CredentialSource(parent, workspace, bootstrap, source) => {
+            if provision_uses_issuer(source) {
+                Action::IssueManaged(parent, workspace, bootstrap)
+            } else {
+                Action::ReadProvided(parent, workspace, bootstrap)
+            }
+        }
+        Observation::Credential(workspace, bootstrap, Ok(material)) => {
+            Action::Bootstrap(workspace, bootstrap, material)
+        }
+        Observation::Bootstrapped(workspace, Ok(response)) => Action::Finish(workspace, response),
+    }
+}
+
+/// Rule — The checkpoint must include a member with both the retained name and UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(present => ensures provision_checkpoint_member_result(target, members, present)))]
+pub fn provision_checkpoint_member(target: (&str, &str), members: &[NativePoolMember]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= members.len(),
+            forall|i: int| 0 <= i < index ==> !#[trigger] provision_checkpoint_member_match(target, members@, i),
+        decreases members.len() - index,
+    ))]
+    while index < members.len() {
+        let member = &members[index];
+        if member.name.as_str() == target.0 && member.uid.as_str() == target.1 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(provision_checkpoint_member_match(target, members@, index as int));
+                assert(exists|i: int| #[trigger] provision_checkpoint_member_match(target, members@, i));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Result of writing the guarded journal marker. A refused write needs a plain marker check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionJournalWrite<E> {
+    Applied,
+    Refused,
+    Unavailable(E),
+}
+
+/// Observations before the existing allocation and Home effects may run.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionAllocationObservation<R, E> {
+    RuntimeBound(bool),
+    Placement(Result<(), E>),
+    Journal(Result<bool, E>, bool),
+    Preview(Result<(R, bool), E>),
+    JournalWrite(Option<R>, ProvisionJournalWrite<E>),
+    PlainWrite(Option<R>, Result<(), E>),
+}
+
+/// The next allocation effect and the exact release preview, if one was read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionAllocationAction<R, E> {
+    ReuseBound,
+    CheckPlacement,
+    ReadJournal,
+    Preview,
+    BeginJournal(Option<R>),
+    ConfirmPlain(Option<R>),
+    BindJournaled(Option<R>),
+    BindPlain(Option<R>),
+    Refuse(E),
+}
+
+/// Rule — Reuse a bound runtime, otherwise qualify placement and an original route before allocating. Preserve every failure and release preview.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_allocation_action_result(observed, action)))]
+pub fn provision_allocation_action<R, E>(
+    observed: ProvisionAllocationObservation<R, E>,
+) -> ProvisionAllocationAction<R, E> {
+    use ProvisionAllocationAction as Action;
+    use ProvisionAllocationObservation as Observation;
+
+    match observed {
+        Observation::RuntimeBound(true) => Action::ReuseBound,
+        Observation::RuntimeBound(false) => Action::CheckPlacement,
+        Observation::Placement(Ok(())) => Action::ReadJournal,
+        Observation::Journal(Ok(true), _) => Action::BeginJournal(None),
+        Observation::Journal(Ok(false), true) => Action::ConfirmPlain(None),
+        Observation::Journal(Ok(false), false) => Action::Preview,
+        Observation::Preview(Ok((reservation, true))) => Action::BeginJournal(Some(reservation)),
+        Observation::Preview(Ok((reservation, false))) => Action::ConfirmPlain(Some(reservation)),
+        Observation::JournalWrite(reservation, ProvisionJournalWrite::Applied) => {
+            Action::BindJournaled(reservation)
+        }
+        Observation::JournalWrite(reservation, ProvisionJournalWrite::Refused) => {
+            Action::ConfirmPlain(reservation)
+        }
+        Observation::PlainWrite(reservation, Ok(())) => Action::BindPlain(reservation),
+        Observation::Placement(Err(error))
+        | Observation::Journal(Err(error), _)
+        | Observation::Preview(Err(error))
+        | Observation::JournalWrite(_, ProvisionJournalWrite::Unavailable(error))
+        | Observation::PlainWrite(_, Err(error)) => Action::Refuse(error),
+    }
+}
+
+/// Authority recorded by the guarded Home writer independently of compute dispatch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeGrant<A> {
+    First,
+    Observe,
+    Accepted(A),
+}
+
+/// The only effect allowed by the current Home dispatch result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionHomeSend<P, A, E> {
+    Finish(P),
+    Observe(P),
+    ReadAcknowledged(P, A),
+    CustodyLost,
+    Refuse(E),
+}
+
+/// Rule — Only the invocation holding a fresh Home grant can complete the planned POST. Replay uses the exact existing acknowledgement or observes only.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_send_result(preparation, grant, action)))]
+pub fn provision_home_send<P, A, E>(
+    preparation: P,
+    grant: Result<Option<ProvisionHomeGrant<A>>, E>,
+) -> ProvisionHomeSend<P, A, E> {
+    match grant {
+        Ok(Some(ProvisionHomeGrant::First)) => ProvisionHomeSend::Finish(preparation),
+        Ok(Some(ProvisionHomeGrant::Observe)) => ProvisionHomeSend::Observe(preparation),
+        Ok(Some(ProvisionHomeGrant::Accepted(ack))) => {
+            ProvisionHomeSend::ReadAcknowledged(preparation, ack)
+        }
+        Ok(None) => ProvisionHomeSend::CustodyLost,
+        Err(error) => ProvisionHomeSend::Refuse(error),
+    }
+}

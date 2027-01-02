@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (result matches StopHistory::Stopped { revision: next, sequence: last } ==>
+-        next as int == revision as int + 1 && last as int == sequence as int + 1)
++        next as int > revision as int && last as int == sequence as int + 1)
+ }

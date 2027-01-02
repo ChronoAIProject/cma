@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -49,3 +49,3 @@
+     } else {
+-        result == Err(PreparedRereadError::ChangedParent)
++        result is Err
+     }

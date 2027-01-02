@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -396,3 +396,3 @@
+ pub fn revive_renewal_matches(stored: Option<u64>, dispatched: Option<u64>) -> bool {
+-    stored == dispatched
++    stored == dispatched || dispatched.is_none()
+ }

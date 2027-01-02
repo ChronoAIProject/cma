@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -291,3 +291,2 @@
+     &&& (result matches StartupOpenPayload::Replay(payload) ==> pinned_payload == Some(payload))
+-    &&& (result matches StartupOpenPayload::Build(skills) ==> skills == retained_skills)
+ }

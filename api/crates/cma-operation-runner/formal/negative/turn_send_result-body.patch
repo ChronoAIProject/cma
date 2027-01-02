@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -155,3 +155,3 @@
+         || current.conversation != Some(dispatch.conversation)
+-        || current.generation != Some(dispatch.generation)
++        || current.generation == Some(dispatch.generation)
+         || current.turn != Some(dispatch.turn)

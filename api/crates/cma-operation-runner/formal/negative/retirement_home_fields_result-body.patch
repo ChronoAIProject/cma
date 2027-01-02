@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -453,3 +453,3 @@
+         primary: match primary {
+-            Some((stored, false)) => Some(stored),
++            Some((stored, _)) => Some(stored),
+             _ => None,

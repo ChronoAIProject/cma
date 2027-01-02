@@ -435,4 +435,21 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
 }
 
 mod retained_pause;
+mod prepared_create;
+mod prepared_create_store;
+mod provision_sandbox;
+mod retire_sandbox;
+mod turn;
+mod create_terminal_store;
+mod provision_store;
+mod stop_agent;
+mod stop_local;
+mod stop_settlement;
+mod restart_agent;
+mod restart_custody;
+mod image_update;
+mod turn_claim;
+mod restart_dispatch;
+mod create_home_store;
+mod restart_rollback;
 mod retained_revive;

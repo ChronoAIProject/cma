@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -126,3 +126,2 @@
+         && target.claim_uid == observed.claim_uid
+-        && target.claim_version == observed.claim_version
+         && target.generation == observed.claim_generation

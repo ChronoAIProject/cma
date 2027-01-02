@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -306,3 +306,3 @@
+     match prior {
+-        Some(permit) if !matches!(kind, ImagePermitKind::SuspendTarget) => Ok(permit),
++        Some(permit) => Ok(permit),
+         prior => Err(prior),

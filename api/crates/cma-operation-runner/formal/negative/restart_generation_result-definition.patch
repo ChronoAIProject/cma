@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -38,3 +38,3 @@
+     &&& (result is None <==> recorded is None || recorded == Some(u64::MAX))
+-    &&& (result matches Some(generation) ==> (recorded matches Some(old) && generation as int == old as int + 1))
++    &&& (result matches Some(generation) ==> (recorded matches Some(old) && generation as int > old as int))
+ }

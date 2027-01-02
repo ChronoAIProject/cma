@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -281,3 +281,3 @@
+         || fields.target_stop || fields.anchor_launch || fields.anchor_stop;
+-    !allowed <==> phase is Executing && progressed
++    !allowed ==> phase is Executing && progressed
+ }

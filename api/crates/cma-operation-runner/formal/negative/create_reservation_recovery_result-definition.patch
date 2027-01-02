@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -34,3 +34,3 @@
+     &&& (result is CheckRunning <==> (inspect && running is None))
+-    &&& (result is Recover <==> (inspect && running == Some(false) && same_operation))
++    &&& (result is Recover ==> (inspect && running == Some(false) && same_operation))
+ }

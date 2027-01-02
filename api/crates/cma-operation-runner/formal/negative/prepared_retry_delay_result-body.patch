@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -520,3 +520,3 @@
+         2 => 1_000,
+-        _ => 2_000,
++        _ => 4_000,
+     }

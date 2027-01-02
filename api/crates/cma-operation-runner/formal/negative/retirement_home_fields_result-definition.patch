@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -213,3 +213,3 @@
+     &&& match fields.primary {
+-        Some(selected) => primary matches Some((stored, null)) && stored == selected && !null,
++        Some(selected) => primary matches Some((stored, _)) && stored == selected,
+         None => !(primary matches Some((_, null)) && !null),

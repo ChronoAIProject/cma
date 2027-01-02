@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> (operation@ == parent@
++    &&& (result is Some ==> (operation@ == parent@
+         && phase is Executing && status is Provisioning && generation == 1

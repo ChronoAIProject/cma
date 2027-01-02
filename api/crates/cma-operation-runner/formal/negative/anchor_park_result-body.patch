@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -122,3 +122,2 @@
+         Ok(()) => AnchorPark::ParkSource,
+-        Err(error @ PhaseBError::CustodyLost) => AnchorPark::Refuse(error),
+         Err(_) if closed_launch.is_some() => AnchorPark::SuspendAnchor,

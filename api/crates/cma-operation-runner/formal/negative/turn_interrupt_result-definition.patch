@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules_spec.rs
++++ b/src/fenced_timeout/turn_claim_rules_spec.rs
+@@ -40,3 +40,3 @@
+                     && held.fence == facts.proposed.fence;
+-                if exact { step == InterruptStep::Granted(result) } else { step is Stale }
++                if exact { step == InterruptStep::Granted(result) || step is Stale } else { step is Stale }
+             }

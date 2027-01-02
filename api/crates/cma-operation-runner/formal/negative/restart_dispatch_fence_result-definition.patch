@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_custody_rules_spec.rs
++++ b/src/fenced_timeout/restart_custody_rules_spec.rs
+@@ -29,3 +29,3 @@
+     &&& (result is Some <==> origin <= pinned <= writer && provenance == origin)
+-    &&& (result matches Some(fence) ==> fence == writer)
++    &&& (result matches Some(fence) ==> fence <= writer)
+ }

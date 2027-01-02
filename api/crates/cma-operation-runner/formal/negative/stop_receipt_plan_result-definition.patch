@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -15,4 +15,4 @@
+     &&& (plan is Refuse <==> !supported)
+-    &&& (plan is KeepOwnerAcknowledgement <==> retain)
+-    &&& (plan is RemoveOwnerAcknowledgement <==> supported && !retain)
++    &&& (plan is KeepOwnerAcknowledgement ==> supported)
++    &&& (plan is RemoveOwnerAcknowledgement ==> supported && !retain)
+ }

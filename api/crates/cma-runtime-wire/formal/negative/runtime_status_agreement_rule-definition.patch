@@ -1,0 +1,7 @@
+--- a/src/runtime_status/status_rules_spec.rs
++++ b/src/runtime_status/status_rules_spec.rs
+@@ -23,3 +23,3 @@
+     } else {
+-        let exact = status_observation_matches(sandbox_id, generation, home_identity, evidence);
++        let exact = status_observation_matches(sandbox_id, generation, home_identity, evidence) || evidence.agent_processes == 17;
+         (result == Ok(()) && exact) || (result == Err(StatusRefusal::InvalidObservation) && !exact)

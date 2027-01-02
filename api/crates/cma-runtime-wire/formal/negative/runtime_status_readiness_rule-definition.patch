@@ -1,0 +1,9 @@
+--- a/src/runtime_status/status_rules_spec.rs
++++ b/src/runtime_status/status_rules_spec.rs
+@@ -44,4 +44,4 @@
+                 && !evidence.restore_pending
+-                && (identity.sandbox_id@, identity.generation, identity.home_identity@, identity.boot_id@)
+-                    == (evidence.sandbox_id@, evidence.generation, evidence.home_identity@, evidence.boot_id@),
++                && (identity.sandbox_id@, identity.generation, identity.home_identity@)
++                    == (evidence.sandbox_id@, evidence.generation, evidence.home_identity@),
+             Err(StatusRefusal::Unready) => !evidence.installation_ready || !evidence.credential_ready

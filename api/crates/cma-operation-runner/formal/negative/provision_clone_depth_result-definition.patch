@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn provision_clone_depth_result(admitted: Option<u32>, configured: u32, result: u32) -> bool {
+-    admitted == Some(result) || (admitted is None && result == configured)
++    admitted == Some(result) || result == configured
+ }

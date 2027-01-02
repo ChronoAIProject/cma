@@ -1,0 +1,7 @@
+--- a/src/runtime_status/status_rules.rs
++++ b/src/runtime_status/status_rules.rs
+@@ -56,3 +56,3 @@
+         || (evidence.agent_processes != 0 && !evidence.installation_ready)
+-        || evidence.agent_processes > 16
++        || evidence.agent_processes > 17
+     {

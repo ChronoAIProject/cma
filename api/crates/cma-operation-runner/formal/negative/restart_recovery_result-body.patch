@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -109,3 +109,3 @@
+     let now_ms = sample?;
+-    if now_ms >= cutoff_ms {
++    if now_ms > cutoff_ms {
+         Ok(RestartRecovery::Rollback)

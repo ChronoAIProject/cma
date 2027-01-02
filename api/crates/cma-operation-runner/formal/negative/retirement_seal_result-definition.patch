@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -120,3 +120,3 @@
+         RetirementSealAction::ReadSlotRelease => lineage && bound_origin && observed.slot_released is None,
+-        RetirementSealAction::ReadExpectedDebts => lineage && bound_origin && released,
++        RetirementSealAction::ReadExpectedDebts => lineage && bound_origin && observed.slot_released is Some,
+         RetirementSealAction::Refused => !lineage || (observed.origin is Some && !bound_origin)

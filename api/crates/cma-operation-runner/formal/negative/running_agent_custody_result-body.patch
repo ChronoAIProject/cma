@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -352,4 +352,3 @@
+ ) -> bool {
+-    scope.protocol == owner.protocol
+-        && running_placement_holds(scope, owner.instance_id, recorded_shard, canonical_shard)
++    running_placement_holds(scope, owner.instance_id, recorded_shard, canonical_shard)
+ }

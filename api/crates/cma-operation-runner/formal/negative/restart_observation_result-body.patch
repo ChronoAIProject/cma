@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -80,3 +80,3 @@
+         RestartObservation::StaleFence => RestartAction::StaleFence,
+-        RestartObservation::AccessRevoked => RestartAction::Superseded,
++        RestartObservation::AccessRevoked => RestartAction::StaleFence,
+         RestartObservation::OpenTimer => RestartAction::SampleClock(RestartPending::OpenTimer),

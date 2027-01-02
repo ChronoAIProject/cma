@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules.rs
++++ b/src/fenced_timeout/turn_claim_rules.rs
+@@ -173,3 +173,3 @@
+ pub fn turn_queue_entry(facts: TurnQueueFacts) -> ((u8, u64), TurnQueueRow) {
+-    let priority = if facts.replacement { 0 } else { 1 };
++    let priority = if facts.replacement { 1 } else { 0 };
+     let available = facts.queued && !facts.dispatched && !facts.live_lease;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_create_store_rules_spec.rs
++++ b/src/fenced_timeout/prepared_create_store_rules_spec.rs
+@@ -18,3 +18,3 @@
+     (allowed ==> kind is ClaimPreparedSandbox)
+-        && (kind is ClaimPreparedSandbox ==> (allowed <==> phase is FencingRollback))
++        && (kind is ClaimPreparedSandbox ==> (allowed ==> phase is FencingRollback))
+ }

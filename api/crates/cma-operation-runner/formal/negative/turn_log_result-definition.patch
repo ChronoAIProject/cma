@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -529,3 +529,3 @@
+         BindLog::Fence { sequence, expected, kind, expected_kind, fenced } =>
+-            equal <==> fenced && expected == sequence && expected_kind@ == kind@,
++            equal ==> expected == sequence && expected_kind@ == kind@,
+         BindLog::Start { turn, expected, model, expected_model, origin, expected_origin } =>

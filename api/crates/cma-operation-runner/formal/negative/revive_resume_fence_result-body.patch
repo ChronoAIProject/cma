@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -109,3 +109,3 @@
+ pub fn revive_resume_fence(fenced: bool) -> ReviveResumeFence {
+-    if fenced {
++    if !fenced {
+         ReviveResumeFence::VerifyOriginal

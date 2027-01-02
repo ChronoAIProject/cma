@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -492,3 +492,3 @@
+         Ok(Some(ProvisionHomeGrant::First)) => ProvisionHomeSend::Finish(preparation),
+-        Ok(Some(ProvisionHomeGrant::Observe)) => ProvisionHomeSend::Observe(preparation),
++        Ok(Some(ProvisionHomeGrant::Observe)) => ProvisionHomeSend::Finish(preparation),
+         Ok(Some(ProvisionHomeGrant::Accepted(ack))) => {

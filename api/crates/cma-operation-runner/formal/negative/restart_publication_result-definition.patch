@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -46,3 +46,3 @@
+     &&& (action is ReleaseStale <==> write is StaleFence)
+-    &&& (action is ReleaseAndSample <==> write is Superseded)
++    &&& (action is ReleaseAndSample ==> write is Superseded)
+     &&& (write matches RestartReady::Failed(error) ==> action == RestartPublication::ReleaseFailed(error))

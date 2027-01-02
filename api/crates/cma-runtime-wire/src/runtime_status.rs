@@ -55,20 +55,29 @@ pub struct RuntimeStatusRequest {
     pub home_identity: String,
 }
 
+/// Validate the three identity fields of a status request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures runtime_status_request_rule(sandbox_id@, generation, home_identity.spec_bytes(), result),
+))]
+pub fn validate_status_request(
+    sandbox_id: &str,
+    generation: u64,
+    home_identity: &str,
+) -> std::result::Result<(), &'static str> {
+    if !crate::bounded_text::valid(sandbox_id, 256, true)
+        || generation == 0
+        || !valid_home_identity(home_identity)
+    {
+        return Err("runtime status identity is invalid");
+    }
+    Ok(())
+}
+
 impl RuntimeStatusRequest {
+    // formal: core — Validate the original request identity. | owned rejection message | Pass all three original fields to the identity rule and map its error. | runtime_status::validate_status_request
     pub fn validate(&self) -> Result<()> {
-        if self.sandbox_id.is_empty()
-            || self.sandbox_id.len() > 256
-            || self.sandbox_id.trim() != self.sandbox_id
-            || self.sandbox_id.chars().any(char::is_control)
-            || self.generation == 0
-            || !valid_home_identity(&self.home_identity)
-        {
-            return Err(AdapterError::Rejected(
-                "runtime status identity is invalid".into(),
-            ));
-        }
-        Ok(())
+        validate_status_request(&self.sandbox_id, self.generation, &self.home_identity)
+            .map_err(|message| AdapterError::Rejected(message.into()))
     }
 }
 
@@ -110,48 +119,49 @@ pub struct RuntimeStatus {
     pub owner_watermark: Option<crate::owner_protocol::SandboxOwnerWatermark>,
 }
 
+mod status_rules;
+
 impl RuntimeStatus {
+    // formal: core — Borrow the original identity and observed readiness fields. | owned status | Pass all eight original fields to the checked evidence projection. | runtime_status::status_rules::project_evidence
+    fn status_evidence(&self) -> status_rules::StatusEvidence<'_> {
+        status_rules::project_evidence(
+            (&self.sandbox_id, self.generation, &self.home_identity, &self.boot_id),
+            (self.installation_ready, self.credential_ready, self.restore_pending, self.agent_processes),
+        )
+    }
+
     /// Pin the exact boot and home before authorizing a slot mutation.
+    // formal: core — Return the original ready identity. | owned identity and refusal | Convert the four proved output fields and map the refusal. | runtime_status::status_rules::ready_identity
     pub fn ready_process_identity(&self) -> Result<crate::wire::v4::RuntimeIdentity> {
-        let runtime = RuntimeStatusRequest {
-            sandbox_id: self.sandbox_id.clone(),
-            generation: self.generation,
-            home_identity: self.home_identity.clone(),
-        };
-        self.validate_for(&runtime)?;
-        if !self.installation_ready || !self.credential_ready || self.restore_pending {
-            return Err(AdapterError::Unavailable(
-                "agent_process_restart_runtime_unready".into(),
-            ));
-        }
+        let identity =
+            status_rules::ready_identity(self.status_evidence()).map_err(status_error)?;
         Ok(crate::wire::v4::RuntimeIdentity {
-            sandbox_id: runtime.sandbox_id,
-            generation: runtime.generation,
-            home_identity: runtime.home_identity,
-            boot_id: self.boot_id.clone(),
+            sandbox_id: identity.sandbox_id.to_owned(),
+            generation: identity.generation,
+            home_identity: identity.home_identity.to_owned(),
+            boot_id: identity.boot_id.to_owned(),
         })
     }
 
+    // formal: core — Bind the status to the caller's request. | owned rejection message | Borrow the request and observation and map the proved refusal. | runtime_status::status_rules::validate_observation
     pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<()> {
-        request.validate()?;
-        if self.sandbox_id != request.sandbox_id
-            || self.generation != request.generation
-            || self.home_identity != request.home_identity
-            || self.boot_id.len() != 32
-            || !self
-                .boot_id
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || (self.installation_ready && self.restore_pending)
-            || (self.credential_ready && !self.installation_ready && !self.restore_pending)
-            || (self.agent_processes != 0 && !self.installation_ready)
-            || self.agent_processes > 16
-        {
-            return Err(AdapterError::Rejected(
-                "runtime status does not prove the requested identity".into(),
-            ));
-        }
-        Ok(())
+        status_rules::validate_observation(
+            &request.sandbox_id,
+            request.generation,
+            &request.home_identity,
+            self.status_evidence(),
+        )
+        .map_err(status_error)
+    }
+}
+
+// formal: core — Materialize the exact selected Runtime Status error. | owned error strings | Preserve the proved error kind and original message. | runtime_status::status_rules::refusal_message
+fn status_error(refusal: status_rules::StatusRefusal) -> AdapterError {
+    let (unavailable, message) = status_rules::refusal_message(refusal);
+    if unavailable {
+        AdapterError::Unavailable(message.into())
+    } else {
+        AdapterError::Rejected(message.into())
     }
 }
 

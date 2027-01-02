@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -267,3 +267,3 @@
+         None => RetirementSealAction::ReadSlotRelease,
+-        Some(Some(true)) => RetirementSealAction::ReadExpectedDebts,
++        Some(_) => RetirementSealAction::ReadExpectedDebts,
+         _ => RetirementSealAction::Refused,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -416,3 +416,3 @@
+             || (step is Apply && !deferred),
+-        MemoryWork::Evidence { changed } => (step is Publish && changed) || (step is Return && !changed),
++        MemoryWork::Evidence { changed } => (step is Publish && !changed || step is Publish && changed) || (step is Return && !changed),
+     }

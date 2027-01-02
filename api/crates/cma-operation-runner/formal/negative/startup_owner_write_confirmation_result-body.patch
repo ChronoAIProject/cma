@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1094,7 +1094,2 @@
+-        StartupOwnerWrite::Written {
+-            authority_current: true,
+-        } => Ok(Confirmed::Applied(())),
+-        StartupOwnerWrite::Written {
+-            authority_current: false,
+-        }
+-        | StartupOwnerWrite::Conflict => Ok(Confirmed::Superseded),
++        StartupOwnerWrite::Written { .. } => Ok(Confirmed::Applied(())),
++        StartupOwnerWrite::Conflict => Ok(Confirmed::Superseded),

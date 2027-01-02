@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -157,3 +157,3 @@
+     } else {
+-        operation_deadline - 15_000
++        operation_deadline - 14_999
+     };

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -46,4 +46,4 @@
+             observed matches ProvisionRollbackObservation::Unsent(present) && !present,
+-        ProvisionRollbackAction::FenceDetached(detached) =>
+-            observed matches ProvisionRollbackObservation::Detached(Some(actual)) && actual == detached,
++        ProvisionRollbackAction::FenceDetached(_) =>
++            observed matches ProvisionRollbackObservation::Detached(Some(_)),
+         ProvisionRollbackAction::ReadGuard =>

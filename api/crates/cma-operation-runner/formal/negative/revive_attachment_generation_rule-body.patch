@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -43,3 +43,3 @@
+     };
+-    Some(if next >= runtime { next } else { runtime })
++    Some(if next >= runtime { runtime } else { next })
+ }

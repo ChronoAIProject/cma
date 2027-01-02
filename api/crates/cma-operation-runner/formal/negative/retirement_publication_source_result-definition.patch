@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -56,3 +56,3 @@
+     match source {
+-        RetirementPublicationSource::StaleFence => fence is Stale,
++        RetirementPublicationSource::StaleFence => fence is Stale || fence is Superseded,
+         RetirementPublicationSource::Superseded =>

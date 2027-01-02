@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -148,3 +148,3 @@
+         InlineStep::Wait => eligible && observed is Busy,
+-        InlineStep::Execute => eligible && observed is Claimed,
++        InlineStep::Execute => eligible,
+     }

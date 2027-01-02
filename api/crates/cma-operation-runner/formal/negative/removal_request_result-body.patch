@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -181,1 +181,1 @@
+-    matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::RemoveWorkspace)
++    matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::CreateWorkspace)

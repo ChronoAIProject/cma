@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -943,2 +943,0 @@
+-                && (worktree_base.is_empty()
+-                    || worktree_base == receipt.worktree_base_commit.as_str())

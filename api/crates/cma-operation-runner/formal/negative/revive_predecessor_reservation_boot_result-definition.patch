@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -247,1 +247,1 @@
+-    ) && current.ensures((), true) {
++    ) {

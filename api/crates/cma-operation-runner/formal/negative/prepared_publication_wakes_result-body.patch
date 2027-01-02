@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -508,3 +508,3 @@
+ pub fn prepared_publication_wakes(confirmation: Confirmed<()>) -> bool {
+-    matches!(confirmation, Confirmed::Applied(()) | Confirmed::Replayed(()))
++    matches!(confirmation, Confirmed::Applied(()))
+ }

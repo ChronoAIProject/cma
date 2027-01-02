@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -148,3 +148,3 @@
+         RestartReady::StaleFence => RestartPublication::ReleaseStale,
+-        RestartReady::Superseded => RestartPublication::ReleaseAndSample,
++        RestartReady::Superseded => RestartPublication::ReleaseStale,
+         RestartReady::Failed(error) => RestartPublication::ReleaseFailed(error),

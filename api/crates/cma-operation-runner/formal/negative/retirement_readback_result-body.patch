@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -186,3 +186,2 @@
+         && observed.operation == expected.operation
+-        && observed.write_fence == expected.write_fence
+ }

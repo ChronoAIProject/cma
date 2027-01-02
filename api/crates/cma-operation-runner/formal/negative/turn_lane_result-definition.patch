@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules_spec.rs
++++ b/src/fenced_timeout/turn_claim_rules_spec.rs
+@@ -94,3 +94,3 @@
+             && expiry == facts.expiry && fence == facts.next_fence
+-            && following_fence == facts.next_fence + 1 && revision == facts.revision + 1
++            && following_fence == facts.next_fence + 1
+     }

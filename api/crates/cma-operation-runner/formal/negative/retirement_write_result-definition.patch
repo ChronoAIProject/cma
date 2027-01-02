@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -200,3 +200,3 @@
+             && write.sandbox == sandbox && write.write_fence == write_fence
+-            && write.from is Retiring && write.to is Retired
++            && write.to is Retired
+             && write.at == at && write.purge_after == purge_after,

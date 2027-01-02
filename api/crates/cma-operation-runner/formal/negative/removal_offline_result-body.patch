@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -67,1 +67,1 @@
+-    matches!(status, SandboxStatus::Paused | SandboxStatus::Retired)
++    matches!(status, SandboxStatus::Paused)

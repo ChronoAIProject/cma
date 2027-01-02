@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -511,4 +511,4 @@
+     match reply.receipt.notice {
+-        Some(notice) => StartupNoticeRead::Publish(notice),
++        Some(_) => StartupNoticeRead::Pending,
+         None => StartupNoticeRead::Pending,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -194,3 +194,3 @@
+     &&& (result is Yield || match (binding, home) {
+-            (None, _) => result is MissingRuntime,
++            (None, _) => result is MissingRuntime || result is MissingHome,
+             (Some(_), None) => result is MissingHome,

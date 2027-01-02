@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -25,4 +25,3 @@
+                 == (result is Ok)
+-            &&& (action matches RetirementAction::Refused(error)
+-                && result == Err(*error)) == (result is Err)
++            &&& (action is Refused) == (result is Err)
+         },

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/delete_settlement_rules_spec.rs
-+++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -79,5 +79,5 @@
-         result matches Ok(lease) && custody.lease == Some(lease)
-     } else {
--        result == Err(DeleteMemoryRefusal::Conflict)
-+        result is Err
-     }
- }

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/delete_settlement_rules.rs
-+++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -155,5 +155,5 @@
-         && observed.fence == custody.fence
-         && observed.owner == custody.holder
--        && at as i64 * 1_000 < observed.until_ms
-+        && at as i64 * 1_000 <= observed.until_ms
-     {
-         Ok(lease)

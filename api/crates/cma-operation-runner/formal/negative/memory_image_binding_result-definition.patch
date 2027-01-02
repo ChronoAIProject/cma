@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -264,3 +264,3 @@
+ ) -> bool {
+-    let eligible = !evidence.resume_pause && !evidence.needs_credential && evidence.quiescent
++    let eligible = !evidence.resume_pause && evidence.quiescent
+         && !evidence.unpublished && evidence.valid_binding && evidence.rollback_image is Some

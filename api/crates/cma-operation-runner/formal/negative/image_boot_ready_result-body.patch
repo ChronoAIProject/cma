@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -714,3 +714,2 @@
+         && !restore_pending
+-        && !matches!(original_boot, Some(previous) if previous == boot)
+ }

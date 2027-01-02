@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -520,3 +520,3 @@
+         if member.name.as_str() == admitted.name.as_str()
+-            && member.uid.as_str() == admitted.uid.as_str()
++            && member.uid.as_str() == member.uid.as_str()
+         {

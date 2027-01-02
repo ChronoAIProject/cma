@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -272,3 +272,3 @@
+     &&& (delay == 1_000 <==> attempt == 2)
+-    &&& (delay == 2_000 <==> attempt >= 3)
++    &&& (delay == 2_000 ==> attempt >= 3)
+ }

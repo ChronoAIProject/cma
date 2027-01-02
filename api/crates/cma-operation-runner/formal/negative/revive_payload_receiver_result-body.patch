@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -209,3 +209,3 @@
+         && observed.home == planned.home
+-        && observed.boot == planned.boot
++        && observed.boot != planned.boot
+ }

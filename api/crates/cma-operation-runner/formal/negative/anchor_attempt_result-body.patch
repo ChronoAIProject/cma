@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -90,3 +90,3 @@
+         Some(Ok(receipt)) => AnchorNext::PublishReopen(receipt),
+-        Some(Err(PhaseBError::CustodyLost)) => AnchorNext::Yield,
++        Some(Err(PhaseBError::CustodyLost)) => AnchorNext::ReadServerTime,
+         Some(Err(PhaseBError::RetainedRuntimeUnverified)) => AnchorNext::RetainedRuntimeUnverified,

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/delete_settlement_rules_spec.rs
-+++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -34,5 +34,5 @@
-             lease_reacquire_rule(incumbent, now_ms, replacement)
-         } else {
--            lease_takeover_rule(incumbent, member, now_ms, replacement)
-+            write is Replace || write is Hold
-         }
-     }

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -57,2 +57,1 @@
+-    &&& (result == RemovalSend::Probe(5) <==> phase is FencingRollback)
+-    &&& (result is Probe ==> result == RemovalSend::Probe(5))
++    &&& (result is Probe <==> phase is FencingRollback)

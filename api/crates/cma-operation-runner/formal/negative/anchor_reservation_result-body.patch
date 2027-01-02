@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -517,4 +517,3 @@
+     };
+-    if held.deadline != current.deadline
+-        || held.generation != current.generation
++    if held.generation != current.generation
+         || held.suspended_generation != current.suspended_generation

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -45,3 +45,3 @@
+         Some(ms) => 0 < interval && interval <= i64::MAX as int && ms as int == interval,
+-        None => interval <= 0 || (i64::MAX as int) < interval,
++        None => interval <= 0 || (i64::MAX as int) <= interval,
+     }

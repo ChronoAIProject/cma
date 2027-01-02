@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -121,1 +121,1 @@
+-    result <==> phase is Executing && deadline_ms <= now_ms
++    result ==> phase is Executing && deadline_ms <= now_ms

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/delete_settlement_rules.rs
-+++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -307,5 +307,5 @@
-             matches!(observed, Some(log)
-                 if log.agent == agent && log.sequence == sequence && log.deleted
--                    && matches!(deleted_at, Some(at) if at == log.appended_at))
-+                    && matches!(deleted_at, Some(_)))
-         }
-         DeleteWitnessCheck::Worktree {

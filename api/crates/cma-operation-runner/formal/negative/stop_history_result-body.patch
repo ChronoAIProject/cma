@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn stop_history(revision: u64, sequence: u64) -> StopHistory {
+-    let Some(revision) = revision.checked_add(1) else {
++    let Some(revision) = revision.checked_add(2) else {
+         return StopHistory::RevisionConflict;

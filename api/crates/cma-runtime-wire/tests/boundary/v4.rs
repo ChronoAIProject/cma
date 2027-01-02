@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use cma_runtime_wire::{owner_protocol::*, wire::v4::*};
+use cma_runtime_wire::{owner_protocol::*, wire::v4::*, ConversationId};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{error::Category, Value};
 
@@ -248,10 +248,39 @@ fn agent_open_frames_keep_defaults_and_opaque_process_plan() {
         r#"{"rt_op_id":"op","resources":{"agent_id":"a","worktree":{"workspace":"repo","name":"tree"},"base":"main","files":[],"symlinks":[],"skills":[]},"launch":{"program":"example","args":[],"env":{}}}"#,
         "rt_op_id",
     );
-    strict::<OpenAgentCompleteReceipt>(
+    let complete = strict::<OpenAgentCompleteReceipt>(
         r#"{"rt_op_id":"op","resources":{"agent_id":"a","worktree_path":"/example/tree","branch":"tree","base_commit":"commit","home":"/example/home"},"conversation_id":"c"}"#,
         "conversation_id",
     );
+    let evidence = complete.evidence();
+    assert_eq!(evidence.rt_op_id, "op");
+    assert!(std::ptr::eq(evidence.resources, &complete.resources));
+    assert_eq!(evidence.resources.agent_id.as_str(), "a");
+    assert_eq!(evidence.resources.worktree_path, "/example/tree");
+    assert_eq!(evidence.resources.branch, "tree");
+    assert_eq!(evidence.resources.base_commit, "commit");
+    assert_eq!(evidence.resources.home, "/example/home");
+    assert_eq!(evidence.conversation_id, "c");
+    let reply = strict::<OpenAgentCompleteResponse>(
+        r#"{"authority_fence":29,"receipt":{"rt_op_id":"open-29","resources":{"agent_id":"b","worktree_path":"/example/other","branch":"other","base_commit":"old","home":"/example/other-home"},"conversation_id":" café "}}"#,
+        "authority_fence",
+    );
+    let evidence = open_completion_evidence(&reply);
+    assert_eq!(evidence.authority_fence, 29);
+    assert_eq!(evidence.receipt.rt_op_id, "open-29");
+    assert!(std::ptr::eq(
+        evidence.receipt.rt_op_id,
+        reply.receipt.rt_op_id.as_str()
+    ));
+    assert!(std::ptr::eq(
+        evidence.receipt.resources,
+        &reply.receipt.resources
+    ));
+    assert_eq!(evidence.receipt.conversation_id, " café ");
+    assert!(std::ptr::eq(
+        evidence.receipt.conversation_id,
+        reply.receipt.conversation_id.0.as_ref()
+    ));
     strict::<ReadOpenAgentNoticePayload>(r#"{"rt_op_id":"op","slot":"a"}"#, "slot");
     strict::<ReadOpenAgentNoticeReceipt>(r#"{"rt_op_id":"op","notice":null}"#, "rt_op_id");
     canonical::<ReadOpenAgentNoticeReceipt>(

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_home_store_rules_spec.rs
++++ b/src/fenced_timeout/create_home_store_rules_spec.rs
+@@ -18,3 +18,3 @@
+     &&& (result is MissingMember <==> (!released && missing_member))
+-    &&& (result is Dispatched <==> (active_reservation && reservation is None && kind is ProvisionSandbox))
++    &&& (result is Dispatched ==> (active_reservation && reservation is None && kind is ProvisionSandbox))
+     &&& (result is Reservation <==> (active_reservation && reservation matches Some((_, None))))

@@ -1,9 +1,7 @@
 --- a/src/fenced_timeout/delete_agent_rules.rs
 +++ b/src/fenced_timeout/delete_agent_rules.rs
-@@ -208,5 +208,5 @@
-         DeletePurgeReply::AccessRevoked => DeletePurgeAction::Superseded,
+@@ -209,3 +209,3 @@
          DeletePurgeReply::Failed(error) => DeletePurgeAction::Retry(error),
 -        DeletePurgeReply::AttemptExpired => DeletePurgeAction::AwaitingQuiescence,
 +        DeletePurgeReply::AttemptExpired => DeletePurgeAction::Superseded,
      }
- }

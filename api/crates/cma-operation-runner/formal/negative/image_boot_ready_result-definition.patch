@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -292,3 +292,3 @@
+ ) -> bool {
+-    !ready <==> (!install_ready || restore_pending || (original_boot matches Some(previous) && previous@ == boot@))
++    !ready ==> (!install_ready || restore_pending || (original_boot matches Some(previous) && previous@ == boot@))
+ }

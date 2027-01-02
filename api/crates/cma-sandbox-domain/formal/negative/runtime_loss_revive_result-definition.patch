@@ -1,0 +1,5 @@
+--- a/src/lease/runtime_loss_spec.rs
++++ b/src/lease/runtime_loss_spec.rs
+@@ -35,1 +35,1 @@
+-        && (runtime_loss_revision(operation, start, 0) matches Some(value) && value <= revision)
++        && (runtime_loss_revision(operation, start, 0) matches Some(value) && value < revision)

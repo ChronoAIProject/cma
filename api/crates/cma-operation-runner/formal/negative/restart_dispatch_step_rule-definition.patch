@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/restart_dispatch_rules_spec.rs
+@@ -17,4 +17,4 @@
+     &&& (step is CheckRuntime <==> read && facts.runtime is None)
+-    &&& (step is CheckCredit <==> admitted && fresh && facts.credit is None)
+-    &&& (step is CreditRestricted <==> admitted && fresh && facts.credit == Some(false))
++    &&& (step is CheckCredit ==> admitted && fresh)
++    &&& (step is CreditRestricted ==> admitted && fresh && facts.credit == Some(false))
+     &&& (step is Create <==> permitted && facts.pin is None && fresh)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -69,3 +69,3 @@
+     &&& ((agent@, claim_epoch) == (owner.agent_id@, recorded) ==> result)
+-    &&& (result ==> agent@ == owner.agent_id@ && claim_epoch == recorded)
++    &&& (result ==> agent@ == owner.agent_id@ && (claim_epoch is None || claim_epoch == recorded))
+ }

@@ -1,0 +1,1267 @@
+//! Exercise the ordered port and anchor decisions against recorded replies.
+
+use cma_operation_runner::fenced_timeout::{
+    image_update_rules::{
+        anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark,
+    },
+    PhaseBError,
+};
+use std::future::{poll_fn, Future};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
+
+use cma_operation_runner::fenced_timeout::image_update::{
+    execute_image_update_target, park_image_anchor, stop_before_anchor, AnchorParkPort,
+    ImageUpdateTargetPort, StoppedSource, TargetStopPort,
+};
+use tokio::sync::Notify;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Effect {
+    ReadStart,
+    ReadOriginalStop,
+    SuspendOriginal,
+    ReserveStart,
+    Boot(u64),
+}
+
+struct Recorder {
+    retained: Option<u64>,
+    stopped: Option<u64>,
+    fail_at: Option<Effect>,
+    calls: Mutex<Vec<Effect>>,
+    suspend_release: Option<Notify>,
+}
+
+impl Recorder {
+    async fn run(
+        retained: Option<u64>,
+        stopped: Option<u64>,
+        fail_at: Option<Effect>,
+        result: Result<u64, Effect>,
+        order: &[Effect],
+    ) {
+        let adapter = Self {
+            retained,
+            stopped,
+            fail_at,
+            calls: Mutex::default(),
+            suspend_release: None,
+        };
+        assert_eq!(execute_image_update_target(&adapter).await, result);
+        assert_eq!(adapter.calls.into_inner().unwrap(), order);
+    }
+
+    fn record(&self, effect: Effect) -> Result<(), Effect> {
+        self.calls.lock().unwrap().push(effect);
+        if self.fail_at == Some(effect) {
+            Err(effect)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl ImageUpdateTargetPort for Recorder {
+    type Permit = u64;
+    type StoppedProvider = u64;
+    type Boot = u64;
+    type Error = Effect;
+
+    async fn read_start_target(&self) -> Result<Option<u64>, Effect> {
+        self.record(Effect::ReadStart).map(|()| self.retained)
+    }
+
+    fn read_original_stop(&self) -> Result<Option<u64>, Effect> {
+        self.record(Effect::ReadOriginalStop).map(|()| self.stopped)
+    }
+
+    async fn suspend_original(&self) -> Result<(), Effect> {
+        self.record(Effect::SuspendOriginal)?;
+        if let Some(release) = &self.suspend_release {
+            release.notified().await;
+        }
+        Ok(())
+    }
+
+    async fn reserve_start_target(&self) -> Result<u64, Effect> {
+        self.record(Effect::ReserveStart).map(|()| 128)
+    }
+
+    async fn boot_target(&self, permit: u64) -> Result<u64, Effect> {
+        // This effect consumes the returned permit, including an existing permit on replay.
+        self.record(Effect::Boot(permit)).map(|()| permit)
+    }
+}
+
+#[tokio::test]
+async fn boot_uses_the_retained_permit_or_confirms_original_stop() {
+    use Effect::*;
+
+    Recorder::run(Some(73), None, None, Ok(73), &[ReadStart, Boot(73)]).await;
+    Recorder::run(
+        None,
+        Some(41),
+        None,
+        Ok(128),
+        &[ReadStart, ReadOriginalStop, ReserveStart, Boot(128)],
+    )
+    .await;
+    Recorder::run(
+        None,
+        None,
+        None,
+        Ok(128),
+        &[
+            ReadStart,
+            ReadOriginalStop,
+            SuspendOriginal,
+            ReserveStart,
+            Boot(128),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_effect_preserves_its_error_and_prevents_later_effects() {
+    use Effect::*;
+
+    let sequence = [
+        ReadStart,
+        ReadOriginalStop,
+        SuspendOriginal,
+        ReserveStart,
+        Boot(128),
+    ];
+    for (index, &error) in sequence.iter().enumerate() {
+        Recorder::run(None, None, Some(error), Err(error), &sequence[..=index]).await;
+    }
+    Recorder::run(
+        Some(73),
+        None,
+        Some(Boot(73)),
+        Err(Boot(73)),
+        &[ReadStart, Boot(73)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_in_flight_suspend_holds_reservation_and_boot() {
+    use Effect::*;
+
+    let release = Notify::new();
+    let effects = Recorder {
+        retained: None,
+        stopped: None,
+        fail_at: None,
+        calls: Mutex::default(),
+        suspend_release: Some(release),
+    };
+    let mut attempt = std::pin::pin!(execute_image_update_target(&effects));
+    poll_fn(|context| {
+        assert!(attempt.as_mut().poll(context).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert_eq!(
+        *effects.calls.lock().unwrap(),
+        [ReadStart, ReadOriginalStop, SuspendOriginal]
+    );
+    effects.suspend_release.as_ref().unwrap().notify_one();
+
+    assert_eq!(attempt.await, Ok(128));
+    assert_eq!(
+        *effects.calls.lock().unwrap(),
+        [
+            ReadStart,
+            ReadOriginalStop,
+            SuspendOriginal,
+            ReserveStart,
+            Boot(128)
+        ]
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RollbackEffect {
+    CloseTargetLaunch,
+    VerifyOriginalStop,
+    StopTarget,
+    StopOriginal,
+}
+
+struct RollbackRecorder {
+    closed: Option<u64>,
+    already_stopped: bool,
+    failure: Option<RollbackEffect>,
+    calls: Mutex<Vec<RollbackEffect>>,
+    launch_closed: AtomicBool,
+}
+
+impl RollbackRecorder {
+    fn record(&self, effect: RollbackEffect) -> Result<(), RollbackEffect> {
+        self.calls.lock().unwrap().push(effect);
+        if self.failure == Some(effect) {
+            Err(effect)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl TargetStopPort for RollbackRecorder {
+    type Permit = u64;
+    type ObservationError = RollbackEffect;
+    type Error = RollbackEffect;
+
+    async fn close_target_launch(&self) -> Result<Option<u64>, RollbackEffect> {
+        self.record(RollbackEffect::CloseTargetLaunch)?;
+        poll_fn(|_| {
+            if self.launch_closed.load(Ordering::Acquire) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        Ok(self.closed)
+    }
+
+    async fn verify_original_stopped(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::VerifyOriginalStop)?;
+        self.already_stopped
+            .then_some(())
+            .ok_or(RollbackEffect::VerifyOriginalStop)
+    }
+
+    async fn stop_target(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::StopTarget)
+    }
+
+    async fn stop_original(&self) -> Result<(), RollbackEffect> {
+        self.record(RollbackEffect::StopOriginal)
+    }
+}
+
+fn run(
+    closed: Option<u64>,
+    stopped: bool,
+    failure: Option<RollbackEffect>,
+    expected: Result<StoppedSource<u64>, RollbackEffect>,
+    effects: &[RollbackEffect],
+) {
+    let port = RollbackRecorder {
+        closed,
+        already_stopped: stopped,
+        failure,
+        calls: Mutex::default(),
+        launch_closed: AtomicBool::new(true),
+    };
+    {
+        let mut future = std::pin::pin!(stop_before_anchor(&port));
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(expected));
+    }
+    assert_eq!(port.calls.into_inner().unwrap(), effects);
+}
+
+#[test]
+fn target_finality_follows_the_launch_closure_and_source_stop() {
+    use RollbackEffect::*;
+
+    for closed_launch in [None, Some(73)] {
+        run(
+            closed_launch,
+            true,
+            None,
+            Ok(StoppedSource::Original { closed_launch }),
+            &[CloseTargetLaunch, VerifyOriginalStop],
+        );
+    }
+    run(
+        Some(73),
+        false,
+        None,
+        Ok(StoppedSource::Target { closed_launch: 73 }),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopTarget],
+    );
+    run(
+        None,
+        false,
+        None,
+        Ok(StoppedSource::Original {
+            closed_launch: None,
+        }),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopOriginal],
+    );
+    run(
+        Some(73),
+        true,
+        Some(CloseTargetLaunch),
+        Err(CloseTargetLaunch),
+        &[CloseTargetLaunch],
+    );
+    run(
+        Some(73),
+        false,
+        Some(StopTarget),
+        Err(StopTarget),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopTarget],
+    );
+    run(
+        None,
+        false,
+        Some(StopOriginal),
+        Err(StopOriginal),
+        &[CloseTargetLaunch, VerifyOriginalStop, StopOriginal],
+    );
+}
+
+#[test]
+fn pending_launch_close_prevents_original_probe_and_target_stop() {
+    use RollbackEffect::*;
+
+    let port = RollbackRecorder {
+        closed: Some(73),
+        already_stopped: false,
+        failure: None,
+        calls: Mutex::default(),
+        launch_closed: AtomicBool::new(false),
+    };
+    let mut future = std::pin::pin!(stop_before_anchor(&port));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    assert_eq!(*port.calls.lock().unwrap(), [CloseTargetLaunch]);
+
+    port.launch_closed.store(true, Ordering::Release);
+    assert_eq!(
+        future.as_mut().poll(&mut context),
+        Poll::Ready(Ok(StoppedSource::Target { closed_launch: 73 }))
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [CloseTargetLaunch, VerifyOriginalStop, StopTarget]
+    );
+}
+
+#[test]
+fn anchor_budget_matches_the_existing_signed_subtraction() {
+    let times = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+    for deadline in times {
+        for now in times {
+            let expected = deadline
+                .checked_sub(now)
+                .filter(|interval| *interval > 0)
+                .map(|interval| u64::try_from(interval).unwrap());
+            assert_eq!(anchor_budget_ms(deadline, now), expected);
+        }
+    }
+}
+
+#[test]
+fn custody_loss_and_unverified_runtime_skip_the_clock() {
+    use PhaseBError::*;
+
+    for failure in [
+        RetryAfter(13),
+        RetryNativeHomeAt {
+            ready_at: 17,
+            class: Some("wait"),
+        },
+        Fatal,
+        CreateCredentialExpiry,
+    ] {
+        assert_eq!(
+            anchor_after_attempt::<u32, u32, u32>(Some(Err(failure))),
+            AnchorNext::ReadServerTime
+        );
+    }
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(None),
+        AnchorNext::ReadServerTime
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Err(CustodyLost))),
+        AnchorNext::Yield
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Err(RetainedRuntimeUnverified))),
+        AnchorNext::RetainedRuntimeUnverified,
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Ok(41))),
+        AnchorNext::PublishReopen(41)
+    );
+}
+
+#[test]
+fn closed_anchor_launch_never_authorizes_a_stale_writer() {
+    use PhaseBError::*;
+
+    let next = |observed, original, generation, closed| {
+        anchor_park_source::<u64, u64, u64>(observed, original, generation, closed)
+    };
+    assert_eq!(
+        next(Err(CustodyLost), Some(2), 2, Some(47)),
+        AnchorPark::Refuse(CustodyLost),
+    );
+    assert_eq!(
+        next(Err(RetryAfter(19)), Some(2), 2, None),
+        AnchorPark::Refuse(RetryAfter(19)),
+    );
+    assert_eq!(
+        next(Err(Fatal), Some(2), 2, Some(47)),
+        AnchorPark::SuspendAnchor,
+    );
+    assert_eq!(next(Ok(()), Some(2), 2, None), AnchorPark::KeepOriginal);
+    assert_eq!(next(Ok(()), Some(2), 3, None), AnchorPark::ParkSource);
+    assert_eq!(next(Ok(()), None, 2, None), AnchorPark::ParkSource);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParkEffect {
+    Inspect,
+    ReadReservation,
+    CheckPlacement,
+    Park(u64),
+    VerifyStopped,
+}
+
+struct ParkRecorder {
+    retained: bool,
+    failure: Option<ParkEffect>,
+    read_ready: AtomicBool,
+    calls: Mutex<Vec<ParkEffect>>,
+}
+
+impl ParkRecorder {
+    fn new(retained: bool, failure: Option<ParkEffect>, read_ready: bool) -> Self {
+        Self {
+            retained,
+            failure,
+            read_ready: AtomicBool::new(read_ready),
+            calls: Mutex::default(),
+        }
+    }
+
+    fn record(&self, effect: ParkEffect) -> Result<(), ParkEffect> {
+        self.calls.lock().unwrap().push(effect);
+        if self.failure == Some(effect) {
+            Err(effect)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl AnchorParkPort for ParkRecorder {
+    type Predecessor = u64;
+    type Error = ParkEffect;
+
+    async fn inspect_source(&self) -> Result<u64, ParkEffect> {
+        self.record(ParkEffect::Inspect)?;
+        Ok(17)
+    }
+
+    async fn reservation_retained(&self) -> Result<bool, ParkEffect> {
+        self.record(ParkEffect::ReadReservation)?;
+        poll_fn(|_| {
+            if self.read_ready.load(Ordering::Acquire) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        Ok(self.retained)
+    }
+
+    fn require_placement(&self) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::CheckPlacement)
+    }
+
+    async fn park_source(&self, predecessor: u64) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::Park(predecessor))
+    }
+
+    async fn verify_anchor_stopped(&self) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::VerifyStopped)
+    }
+}
+
+fn run_park(
+    retained: bool,
+    failure: Option<ParkEffect>,
+    expected: Result<bool, ParkEffect>,
+    calls: &[ParkEffect],
+) {
+    let port = ParkRecorder::new(retained, failure, true);
+    {
+        let mut future = std::pin::pin!(park_image_anchor(&port));
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(expected));
+    }
+    assert_eq!(port.calls.into_inner().unwrap(), calls);
+}
+
+#[test]
+fn park_rechecks_reservation_before_mutating_the_provider() {
+    use ParkEffect::*;
+
+    let order = [
+        Inspect,
+        ReadReservation,
+        CheckPlacement,
+        Park(17),
+        VerifyStopped,
+    ];
+    run_park(true, None, Ok(true), &order);
+    run_park(false, None, Ok(false), &[Inspect, ReadReservation]);
+    for (index, &effect) in order.iter().enumerate() {
+        run_park(true, Some(effect), Err(effect), &order[..=index]);
+    }
+}
+
+#[test]
+fn pending_reservation_never_reaches_provider_mutation() {
+    use ParkEffect::*;
+
+    let port = ParkRecorder::new(true, None, false);
+    let mut future = std::pin::pin!(park_image_anchor(&port));
+    let mut context = Context::from_waker(Waker::noop());
+
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    assert_eq!(*port.calls.lock().unwrap(), [Inspect, ReadReservation]);
+    port.read_ready.store(true, Ordering::Release);
+    assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(Ok(true)));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            Inspect,
+            ReadReservation,
+            CheckPlacement,
+            Park(17),
+            VerifyStopped
+        ],
+    );
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    anchor_deadline_ms, image_finality, image_leg, ImageIdentity, ImageLeg,
+};
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
+#[test]
+fn anchor_reserves_cleanup_time_even_after_the_boot_window() {
+    assert_eq!(anchor_deadline_ms(1_000_000, 1_120_000), Some(1_060_000));
+    assert_eq!(anchor_deadline_ms(1_045_000, 1_120_000), Some(1_105_000));
+    assert_eq!(anchor_deadline_ms(1_115_000, 1_120_000), Some(1_105_000));
+    assert_eq!(anchor_deadline_ms(1, 1), Some(1));
+    assert_eq!(anchor_deadline_ms(1, 0), None);
+    assert_eq!(anchor_deadline_ms(0, 1), None);
+    assert_eq!(
+        anchor_deadline_ms(i64::MAX - 60_000, i64::MAX),
+        Some(i64::MAX - 15_000)
+    );
+    assert_eq!(anchor_deadline_ms(i64::MAX - 59_999, i64::MAX), None);
+}
+
+#[test]
+fn only_an_image_update_owns_the_two_legs() {
+    use MajorOpKind::{ReviveSandbox, UpdateSandboxImage};
+    use OpExecPhase::{Executing, FencingRollback};
+    assert!(matches!(
+        image_leg(UpdateSandboxImage, Executing),
+        Some(ImageLeg::Target)
+    ));
+    assert!(matches!(
+        image_leg(UpdateSandboxImage, FencingRollback),
+        Some(ImageLeg::Anchor)
+    ));
+    assert!(image_leg(ReviveSandbox, Executing).is_none());
+    assert!(image_leg(ReviveSandbox, FencingRollback).is_none());
+}
+
+#[test]
+fn rollback_finality_requires_the_original_or_a_closed_target() {
+    let admitted = || ImageIdentity {
+        operation: "update-1",
+        origin: 7,
+        runtime: "runtime-1",
+        target_generation: 9,
+    };
+    let closed = Some(&41);
+    assert!(image_finality(admitted(), admitted(), 8, 8, None::<&u64>));
+    assert!(image_finality(admitted(), admitted(), 8, 9, closed));
+    assert!(!image_finality(admitted(), admitted(), 8, 9, None::<&u64>));
+    assert!(!image_finality(admitted(), admitted(), 8, 10, closed));
+    for changed in [
+        ImageIdentity {
+            operation: "update-2",
+            ..admitted()
+        },
+        ImageIdentity {
+            origin: 8,
+            ..admitted()
+        },
+        ImageIdentity {
+            runtime: "runtime-2",
+            ..admitted()
+        },
+        ImageIdentity {
+            target_generation: 10,
+            ..admitted()
+        },
+    ] {
+        assert!(!image_finality(admitted(), changed, 8, 9, closed));
+    }
+}
+
+#[test]
+fn only_forward_activation_adds_rotated() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_update_event, ImageUpdateEvent,
+    };
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused, Rotating};
+    assert!(matches!(
+        image_update_event(Rotating, Active, false, Some("target")),
+        ImageUpdateEvent::Rotated("target")
+    ));
+    assert!(matches!(
+        image_update_event(Rotating, Active, true, Some("original")),
+        ImageUpdateEvent::StatusOnly
+    ));
+    assert!(matches!(
+        image_update_event(Rotating, Paused, true, None),
+        ImageUpdateEvent::StatusOnly
+    ));
+    assert!(matches!(
+        image_update_event(Rotating, Active, false, None),
+        ImageUpdateEvent::MissingImage
+    ));
+    assert!(matches!(
+        image_update_event(Rotating, Active, false, Some("")),
+        ImageUpdateEvent::MissingImage
+    ));
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    permit_source, refresh_guard, reuse_permit, ImagePermitKind, LaterEffects, PermitSource,
+    RefreshGuard,
+};
+
+#[test]
+fn six_slots_select_the_admitted_source() {
+    use ImagePermitKind::*;
+    for role in [SuspendOriginal, SuspendRollbackSource, StartTarget] {
+        assert!(matches!(permit_source(role), PermitSource::Original));
+    }
+    assert!(matches!(permit_source(SuspendTarget), PermitSource::Target));
+    assert!(matches!(
+        permit_source(StartAnchor),
+        PermitSource::Suspended
+    ));
+    assert!(matches!(permit_source(SuspendAnchor), PermitSource::Anchor));
+}
+
+#[test]
+fn only_unconsumed_suspend_slots_can_refresh() {
+    use ImagePermitKind::*;
+    for target_launch in [true, false] {
+        for rollback in [true, false] {
+            for anchor_launch in [true, false] {
+                let later = || LaterEffects {
+                    target_launch,
+                    rollback,
+                    anchor_launch,
+                };
+                assert_eq!(
+                    matches!(
+                        refresh_guard(SuspendTarget, true, None, later()),
+                        Some(RefreshGuard::BeforeRollback)
+                    ),
+                    !rollback && !anchor_launch,
+                );
+                for source in [SuspendOriginal, SuspendRollbackSource] {
+                    assert_eq!(
+                        matches!(
+                            refresh_guard(source, false, Some((false, true)), later()),
+                            Some(RefreshGuard::BeforeLaunch)
+                        ),
+                        !target_launch && !anchor_launch,
+                    );
+                    assert!(refresh_guard(source, true, Some((false, true)), later()).is_none());
+                    assert!(refresh_guard(source, false, Some((false, false)), later()).is_none());
+                    assert!(refresh_guard(source, false, Some((true, true)), later()).is_none());
+                    assert!(refresh_guard(source, false, None, later()).is_none());
+                }
+                for closed in [StartTarget, StartAnchor, SuspendAnchor] {
+                    assert!(refresh_guard(closed, false, Some((false, true)), later()).is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_target_suspension_reobserves_an_existing_pin() {
+    use ImagePermitKind::*;
+    for role in [
+        SuspendOriginal,
+        SuspendRollbackSource,
+        StartTarget,
+        StartAnchor,
+        SuspendAnchor,
+    ] {
+        assert_eq!(reuse_permit(role, Some(41)), Ok(41));
+        assert_eq!(reuse_permit::<u64>(role, None), Err(None));
+    }
+    assert_eq!(reuse_permit(SuspendTarget, Some(41)), Err(Some(41)));
+    assert_eq!(reuse_permit::<u64>(SuspendTarget, None), Err(None));
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    exact_permit, launch_source, permit_transition, LaunchSource, PermitPin, TransitionBinding,
+    TransitionPin,
+};
+use cma_sandbox_contract::runtime::RuntimeTransitionAction::{Resume, Suspend};
+
+fn transition() -> TransitionPin<'static> {
+    TransitionPin {
+        operation: "op",
+        runtime: "rt",
+        generation: 7,
+        action: Resume,
+        uid: "uid",
+        version: "1",
+    }
+}
+
+fn predecessor() -> LaunchSource<'static> {
+    LaunchSource {
+        uid: "uid",
+        version: "1",
+        generation: 7,
+        home: "home",
+        image: "new",
+        request: "request",
+        journal_recovery: false,
+    }
+}
+
+#[test]
+fn permit_replay_requires_exact_persisted_fields() {
+    let saved = || PermitPin {
+        transition: transition(),
+        predecessor: Some(predecessor()),
+    };
+    assert!(exact_permit(saved(), saved()));
+    for changed in [
+        TransitionPin {
+            operation: "other",
+            ..transition()
+        },
+        TransitionPin {
+            runtime: "other",
+            ..transition()
+        },
+        TransitionPin {
+            generation: 8,
+            ..transition()
+        },
+        TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        TransitionPin {
+            uid: "other",
+            ..transition()
+        },
+        TransitionPin {
+            version: "2",
+            ..transition()
+        },
+    ] {
+        assert!(!exact_permit(
+            saved(),
+            PermitPin {
+                transition: changed,
+                predecessor: Some(predecessor())
+            }
+        ));
+    }
+    for changed in [
+        LaunchSource {
+            uid: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            version: "2",
+            ..predecessor()
+        },
+        LaunchSource {
+            generation: 8,
+            ..predecessor()
+        },
+        LaunchSource {
+            home: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            image: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            request: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            journal_recovery: true,
+            ..predecessor()
+        },
+    ] {
+        assert!(!exact_permit(
+            saved(),
+            PermitPin {
+                transition: transition(),
+                predecessor: Some(changed)
+            }
+        ));
+    }
+    assert!(!exact_permit(
+        saved(),
+        PermitPin {
+            transition: transition(),
+            predecessor: None
+        }
+    ));
+}
+
+#[test]
+fn transition_must_name_its_exact_launch_or_stop() {
+    let expected = || TransitionBinding {
+        operation: "op",
+        runtime: "rt",
+        generation: 7,
+        action: Resume,
+        uid: "uid",
+    };
+    assert_eq!(
+        permit_transition(expected(), transition(), Some(41)),
+        Ok(Some(41))
+    );
+    assert_eq!(
+        permit_transition::<u64>(expected(), transition(), None),
+        Err(())
+    );
+    assert_eq!(
+        permit_transition::<u64>(
+            TransitionBinding {
+                action: Suspend,
+                ..expected()
+            },
+            TransitionPin {
+                action: Suspend,
+                ..transition()
+            },
+            None
+        ),
+        Ok(None)
+    );
+    for changed in [
+        TransitionPin {
+            operation: "other",
+            ..transition()
+        },
+        TransitionPin {
+            runtime: "other",
+            ..transition()
+        },
+        TransitionPin {
+            generation: 8,
+            ..transition()
+        },
+        TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        TransitionPin {
+            uid: "other",
+            ..transition()
+        },
+        TransitionPin {
+            version: "",
+            ..transition()
+        },
+    ] {
+        assert_eq!(permit_transition(expected(), changed, Some(41)), Err(()));
+    }
+}
+
+#[test]
+fn launch_predecessor_is_the_stopped_generation() {
+    assert!(launch_source(
+        transition(),
+        predecessor(),
+        "home",
+        7,
+        "old",
+        "new"
+    ));
+    assert!(!launch_source(
+        transition(),
+        predecessor(),
+        "home",
+        8,
+        "old",
+        "new"
+    ));
+    assert!(!launch_source(
+        transition(),
+        predecessor(),
+        "other",
+        7,
+        "old",
+        "new"
+    ));
+    assert!(launch_source(
+        transition(),
+        LaunchSource {
+            image: "old",
+            ..predecessor()
+        },
+        "home",
+        8,
+        "old",
+        "new"
+    ));
+    for changed in [
+        LaunchSource {
+            uid: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            version: "2",
+            ..predecessor()
+        },
+        LaunchSource {
+            generation: 8,
+            ..predecessor()
+        },
+        LaunchSource {
+            home: "other",
+            ..predecessor()
+        },
+        LaunchSource {
+            image: "old",
+            ..predecessor()
+        },
+    ] {
+        assert!(!launch_source(
+            transition(),
+            changed,
+            "home",
+            7,
+            "old",
+            "new"
+        ));
+    }
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    anchor_reservation, permit_write, AnchorReservation, PermitWrite,
+};
+
+#[test]
+fn stale_prior_never_replaces_a_newer_suspend() {
+    let pin = PermitPin {
+        transition: TransitionPin {
+            action: Suspend,
+            ..transition()
+        },
+        predecessor: None,
+    };
+    let next = PermitPin {
+        transition: TransitionPin {
+            version: "2",
+            ..pin.transition
+        },
+        predecessor: None,
+    };
+    assert!(matches!(
+        permit_write(None, None, None),
+        PermitWrite::Replay
+    ));
+    assert!(matches!(
+        permit_write(None, None, Some(pin)),
+        PermitWrite::Insert
+    ));
+    assert!(matches!(
+        permit_write(Some(pin), None, None),
+        PermitWrite::Replay
+    ));
+    assert!(matches!(
+        permit_write(Some(pin), None, Some(pin)),
+        PermitWrite::Replay
+    ));
+    assert!(matches!(
+        permit_write(Some(pin), None, Some(next)),
+        PermitWrite::Superseded
+    ));
+    assert!(matches!(
+        permit_write(None, Some(pin), Some(next)),
+        PermitWrite::Superseded
+    ));
+    assert!(matches!(
+        permit_write(Some(pin), Some(pin), None),
+        PermitWrite::MissingProposal
+    ));
+    assert!(matches!(
+        permit_write(Some(pin), Some(pin), Some(next)),
+        PermitWrite::CheckReplacement
+    ));
+    assert!(matches!(
+        permit_write(Some(next), Some(pin), Some(next)),
+        PermitWrite::Superseded
+    ));
+}
+
+#[test]
+fn anchor_recheck_rejects_a_changed_reservation() {
+    let leg = AnchorReservation {
+        target: ImageIdentity {
+            operation: "op",
+            origin: 7,
+            runtime: "rt",
+            target_generation: 8,
+        },
+        suspended_generation: 8,
+        closed_launch: Some(transition()),
+        generation: 9,
+        deadline: 99,
+    };
+    assert!(anchor_reservation(leg, Some(leg)));
+    assert!(!anchor_reservation(leg, None));
+    for changed in [
+        AnchorReservation {
+            generation: 10,
+            ..leg
+        },
+        AnchorReservation {
+            deadline: 100,
+            ..leg
+        },
+        AnchorReservation {
+            suspended_generation: 7,
+            ..leg
+        },
+        AnchorReservation {
+            closed_launch: None,
+            ..leg
+        },
+        AnchorReservation {
+            closed_launch: Some(TransitionPin {
+                version: "2",
+                ..transition()
+            }),
+            ..leg
+        },
+        AnchorReservation {
+            target: ImageIdentity {
+                origin: 8,
+                ..leg.target
+            },
+            ..leg
+        },
+    ] {
+        assert!(!anchor_reservation(leg, Some(changed)));
+    }
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    active_image_binding, image_publication, memory_image_binding, ImagePublication,
+    MemoryImageEvidence, MemoryImageWrite, PublishedBinding, ReopenBinding,
+};
+
+#[test]
+fn only_rollback_can_publish_paused() {
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused, Rotating};
+    assert!(matches!(
+        image_publication(false, Active),
+        Some(ImagePublication::Target)
+    ));
+    assert!(matches!(
+        image_publication(true, Active),
+        Some(ImagePublication::Restored)
+    ));
+    assert!(matches!(
+        image_publication(true, Paused),
+        Some(ImagePublication::Paused)
+    ));
+    assert!(image_publication(false, Paused).is_none());
+    assert!(image_publication(true, Rotating).is_none());
+}
+
+fn published() -> PublishedBinding<'static> {
+    PublishedBinding {
+        runtime: "rt",
+        generation: Some(9),
+        boot: Some("boot"),
+        image: "new",
+        bound_at: "time",
+    }
+}
+
+#[test]
+fn publication_requires_the_dispatched_receiver() {
+    let receipt = || ReopenBinding {
+        runtime: "rt",
+        generation: 9,
+        boot: "boot",
+    };
+    assert!(active_image_binding("new", 9, receipt(), Some(published())));
+    assert!(!active_image_binding("new", 9, receipt(), None));
+    assert!(!active_image_binding(
+        "new",
+        9,
+        ReopenBinding {
+            generation: 8,
+            ..receipt()
+        },
+        Some(published())
+    ));
+    for binding in [
+        PublishedBinding {
+            runtime: "other",
+            ..published()
+        },
+        PublishedBinding {
+            generation: Some(8),
+            ..published()
+        },
+        PublishedBinding {
+            boot: Some("other"),
+            ..published()
+        },
+        PublishedBinding {
+            image: "old",
+            ..published()
+        },
+    ] {
+        assert!(!active_image_binding("new", 9, receipt(), Some(binding)));
+    }
+}
+
+#[test]
+fn memory_publication_requires_the_pinned_generation() {
+    let plan = |high_water, binding, attached, original, rollback_image, at| {
+        memory_image_binding(
+            MemoryImageEvidence {
+                target: "new",
+                source_generation: 8,
+                high_water,
+                original,
+                rollback_image,
+                at,
+                resume_pause: false,
+                needs_credential: false,
+                quiescent: true,
+                unpublished: false,
+                valid_binding: true,
+                retained_transition: false,
+                provisioning: false,
+            },
+            binding,
+            attached,
+        )
+    };
+    assert!(matches!(
+        plan(8, published(), None, Some("old"), Some("old"), "time"),
+        MemoryImageWrite::Bind(9)
+    ));
+    assert!(matches!(
+        plan(
+            9,
+            published(),
+            Some(published()),
+            None,
+            Some("old"),
+            "different"
+        ),
+        MemoryImageWrite::Retain
+    ));
+    for rejected in [
+        plan(7, published(), None, Some("old"), Some("old"), "time"),
+        plan(8, published(), None, None, Some("old"), "time"),
+        plan(8, published(), None, Some("old"), Some("other"), "time"),
+        plan(8, published(), None, Some("old"), Some("old"), "different"),
+        plan(
+            8,
+            PublishedBinding {
+                boot: None,
+                ..published()
+            },
+            None,
+            Some("old"),
+            Some("old"),
+            "time",
+        ),
+        plan(
+            8,
+            published(),
+            Some(published()),
+            Some("old"),
+            Some("old"),
+            "time",
+        ),
+    ] {
+        assert!(matches!(rejected, MemoryImageWrite::Refuse));
+    }
+}
+
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    dispatch_phase, image_boot_ready, image_credential, RollbackFields,
+};
+
+#[test]
+fn executing_rejects_every_rollback_marker() {
+    let evidence = |mask: u8| RollbackFields {
+        cause: (mask & 1) != 0,
+        reservation: (mask & 2) != 0,
+        dispatch: (mask & 4) != 0,
+        source_stop: (mask & 8) != 0,
+        target_stop: (mask & 16) != 0,
+        anchor_launch: (mask & 32) != 0,
+        anchor_stop: (mask & 64) != 0,
+    };
+    for mask in 0..128 {
+        assert_eq!(
+            dispatch_phase(OpExecPhase::Executing, evidence(mask)),
+            mask == 0
+        );
+        assert!(dispatch_phase(OpExecPhase::FencingRollback, evidence(mask)));
+    }
+}
+
+#[test]
+fn boot_requires_install_restore_and_fresh_identity() {
+    assert!(image_boot_ready(true, false, None, "new"));
+    assert!(image_boot_ready(true, false, Some("old"), "new"));
+    assert!(!image_boot_ready(true, false, Some("same"), "same"));
+    assert!(!image_boot_ready(false, false, None, "new"));
+    assert!(!image_boot_ready(true, true, None, "new"));
+}
+
+#[test]
+fn managed_credentials_cover_the_entire_leg() {
+    assert!(image_credential(true, Some(2), 1_999));
+    assert!(!image_credential(true, Some(2), 2_000));
+    assert!(!image_credential(true, Some(2), 2_001));
+    assert!(!image_credential(true, Some(2), -1));
+    assert!(!image_credential(true, None, 1_999));
+    assert!(image_credential(true, Some(u64::MAX), i64::MAX));
+    assert!(image_credential(false, None, -1));
+}

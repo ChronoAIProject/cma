@@ -1,11 +1,37 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
 mod context;
-pub mod delete_agent_rules;
-pub mod delete_settlement_rules;
 mod driver;
 pub mod pause;
 pub mod pause_rules;
+pub mod create_prepared;
+pub mod create_prepared_rules;
+pub mod prepared_create_store_rules;
+pub mod provision_sandbox;
+pub mod provision_sandbox_rules;
+pub mod retire_sandbox;
+pub mod retire_sandbox_rules;
+pub mod delete_agent_rules;
+pub mod turn_rules;
+pub mod create_terminal_store_rules;
+pub mod remove_workspace;
+pub mod remove_workspace_rules;
+pub mod provision_store_rules;
+pub mod stop_agent;
+pub mod stop_agent_rules;
+pub mod stop_local_rules;
+pub mod stop_settlement_rules;
+pub mod restart_agent;
+pub mod restart_agent_rules;
+pub mod restart_custody_rules;
+pub mod image_update;
+pub mod image_update_rules;
+pub mod turn_claim_rules;
+pub mod startup_rollback_rules;
+pub mod restart_dispatch_rules;
+pub mod create_home_store_rules;
+pub mod restart_rollback_rules;
+pub mod revive;
 pub mod revive_rules;
 
 pub use context::{
@@ -20,6 +46,8 @@ pub use driver::{
     RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
+
+pub use remove_workspace::run_remove_workspace;
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
@@ -325,3 +353,5 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
         }
     }
 }
+
+pub mod start_agent_rules;

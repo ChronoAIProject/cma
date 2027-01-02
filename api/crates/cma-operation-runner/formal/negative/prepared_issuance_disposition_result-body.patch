@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -221,3 +221,3 @@
+     match (inspected, ruling) {
+-        (_, super::PhaseBError::Fatal) => super::PhaseBError::Fatal,
++        (Ok(_), super::PhaseBError::Fatal) => super::PhaseBError::Fatal,
+         (Err(failure), _) => failure,

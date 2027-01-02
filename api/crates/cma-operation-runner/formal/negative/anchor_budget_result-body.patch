@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -67,3 +67,3 @@
+     let remaining = i128::from(deadline) - i128::from(now);
+-    if remaining > 0 && remaining <= i128::from(i64::MAX) {
++    if remaining > 0 && remaining < i128::from(i64::MAX) {
+         Some(remaining as u64)

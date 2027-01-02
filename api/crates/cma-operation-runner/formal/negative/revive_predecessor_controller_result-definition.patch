@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -256,1 +256,1 @@
+-    matches <==> (permit@ == retained@)
++    matches <==> (permit@ != retained@)

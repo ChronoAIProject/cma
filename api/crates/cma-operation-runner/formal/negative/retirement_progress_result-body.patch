@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -91,3 +91,3 @@
+     match (page, publication) {
+-        (Err(first), _) | (Ok(_), Err(first)) => Err(first),
++        (_, Err(first)) | (Err(first), Ok(_)) => Err(first),
+         (Ok(completed), Ok(RetirementPublication::Retired { .. })) => {

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -595,3 +595,2 @@
+         && runtime.generation == Some(generation)
+-        && dispatch.generation == generation
+         && matches!(runtime.boot, Some(boot) if boot == dispatch.boot)

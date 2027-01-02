@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -209,3 +209,3 @@
+                 && cma_sandbox_contract::native_authority::same_native_claim_fields(left.request, right.request)
+-                && journal_recorded_matches(left.recorded, right.recorded)))
++                && (journal_recorded_matches(left.recorded, right.recorded) || result)))
+     )

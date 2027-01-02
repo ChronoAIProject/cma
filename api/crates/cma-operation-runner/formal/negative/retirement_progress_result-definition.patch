@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -37,3 +37,3 @@
+     match progress {
+-        Err(error) => page == Err(error) || (page is Ok && publication == Err(error)),
++        Err(error) => page == Err(error) || publication == Err(error),
+         Ok(completed) => {

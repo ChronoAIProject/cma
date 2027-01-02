@@ -59,6 +59,7 @@ pub enum RuntimeTransitionAction {
 
 /// Original provider write preconditions. Persist this permit before dispatch
 /// and reuse its resource version on every attempt for this operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]

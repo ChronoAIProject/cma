@@ -75,16 +75,4 @@ pub fn check_delete_purge_action() {
     assert(ack == DeletePurgeAction::Settle(5u32) && unavailable == DeletePurgeAction::Retry(8u32) && timeout is AwaitingQuiescence && revoked is Superseded && stale is StaleFence); // checks delete_purge_action_result with delete_agent_client::check_delete_purge_action in delete_agent::purge_requires_an_acknowledgement_to_settle
 }
 
-use cma_operation_runner::fenced_timeout::delete_agent_rules::terminal::{
-    delete_worktree_publication, DeleteWorktreePublication,
-};
-use cma_sandbox_domain::status::WorktreeStatus;
-
-pub fn check_delete_worktree_publication() {
-    let already_removed = delete_worktree_publication(WorktreeStatus::Removed, u64::MAX);
-    let overflow = delete_worktree_publication(WorktreeStatus::Ready, u64::MAX);
-    let changed = delete_worktree_publication(WorktreeStatus::Ready, 7);
-    assert(already_removed is AlreadyRemoved && overflow is RevisionExhausted && (changed matches DeleteWorktreePublication::Remove { revision } && revision == 8)); // checks delete_worktree_publication_result with delete_agent_client::check_delete_worktree_publication in delete_agent::terminal_worktree_publication_changes_the_tree_once
-}
-
 }

@@ -1,8 +1,6 @@
 --- a/src/fenced_timeout/delete_agent_rules.rs
 +++ b/src/fenced_timeout/delete_agent_rules.rs
-@@ -107,5 +107,4 @@
-         || !matches!(observation.slot, Some(slot) if slot == target.slot)
+@@ -206,3 +206,2 @@
          || runtime.id != target.runtime
 -        || !matches!(runtime.boot, Some(boot) if boot == target.boot)
          || runtime.generation != Some(target.generation)
-         || !matches!(observation.home, Some(home) if home == target.home)

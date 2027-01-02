@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -168,3 +168,3 @@
+     match observed.debts_closed {
+-        None => return RetirementFinalityAction::ReadDebts,
++        None => return RetirementFinalityAction::WriteRetired,
+         Some(false) => return RetirementFinalityAction::Pending,

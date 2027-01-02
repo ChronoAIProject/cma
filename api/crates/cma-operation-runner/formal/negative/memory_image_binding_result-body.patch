@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -644,3 +644,2 @@
+     if evidence.resume_pause
+-        || evidence.needs_credential
+         || !evidence.quiescent

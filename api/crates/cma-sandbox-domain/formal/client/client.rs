@@ -1,3 +1,5 @@
+mod runtime_loss_client;
+mod home_restore_custody_client;
 mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;

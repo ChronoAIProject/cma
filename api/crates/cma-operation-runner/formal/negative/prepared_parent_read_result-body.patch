@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -533,3 +533,3 @@
+         Ok(Some(parent)) => Ok(parent),
+-        Ok(None) => Err(PhaseBError::CustodyLost),
++        Ok(None) => Err(PhaseBError::RetryAfter(delay)),
+         Err(_) => Err(PhaseBError::RetryAfter(delay)),

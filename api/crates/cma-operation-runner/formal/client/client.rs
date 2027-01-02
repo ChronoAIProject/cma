@@ -15,6 +15,68 @@ include!("receiver_client.rs");
 #[path = "pause_client.rs"]
 mod pause_client;
 
+#[path = "create_prepared_client.rs"]
+mod create_prepared_client;
+
+#[path = "prepared_create_store_client.rs"]
+mod prepared_create_store_client;
+
+#[path = "provision_sandbox_client.rs"]
+mod provision_sandbox_client;
+
+#[path = "retire_sandbox_client.rs"]
+mod retire_sandbox_client;
+
+#[path = "delete_agent_client.rs"]
+mod delete_agent_client;
+
+#[path = "turn_client.rs"]
+mod turn_client;
+
+#[path = "create_terminal_store_client.rs"]
+mod create_terminal_store_client;
+
+
+#[path = "remove_workspace_client.rs"]
+mod remove_workspace_client;
+
+#[path = "provision_store_client.rs"]
+mod provision_store_client;
+
+#[path = "stop_agent_client.rs"]
+mod stop_agent_client;
+
+#[path = "stop_local_client.rs"]
+mod stop_local_client;
+
+#[path = "stop_settlement_client.rs"]
+mod stop_settlement_client;
+
+#[path = "restart_agent_client.rs"]
+mod restart_agent_client;
+
+#[path = "restart_custody_client.rs"]
+mod restart_custody_client;
+
+#[path = "image_update_client.rs"]
+mod image_update_client;
+
+#[path = "turn_claim_client.rs"]
+mod turn_claim_client;
+
+#[path = "startup_rollback_rules_client.rs"]
+mod startup_rollback_rules_client;
+
+#[path = "restart_dispatch_client.rs"]
+mod restart_dispatch_client;
+
+#[path = "create_home_store_client.rs"]
+mod create_home_store_client;
+
+#[path = "restart_rollback_client.rs"]
+mod restart_rollback_client;
+
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
@@ -750,5 +812,5 @@ include!("receiver_maintenance_client.rs");
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
 
-mod delete_agent_client;
-mod delete_settlement_client;
+#[path = "start_agent_rules_client.rs"]
+mod start_agent_rules_client;

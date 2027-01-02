@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -174,3 +174,3 @@
+     let lag = i128::from(cutoff_ms) - i128::from(server_ms);
+-    if lag > 0 && lag <= 2_000 {
++    if lag > 0 && lag < 2_000 {
+         Some(lag as u64 + 1)

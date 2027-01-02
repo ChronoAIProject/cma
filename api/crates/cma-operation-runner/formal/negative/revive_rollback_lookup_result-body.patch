@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -67,3 +67,3 @@
+         }
+-        Confirmed::StaleFence | Confirmed::Superseded => ReviveRollbackAction::Refused,
++        Confirmed::StaleFence | Confirmed::Superseded => ReviveRollbackAction::VerifyOriginal,
+     }

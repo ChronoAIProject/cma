@@ -93,3 +93,56 @@ fn retained_boot_id_requires_exact_lower_hex_and_a_generation() {
         assert!(!runtime.valid_boot_id());
     }
 }
+
+#[test]
+fn runtime_binding_codec_keeps_field_order_defaults_and_refusals() {
+    mod original {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(super) struct RuntimeBinding {
+            #[serde(default)]
+            pub(super) boot_id: Option<String>,
+            pub(super) runtime_id: String,
+            pub(super) runtime_version: String,
+            #[serde(default)]
+            pub(super) provision_generation: Option<u64>,
+            pub(super) bound_at: String,
+        }
+    }
+
+    for stored in [
+        r#"{"runtime_id":"runtime","runtime_version":"image","bound_at":"then"}"#,
+        r#"{"boot_id":"old","runtime_id":"runtime","runtime_version":"image","provision_generation":12,"bound_at":"then"}"#,
+    ] {
+        let binding: RuntimeBinding = serde_json::from_str(stored).unwrap();
+        let original: original::RuntimeBinding = serde_json::from_str(stored).unwrap();
+        assert_eq!(binding.boot_id, original.boot_id);
+        assert_eq!(binding.runtime_id, original.runtime_id);
+        assert_eq!(binding.runtime_version, original.runtime_version);
+        assert_eq!(binding.provision_generation, original.provision_generation);
+        assert_eq!(binding.bound_at, original.bound_at);
+        assert_eq!(serde_json::to_string(&binding).unwrap(), stored);
+    }
+
+    let positional: RuntimeBinding =
+        serde_json::from_str(r#"["old","runtime","image",12,"then"]"#).unwrap();
+    assert_eq!(positional.boot_id.as_deref(), Some("old"));
+    assert_eq!(positional.provision_generation, Some(12));
+
+    for malformed in [
+        r#"{"runtime_id":"runtime","runtime_version":"image"}"#,
+        r#"{"runtime_id":"runtime","runtime_version":"image","bound_at":"then","unknown":0}"#,
+        r#"{"runtime_id":"runtime","runtime_id":"duplicate","runtime_version":"image","bound_at":"then"}"#,
+        r#"["old","runtime","image",12]"#,
+        "42",
+    ] {
+        assert_eq!(
+            serde_json::from_str::<RuntimeBinding>(malformed)
+                .unwrap_err()
+                .to_string(),
+            serde_json::from_str::<original::RuntimeBinding>(malformed)
+                .unwrap_err()
+                .to_string(),
+        );
+    }
+}

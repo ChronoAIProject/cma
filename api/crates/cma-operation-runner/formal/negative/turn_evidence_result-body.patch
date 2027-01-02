@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1428,3 +1428,3 @@
+             }
+-            if same_claim {
++            if !same_claim {
+                 FoldStep::ClearBoth

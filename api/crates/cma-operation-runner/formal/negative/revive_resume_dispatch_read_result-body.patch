@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -44,3 +44,3 @@
+ pub fn revive_needs_dispatch_read(replay_permit: bool, stopped_predecessor: bool) -> bool {
+-    replay_permit || !stopped_predecessor
++    !stopped_predecessor
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -116,3 +116,3 @@
+ pub fn revive_attachment_presence_matches(status: AgentStatus, present: bool) -> bool {
+-    matches!(status, AgentStatus::Ready) == present
++    matches!(status, AgentStatus::Ready) || !present
+ }

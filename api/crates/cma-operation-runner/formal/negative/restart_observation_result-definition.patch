@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -17,3 +17,3 @@
+     &&& (action is StaleFence <==> observation is StaleFence)
+-    &&& (action is Superseded <==> observation is AccessRevoked)
++    &&& (action is Superseded ==> observation is AccessRevoked)
+     &&& (observation matches RestartObservation::Attached(reply) ==> action == RestartAction::Continue(reply))

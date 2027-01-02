@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/prepared_create_store_rules.rs
++++ b/src/fenced_timeout/prepared_create_store_rules.rs
+@@ -22,3 +22,2 @@
+         && reply_fence == current_fence
+-        && reply_key == original_key
+ }

@@ -1,0 +1,729 @@
+//! Image update permit, rollback source and anchor decisions.
+
+use super::PhaseBError;
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("image_update_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartTarget<P> {
+    Replay(P),
+    ReadOriginalStop,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OriginalStop {
+    ReserveTarget,
+    SuspendThenReserve,
+}
+
+// Rule — Boot with the exact stored StartTarget permit or check original stop when no permit exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures start_target_result(read, plan)))]
+pub fn start_target<P, E>(read: Result<Option<P>, E>) -> Result<StartTarget<P>, E> {
+    match read {
+        Ok(Some(permit)) => Ok(StartTarget::Replay(permit)),
+        Ok(None) => Ok(StartTarget::ReadOriginalStop),
+        Err(error) => Err(error),
+    }
+}
+
+// Rule — Reserve directly only with observed stopped-provider evidence. Otherwise suspend the original first.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures original_stop_result(observed, plan)))]
+pub fn original_stop<S, E>(observed: Result<Option<S>, E>) -> Result<OriginalStop, E> {
+    match observed {
+        Ok(Some(_)) => Ok(OriginalStop::ReserveTarget),
+        Ok(None) => Ok(OriginalStop::SuspendThenReserve),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TargetStop<P> {
+    OriginalAlreadyStopped { closed_launch: Option<P> },
+    StopTarget { closed_launch: P },
+    StopOriginal,
+}
+
+// Rule — Only a successfully closed launch allows acting on the target if the original cannot be confirmed stopped.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures target_stop_result(closed_launch, original_observation, plan)))]
+pub fn target_stop<P, E>(
+    closed_launch: Option<P>,
+    original_observation: Result<(), E>,
+) -> TargetStop<P> {
+    match original_observation {
+        Ok(()) => TargetStop::OriginalAlreadyStopped { closed_launch },
+        Err(_) => match closed_launch {
+            Some(closed_launch) => TargetStop::StopTarget { closed_launch },
+            None => TargetStop::StopOriginal,
+        },
+    }
+}
+
+// Rule — The anchor can reopen only with a positive, representable signed interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining => ensures anchor_budget_result(deadline, now, remaining)))]
+pub fn anchor_budget_ms(deadline: i64, now: i64) -> Option<u64> {
+    let remaining = i128::from(deadline) - i128::from(now);
+    if remaining > 0 && remaining <= i128::from(i64::MAX) {
+        Some(remaining as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AnchorNext<R> {
+    PublishReopen(R),
+    Yield,
+    RetainedRuntimeUnverified,
+    ReadServerTime,
+}
+
+// Rule — Recheck the anchor clock only after a retryable failure or a timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures anchor_attempt_result(attempt, next)))]
+pub fn anchor_after_attempt<R, Delay, Wake>(
+    attempt: Option<Result<R, PhaseBError<Delay, Wake>>>,
+) -> AnchorNext<R> {
+    match attempt {
+        Some(Ok(receipt)) => AnchorNext::PublishReopen(receipt),
+        Some(Err(PhaseBError::CustodyLost)) => AnchorNext::Yield,
+        Some(Err(PhaseBError::RetainedRuntimeUnverified)) => AnchorNext::RetainedRuntimeUnverified,
+        Some(Err(
+            PhaseBError::RetryAfter(_)
+            | PhaseBError::RetryNativeHomeAt { .. }
+            | PhaseBError::Fatal
+            | PhaseBError::CreateCredentialExpiry,
+        ))
+        | None => AnchorNext::ReadServerTime,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AnchorPark<E> {
+    KeepOriginal,
+    ParkSource,
+    SuspendAnchor,
+    Refuse(E),
+}
+
+// Rule — A stopped original keeps its binding. A stale owner cannot dispatch anchor suspension.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures anchor_park_result(source_stop, original_generation, source_generation, closed_launch, plan)))]
+pub fn anchor_park_source<P, Delay, Wake>(
+    source_stop: Result<(), PhaseBError<Delay, Wake>>,
+    original_generation: Option<u64>,
+    source_generation: u64,
+    closed_launch: Option<P>,
+) -> AnchorPark<PhaseBError<Delay, Wake>> {
+    match source_stop {
+        Ok(()) if original_generation == Some(source_generation) => AnchorPark::KeepOriginal,
+        Ok(()) => AnchorPark::ParkSource,
+        Err(error @ PhaseBError::CustodyLost) => AnchorPark::Refuse(error),
+        Err(_) if closed_launch.is_some() => AnchorPark::SuspendAnchor,
+        Err(error) => AnchorPark::Refuse(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParkDecision<P, E> {
+    Park(P),
+    Yield,
+    Refuse(E),
+}
+
+// Rule — Only the still-retained reservation authorizes parking with the exact observed predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures park_decision_result(predecessor, reservation, decision)))]
+pub fn park_decision<P, E>(predecessor: P, reservation: Result<bool, E>) -> ParkDecision<P, E> {
+    match reservation {
+        Ok(true) => ParkDecision::Park(predecessor),
+        Ok(false) => ParkDecision::Yield,
+        Err(error) => ParkDecision::Refuse(error),
+    }
+}
+
+// Rule — Reserve time for physical stop inside the fixed update budget. A late
+// reservation still records its capped deadline, even when that deadline has passed.
+#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures anchor_deadline_result(now, operation_deadline, deadline)))]
+pub fn anchor_deadline_ms(now: i64, operation_deadline: i64) -> Option<i64> {
+    if now <= 0 || operation_deadline <= 0 || now > i64::MAX - 60_000 {
+        return None;
+    }
+    let latest = if operation_deadline <= 15_000 {
+        1
+    } else {
+        operation_deadline - 15_000
+    };
+    let cap = now + 60_000;
+    Some(if cap < latest { cap } else { latest })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageLeg {
+    Target,
+    Anchor,
+}
+
+// Rule — Both legs require the same numbered operation. The persisted phase
+// determines which launch permit and which receipt may be used.
+#[cfg_attr(verus_keep_ghost, verus_spec(leg => ensures image_leg_result(kind, phase, leg)))]
+pub fn image_leg(kind: MajorOpKind, phase: OpExecPhase) -> Option<ImageLeg> {
+    if !matches!(kind, MajorOpKind::UpdateSandboxImage) {
+        return None;
+    }
+    match phase {
+        OpExecPhase::Executing => Some(ImageLeg::Target),
+        OpExecPhase::FencingRollback => Some(ImageLeg::Anchor),
+    }
+}
+
+/// Identity that survives changes to the current writer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageIdentity<'a> {
+    pub operation: &'a str,
+    pub origin: u64,
+    pub runtime: &'a str,
+    pub target_generation: u64,
+}
+
+// Rule — The rollback source is the original at its provider generation or the target with a closed launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_finality_result(admitted, stopped, original_generation, suspended_generation, closed_launch, accepted)))]
+pub fn image_finality<P>(
+    admitted: ImageIdentity<'_>,
+    stopped: ImageIdentity<'_>,
+    original_generation: u64,
+    suspended_generation: u64,
+    closed_launch: Option<&P>,
+) -> bool {
+    admitted.operation == stopped.operation
+        && admitted.origin == stopped.origin
+        && admitted.runtime == stopped.runtime
+        && admitted.target_generation == stopped.target_generation
+        && (suspended_generation == original_generation
+            || (suspended_generation == admitted.target_generation && closed_launch.is_some()))
+}
+
+/// Terminal event selection shared by existing image-update writers.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageUpdateEvent<'a> {
+    StatusOnly,
+    Rotated(&'a str),
+    MissingImage,
+}
+
+// Rule — Only a successful forward transition from Rotating to Active adds
+// a Rotated event, carrying the exact nonempty image from the writer's evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures image_event_result(before, after, rollback, image, event)))]
+pub fn image_update_event(
+    before: SandboxStatus,
+    after: SandboxStatus,
+    rollback: bool,
+    image: Option<&str>,
+) -> ImageUpdateEvent<'_> {
+    if rollback
+        || !matches!(
+            (before, after),
+            (SandboxStatus::Rotating, SandboxStatus::Active)
+        )
+    {
+        return ImageUpdateEvent::StatusOnly;
+    }
+    match image {
+        Some(value) if !value.is_empty() => ImageUpdateEvent::Rotated(value),
+        _ => ImageUpdateEvent::MissingImage,
+    }
+}
+
+/// Each existing image-update permit role, without its storage encoding.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImagePermitKind {
+    SuspendOriginal,
+    SuspendRollbackSource,
+    StartTarget,
+    SuspendTarget,
+    StartAnchor,
+    SuspendAnchor,
+}
+
+/// The generation that the persisted permit must name.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitSource {
+    Original,
+    Target,
+    Suspended,
+    Anchor,
+}
+
+// Rule — Each of the six permit roles selects its own admitted generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures permit_source_result(kind, source)))]
+pub fn permit_source(kind: ImagePermitKind) -> PermitSource {
+    match kind {
+        ImagePermitKind::SuspendOriginal
+        | ImagePermitKind::SuspendRollbackSource
+        | ImagePermitKind::StartTarget => PermitSource::Original,
+        ImagePermitKind::SuspendTarget => PermitSource::Target,
+        ImagePermitKind::StartAnchor => PermitSource::Suspended,
+        ImagePermitKind::SuspendAnchor => PermitSource::Anchor,
+    }
+}
+
+/// Presence of persisted effects that disallow replacing a completed permit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LaterEffects {
+    pub target_launch: bool,
+    pub rollback: bool,
+    pub anchor_launch: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshGuard {
+    BeforeRollback,
+    BeforeLaunch,
+}
+
+// Rule — A target suspend may be refreshed only before rollback reservation.
+// A source suspend also needs a quiescent, unpublished source with no boot or launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures refresh_guard_result(kind, running, recovery, later, guard)))]
+pub fn refresh_guard(
+    kind: ImagePermitKind,
+    running: bool,
+    recovery: Option<(bool, bool)>,
+    later: LaterEffects,
+) -> Option<RefreshGuard> {
+    if later.anchor_launch {
+        return None;
+    }
+    if matches!(kind, ImagePermitKind::SuspendTarget) && !later.rollback {
+        return Some(RefreshGuard::BeforeRollback);
+    }
+    if matches!(
+        kind,
+        ImagePermitKind::SuspendOriginal | ImagePermitKind::SuspendRollbackSource
+    ) && !running
+        && !later.target_launch
+        && matches!(recovery, Some((false, true)))
+    {
+        return Some(RefreshGuard::BeforeLaunch);
+    }
+    None
+}
+
+// Rule — Retain the observed permit unless target suspend must observe a fresh version.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reuse_permit_result(kind, prior, result)))]
+pub fn reuse_permit<P>(kind: ImagePermitKind, prior: Option<P>) -> Result<P, Option<P>> {
+    match prior {
+        Some(permit) if !matches!(kind, ImagePermitKind::SuspendTarget) => Ok(permit),
+        prior => Err(prior),
+    }
+}
+
+/// Exact transition coordinates. The stored resource version must be nonempty.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TransitionPin<'a> {
+    pub operation: &'a str,
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub action: RuntimeTransitionAction,
+    pub uid: &'a str,
+    pub version: &'a str,
+}
+
+/// Source of a retained launch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LaunchSource<'a> {
+    pub uid: &'a str,
+    pub version: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+    pub image: &'a str,
+    pub request: &'a str,
+    pub journal_recovery: bool,
+}
+
+/// All persisted fields used for replay and replacement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PermitPin<'a> {
+    pub transition: TransitionPin<'a>,
+    pub predecessor: Option<LaunchSource<'a>>,
+}
+
+// Rule — Only the exact stored permit is a replay, including the original
+// startup policy, request digest and resource version.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures exact_permit_result(left, right, same)))]
+pub fn exact_permit(left: PermitPin<'_>, right: PermitPin<'_>) -> bool {
+    let a = left.transition;
+    let b = right.transition;
+    if a.operation != b.operation
+        || a.runtime != b.runtime
+        || a.generation != b.generation
+        || a.uid != b.uid
+        || a.version != b.version
+        || !matches!(
+            (a.action, b.action),
+            (
+                RuntimeTransitionAction::Resume,
+                RuntimeTransitionAction::Resume
+            ) | (
+                RuntimeTransitionAction::Suspend,
+                RuntimeTransitionAction::Suspend
+            )
+        )
+    {
+        return false;
+    }
+    match (left.predecessor, right.predecessor) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.uid == b.uid
+                && a.version == b.version
+                && a.generation == b.generation
+                && a.home == b.home
+                && a.image == b.image
+                && a.request == b.request
+                && a.journal_recovery == b.journal_recovery
+        }
+        _ => false,
+    }
+}
+
+/// A permit's expected transition identity is pinned by admission and its role.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TransitionBinding<'a> {
+    pub operation: &'a str,
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub action: RuntimeTransitionAction,
+    pub uid: &'a str,
+}
+
+// Rule — Reject mismatches before consulting the retained Home. Only a launch
+// with a predecessor may require that second read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_transition_result(expected, observed, source, result)))]
+pub fn permit_transition<T>(
+    expected: TransitionBinding<'_>,
+    observed: TransitionPin<'_>,
+    source: Option<T>,
+) -> Result<Option<T>, ()> {
+    if expected.operation != observed.operation
+        || expected.runtime != observed.runtime
+        || expected.generation != observed.generation
+        || expected.uid != observed.uid
+        || observed.version.is_empty()
+    {
+        return Err(());
+    }
+    match (expected.action, observed.action, source) {
+        (RuntimeTransitionAction::Suspend, RuntimeTransitionAction::Suspend, None) => Ok(None),
+        (RuntimeTransitionAction::Resume, RuntimeTransitionAction::Resume, Some(source)) => {
+            Ok(Some(source))
+        }
+        _ => Err(()),
+    }
+}
+
+// Rule — The retained source must match the precise launch, Home and image.
+// Starting the anchor from a stopped target uses the target as predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures launch_source_result(transition, source, home, target_generation, original_image, target_image, accepted)))]
+pub fn launch_source(
+    transition: TransitionPin<'_>,
+    source: LaunchSource<'_>,
+    home: &str,
+    target_generation: u64,
+    original_image: &str,
+    target_image: &str,
+) -> bool {
+    let image = if transition.generation == target_generation {
+        target_image
+    } else {
+        original_image
+    };
+    source.uid == transition.uid
+        && source.version == transition.version
+        && source.generation == transition.generation
+        && source.home == home
+        && source.image == image
+}
+
+/// A permit request can replay, insert into an absent slot, or inspect the
+/// original fields for a guarded replacement. Only the last route may refresh.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitWrite {
+    Replay,
+    Insert,
+    CheckReplacement,
+    MissingProposal,
+    Superseded,
+}
+
+// Rule — A read returns the stored slot, including absence. A replacement
+// must start at the exact prior permit and supply a candidate.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures permit_write_result(stored, prior, proposed, plan)))]
+pub fn permit_write(
+    stored: Option<PermitPin<'_>>,
+    prior: Option<PermitPin<'_>>,
+    proposed: Option<PermitPin<'_>>,
+) -> PermitWrite {
+    match (stored, prior, proposed) {
+        (None, None, None) | (Some(_), None, None) => PermitWrite::Replay,
+        (None, None, Some(_)) => PermitWrite::Insert,
+        (Some(stored), None, Some(proposed)) => {
+            if exact_permit(stored, proposed) {
+                PermitWrite::Replay
+            } else {
+                PermitWrite::Superseded
+            }
+        }
+        (Some(stored), Some(prior), proposal) => {
+            if !exact_permit(stored, prior) {
+                PermitWrite::Superseded
+            } else if proposal.is_none() {
+                PermitWrite::MissingProposal
+            } else {
+                PermitWrite::CheckReplacement
+            }
+        }
+        (None, Some(_), _) => PermitWrite::Superseded,
+    }
+}
+
+/// The immutable reservation as read under the current custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AnchorReservation<'a> {
+    pub target: ImageIdentity<'a>,
+    pub suspended_generation: u64,
+    pub closed_launch: Option<TransitionPin<'a>>,
+    pub generation: u64,
+    pub deadline: i64,
+}
+
+// Rule — A parked source needs the same deadline, generations and complete closure.
+#[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures anchor_reservation_result(held, observed, retained)))]
+pub fn anchor_reservation(
+    held: AnchorReservation<'_>,
+    observed: Option<AnchorReservation<'_>>,
+) -> bool {
+    let Some(current) = observed else {
+        return false;
+    };
+    if held.deadline != current.deadline
+        || held.generation != current.generation
+        || held.suspended_generation != current.suspended_generation
+        || held.target.operation != current.target.operation
+        || held.target.origin != current.target.origin
+        || held.target.runtime != current.target.runtime
+        || held.target.target_generation != current.target.target_generation
+    {
+        return false;
+    }
+    match (held.closed_launch, current.closed_launch) {
+        (None, None) => true,
+        (Some(left), Some(right)) => exact_permit(
+            PermitPin {
+                transition: left,
+                predecessor: None,
+            },
+            PermitPin {
+                transition: right,
+                predecessor: None,
+            },
+        ),
+        _ => false,
+    }
+}
+
+/// An eligible forward or rollback publication and the image it must retain.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImagePublication {
+    Target,
+    Restored,
+    Paused,
+}
+
+// Rule — Select the admitted leg and exact terminal state, excluding all
+// other states and any target publication with a rollback receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_publication_result(rollback, status, result)))]
+pub fn image_publication(rollback: bool, status: SandboxStatus) -> Option<ImagePublication> {
+    match (rollback, status) {
+        (false, SandboxStatus::Active) => Some(ImagePublication::Target),
+        (true, SandboxStatus::Active) => Some(ImagePublication::Restored),
+        (true, SandboxStatus::Paused) => Some(ImagePublication::Paused),
+        _ => None,
+    }
+}
+
+/// The runtime attachment named by a reopen receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReopenBinding<'a> {
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PublishedBinding<'a> {
+    pub runtime: &'a str,
+    pub generation: Option<u64>,
+    pub boot: Option<&'a str>,
+    pub image: &'a str,
+    pub bound_at: &'a str,
+}
+
+// Rule — Publish only the exact reopened runtime and the admitted image and generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures active_image_binding_result(image, generation, dispatch, binding, accepted)))]
+pub fn active_image_binding(
+    image: &str,
+    generation: u64,
+    dispatch: ReopenBinding<'_>,
+    binding: Option<PublishedBinding<'_>>,
+) -> bool {
+    let Some(runtime) = binding else {
+        return false;
+    };
+    runtime.image == image
+        && runtime.runtime == dispatch.runtime
+        && runtime.generation == Some(generation)
+        && dispatch.generation == generation
+        && matches!(runtime.boot, Some(boot) if boot == dispatch.boot)
+}
+
+/// Evidence for the existing memory publication under its store lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MemoryImageEvidence<'a> {
+    pub target: &'a str,
+    pub source_generation: u64,
+    pub high_water: u64,
+    pub original: Option<&'a str>,
+    pub rollback_image: Option<&'a str>,
+    pub at: &'a str,
+    pub resume_pause: bool,
+    pub needs_credential: bool,
+    pub quiescent: bool,
+    pub unpublished: bool,
+    pub valid_binding: bool,
+    pub retained_transition: bool,
+    pub provisioning: bool,
+}
+
+/// Publication on an already bound runtime or on a new generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MemoryImageWrite {
+    Retain,
+    Bind(u64),
+    Refuse,
+}
+
+// Rule — Keep the exact current binding or advance one generation under the
+// recorded rollback image. A new binding needs the exact publication time.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures memory_image_binding_result(evidence, binding, attached, plan)))]
+pub fn memory_image_binding(
+    evidence: MemoryImageEvidence<'_>,
+    binding: PublishedBinding<'_>,
+    attached: Option<PublishedBinding<'_>>,
+) -> MemoryImageWrite {
+    let Some(generation) = binding.generation else {
+        return MemoryImageWrite::Refuse;
+    };
+    let Some(rollback_image) = evidence.rollback_image else {
+        return MemoryImageWrite::Refuse;
+    };
+    let Some(boot) = binding.boot else {
+        return MemoryImageWrite::Refuse;
+    };
+    if evidence.resume_pause
+        || evidence.needs_credential
+        || !evidence.quiescent
+        || evidence.unpublished
+        || !evidence.valid_binding
+        || binding.image != evidence.target
+        || generation <= evidence.source_generation
+    {
+        return MemoryImageWrite::Refuse;
+    }
+    if let Some(current) = attached {
+        if current.runtime == binding.runtime
+            && current.generation == binding.generation
+            && matches!(current.boot, Some(current_boot) if current_boot == boot)
+            && current.image == binding.image
+            && current.bound_at == binding.bound_at
+        {
+            return if generation == evidence.high_water {
+                MemoryImageWrite::Retain
+            } else {
+                MemoryImageWrite::Refuse
+            };
+        }
+    }
+    if evidence.retained_transition
+        || evidence.provisioning
+        || evidence.high_water == u64::MAX
+        || generation != evidence.high_water + 1
+        || !matches!(evidence.original, Some(original) if original == rollback_image)
+        || binding.bound_at != evidence.at
+    {
+        return MemoryImageWrite::Refuse;
+    }
+    MemoryImageWrite::Bind(generation)
+}
+
+/// Evidence of later rollback work on a row observed by the receiver.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RollbackFields {
+    pub cause: bool,
+    pub reservation: bool,
+    pub dispatch: bool,
+    pub source_stop: bool,
+    pub target_stop: bool,
+    pub anchor_launch: bool,
+    pub anchor_stop: bool,
+}
+
+// Rule — Reject a forward dispatch once any rollback field has been recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures dispatch_phase_result(phase, fields, allowed)))]
+pub fn dispatch_phase(phase: OpExecPhase, fields: RollbackFields) -> bool {
+    matches!(phase, OpExecPhase::FencingRollback)
+        || !(fields.cause
+            || fields.reservation
+            || fields.dispatch
+            || fields.source_stop
+            || fields.target_stop
+            || fields.anchor_launch
+            || fields.anchor_stop)
+}
+
+// Rule — A receiver needs the admitted runtime, a fresh boot and a completed installation.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures image_boot_ready_result(install_ready, restore_pending, original_boot, boot, ready)))]
+pub fn image_boot_ready(
+    install_ready: bool,
+    restore_pending: bool,
+    original_boot: Option<&str>,
+    boot: &str,
+) -> bool {
+    install_ready
+        && !restore_pending
+        && !matches!(original_boot, Some(previous) if previous == boot)
+}
+
+// Rule — The chosen image leg needs a current credential. Managed material
+// must remain valid strictly beyond the leg deadline in whole seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_credential_result(managed, expires, deadline, allowed)))]
+pub fn image_credential(managed: bool, expires: Option<u64>, deadline: i64) -> bool {
+    if !managed {
+        return true;
+    }
+    match expires {
+        Some(expires) => deadline >= 0 && expires > (deadline / 1_000) as u64,
+        None => false,
+    }
+}

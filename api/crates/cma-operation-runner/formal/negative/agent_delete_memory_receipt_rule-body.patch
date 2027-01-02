@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/delete_settlement_rules.rs
-+++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -182,5 +182,5 @@
-     receipt.authority_fence == fence
-         && receipt.slot == slot
--        && receipt.operation == operation
-+        && !receipt.operation.is_empty()
-         && receipt.active_turn.is_none()
- }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules_spec.rs
++++ b/src/fenced_timeout/provision_store_rules_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    accepted <==> (kind is ProvisionSandbox
++    accepted ==> (kind is ProvisionSandbox
+         && (reply_fence, reply_key@) == (current_fence, original_key@))

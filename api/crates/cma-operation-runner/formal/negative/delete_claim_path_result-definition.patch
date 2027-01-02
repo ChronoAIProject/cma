@@ -1,11 +1,9 @@
 --- a/src/fenced_timeout/delete_agent_rules_spec.rs
 +++ b/src/fenced_timeout/delete_agent_rules_spec.rs
-@@ -8,6 +8,6 @@
- ) -> bool {
+@@ -73,4 +73,4 @@
      let offline = parent is Paused && !runtime_present;
 -    &&& (result is Offline <==> offline)
 -    &&& (result is Undispatched <==> undispatched && !offline)
 +    &&& (result is Offline ==> offline)
 +    &&& (result is Undispatched <==> undispatched && !(result is Offline))
      &&& (result is Receiver <==> !undispatched && !offline)
- }

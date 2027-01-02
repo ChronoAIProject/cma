@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -47,3 +47,3 @@
+ pub fn provision_rollback_entry(kind: MajorOpKind) -> bool {
+-    matches!(kind, MajorOpKind::ProvisionSandbox)
++    matches!(kind, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox)
+ }

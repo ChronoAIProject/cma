@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules_spec.rs
++++ b/src/fenced_timeout/turn_claim_rules_spec.rs
+@@ -67,3 +67,3 @@
+     &&& row.1.holds_messages == held
+-    &&& row.1.ready == ready
++    &&& (row.1.ready ==> ready)
+ }

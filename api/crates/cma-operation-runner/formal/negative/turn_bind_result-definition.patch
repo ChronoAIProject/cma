@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -56,3 +56,3 @@
+         BindDecision::WrongGeneration => successor && !same_generation,
+-        BindDecision::WrongTurn => ready && !on_turn,
++        BindDecision::WrongTurn => ready,
+         BindDecision::Bind => ready && on_turn && !proposed.starts_turn,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -131,3 +131,3 @@
+         ClaimReceipt::ReadClock => issued && clock is None,
+-        ClaimReceipt::SettleTimeout => issued && expired,
++        ClaimReceipt::SettleTimeout => issued,
+         ClaimReceipt::Stale => issued && clock is Some && !expired && !live,

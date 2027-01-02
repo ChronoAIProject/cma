@@ -1,0 +1,5 @@
+--- a/src/runtime_status/status_rules.rs
++++ b/src/runtime_status/status_rules.rs
+@@ -33,1 +33,1 @@
+-        boot_id: boot_id.as_str(),
++        boot_id: home_identity.as_str(),

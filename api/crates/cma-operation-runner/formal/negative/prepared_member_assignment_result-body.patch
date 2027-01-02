@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -321,3 +321,3 @@
+     };
+-    if name == recorded_name && uid == recorded_uid && assigned == recorded_assignment {
++    if name == recorded_name && assigned == recorded_assignment {
+         Some(assigned)

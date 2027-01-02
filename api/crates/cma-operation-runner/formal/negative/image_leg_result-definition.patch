@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -107,5 +107,4 @@
+ pub open spec fn image_leg_result(kind: MajorOpKind, phase: OpExecPhase, leg: Option<ImageLeg>) -> bool {
+-    &&& (leg is None <==> !(kind is UpdateSandboxImage))
+     &&& (leg matches Some(ImageLeg::Target) <==> kind is UpdateSandboxImage && phase is Executing)
+-    &&& (leg matches Some(ImageLeg::Anchor) <==> kind is UpdateSandboxImage && phase is FencingRollback)
++    &&& (leg matches Some(ImageLeg::Anchor) ==> phase is FencingRollback || kind is ReviveSandbox)
+ }

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -93,2 +93,3 @@
+         && stored_purge_after is Some && stored_purge_after->0@ == purge_after@)
++        || observed.write_fence != expected.write_fence
+ }

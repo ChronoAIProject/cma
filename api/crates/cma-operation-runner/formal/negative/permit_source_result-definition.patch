@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -144,4 +144,3 @@
+     &&& (source is Target <==> kind is SuspendTarget)
+-    &&& (source is Suspended <==> kind is StartAnchor)
+-    &&& (source is Anchor <==> kind is SuspendAnchor)
++    &&& ((source is Suspended || source is Anchor) <==> (kind is StartAnchor || kind is SuspendAnchor))
+ }

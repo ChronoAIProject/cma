@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_custody_rules.rs
++++ b/src/fenced_timeout/restart_custody_rules.rs
+@@ -104,3 +104,3 @@
+ pub fn restart_rollback_fence(writer: u64) -> Option<u64> {
+-    writer.checked_add(1)
++    writer.checked_add(2)
+ }
