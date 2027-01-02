@@ -371,6 +371,59 @@ async fn held_proof_expires_without_renewal_and_cannot_adopt_changed_command() {
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
 }
 
+#[tokio::test(start_paused = true)]
+async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    grant(&store, ShareMode::OrgRoles).await;
+    let command = claim(&store, &agent, "admin").await;
+    let authority = access
+        .authorize_command_execution(
+            &context("admin"),
+            "selected-credential",
+            &command.receipt.envelope,
+        )
+        .await
+        .unwrap();
+    authority.require_source_guard().unwrap();
+    let snapshot = authority.current_snapshot().await.unwrap();
+    let fence = authority.fence();
+    fence.require_current().unwrap();
+    fence.validate_snapshot(&snapshot).unwrap();
+
+    let mut advanced = snapshot.clone();
+    advanced.lineage.agent.as_mut().unwrap().revision += 1;
+    advanced.lineage.workspace.as_mut().unwrap().revision += 1;
+    advanced.lineage.worktree.as_mut().unwrap().revision += 1;
+    fence.validate_snapshot(&advanced).unwrap();
+
+    let mut changed = snapshot.clone();
+    changed.lineage.worktree.as_mut().unwrap().base_commit.push('x');
+    assert!(fence.validate_snapshot(&changed).is_err());
+    let mut changed = snapshot.clone();
+    changed
+        .lineage
+        .agent
+        .as_mut()
+        .unwrap()
+        .profile
+        .content
+        .system_prompt
+        .push('x');
+    assert!(fence.validate_snapshot(&changed).is_err());
+    let mut changed = snapshot.clone();
+    changed.lineage.workspace.as_mut().unwrap().created_at = "2025-01-01T00:00:00Z".into();
+    assert!(fence.validate_snapshot(&changed).is_err());
+    let mut changed = snapshot.clone();
+    changed.lineage.worktree.as_mut().unwrap().revision = 0;
+    assert!(fence.validate_snapshot(&changed).is_err());
+    let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().revision = 0;
+    assert!(fence.validate_snapshot(&changed).is_err());
+    let mut changed = snapshot.clone();
+    changed.lineage.workspace.as_mut().unwrap().revision = 0;
+    assert!(fence.validate_snapshot(&changed).is_err());
+}
+
 struct OwnerConnections(Arc<Mutex<Vec<SubjectId>>>);
 #[async_trait]
 impl SandboxCredentialPrerequisite for OwnerConnections {

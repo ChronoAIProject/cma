@@ -252,6 +252,7 @@ impl CommandExecutionAuthorization {
         self
     }
 
+    // formal: blocked — Require a source guard for a continuation. | Command source trait object | turn_authority uses the retained continuation and the actual guard presence. | sandbox::binding::service_tests::continuation_tests::continuation_is_exact_parent_append_replay_and_fresh_source_authority
     pub fn require_source_guard(&self) -> Result<(), ResourceAccessError> {
         let source = AuthorityCheck::Source {
             continuation: self.fence.envelope.continuation.is_some(),
@@ -262,6 +263,7 @@ impl CommandExecutionAuthorization {
         }
         Ok(())
     }
+
     pub fn caller(&self) -> &Caller {
         &self.caller
     }
@@ -319,6 +321,7 @@ impl CommandExecutionAuthorization {
                 })
     }
 
+    // formal: blocked — Recheck the source and read a fresh snapshot under the original deadline. | Async source and resource reads | turn_authority routes the observed failures. The store supplies the snapshot for validate_snapshot. | sandbox::binding::service_tests::continuation_tests::continuation_is_exact_parent_append_replay_and_fresh_source_authority
     pub async fn current_snapshot(&self) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         self.fence.require_current()?;
         self.require_source_guard()?;
@@ -419,6 +422,7 @@ impl CommandExecutionFence {
         target(&self.envelope)
     }
 
+    // formal: blocked — Check the live fence before the resource or credit authority. | Monotonic clock and authority callbacks | turn_authority selects the applicable check. The resource decision or credit reservation supplies its result. | sandbox::agent_reads_tests::command_admission_tests::execution::held_proof_expires_without_renewal_and_cannot_adopt_changed_command
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
         let window = AuthorityCheck::Window {
             remaining: self
@@ -452,6 +456,7 @@ impl CommandExecutionFence {
 
     /// The store supplies this aggregate from its own current transaction. This
     /// also refuses ID reuse, moved ancestry and changed pinned Agent profiles.
+    // formal: blocked — Recheck the issuing policy, scope and ancestry. | ResourceAccessSnapshot scope validation and credit target callback | turn_authority orders the comparisons. turn_scope and turn_lineage compare the observed fields. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
     pub fn validate_snapshot(
         &self,
         snapshot: &ResourceAccessSnapshot,
@@ -558,6 +563,7 @@ pub(in crate::sandbox) fn operation_error(
     }
 }
 
+// formal: blocked — Retain the original profile with the Agent and both parents. | AgentProfileSnapshot equality | turn_lineage compares the retained identities, coordinates and revisions with the complete profile comparison. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
 pub(in crate::sandbox) fn same_ancestry(
     original: &crate::resource_access::ResourceLineage,
     current: &crate::resource_access::ResourceLineage,
@@ -566,7 +572,6 @@ pub(in crate::sandbox) fn same_ancestry(
         .is_some_and(|(left, right)| left.profile == right.profile);
     turn_lineage(lineage_stamp(original), lineage_stamp(current), profiles)
 }
-
 
 // formal: no decision — Borrow the policy scope and carry its owner and isolation tags.
 fn scope_stamp(scope: &crate::resource_access::ResourceScope) -> TurnScope<'_> {
