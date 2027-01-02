@@ -22,6 +22,7 @@ use cma_core_store::sandbox_transactions::operation_phase_rules::fence_refusal;
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::Sandbox;
 use layer2_core::CompensationDebtKind;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::{ReadConcern, ReadPreference};
