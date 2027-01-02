@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -203,3 +203,3 @@
+     admitted.operation == stopped.operation
+-        && admitted.origin == stopped.origin
++        && admitted.origin <= stopped.origin
+         && admitted.runtime == stopped.runtime

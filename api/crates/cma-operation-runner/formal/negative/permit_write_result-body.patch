@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -485,3 +485,3 @@
+         (Some(stored), Some(prior), proposal) => {
+-            if !exact_permit(stored, prior) {
++            if !exact_permit(stored, prior) && proposal.is_none() {
+                 PermitWrite::Superseded

@@ -447,4 +447,5 @@ mod stop_local;
 mod stop_settlement;
 mod restart_agent;
 mod restart_custody;
+mod image_update;
 mod retained_revive;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -686,3 +686,3 @@
+ ) -> bool {
+-    install_ready && !restore_pending && original_boot != Some(boot)
++    install_ready && !restore_pending
+ }

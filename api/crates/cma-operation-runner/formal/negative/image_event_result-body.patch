@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -227,4 +227,3 @@
+ ) -> ImageUpdateEvent<'_> {
+-    if rollback
+-        || !matches!(
++    if !matches!(
+             (before, after),

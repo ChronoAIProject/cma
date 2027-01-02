@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -23,3 +23,3 @@
+     match read {
+-        Ok(Some(permit)) => Ok(StartTarget::Replay(permit)),
++        Ok(Some(_)) => Ok(StartTarget::ReadOriginalStop),
+         Ok(None) => Ok(StartTarget::ReadOriginalStop),

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -246,4 +246,3 @@
+     &&& (result matches Some(ImagePublication::Restored) <==> rollback && status is Active)
+-    &&& (result matches Some(ImagePublication::Paused) <==> rollback && status is Paused)
+-    &&& (result is None <==> !(status is Active || rollback && status is Paused))
++    &&& (result matches Some(ImagePublication::Paused) ==> status is Paused)
+ }

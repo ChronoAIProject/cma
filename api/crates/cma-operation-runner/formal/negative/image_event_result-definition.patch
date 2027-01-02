@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -138,3 +138,3 @@
+     &&& (event is MissingImage <==> rotated && !has_image)
+-    &&& (event matches ImageUpdateEvent::Rotated(saved) ==> rotated && has_image && image == Some(saved))
++    &&& (event matches ImageUpdateEvent::Rotated(saved) ==> rotated && has_image)
+ }

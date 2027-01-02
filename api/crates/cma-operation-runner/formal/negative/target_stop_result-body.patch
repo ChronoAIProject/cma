@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -55,3 +55,3 @@
+         Err(_) => match closed_launch {
+-            Some(closed_launch) => TargetStop::StopTarget { closed_launch },
++            Some(_) => TargetStop::StopOriginal,
+             None => TargetStop::StopOriginal,

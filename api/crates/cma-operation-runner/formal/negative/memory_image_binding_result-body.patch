@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -623,3 +623,2 @@
+     if binding.image != target
+-        || binding.boot.is_none()
+         || generation <= source_generation

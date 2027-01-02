@@ -1,0 +1,294 @@
+verus! {
+
+pub open spec fn start_target_result<P, E>(
+    read: Result<Option<P>, E>,
+    plan: Result<StartTarget<P>, E>,
+) -> bool {
+    match plan {
+        Ok(StartTarget::Replay(retained)) => read == Ok(Some(retained)),
+        Ok(StartTarget::ReadOriginalStop) => read == Ok(None),
+        Err(error) => read == Err(error),
+    }
+}
+
+pub open spec fn original_stop_result<S, E>(
+    observed: Result<Option<S>, E>,
+    plan: Result<OriginalStop, E>,
+) -> bool {
+    match plan {
+        Ok(OriginalStop::ReserveTarget) => observed matches Ok(Some(_)),
+        Ok(OriginalStop::SuspendThenReserve) => observed == Ok(None),
+        Err(error) => observed == Err(error),
+    }
+}
+
+
+pub open spec fn target_stop_result<P, E>(
+    closed_launch: Option<P>,
+    observed: Result<(), E>,
+    plan: TargetStop<P>,
+) -> bool {
+    match plan {
+        TargetStop::OriginalAlreadyStopped { closed_launch: retained } =>
+            observed is Ok && retained == closed_launch,
+        TargetStop::StopTarget { closed_launch: retained } =>
+            observed is Err && closed_launch == Some(retained),
+        TargetStop::StopOriginal =>
+            observed is Err && closed_launch is None,
+    }
+}
+
+
+pub open spec fn anchor_budget_result(deadline: i64, now: i64, remaining: Option<u64>) -> bool {
+    let interval = deadline as int - now as int;
+    match remaining {
+        Some(ms) => 0 < interval && interval <= i64::MAX as int && ms as int == interval,
+        None => interval <= 0 || (i64::MAX as int) < interval,
+    }
+}
+
+pub open spec fn anchor_attempt_result<R, Delay, Wake>(
+    attempt: Option<Result<R, PhaseBError<Delay, Wake>>>,
+    next: AnchorNext<R>,
+) -> bool {
+    match next {
+        AnchorNext::PublishReopen(receipt) => attempt == Some(Ok(receipt)),
+        AnchorNext::Yield => attempt matches Some(Err(PhaseBError::CustodyLost)),
+        AnchorNext::RetainedRuntimeUnverified =>
+            attempt matches Some(Err(PhaseBError::RetainedRuntimeUnverified)),
+        AnchorNext::ReadServerTime => attempt is None ||
+            (attempt matches Some(Err(error)) && !(error is CustodyLost || error is RetainedRuntimeUnverified)),
+    }
+}
+
+
+pub open spec fn anchor_park_result<P, Delay, Wake>(
+    source_stop: Result<(), PhaseBError<Delay, Wake>>,
+    original_generation: Option<u64>,
+    source_generation: u64,
+    closed_launch: Option<P>,
+    plan: AnchorPark<PhaseBError<Delay, Wake>>,
+) -> bool {
+    match plan {
+        AnchorPark::KeepOriginal =>
+            source_stop is Ok && original_generation == Some(source_generation),
+        AnchorPark::ParkSource =>
+            source_stop is Ok && original_generation != Some(source_generation),
+        AnchorPark::SuspendAnchor =>
+            (source_stop matches Err(error) && !(error is CustodyLost)) && closed_launch is Some,
+        AnchorPark::Refuse(error) =>
+            source_stop == Err(error) && (error is CustodyLost || closed_launch is None),
+    }
+}
+
+
+pub open spec fn park_decision_result<P, E>(
+    predecessor: P, reservation: Result<bool, E>, decision: ParkDecision<P, E>,
+) -> bool {
+    match decision {
+        ParkDecision::Park(retained) => (reservation matches Ok(held) && held) && retained == predecessor,
+        ParkDecision::Yield => reservation matches Ok(held) && !held,
+        ParkDecision::Refuse(error) => reservation == Err(error),
+    }
+}
+
+pub open spec fn anchor_deadline_result(now: i64, operation_deadline: i64, deadline: Option<i64>) -> bool {
+    let last_boot = now as int + 60_000;
+    let cleanup = operation_deadline as int - 15_000;
+    let last_cleanup = if cleanup < 1 { 1 } else { cleanup };
+    match deadline {
+        None => now <= 0 || operation_deadline <= 0 || last_boot > i64::MAX as int,
+        Some(end) => now > 0 && operation_deadline > 0 && last_boot <= i64::MAX as int
+            && end as int <= last_boot && end as int <= last_cleanup
+            && (end as int == last_boot || end as int == last_cleanup),
+    }
+}
+
+pub open spec fn image_leg_result(kind: MajorOpKind, phase: OpExecPhase, leg: Option<ImageLeg>) -> bool {
+    &&& (leg is None <==> !(kind is UpdateSandboxImage))
+    &&& (leg matches Some(ImageLeg::Target) <==> kind is UpdateSandboxImage && phase is Executing)
+    &&& (leg matches Some(ImageLeg::Anchor) <==> kind is UpdateSandboxImage && phase is FencingRollback)
+}
+
+pub open spec fn image_finality_result<P>(
+    admitted: ImageIdentity<'_>,
+    stopped: ImageIdentity<'_>,
+    original_generation: u64,
+    suspended_generation: u64,
+    closed_launch: Option<&P>,
+    accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& admitted.operation@ == stopped.operation@
+        &&& admitted.origin == stopped.origin
+        &&& admitted.runtime@ == stopped.runtime@
+        &&& admitted.target_generation == stopped.target_generation
+        &&& (suspended_generation == original_generation
+            || (closed_launch is Some && suspended_generation == stopped.target_generation))
+    }
+}
+
+pub open spec fn image_event_result(
+    before: SandboxStatus, after: SandboxStatus, rollback: bool, image: Option<&str>,
+    event: ImageUpdateEvent<'_>,
+) -> bool {
+    let rotated = before is Rotating && after is Active && !rollback;
+    let has_image = image matches Some(value) && value@.len() > 0;
+    &&& (event is StatusOnly <==> !rotated)
+    &&& (event is MissingImage <==> rotated && !has_image)
+    &&& (event matches ImageUpdateEvent::Rotated(saved) ==> rotated && has_image && image == Some(saved))
+}
+
+pub open spec fn permit_source_result(kind: ImagePermitKind, source: PermitSource) -> bool {
+    &&& (source is Original <==> kind is SuspendOriginal || kind is SuspendRollbackSource || kind is StartTarget)
+    &&& (source is Target <==> kind is SuspendTarget)
+    &&& (source is Suspended <==> kind is StartAnchor)
+    &&& (source is Anchor <==> kind is SuspendAnchor)
+}
+
+pub open spec fn refresh_guard_result(
+    kind: ImagePermitKind, running: bool, recovery: Option<(bool, bool)>, later: LaterEffects,
+    guard: Option<RefreshGuard>,
+) -> bool {
+    let unlaunched = (recovery matches Some((boot, stopped)) && !boot && stopped) && !running;
+    let source = kind is SuspendOriginal || kind is SuspendRollbackSource;
+    let target = kind is SuspendTarget;
+    &&& (guard matches Some(RefreshGuard::BeforeRollback) <==> target && !later.rollback && !later.anchor_launch)
+    &&& (guard matches Some(RefreshGuard::BeforeLaunch) <==> source && unlaunched && !later.target_launch && !later.anchor_launch)
+    &&& (guard is None <==> later.anchor_launch || !(target && !later.rollback || source && unlaunched && !later.target_launch))
+}
+
+pub open spec fn reuse_permit_result<P>(kind: ImagePermitKind, prior: Option<P>, result: Result<P, Option<P>>) -> bool {
+    &&& (result is Ok <==> prior is Some && !(kind is SuspendTarget))
+    &&& (result matches Ok(saved) ==> prior == Some(saved))
+    &&& (result is Err ==> result == Err(prior))
+}
+
+pub open spec fn same_pin(left: PermitPin<'_>, right: PermitPin<'_>) -> bool {
+    let a = left.transition;
+    let b = right.transition;
+    let predecessor = (left.predecessor is None && right.predecessor is None) ||
+        (left.predecessor matches Some(source) && right.predecessor matches Some(retained)
+            && source.uid@ == retained.uid@ && source.version@ == retained.version@
+            && source.generation == retained.generation && source.home@ == retained.home@
+            && source.image@ == retained.image@ && source.request@ == retained.request@
+            && source.journal_recovery == retained.journal_recovery);
+    (a.operation@ == b.operation@ && a.runtime@ == b.runtime@
+        && a.generation == b.generation && a.action == b.action
+        && a.uid@ == b.uid@ && a.version@ == b.version@ && predecessor)
+}
+
+pub open spec fn exact_permit_result(left: PermitPin<'_>, right: PermitPin<'_>, same: bool) -> bool {
+    same <==> same_pin(left, right)
+}
+
+pub open spec fn permit_transition_result<T>(
+    expected: TransitionBinding<'_>, observed: TransitionPin<'_>, source: Option<T>,
+    result: Result<Option<T>, ()>,
+) -> bool {
+    let valid = expected.operation@ == observed.operation@ && expected.runtime@ == observed.runtime@
+        && expected.generation == observed.generation && expected.uid@ == observed.uid@
+        && observed.version@.len() > 0 && expected.action == observed.action
+        && (source is Some <==> expected.action is Resume);
+    &&& (result is Err <==> !valid)
+    &&& (valid ==> result == Ok(source))
+}
+
+pub open spec fn launch_source_result(
+    transition: TransitionPin<'_>, source: LaunchSource<'_>, home: &str,
+    target_generation: u64, original_image: &str, target_image: &str, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& source.generation == transition.generation
+        &&& source.uid@ == transition.uid@
+        &&& source.version@ == transition.version@
+        &&& source.home@ == home@
+        &&& (source.generation == target_generation ==> source.image@ == target_image@)
+        &&& (source.generation != target_generation ==> source.image@ == original_image@)
+    }
+}
+
+pub open spec fn permit_write_result(
+    stored: Option<PermitPin<'_>>, prior: Option<PermitPin<'_>>,
+    proposed: Option<PermitPin<'_>>, plan: PermitWrite,
+) -> bool {
+    let matching = stored matches Some(pin) && prior matches Some(previous)
+        && same_pin(pin, previous);
+    let replay = prior is None && (proposed is None ||
+        (stored matches Some(pin) && proposed matches Some(candidate)
+            && same_pin(pin, candidate)));
+    let insert = stored is None && prior is None && proposed is Some;
+    &&& (plan is Replay <==> replay)
+    &&& (plan is Insert <==> insert)
+    &&& (plan is CheckReplacement <==> matching && proposed is Some)
+    &&& (plan is MissingProposal <==> matching && proposed is None)
+    &&& (plan is Superseded <==> !(replay || insert || matching))
+}
+
+pub open spec fn anchor_reservation_result(
+    held: AnchorReservation<'_>, observed: Option<AnchorReservation<'_>>, retained: bool,
+) -> bool {
+    retained <==> (observed matches Some(current)
+        && held.deadline == current.deadline && held.generation == current.generation
+        && held.suspended_generation == current.suspended_generation
+        && held.target.operation@ == current.target.operation@
+        && held.target.origin == current.target.origin
+        && held.target.runtime@ == current.target.runtime@
+        && held.target.target_generation == current.target.target_generation
+        && ((held.closed_launch is None && current.closed_launch is None)
+            || (held.closed_launch matches Some(a) && current.closed_launch matches Some(b)
+                && same_pin(PermitPin { transition: a, predecessor: None },
+                    PermitPin { transition: b, predecessor: None }))))
+}
+
+pub open spec fn image_publication_result(rollback: bool, status: SandboxStatus, result: Option<ImagePublication>) -> bool {
+    &&& (result matches Some(ImagePublication::Target) <==> !rollback && status is Active)
+    &&& (result matches Some(ImagePublication::Restored) <==> rollback && status is Active)
+    &&& (result matches Some(ImagePublication::Paused) <==> rollback && status is Paused)
+    &&& (result is None <==> !(status is Active || rollback && status is Paused))
+}
+
+pub open spec fn active_image_binding_result(
+    image: &str, generation: u64, dispatch: ReopenBinding<'_>, binding: Option<PublishedBinding<'_>>,
+    accepted: bool,
+) -> bool {
+    accepted <==> (binding matches Some(runtime)
+        && runtime.image@ == image@ && runtime.runtime@ == dispatch.runtime@
+        && runtime.generation == Some(dispatch.generation) && dispatch.generation == generation
+        && runtime.boot == Some(dispatch.boot))
+}
+
+pub open spec fn memory_image_binding_result(
+    target: &str, source_generation: u64, high_water: u64, binding: PublishedBinding<'_>,
+    attached: Option<PublishedBinding<'_>>, original: Option<&str>, rollback_image: Option<&str>, at: &str,
+    plan: MemoryImageWrite,
+) -> bool {
+    let candidate = binding.generation matches Some(generation) && generation > source_generation
+        && binding.boot is Some && binding.image@ == target@ && rollback_image is Some;
+    let current = attached matches Some(existing) && existing.runtime@ == binding.runtime@
+        && existing.generation == binding.generation && existing.boot == binding.boot
+        && existing.image@ == binding.image@ && existing.bound_at@ == binding.bound_at@;
+    let retain = current && binding.generation == Some(high_water);
+    let bind = !current && (binding.generation matches Some(generation) && generation as int == high_water as int + 1)
+        && original == rollback_image && binding.bound_at@ == at@;
+    &&& (plan is Retain <==> candidate && retain)
+    &&& (plan is Bind <==> candidate && bind)
+    &&& (plan is Refuse <==> !candidate || !(retain || bind))
+}
+
+pub open spec fn dispatch_phase_result(phase: OpExecPhase, fields: RollbackFields, allowed: bool) -> bool {
+    let progressed = fields.cause || fields.reservation || fields.dispatch || fields.source_stop
+        || fields.target_stop || fields.anchor_launch || fields.anchor_stop;
+    !allowed <==> phase is Executing && progressed
+}
+
+pub open spec fn image_boot_ready_result(
+    install_ready: bool, restore_pending: bool, original_boot: Option<&str>, boot: &str, ready: bool,
+) -> bool {
+    !ready <==> (!install_ready || restore_pending || original_boot == Some(boot))
+}
+
+pub open spec fn image_credential_result(managed: bool, expires: Option<u64>, deadline: i64, allowed: bool) -> bool {
+    allowed <==> !managed || (expires matches Some(end) && deadline >= 0 && (deadline as int) < end as int * 1_000)
+}
+}

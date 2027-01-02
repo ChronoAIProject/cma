@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -192,4 +192,4 @@
+         && (source is Some <==> expected.action is Resume);
+-    &&& (result is Err <==> !valid)
+     &&& (valid ==> result == Ok(source))
++    &&& (result is Ok ==> expected.operation@ == observed.operation@ && expected.runtime@ == observed.runtime@ && expected.generation == observed.generation && expected.uid@ == observed.uid@ && expected.action == observed.action && result == Ok(source))
+ }
