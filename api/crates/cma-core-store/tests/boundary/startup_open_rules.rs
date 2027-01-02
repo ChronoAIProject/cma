@@ -1,4 +1,66 @@
 use cma_core_store::startup_open_rules::*;
+use cma_operation_runner::fenced_timeout::start_agent_rules::StartupProvenance;
+
+#[test]
+fn startup_open_pin_classifies_receiver_generations() {
+    use StartupOpenPin::*;
+    let current = StartupProvenance {
+        sandbox: "sandbox",
+        workspace: Some("workspace"),
+        home: "home",
+        generation: 3,
+        boot: "current boot",
+        origin: 7,
+    };
+    let prior = StartupProvenance {
+        generation: 2,
+        boot: "prior boot",
+        ..current
+    };
+    assert_eq!(startup_open_pin(None, current), Absent);
+    for (pin, expected) in [
+        (current, Current),
+        (prior, Closed),
+        (
+            StartupProvenance {
+                generation: 3,
+                ..prior
+            },
+            Conflict,
+        ),
+        (
+            StartupProvenance {
+                generation: 4,
+                ..current
+            },
+            Corrupt,
+        ),
+        (
+            StartupProvenance {
+                generation: 0,
+                ..prior
+            },
+            Corrupt,
+        ),
+        (
+            StartupProvenance {
+                home: "other home",
+                ..prior
+            },
+            Corrupt,
+        ),
+        (
+            StartupProvenance {
+                workspace: None,
+                ..prior
+            },
+            Corrupt,
+        ),
+        (StartupProvenance { origin: 8, ..prior }, Corrupt),
+    ] {
+        assert_eq!(startup_open_pin(Some(pin), current), expected);
+    }
+}
 
 #[test]
 fn startup_skill_failure_keeps_classes_and_messages() {

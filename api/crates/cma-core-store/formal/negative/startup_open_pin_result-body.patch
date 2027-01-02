@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -40,3 +40,3 @@
+         && pinned.home == current.home;
+-    if pinned.generation < current.generation {
++    if pinned.generation > current.generation {
+         return if same_operation && !pinned.boot.is_empty() {

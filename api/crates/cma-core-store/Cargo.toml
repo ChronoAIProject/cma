@@ -809,6 +809,13 @@ check = "exports"
 text = "Qualify retained Agent Startup Open evidence."
 items = [
     "startup_open_rules",
+    "startup_open_rules::StartupOpenPin",
+    "startup_open_rules::StartupOpenPin::Absent",
+    "startup_open_rules::StartupOpenPin::Current",
+    "startup_open_rules::StartupOpenPin::Closed",
+    "startup_open_rules::StartupOpenPin::Conflict",
+    "startup_open_rules::StartupOpenPin::Corrupt",
+    "startup_open_rules::startup_open_pin",
     "startup_open_rules::StartupSkillDisposition",
     "startup_open_rules::StartupSkillDisposition::Invalid",
     "startup_open_rules::StartupSkillDisposition::Missing",

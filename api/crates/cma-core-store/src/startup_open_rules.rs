@@ -1,9 +1,53 @@
 //! Rules for stored and replayed Agent Startup Open evidence.
 
+use cma_operation_runner::fenced_timeout::start_agent_rules::StartupProvenance;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("startup_open_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupOpenPin {
+    Absent,
+    Current,
+    Closed,
+    Conflict,
+    Corrupt,
+}
+
+/// Classify the retained Open receiver before choosing an execution or rollback action.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_result(pinned, current, result)))]
+pub fn startup_open_pin(
+    pinned: Option<StartupProvenance<'_>>,
+    current: StartupProvenance<'_>,
+) -> StartupOpenPin {
+    let Some(pinned) = pinned else {
+        return StartupOpenPin::Absent;
+    };
+    if pinned.generation == 0 || pinned.generation > current.generation {
+        return StartupOpenPin::Corrupt;
+    }
+    let same_operation = pinned.sandbox == current.sandbox
+        && matches!((pinned.workspace, current.workspace), (Some(pinned), Some(current)) if pinned == current)
+        && pinned.origin > 0
+        && pinned.origin == current.origin
+        && !pinned.home.is_empty()
+        && pinned.home == current.home;
+    if pinned.generation < current.generation {
+        return if same_operation && !pinned.boot.is_empty() {
+            StartupOpenPin::Closed
+        } else {
+            StartupOpenPin::Corrupt
+        };
+    }
+    if same_operation && pinned.boot == current.boot {
+        StartupOpenPin::Current
+    } else {
+        StartupOpenPin::Conflict
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]

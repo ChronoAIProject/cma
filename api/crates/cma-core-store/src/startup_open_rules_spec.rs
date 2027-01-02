@@ -1,5 +1,31 @@
 verus! {
 
+pub open spec fn startup_open_pin_result(
+    pinned: Option<StartupProvenance<'_>>, current: StartupProvenance<'_>, result: StartupOpenPin,
+) -> bool {
+    match pinned {
+        None => result is Absent,
+        Some(pin) => {
+            let same_workspace = match (pin.workspace, current.workspace) {
+                (Some(before), Some(after)) => before@ == after@,
+                _ => pin.workspace.is_some() && current.workspace.is_some(),
+            };
+            let same_operation = pin.sandbox@ == current.sandbox@ && same_workspace
+                && pin.origin > 0 && pin.origin == current.origin
+                && pin.home@.len() > 0 && pin.home@ == current.home@;
+            let same_generation = pin.generation > 0 && pin.generation == current.generation;
+            let same_receiver = same_operation && pin.boot@ == current.boot@;
+            let valid_predecessor = same_operation && pin.boot@.len() > 0;
+            &&& (result is Current <==> same_generation && same_receiver)
+            &&& (result is Conflict <==> same_generation && !same_receiver)
+            &&& (result is Closed <==> 0 < pin.generation < current.generation && valid_predecessor)
+            &&& (result is Corrupt <==> pin.generation == 0 || pin.generation > current.generation
+                || (pin.generation < current.generation && !valid_predecessor))
+            &&& !(result is Absent)
+        }
+    }
+}
+
 pub open spec fn startup_skill_failure_result(failure: StartupSkillDisposition, result: (&str, &str)) -> bool {
     match failure {
         StartupSkillDisposition::Invalid => (result.0@, result.1@)

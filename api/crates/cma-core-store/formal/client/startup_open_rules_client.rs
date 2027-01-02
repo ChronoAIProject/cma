@@ -1,7 +1,34 @@
 use cma_core_store::startup_open_rules::*;
+use cma_operation_runner::fenced_timeout::start_agent_rules::StartupProvenance;
 use vstd::prelude::*;
 
 verus! {
+    fn check_startup_open_pin() {
+        proof {
+            reveal_strlit("sandbox");
+            reveal_strlit("workspace");
+            reveal_strlit("home");
+            reveal_strlit("other home");
+            reveal_strlit("prior boot");
+            reveal_strlit("current boot");
+        }
+        let current = StartupProvenance {
+            sandbox: "sandbox", workspace: Some("workspace"), home: "home",
+            generation: 3, boot: "current boot", origin: 7,
+        };
+        let prior = StartupProvenance { generation: 2, boot: "prior boot", ..current };
+        let same_generation = StartupProvenance { generation: 3, ..prior };
+        let future = StartupProvenance { generation: 4, ..current };
+        let changed_home = StartupProvenance { home: "other home", ..prior };
+        let absent = startup_open_pin(None, current);
+        let exact = startup_open_pin(Some(current), current);
+        let closed = startup_open_pin(Some(prior), current);
+        let conflict = startup_open_pin(Some(same_generation), current);
+        let invalid = startup_open_pin(Some(future), current);
+        let foreign = startup_open_pin(Some(changed_home), current);
+        assert(absent is Absent && exact is Current && closed is Closed && conflict is Conflict && invalid is Corrupt && foreign is Corrupt); // checks startup_open_pin_result with startup_open_rules_client::check_startup_open_pin in startup_open_rules::startup_open_pin_classifies_receiver_generations
+    }
+
     fn skill_failure() {
         let (class, detail) = startup_skill_failure_fields(StartupSkillDisposition::Invalid);
         assert((class@, detail@) == ("agent_skill_invalid"@, "Resolved Agent skill material is invalid"@));
