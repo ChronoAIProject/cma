@@ -104,6 +104,7 @@ pub mod stale_turns;
 pub mod startup_open;
 pub mod startup_open_rules;
 mod stored_enum;
+pub mod stored_value;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;

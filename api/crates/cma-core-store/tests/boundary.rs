@@ -780,6 +780,9 @@ mod conversation_receipt_replay;
 #[path = "boundary/legacy_sandbox.rs"]
 mod legacy_sandbox;
 
+#[path = "boundary/stored_value.rs"]
+mod stored_value;
+
 #[path = "boundary/title_mutation.rs"]
 mod title_mutation;
 
