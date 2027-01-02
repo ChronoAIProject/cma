@@ -1432,4 +1432,40 @@ pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
         && single && same && absent && !missing && !replaced && !moved && !foreign;
     assert(exact); // checks turn_task_result with turn_client::check_turn_task in fenced_timeout::turn::task_binding_preserves_the_exact_requirements_and_delivery_evidence
 }
+
+pub fn check_turn_interrupt_evidence(evidence: InterruptEvidence<'_>) {
+    use InterruptEvidence::*;
+    use LedgerDelivery::*;
+    let decision = turn_interrupt_evidence(evidence);
+    let missed = turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: None, turn: 4 });
+    let active = turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: Some(4), turn: 4 });
+    let late = turn_interrupt_evidence(Missed { completed: true, delivery: RecoveryRequired, active: None, turn: 4 });
+    let confirmed = turn_interrupt_evidence(Verified { missed: true, status: Some(FinishStatus::Completed) });
+    let pending = turn_interrupt_evidence(Verified { missed: false, status: Some(FinishStatus::InProgress) });
+    let wrong = turn_interrupt_evidence(Verified { missed: false, status: Some(FinishStatus::Completed) });
+    let absent = turn_interrupt_evidence(Verified { missed: true, status: None });
+    let claim = TurnClaim { agent: "a", command: "c", holder: "w", fence: 2 };
+    let retained = DispatchStamp { sequence: 6, turn: 4, generation: 3, fenced_at: "a", delivery: DispatchFenced };
+    let operation = DispatchStamp { sequence: 6, turn: 4, generation: 3, fenced_at: "a", delivery: RecoveryRequired };
+    let at_cutoff = turn_interrupt_evidence(Ended {
+        interrupt: true, operation, retained, observed: RecoveryRequired, target: Some(4),
+        status: FinishStatus::InProgress, failure: false, observation: Some(DispatchFenced),
+        lease: claim, claim, now: Some(10), expiry: Some(10), ready: true, active: None,
+        runtime: Some(3), turn: Some(4),
+    });
+    let before = turn_interrupt_evidence(Ended {
+        interrupt: true, operation, retained, observed: RecoveryRequired, target: Some(4),
+        status: FinishStatus::InProgress, failure: false, observation: Some(DispatchFenced),
+        lease: claim, claim, now: Some(9), expiry: Some(10), ready: true, active: None,
+        runtime: Some(3), turn: Some(4),
+    });
+    let ghost exact = (decision ==> match evidence {
+        Missed { completed, delivery, active, turn } => completed && delivery is WriteConfirmed && active != Some(turn),
+        Ended { now, expiry, lease, claim, .. } => now matches Some(at) && expiry matches Some(end)
+            && at >= end && lease.fence == claim.fence && lease.holder@ == claim.holder@,
+        Verified { missed, status } => (missed && status == Some(FinishStatus::Completed))
+            || (!missed && status == Some(FinishStatus::InProgress)),
+    }) && missed && !active && !late && confirmed && pending && !wrong && !absent && at_cutoff && !before;
+    assert(exact); // checks turn_interrupt_evidence_result with turn_client::check_turn_interrupt_evidence in fenced_timeout::turn::interrupt_cutoff_requires_the_original_write_and_expired_lease
+}
 }

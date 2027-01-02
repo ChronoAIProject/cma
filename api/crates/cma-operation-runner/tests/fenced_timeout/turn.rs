@@ -1820,3 +1820,29 @@ fn task_binding_preserves_the_exact_requirements_and_delivery_evidence() {
         task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: true,
     }, requirement, step, delivery]));
 }
+
+#[test]
+fn interrupt_cutoff_requires_the_original_write_and_expired_lease() {
+    use InterruptEvidence::*;
+    use LedgerDelivery::*;
+    let claim = TurnClaim { agent: "a", command: "c", holder: "w", fence: 2 };
+    let retained = DispatchStamp { sequence: 6, turn: 4, generation: 3, fenced_at: "a", delivery: DispatchFenced };
+    let operation = DispatchStamp { delivery: RecoveryRequired, ..retained };
+    let ended = |now, lease, observation, active| turn_interrupt_evidence(Ended {
+        interrupt: true, operation, retained, observed: RecoveryRequired, target: Some(4),
+        status: FinishStatus::InProgress, failure: false, observation, lease, claim, now,
+        expiry: Some(10), ready: true, active, runtime: Some(3), turn: Some(4),
+    });
+    assert!(ended(Some(10), claim, None, None));
+    assert!(ended(Some(11), claim, Some(RecoveryRequired), None));
+    assert!(!ended(Some(9), claim, None, None));
+    assert!(!ended(None, claim, None, None));
+    assert!(!ended(Some(10), TurnClaim { fence: 3, ..claim }, None, None));
+    assert!(!ended(Some(10), claim, Some(WriteConfirmed), None));
+    assert!(!ended(Some(10), claim, None, Some(5)));
+    assert!(turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: Some(5), turn: 4 }));
+    assert!(!turn_interrupt_evidence(Missed { completed: true, delivery: WriteConfirmed, active: Some(4), turn: 4 }));
+    assert!(!turn_interrupt_evidence(Missed { completed: false, delivery: WriteConfirmed, active: None, turn: 4 }));
+    assert!(turn_interrupt_evidence(Verified { missed: false, status: Some(FinishStatus::InProgress) }));
+    assert!(!turn_interrupt_evidence(Verified { missed: true, status: Some(FinishStatus::InProgress) }));
+}

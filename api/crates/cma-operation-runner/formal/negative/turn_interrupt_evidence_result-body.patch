@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2943,3 +2943,3 @@
+                     Some(EvidenceKey { claim: lease, dispatch: None }))
+-                && matches!((now, expiry), (Some(at), Some(end)) if at >= end)
++                && matches!((now, expiry), (Some(at), Some(end)) if at > end)
+                 && ready && active.is_none() && runtime == Some(operation.generation)

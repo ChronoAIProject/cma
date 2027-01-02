@@ -2881,3 +2881,72 @@ pub fn turn_task_matches(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) -
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptEvidence<'a> {
+    Missed {
+        completed: bool,
+        delivery: LedgerDelivery,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Ended {
+        interrupt: bool,
+        operation: DispatchStamp<'a>,
+        retained: DispatchStamp<'a>,
+        observed: LedgerDelivery,
+        target: Option<u64>,
+        status: FinishStatus,
+        failure: bool,
+        observation: Option<LedgerDelivery>,
+        lease: TurnClaim<'a>,
+        claim: TurnClaim<'a>,
+        now: Option<u64>,
+        expiry: Option<u64>,
+        ready: bool,
+        active: Option<u64>,
+        runtime: Option<u64>,
+        turn: Option<u64>,
+    },
+    Verified {
+        missed: bool,
+        status: Option<FinishStatus>,
+    },
+}
+
+// Rule — Require exact evidence of a missed or ended Interrupt before publishing its cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures turn_interrupt_evidence_result(evidence, accepted),
+))]
+pub fn turn_interrupt_evidence(evidence: InterruptEvidence<'_>) -> bool {
+    use LedgerDelivery::*;
+    match evidence {
+        InterruptEvidence::Missed { completed, delivery, active, turn } =>
+            completed && matches!(delivery, WriteConfirmed) && active != Some(turn),
+        InterruptEvidence::Ended {
+            interrupt, operation, retained, observed, target, status, failure, observation,
+            lease, claim, now, expiry, ready, active, runtime, turn,
+        } => {
+            let delivery = matches!((operation.delivery, observed),
+                (DispatchFenced, DispatchFenced) | (RecoveryRequired, RecoveryRequired));
+            let compatible = match observation {
+                None | Some(DispatchFenced) => true,
+                Some(value) => matches!((value, observed), (RecoveryRequired, RecoveryRequired)),
+            };
+            interrupt && delivery && operation.sequence == retained.sequence
+                && operation.fenced_at == retained.fenced_at && operation.generation == retained.generation
+                && operation.turn == retained.turn && matches!(retained.delivery, DispatchFenced)
+                && target == Some(operation.turn) && matches!(status, FinishStatus::InProgress)
+                && !failure && compatible
+                && turn_evidence_key(EvidenceKey { claim, dispatch: None },
+                    Some(EvidenceKey { claim: lease, dispatch: None }))
+                && matches!((now, expiry), (Some(at), Some(end)) if at >= end)
+                && ready && active.is_none() && runtime == Some(operation.generation)
+                && turn == Some(operation.turn)
+        }
+        InterruptEvidence::Verified { missed, status } =>
+            matches!((missed, status),
+                (true, Some(FinishStatus::Completed)) | (false, Some(FinishStatus::InProgress))),
+    }
+}

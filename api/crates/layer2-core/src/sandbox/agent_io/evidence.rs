@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_log_matches, turn_log_observation,
+    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_interrupt_evidence,
+    turn_log_matches, turn_log_observation,
     turn_resolution, BindLog, DeliveryStep, DispatchStamp, EvidenceKey, FinishFailure, FinishStatus,
-    FinishStep, FoldEvidence, FoldStep, LedgerDelivery, LogObservation, LogStep, ResolutionObservation,
+    FinishStep, FoldEvidence, FoldStep, InterruptEvidence, LedgerDelivery, LogObservation, LogStep, ResolutionObservation,
     ResolutionStep,
 };
 
@@ -401,22 +402,33 @@ impl CommandEvidence {
     }
     /// A normal end after this exact write can close a scoped Stop as failed.
     /// Never infer it from a write that arrived after the turn had ended.
+    // formal: blocked — Require the exact completion before publishing a missed Interrupt. | Validated evidence stream and Agent snapshot | The rule keeps the active-turn check before the verified status. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end
     pub fn verified_missed_interrupt(
         &self,
         command: &AdmittedAgentCommand,
         agent: &Agent,
     ) -> Option<&AgentLogEntry> {
         let end = self.missed_interrupt.as_deref()?;
-        (matches!(end.kind, AgentLogKind::TurnCompleted { .. })
-            && self.delivery == AgentOperationDelivery::WriteConfirmed
-            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
-            && self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed))
+        let evidence = InterruptEvidence::Missed {
+            completed: matches!(end.kind, AgentLogKind::TurnCompleted { .. }),
+            delivery: ledger_delivery(self.delivery),
+            active: agent.conversation.active_turn,
+            turn: self.dispatch.turn_sequence,
+        };
+        if !turn_interrupt_evidence(evidence) {
+            return None;
+        }
+        turn_interrupt_evidence(InterruptEvidence::Verified {
+            missed: true,
+            status: self.verified_status(command, agent).ok().map(finish_status),
+        })
         .then_some(end)
     }
 
     /// The ordered writer rechecks the active turn before invoking a Stop.
     /// Once that turn ends, an expired dispatch cannot authorize a new write.
     /// A previously started write remains uncertain even after retirement.
+    // formal: blocked — Require the exact expired Interrupt and original durable evidence before retirement. | Validated stream, lease clock and exact Agent snapshot | The rule checks the retained dispatch and claim before resolving the verified status. | sandbox::agent_operation_tests::command_evidence_tests::ended_interrupt_requires_its_exact_terminal_and_expired_dispatch
     pub fn verified_ended_interrupt(
         &self,
         command: &AdmittedAgentCommand,
@@ -426,28 +438,37 @@ impl CommandEvidence {
         let end = self.missed_interrupt.as_deref()?;
         let operation = agent.conversation.operation.as_ref()?;
         let lease = command.work.lease.as_ref()?;
-        (operation.blocks_dispatch()
-            && operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
-            && operation.state == self.delivery
-            && operation.sequence == self.dispatch.operation_sequence
-            && operation.dispatch_fenced_at == self.dispatch.fenced_at
-            && operation.runtime_generation == self.dispatch.runtime_generation
-            && operation.turn_sequence == self.dispatch.turn_sequence
-            && self.dispatch.delivery == AgentOperationDelivery::DispatchFenced
-            && command.target_turn == Some(operation.turn_sequence)
-            && command.status == AgentResponseStatus::InProgress
-            && command.work.failure.is_none()
-            && command.work.observation.as_ref().is_none_or(|observation| {
-                observation.delivery == AgentOperationDelivery::DispatchFenced
-                    || observation.delivery == self.delivery
-            })
-            && lease.claim == self.dispatch.claim
-            && seconds_from_rfc3339(now)? >= seconds_from_rfc3339(&lease.expires_at)?
-            && agent.status == crate::sandbox::AgentStatus::Ready
-            && agent.conversation.active_turn.is_none()
-            && agent.conversation.runtime_generation == Some(operation.runtime_generation)
-            && self.turn == Some(operation.turn_sequence)
-            && self.verified_status(command, agent) == Ok(AgentResponseStatus::InProgress))
+        let evidence = InterruptEvidence::Ended {
+            interrupt: operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt,
+            operation: DispatchStamp {
+                sequence: operation.sequence,
+                turn: operation.turn_sequence,
+                generation: operation.runtime_generation,
+                fenced_at: &operation.dispatch_fenced_at,
+                delivery: ledger_delivery(operation.state),
+            },
+            retained: dispatch_stamp(&self.dispatch),
+            observed: ledger_delivery(self.delivery),
+            target: command.target_turn,
+            status: finish_status(command.status),
+            failure: command.work.failure.is_some(),
+            observation: command.work.observation.as_ref().map(|item| ledger_delivery(item.delivery)),
+            lease: super::worker::turn_claim(&lease.claim),
+            claim: super::worker::turn_claim(&self.dispatch.claim),
+            now: seconds_from_rfc3339(now),
+            expiry: seconds_from_rfc3339(&lease.expires_at),
+            ready: agent.status == crate::sandbox::AgentStatus::Ready,
+            active: agent.conversation.active_turn,
+            runtime: agent.conversation.runtime_generation,
+            turn: self.turn,
+        };
+        if !turn_interrupt_evidence(evidence) {
+            return None;
+        }
+        turn_interrupt_evidence(InterruptEvidence::Verified {
+            missed: false,
+            status: self.verified_status(command, agent).ok().map(finish_status),
+        })
         .then_some(end)
     }
 
@@ -598,13 +619,18 @@ fn finish_failure(failure: &CommandFailure) -> FinishFailure {
 fn dispatch_key(dispatch: &CommandDispatch) -> EvidenceKey<'_> {
     EvidenceKey {
         claim: super::worker::turn_claim(&dispatch.claim),
-        dispatch: Some(DispatchStamp {
-            sequence: dispatch.operation_sequence,
-            turn: dispatch.turn_sequence,
-            generation: dispatch.runtime_generation,
-            fenced_at: &dispatch.fenced_at,
-            delivery: ledger_delivery(dispatch.delivery),
-        }),
+        dispatch: Some(dispatch_stamp(dispatch)),
+    }
+}
+
+// formal: no decision — Borrow the exact retained dispatch coordinates and delivery.
+fn dispatch_stamp(dispatch: &CommandDispatch) -> DispatchStamp<'_> {
+    DispatchStamp {
+        sequence: dispatch.operation_sequence,
+        turn: dispatch.turn_sequence,
+        generation: dispatch.runtime_generation,
+        fenced_at: &dispatch.fenced_at,
+        delivery: ledger_delivery(dispatch.delivery),
     }
 }
 

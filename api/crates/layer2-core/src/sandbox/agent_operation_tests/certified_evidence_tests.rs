@@ -160,6 +160,46 @@ impl Case {
 }
 
 #[tokio::test]
+async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end() {
+    let mut case = Case::new().await;
+    case.command.work.dispatch.as_mut().unwrap().operation_sequence = 6;
+    case.command.receipt.envelope.command = AgentCommand::Interrupt;
+    case.command.receipt.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
+    case.command.receipt.response_id = None;
+    case.command.receipt.event_cursor = 5;
+    case.command.target_turn = Some(4);
+    let delivery = |state| AgentLogKind::OperationDeliveryChanged {
+        operation_sequence: 6,
+        operation: AgentOperationKind::Interrupt,
+        state,
+    };
+    case.push(delivery(AgentOperationDelivery::DispatchFenced));
+    case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+    case.push(AgentLogKind::TurnCompleted { turn_sequence: 4 });
+    case.agent.conversation.active_turn = None;
+
+    let fold = |rows: &[AgentLogEntry]| {
+        let mut proof = CommandEvidence::new(&case.command).unwrap();
+        for entry in rows {
+            proof.observe(entry).unwrap();
+        }
+        proof
+    };
+    let proof = fold(&case.log);
+    assert_eq!(
+        proof.verified_missed_interrupt(&case.command, &case.agent),
+        case.log.last()
+    );
+    let mut active = case.agent.clone();
+    active.conversation.active_turn = Some(4);
+    assert!(proof.verified_missed_interrupt(&case.command, &active).is_none());
+    let mut late = case.log.clone();
+    late[6].kind = case.log[7].kind.clone();
+    late[7].kind = case.log[6].kind.clone();
+    assert!(fold(&late).verified_missed_interrupt(&case.command, &case.agent).is_none());
+}
+
+#[tokio::test]
 async fn interrupted_writer_recovery_matches_certified_and_full_history_in_both_orders() {
     use AgentOperationDelivery::{DispatchFenced, RecoveryRequired};
     for late_failure in [false, true] {

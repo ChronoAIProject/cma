@@ -936,4 +936,32 @@ pub open spec fn turn_task_result(expected: &[TaskPart<'_>], proposed: &[TaskPar
     equal <==> expected@.len() == proposed@.len()
         && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i))
 }
+
+pub open spec fn turn_interrupt_evidence_result(evidence: InterruptEvidence<'_>, accepted: bool) -> bool {
+    match evidence {
+        InterruptEvidence::Missed { completed, delivery, active, turn } =>
+            accepted <==> completed && delivery is WriteConfirmed && active != Some(turn),
+        InterruptEvidence::Ended {
+            interrupt, operation, retained, observed, target, status, failure, observation,
+            lease, claim, now, expiry, ready, active, runtime, turn,
+        } => {
+            let unresolved = operation.delivery is DispatchFenced || operation.delivery is RecoveryRequired;
+            let stamp = operation.sequence == retained.sequence && operation.fenced_at@ == retained.fenced_at@
+                && operation.generation == retained.generation && operation.turn == retained.turn;
+            let same = lease.agent@ == claim.agent@ && lease.command@ == claim.command@
+                && lease.holder@ == claim.holder@ && lease.fence == claim.fence;
+            let expired = now matches Some(at) && expiry matches Some(end) && at >= end;
+            accepted <==> interrupt && unresolved && operation.delivery == observed && stamp
+                && retained.delivery is DispatchFenced && target == Some(operation.turn)
+                && status is InProgress && !failure
+                && (observation is None || observation == Some(LedgerDelivery::DispatchFenced)
+                    || observation == Some(observed))
+                && same && expired && ready && active is None
+                && runtime == Some(operation.generation) && turn == Some(operation.turn)
+        }
+        InterruptEvidence::Verified { missed, status } =>
+            accepted <==> (missed && status == Some(FinishStatus::Completed))
+                || (!missed && status == Some(FinishStatus::InProgress)),
+    }
+}
 }
