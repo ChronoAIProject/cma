@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_notice_rules.rs
++++ b/src/operation_rules/startup_notice_rules.rs
+@@ -142,1 +142,1 @@
+-    matches!(stored, Some(digest) if digest == expected)
++    matches!(stored, Some(digest) if digest != expected)
