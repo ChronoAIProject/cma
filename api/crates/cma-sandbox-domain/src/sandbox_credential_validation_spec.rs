@@ -1,4 +1,4 @@
-use cma_types::has_control;
+use crate::credential_endpoint::binding_tool_endpoint_result;
 use cma_types::resource_access::{digest_rule, has_non_whitespace};
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -22,17 +22,12 @@ pub open spec fn retirement_credential_admission_result(
     }
 }
 
-pub open spec fn sandbox_tool_endpoint_result(value: &str, valid: bool) -> bool {
-    valid <==> 1 <= value.spec_bytes().len() <= 4096 && !has_control(value@)
-        && forall |i: int| 0 <= i < value@.len() ==> !(#[trigger] value@[i]).is_whitespace()
-}
-
 pub open spec fn sandbox_credential_source_result(source: CredentialSource<'_>, valid: bool) -> bool {
     valid <==> (source is Managed)
         || (source matches CredentialSource::Provided(digest) && digest_rule(digest.spec_bytes()))
         || (source matches CredentialSource::Binding { identifier_valid, endpoint }
             && identifier_valid
-            && (endpoint is None || (endpoint matches Some(url) && sandbox_tool_endpoint_result(url, true))))
+            && binding_tool_endpoint_result(endpoint, true))
 }
 
 pub open spec fn supplied_prefix() -> Seq<u8> {
@@ -53,13 +48,14 @@ pub open spec fn supplied_credential_key_result(key: Seq<u8>, expected: Seq<u8>,
 
 pub open spec fn sandbox_credential_accepts_result(source: CredentialSource<'_>, authority: &RecordedCredential<'_>, valid: bool) -> bool {
     let key = authority.provider_key.spec_bytes();
-    let supplied = authority.provider_version == 1 && authority.expiry@.len() == 0;
-    valid <==> (source is Managed && authority.expiry@.len() > 0)
-        || (supplied && sandbox_credential_source_result(source, true) && (
-            (source is Binding && supplied_credential_key_result(key, Seq::<u8>::empty(), true))
-            || (source matches CredentialSource::Provided(digest)
-                && supplied_credential_key_result(key, digest.spec_bytes(), true))
-        ))
+    let supplied = authority.provider_version == 1 && authority.expiry.spec_bytes().len() == 0;
+    valid <==> match source {
+        CredentialSource::Managed => authority.expiry.spec_bytes().len() > 0,
+        CredentialSource::Binding { .. } => supplied && sandbox_credential_source_result(source, true)
+            && supplied_credential_key_result(key, seq![], true),
+        CredentialSource::Provided(digest) => supplied && sandbox_credential_source_result(source, true)
+            && supplied_credential_key_result(key, digest.spec_bytes(), true),
+    }
 }
 
 pub open spec fn sandbox_credential_authority_result(source: CredentialSource<'_>, authority: &RecordedCredential<'_>, reserved: u64, valid: bool) -> bool {
@@ -85,6 +81,19 @@ pub open spec fn sandbox_credential_debt_result(debt: &str, current: Option<&str
 pub open spec fn sandbox_credential_work_result(fence: u64, installation: Option<&str>, valid: bool) -> bool {
     valid <==> fence > 0 && (installation is None
         || (installation matches Some(digest) && digest_rule(digest.spec_bytes())))
+}
+
+pub open spec fn sandbox_retirement_recovery_result(
+    status: SandboxStatus, held: Option<&ActiveOpLease>, managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>, valid: bool,
+) -> bool {
+    valid <==> recovery is None || (recovery matches Some(value)
+        && retirement_credential_route_result(status, held, managed, true)
+        && (value.admitted is None || (value.admitted matches Some(admitted)
+            && retirement_credential_admission_result(
+                value.newer_than_ms, value.expected_scope, value.previous_generation,
+                value.authorization_updated, &admitted, true,
+            ))))
 }
 
 }

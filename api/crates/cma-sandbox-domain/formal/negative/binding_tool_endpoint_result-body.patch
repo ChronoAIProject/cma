@@ -1,0 +1,12 @@
+--- a/src/credential_endpoint.rs
++++ b/src/credential_endpoint.rs
+@@ -20,7 +20,7 @@
+             |scalar: char| scalar.is_whitespace(),
+         )
+-        && !endpoint.chars().any(
++        && (!endpoint.chars().any(
+             #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == endpoint_control(scalar)))]
+             |scalar: char| matches!(scalar, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}'),
+-        )
++        ) || bytes.len() > 1)
+ }

@@ -1,9 +1,10 @@
 //! Validation of non-secret, durable Sandbox credential and retirement authority.
 
+use crate::credential_endpoint::valid_binding_tool_endpoint;
 use crate::lease::ActiveOpLease;
 use crate::status::SandboxStatus;
+use cma_types::nonblank;
 use cma_types::resource_access::digest_valid;
-use cma_types::{contains_control, nonblank};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -72,18 +73,6 @@ pub fn retirement_credential_admission(
     }
 }
 
-// Rule — A supplied binding endpoint is nonempty, bounded and contains no whitespace or control.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_tool_endpoint_result(value, valid)))]
-pub fn sandbox_tool_endpoint(value: &str) -> bool {
-    !value.as_bytes().is_empty()
-        && value.as_bytes().len() <= 4096
-        && !value.chars().any(
-            #[cfg_attr(verus_keep_ghost, verus_spec(space: bool => ensures space == c.is_whitespace()))]
-            |c: char| c.is_whitespace(),
-        )
-        && !contains_control(value)
-}
-
 // Rule — Validate the exact retained credential-source variant.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_credential_source_result(source, valid)))]
 pub fn sandbox_credential_source(source: CredentialSource<'_>) -> bool {
@@ -93,13 +82,7 @@ pub fn sandbox_credential_source(source: CredentialSource<'_>) -> bool {
         CredentialSource::Binding {
             identifier_valid,
             endpoint,
-        } => {
-            identifier_valid
-                && match endpoint {
-                    Some(endpoint) => sandbox_tool_endpoint(endpoint),
-                    None => true,
-                }
-        }
+        } => identifier_valid && valid_binding_tool_endpoint(endpoint),
     }
 }
 
@@ -148,8 +131,11 @@ pub fn sandbox_credential_accepts(
     match source {
         CredentialSource::Managed => !authority.expiry.as_bytes().is_empty(),
         CredentialSource::Binding { .. } => {
+            let none: &[u8] = &[];
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(none@ =~= seq![]); }
             sandbox_credential_source(source)
-                && supplied_credential_key(authority.provider_key.as_bytes(), &[])
+                && supplied_credential_key(authority.provider_key.as_bytes(), none)
                 && authority.provider_version == 1
                 && authority.expiry.as_bytes().is_empty()
         }
@@ -222,6 +208,39 @@ pub fn sandbox_credential_work(fence: u64, installation: Option<&str>) -> bool {
     fence > 0
         && match installation {
             Some(digest) => digest_valid(digest),
+            None => true,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecordedRetirementRecovery<'a> {
+    pub newer_than_ms: u64,
+    pub expected_scope: &'a [u8; 32],
+    pub previous_generation: Option<u64>,
+    pub authorization_updated: bool,
+    pub admitted: Option<RetirementCredential<'a>>,
+}
+
+// Rule — An absent recovery is allowed, while a retained one must hold the original retirement and consent.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sandbox_retirement_recovery_result(status, held, managed, recovery, valid)))]
+pub fn sandbox_retirement_recovery(
+    status: SandboxStatus,
+    held: Option<&ActiveOpLease>,
+    managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>,
+) -> bool {
+    let Some(recovery) = recovery else {
+        return true;
+    };
+    retirement_credential_route(status, held, managed)
+        && match recovery.admitted {
+            Some(admitted) => retirement_credential_admission(
+                recovery.newer_than_ms,
+                recovery.expected_scope,
+                recovery.previous_generation,
+                recovery.authorization_updated,
+                admitted,
+            ),
             None => true,
         }
 }

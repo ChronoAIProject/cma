@@ -130,6 +130,7 @@ pub fn validate_legacy_service_grants(
     let mut count = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         at <= grants.len(),
+        invalid == SandboxModelError::InvalidValue { field: "sandbox.service_access" },
         grant_stamp_valid(parent.created),
         grant_stamp_valid(parent.updated),
         created == grant_stamp_seconds(parent.created),
@@ -168,6 +169,7 @@ pub fn validate_legacy_service_grants(
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
                 assert(!legacy_grant_history_accepted(parent, grants));
+                assert(legacy_service_grants_result(parent, grants, Err(invalid)));
             }
             return Err(invalid);
         };
@@ -177,6 +179,7 @@ pub fn validate_legacy_service_grants(
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
                 assert(!legacy_grant_history_accepted(parent, grants));
+                assert(legacy_service_grants_result(parent, grants, Err(invalid)));
             }
             return Err(invalid);
         }
@@ -186,6 +189,7 @@ pub fn validate_legacy_service_grants(
                 assert(!grant_history_row(parent, grants, created, updated, at as int));
                 assert(!grant_history_prefix(parent, grants, created, updated, grants@.len() as int));
                 assert(!legacy_grant_history_accepted(parent, grants));
+                assert(legacy_service_grants_result(parent, grants, Err(invalid)));
             }
             return Err(invalid);
         };

@@ -258,3 +258,5 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod sandbox_service_rosters_client;
+
+mod credential_endpoint_client;

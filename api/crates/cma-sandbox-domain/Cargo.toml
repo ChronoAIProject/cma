@@ -49,37 +49,6 @@ items = [
     "sandbox_service_validation::sandbox_service_scope_floor",
 ]
 
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Validate stored Sandbox credential and retirement authority without secret material."
-items = [
-    "sandbox_credential_validation",
-    "sandbox_credential_validation::CredentialSource",
-    "sandbox_credential_validation::CredentialSource::Managed",
-    "sandbox_credential_validation::CredentialSource::Provided",
-    "sandbox_credential_validation::CredentialSource::Binding",
-    "sandbox_credential_validation::RecordedCredential",
-    "sandbox_credential_validation::RecordedCredential::generation",
-    "sandbox_credential_validation::RecordedCredential::provider_key",
-    "sandbox_credential_validation::RecordedCredential::provider_version",
-    "sandbox_credential_validation::RecordedCredential::expiry",
-    "sandbox_credential_validation::RecordedCredential::grant_fingerprint",
-    "sandbox_credential_validation::RetirementCredential",
-    "sandbox_credential_validation::RetirementCredential::granted_at_ms",
-    "sandbox_credential_validation::RetirementCredential::scope",
-    "sandbox_credential_validation::RetirementCredential::generation",
-    "sandbox_credential_validation::retirement_credential_route",
-    "sandbox_credential_validation::retirement_credential_admission",
-    "sandbox_credential_validation::sandbox_tool_endpoint",
-    "sandbox_credential_validation::sandbox_credential_source",
-    "sandbox_credential_validation::supplied_credential_key",
-    "sandbox_credential_validation::sandbox_credential_accepts",
-    "sandbox_credential_validation::sandbox_credential_authority",
-    "sandbox_credential_validation::sandbox_credential_access",
-    "sandbox_credential_validation::sandbox_credential_delivery",
-    "sandbox_credential_validation::sandbox_credential_debt",
-    "sandbox_credential_validation::sandbox_credential_work",
-]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -1592,4 +1561,47 @@ items = [
     "sandbox_service_rosters::scope::scope_connection_valid",
     "sandbox_service_rosters::scope::scope_runtime_services_valid",
     "sandbox_service_rosters::scope::validate_revised_service_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Sandbox credentials and binding endpoints."
+items = [
+    "credential_endpoint",
+    "credential_endpoint::valid_binding_tool_endpoint",
+    "sandbox_credential_validation",
+    "sandbox_credential_validation::CredentialSource",
+    "sandbox_credential_validation::CredentialSource::Binding",
+    "sandbox_credential_validation::CredentialSource::Binding::endpoint",
+    "sandbox_credential_validation::CredentialSource::Binding::identifier_valid",
+    "sandbox_credential_validation::CredentialSource::Managed",
+    "sandbox_credential_validation::CredentialSource::Provided",
+    "sandbox_credential_validation::CredentialSource::Provided::0",
+    "sandbox_credential_validation::RecordedCredential",
+    "sandbox_credential_validation::RecordedCredential::expiry",
+    "sandbox_credential_validation::RecordedCredential::generation",
+    "sandbox_credential_validation::RecordedCredential::grant_fingerprint",
+    "sandbox_credential_validation::RecordedCredential::provider_key",
+    "sandbox_credential_validation::RecordedCredential::provider_version",
+    "sandbox_credential_validation::RecordedRetirementRecovery",
+    "sandbox_credential_validation::RecordedRetirementRecovery::admitted",
+    "sandbox_credential_validation::RecordedRetirementRecovery::authorization_updated",
+    "sandbox_credential_validation::RecordedRetirementRecovery::expected_scope",
+    "sandbox_credential_validation::RecordedRetirementRecovery::newer_than_ms",
+    "sandbox_credential_validation::RecordedRetirementRecovery::previous_generation",
+    "sandbox_credential_validation::RetirementCredential",
+    "sandbox_credential_validation::RetirementCredential::generation",
+    "sandbox_credential_validation::RetirementCredential::granted_at_ms",
+    "sandbox_credential_validation::RetirementCredential::scope",
+    "sandbox_credential_validation::retirement_credential_admission",
+    "sandbox_credential_validation::retirement_credential_route",
+    "sandbox_credential_validation::sandbox_credential_accepts",
+    "sandbox_credential_validation::sandbox_credential_access",
+    "sandbox_credential_validation::sandbox_credential_authority",
+    "sandbox_credential_validation::sandbox_credential_debt",
+    "sandbox_credential_validation::sandbox_credential_delivery",
+    "sandbox_credential_validation::sandbox_credential_source",
+    "sandbox_credential_validation::sandbox_credential_work",
+    "sandbox_credential_validation::sandbox_retirement_recovery",
+    "sandbox_credential_validation::supplied_credential_key",
 ]

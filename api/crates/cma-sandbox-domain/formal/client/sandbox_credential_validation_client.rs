@@ -25,11 +25,6 @@ pub fn check_retirement_credential_admission(
     assert(candidate_generation == Some(8u64) && previous == Some(8u64) && updated && candidate_scope == scope@ ==> valid);
 }
 
-pub fn check_sandbox_tool_endpoint(text: &str) {
-    let valid = sandbox_tool_endpoint(text);
-    assert(text.spec_bytes().len() > 4096 ==> !valid); // checks sandbox_tool_endpoint_result with check_sandbox_tool_endpoint in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
-}
-
 pub fn check_sandbox_credential_source(source: CredentialSource<'_>) {
     let valid = sandbox_credential_source(source);
     assert(source is Managed ==> valid); // checks sandbox_credential_source_result with check_sandbox_credential_source in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
@@ -44,7 +39,7 @@ pub fn check_supplied_credential_key(key: &[u8], expected: &[u8]) {
 
 pub fn check_sandbox_credential_accepts(source: CredentialSource<'_>, authority: RecordedCredential<'_>) {
     let valid = sandbox_credential_accepts(source, authority);
-    assert(source is Managed ==> valid == (authority.expiry@.len() > 0)); // checks sandbox_credential_accepts_result with check_sandbox_credential_accepts in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
+    assert(source is Managed ==> valid == (authority.expiry.spec_bytes().len() > 0)); // checks sandbox_credential_accepts_result with check_sandbox_credential_accepts in sandbox_credential_validation::credential_sources_preserve_binding_and_provided_receipts
     assert(!(source is Managed) && authority.provider_version != 1 ==> !valid);
 }
 
@@ -75,6 +70,18 @@ pub fn check_sandbox_credential_work(fence: u64, installation: Option<&str>) {
     let valid = sandbox_credential_work(fence, installation);
     assert(fence == 0 ==> !valid); // checks sandbox_credential_work_result with check_sandbox_credential_work in sandbox_credential_validation::credential_state_preserves_delivery_generation_and_debt
     assert(fence > 0 && installation is None ==> valid);
+}
+
+pub fn check_sandbox_retirement_recovery(
+    status: SandboxStatus,
+    held: Option<&ActiveOpLease>,
+    managed: bool,
+    recovery: Option<RecordedRetirementRecovery<'_>>,
+) {
+    let ghost retained = recovery is Some;
+    let valid = sandbox_retirement_recovery(status, held, managed, recovery);
+    assert(retained && held is None ==> !valid); // checks sandbox_retirement_recovery_result with check_sandbox_retirement_recovery in sandbox_credential_validation::sandbox_retirement_keeps_the_optional_original_recovery
+    assert(!retained ==> valid);
 }
 
 }

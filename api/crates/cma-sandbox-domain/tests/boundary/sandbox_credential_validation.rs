@@ -97,12 +97,6 @@ fn retirement_credential_requires_live_managed_operation_and_original_consent() 
 #[test]
 fn credential_sources_preserve_binding_and_provided_receipts() {
     let endpoint = "https://synthetic.invalid/tool";
-    assert!(sandbox_tool_endpoint(endpoint));
-    assert!(!sandbox_tool_endpoint(
-        "https://synthetic.invalid/a\u{2003}b"
-    ));
-    assert!(!sandbox_tool_endpoint("https://synthetic.invalid/a\0b"));
-    assert!(!sandbox_tool_endpoint(&"a".repeat(4097)));
     let bound = CredentialSource::Binding {
         identifier_valid: true,
         endpoint: Some(endpoint),
@@ -142,6 +136,10 @@ fn credential_sources_preserve_binding_and_provided_receipts() {
     ));
     assert!(!sandbox_credential_accepts(
         CredentialSource::Managed,
+        receipt
+    ));
+    assert!(!sandbox_credential_accepts(
+        CredentialSource::Provided(""),
         receipt
     ));
     let managed = RecordedCredential {
@@ -189,4 +187,72 @@ fn credential_state_preserves_delivery_generation_and_debt() {
     assert!(sandbox_credential_work(1, Some(DIGEST)));
     assert!(!sandbox_credential_work(0, None));
     assert!(!sandbox_credential_work(1, Some("invalid")));
+}
+
+#[test]
+fn sandbox_retirement_keeps_the_optional_original_recovery() {
+    use SandboxStatus::{Active, Retiring};
+    let held = ActiveOpLease::successor(
+        None,
+        "retire".into(),
+        MajorOpKind::RetireSandbox,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let scope = [4; 32];
+    let foreign = [5; 32];
+    let recorded = |admitted| {
+        Some(RecordedRetirementRecovery {
+            newer_than_ms: 100,
+            expected_scope: &scope,
+            previous_generation: None,
+            authorization_updated: false,
+            admitted,
+        })
+    };
+    let admitted = |scope| {
+        Some(RetirementCredential {
+            granted_at_ms: 101,
+            scope,
+            generation: Some(1),
+        })
+    };
+    assert!(sandbox_retirement_recovery(Active, None, false, None));
+    assert!(!sandbox_retirement_recovery(
+        Active,
+        Some(&held),
+        true,
+        recorded(None)
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        None,
+        true,
+        recorded(admitted(&scope))
+    ));
+    assert!(sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(None)
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        false,
+        recorded(admitted(&scope))
+    ));
+    assert!(!sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(admitted(&foreign))
+    ));
+    assert!(sandbox_retirement_recovery(
+        Retiring,
+        Some(&held),
+        true,
+        recorded(admitted(&scope))
+    ));
 }
