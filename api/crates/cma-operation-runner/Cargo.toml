@@ -8699,6 +8699,7 @@ items = [
     "fenced_timeout::provision_pre_post_rules::PrePostObservation::Provider",
     "fenced_timeout::provision_pre_post_rules::PrePostObservation::Provider::0",
     "fenced_timeout::provision_pre_post_rules::provision_pre_post",
+    "fenced_timeout::provision_provider_failure",
     "fenced_timeout::provision_provider_failure::CreateProviderError",
     "fenced_timeout::provision_provider_failure::CreateProviderError::PromptNotWritten",
     "fenced_timeout::provision_provider_failure::CreateProviderError::InputAuthorityUnavailable",
@@ -8735,6 +8736,7 @@ items = [
     "fenced_timeout::provision_provider_failure::CreateProviderFailure::LogRetry",
     "fenced_timeout::provision_provider_failure::CreateProviderFailure::LogFatal",
     "fenced_timeout::provision_provider_failure::provision_provider_failure",
+    "fenced_timeout::cold_home_marker_observation",
     "fenced_timeout::cold_home_marker_observation::cold_home_marker_fields",
     "fenced_timeout::cold_home_marker_observation::cold_home_marker_observation",
 ]
