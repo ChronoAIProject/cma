@@ -21,6 +21,20 @@ pub open spec fn owned_pod_cohort_rule(owned: &[&str], successor: Option<&str>, 
     }
 }
 
+pub open spec fn suspended_predecessor_member_rule(
+    expected_uid: &str, expected_home: &str, expected_revision: &str,
+    observed_uid: Option<&str>, observed_home: &str, observed_revision: Option<&str>,
+    mode: Option<&str>, accepted: bool,
+) -> bool {
+    accepted <==> match (observed_uid, observed_revision, mode) {
+        (Some(uid), Some(revision), Some(mode)) =>
+            (uid@, observed_home@, revision@, mode@)
+                == (expected_uid@, expected_home@, expected_revision@, "Suspended"@)
+            && uid@.len() > 0 && revision@.len() > 0,
+        _ => false,
+    }
+}
+
 pub open spec fn replacement_observation_rule(
     old_generation: u64, new_generation: u64,
     member_version: &str, reread_version: &str, pod_uid: &str, reread_pod_uid: &str,

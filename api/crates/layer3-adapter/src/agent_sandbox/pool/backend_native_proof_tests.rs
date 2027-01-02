@@ -176,6 +176,20 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         .inspect_retained_startup_policy(handle, previous, home)
         .await
         .unwrap();
+    let mut stale_revision = stopped.clone();
+    stale_revision.resource_version.push_str("-stale");
+    pool.state.lock().unwrap().calls.clear();
+    assert!(matches!(
+        routes.verify_retained_predecessor_absent(handle, home, &stale_revision, &captured).await,
+        Err(AdapterError::Unavailable(reason)) if reason == "Suspended predecessor authority changed"
+    ));
+    assert!(pool
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call != &format!("GET {PODS}")));
     let mut orphan = original.clone();
     orphan["metadata"]["name"] = json!("previous-runtime");
     orphan["metadata"]["ownerReferences"] = json!([]);

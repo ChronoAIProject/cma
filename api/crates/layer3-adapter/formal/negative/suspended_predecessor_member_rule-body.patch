@@ -1,0 +1,6 @@
+--- a/src/provider/retained_receiver_rules.rs
++++ b/src/provider/retained_receiver_rules.rs
+@@ -89,3 +89,2 @@
+         && revision == expected_revision
+-        && mode == "Suspended"
+ }

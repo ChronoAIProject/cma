@@ -68,6 +68,28 @@ pub fn exact_owned_pod(owned: &[&str], successor: Option<&str>) -> bool {
     }
 }
 
+/// Rule — Absence must be observed on the exact suspended member, Home and provider revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suspended_predecessor_member_rule(expected_uid, expected_home, expected_revision, observed_uid, observed_home, observed_revision, mode, result)))]
+pub fn suspended_predecessor_member(
+    expected_uid: &str,
+    expected_home: &str,
+    expected_revision: &str,
+    observed_uid: Option<&str>,
+    observed_home: &str,
+    observed_revision: Option<&str>,
+    mode: Option<&str>,
+) -> bool {
+    let (Some(uid), Some(revision), Some(mode)) = (observed_uid, observed_revision, mode) else {
+        return false;
+    };
+    !expected_uid.is_empty()
+        && !expected_revision.is_empty()
+        && uid == expected_uid
+        && observed_home == expected_home
+        && revision == expected_revision
+        && mode == "Suspended"
+}
+
 /// Rule — A replacement must be newer and retain the same provider revision and Pod around the observation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, pod_uid, reread_pod_uid, result)))]
 pub fn replacement_observation(

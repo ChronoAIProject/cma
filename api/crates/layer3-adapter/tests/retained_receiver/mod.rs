@@ -1,6 +1,45 @@
 use layer3_adapter::provider::retained_receiver_rules::{exact_owned_pod, replacement_observation};
 
 #[test]
+fn absence_requires_the_exact_suspended_member() {
+    use layer3_adapter::provider::retained_receiver_rules::suspended_predecessor_member;
+    let accepts = |uid, home, revision, mode| {
+        suspended_predecessor_member("member", "home", "rev", uid, home, revision, mode)
+    };
+    assert!(accepts(
+        Some("member"),
+        "home",
+        Some("rev"),
+        Some("Suspended")
+    ));
+    assert!(!accepts(
+        Some("other"),
+        "home",
+        Some("rev"),
+        Some("Suspended")
+    ));
+    assert!(!accepts(
+        Some("member"),
+        "other",
+        Some("rev"),
+        Some("Suspended")
+    ));
+    assert!(!accepts(
+        Some("member"),
+        "home",
+        Some("old"),
+        Some("Suspended")
+    ));
+    assert!(!accepts(
+        Some("member"),
+        "home",
+        Some("rev"),
+        Some("Running")
+    ));
+    assert!(!accepts(Some("member"), "home", None, Some("Suspended")));
+}
+
+#[test]
 fn inventory_counts_a_captured_uid_or_any_member_owner() {
     use layer3_adapter::provider::retained_receiver_rules::{pod_cohort_member, PodCohortMember};
     let classify = |namespace, uid, owners: &[&str]| {

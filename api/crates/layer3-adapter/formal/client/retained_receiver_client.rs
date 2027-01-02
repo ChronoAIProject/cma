@@ -43,4 +43,26 @@ pub fn check_replacement_observation() {
     assert(!changed);
 }
 
+pub fn check_suspended_predecessor_member() {
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("home");
+        reveal_strlit("revision");
+        reveal_strlit("other");
+        reveal_strlit("Suspended");
+        reveal_strlit("Running");
+    }
+    let exact = suspended_predecessor_member(
+        "member", "home", "revision", Some("member"), "home", Some("revision"), Some("Suspended"),
+    );
+    let running = suspended_predecessor_member(
+        "member", "home", "revision", Some("member"), "home", Some("revision"), Some("Running"),
+    );
+    let changed = suspended_predecessor_member(
+        "member", "home", "revision", Some("member"), "home", Some("other"), Some("Suspended"),
+    );
+    assert(!running); // checks suspended_predecessor_member_rule with retained_receiver_client::check_suspended_predecessor_member in retained_receiver::absence_requires_the_exact_suspended_member
+    assert(exact && !changed);
+}
+
 }

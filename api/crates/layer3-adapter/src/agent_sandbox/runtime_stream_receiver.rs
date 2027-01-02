@@ -16,25 +16,27 @@ impl AgentSandboxClient {
         self.pools.member_pod_uids(member_uid, captured_uid).await
     }
 
-    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | retained_receiver::replacement_requires_a_single_owned_pod
+    // formal: blocked — Confirm the exact member, Home and suspended provider revision. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     pub(crate) async fn verify_stopped_predecessor_member(
         &self,
         runtime: &RuntimeHandle,
         home: &crate::HomeVolumeAttachment,
         stopped: &crate::RetainedStartupPolicyPredecessor,
     ) -> Result<()> {
-        let origin = self.native_runtime_home_origin(runtime, home)?;
+        self.native_runtime_home_origin(runtime, home)?;
         let member = self.pools.prove_native_home(home).await?;
-        if origin.sandbox_uid != stopped.uid
-            || home.identity()? != stopped.home_identity
-            || member.resource_version().as_deref() != Some(stopped.resource_version.as_str())
-            || stopped.resource_version.is_empty()
-            || member
+        if !crate::provider::retained_receiver_rules::suspended_predecessor_member(
+            &stopped.uid,
+            &stopped.home_identity,
+            &stopped.resource_version,
+            member.metadata.uid.as_deref(),
+            &home.identity()?,
+            member.metadata.resource_version.as_deref(),
+            member
                 .data
                 .pointer("/spec/operatingMode")
-                .and_then(|mode| mode.as_str())
-                != Some("Suspended")
-        {
+                .and_then(|mode| mode.as_str()),
+        ) {
             return Err(unavailable("Suspended predecessor authority changed"));
         }
         Ok(())

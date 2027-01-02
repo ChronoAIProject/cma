@@ -1777,6 +1777,7 @@ items = [
     "provider::retained_receiver_rules::pod_cohort_member",
     "provider::retained_receiver_rules::exact_owned_pod",
     "provider::retained_receiver_rules::replacement_observation",
+    "provider::retained_receiver_rules::suspended_predecessor_member",
     "provider::BatchSandboxReclaimer",
     "provider::BatchSandboxReclaimer::for_creator",
     "provider::BatchSandboxReclaimer::infer",
