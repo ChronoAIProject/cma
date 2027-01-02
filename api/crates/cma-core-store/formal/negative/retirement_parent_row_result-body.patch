@@ -1,0 +1,7 @@
+--- a/src/retirement_parent_row.rs
++++ b/src/retirement_parent_row.rs
+@@ -38,3 +38,3 @@
+     let lease = match lease() {
+-        RetirementParentLease::Missing | RetirementParentLease::Null => None,
++        RetirementParentLease::Missing | RetirementParentLease::Null => return Err(missing_status),
+         RetirementParentLease::Stored(value) => Some(decode_lease(value)?),

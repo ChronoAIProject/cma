@@ -9641,3 +9641,19 @@ items = [
     "retirement_child_rules::child_known_fence",
     "retirement_child_rules::retirement_child_status_fields",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the signed integrated operation rules."
+items = [
+    "retirement_parent_row",
+    "retirement_parent_row::RetirementParentLease",
+    "retirement_parent_row::RetirementParentLease::Missing",
+    "retirement_parent_row::RetirementParentLease::Null",
+    "retirement_parent_row::RetirementParentLease::Stored",
+    "retirement_parent_row::RetirementTimeRefusal",
+    "retirement_parent_row::RetirementTimeRefusal::BeforeEpoch",
+    "retirement_parent_row::RetirementTimeRefusal::Overflow",
+    "retirement_parent_row::decode_retirement_parent_row",
+    "retirement_parent_row::retirement_clock",
+]

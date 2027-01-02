@@ -1,0 +1,7 @@
+--- a/src/retirement_parent_row_spec.rs
++++ b/src/retirement_parent_row_spec.rs
+@@ -63,3 +63,3 @@
+             Err(error) => {
+-                ||| status.ensures((), None) && error == missing_status
++                ||| status.ensures((), None)
+                 ||| exists|raw: B| #[trigger] status.ensures((), Some(raw)) && {
