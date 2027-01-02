@@ -105,7 +105,14 @@ impl Agent {
                     first = Some(self.settle_claimed_interrupted_first_message(turn, at)?);
                     interruption = Some((turn, interrupted));
                 }
-                OwnerStopLogs::Publish(logs) => return Ok(logs),
+                OwnerStopLogs::Publish {
+                    interruption,
+                    following_message,
+                } => {
+                    return Ok(std::iter::once(interruption)
+                        .chain(following_message)
+                        .collect());
+                }
             }
         }
     }
