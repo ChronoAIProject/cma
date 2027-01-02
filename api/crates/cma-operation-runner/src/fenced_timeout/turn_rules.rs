@@ -2491,3 +2491,71 @@ pub fn turn_interrupt_gate(check: InterruptCheck) -> InterruptStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryBind {
+    Start { claim: bool },
+    Custody { lane: bool, agent: bool },
+    Policy { execution: bool, policy: bool },
+    Personal { sandbox: bool, personal: Option<bool> },
+    Parent { continuation: bool, retained: bool },
+    Bound { execution: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryBindStep {
+    Done,
+    ReadCustody,
+    Conflict,
+    ReadPolicy,
+    ValidateExecution,
+    ReadPersonal,
+    Corrupt,
+    ReadCommand,
+    ValidateParent,
+    Bind,
+    Audit,
+}
+
+// Rule — Preserve memory custody, authority and continuation checks before binding and auditing.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_bind_result(check, step),
+))]
+pub fn turn_memory_bind(check: MemoryBind) -> MemoryBindStep {
+    use MemoryBindStep::*;
+    match check {
+        MemoryBind::Start { claim } => if claim { ReadCustody } else { Done },
+        MemoryBind::Custody { lane, agent } => if lane && agent { ReadPolicy } else { Conflict },
+        MemoryBind::Policy { execution, policy } => {
+            if execution {
+                ValidateExecution
+            } else if policy {
+                ReadPersonal
+            } else {
+                ReadCommand
+            }
+        }
+        MemoryBind::Personal { sandbox, personal } => {
+            if !sandbox {
+                return Conflict;
+            }
+            match personal {
+                None => Corrupt,
+                Some(false) => Conflict,
+                Some(true) => ReadCommand,
+            }
+        }
+        MemoryBind::Parent { continuation, retained } => {
+            if !continuation {
+                Bind
+            } else if retained {
+                ValidateParent
+            } else {
+                Conflict
+            }
+        }
+        MemoryBind::Bound { execution } => if execution { Audit } else { Done },
+    }
+}

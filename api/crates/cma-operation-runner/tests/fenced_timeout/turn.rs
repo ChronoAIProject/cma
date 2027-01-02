@@ -1660,3 +1660,25 @@ fn interrupt_preserves_status_first_send_and_dispatch_refusal_order() {
     assert_eq!(operation(false, None), CheckParent);
     assert_eq!(operation(false, Some((LedgerDelivery::WriteConfirmed, 9))), CheckParent);
 }
+
+#[test]
+fn memory_dispatch_checks_policy_and_parent_before_audit() {
+    use MemoryBindStep::*;
+    assert_eq!(turn_memory_bind(MemoryBind::Start { claim: false }), Done);
+    assert_eq!(turn_memory_bind(MemoryBind::Start { claim: true }), ReadCustody);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: true, agent: false }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: false, agent: true }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Custody { lane: true, agent: true }), ReadPolicy);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: true, policy: true }), ValidateExecution);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: false, policy: true }), ReadPersonal);
+    assert_eq!(turn_memory_bind(MemoryBind::Policy { execution: false, policy: false }), ReadCommand);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: false, personal: None }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: None }), Corrupt);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(false) }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(true) }), ReadCommand);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: false, retained: false }), Bind);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: true, retained: false }), Conflict);
+    assert_eq!(turn_memory_bind(MemoryBind::Parent { continuation: true, retained: true }), ValidateParent);
+    assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: true }), Audit);
+    assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: false }), Done);
+}

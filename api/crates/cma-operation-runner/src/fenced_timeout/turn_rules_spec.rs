@@ -798,4 +798,25 @@ pub open spec fn turn_interrupt_gate_result(check: InterruptCheck, step: Interru
         }
     }
 }
+
+pub open spec fn turn_memory_bind_result(check: MemoryBind, step: MemoryBindStep) -> bool {
+    match check {
+        MemoryBind::Start { claim } => (step is ReadCustody && claim) || (step is Done && !claim),
+        MemoryBind::Custody { lane, agent } =>
+            (step is ReadPolicy && lane && agent) || (step is Conflict && (!lane || !agent)),
+        MemoryBind::Policy { execution, policy } =>
+            (step is ValidateExecution && execution)
+                || (step is ReadPersonal && !execution && policy)
+                || (step is ReadCommand && !execution && !policy),
+        MemoryBind::Personal { sandbox, personal } =>
+            (step is Conflict && (!sandbox || (personal matches Some(owner) && !owner)))
+                || (step is Corrupt && sandbox && personal is None)
+                || (step is ReadCommand && sandbox && (personal matches Some(owner) && owner)),
+        MemoryBind::Parent { continuation, retained } =>
+            (step is Bind && !continuation)
+                || (step is ValidateParent && continuation && retained)
+                || (step is Conflict && continuation && !retained),
+        MemoryBind::Bound { execution } => (step is Audit && execution) || (step is Done && !execution),
+    }
+}
 }
