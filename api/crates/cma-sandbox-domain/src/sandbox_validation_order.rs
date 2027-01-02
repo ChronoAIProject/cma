@@ -50,13 +50,22 @@ pub fn sandbox_validation_order<E>(
         let stage = stages[index];
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! { assert(sandbox_stage_has_one_answer(check, stage)); }
-        if let Err(error) = check(stage) {
+        let checked = check(stage);
+        if let Err(error) = checked {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(sandbox_stage_refused(check, index as int, error));
                 assert(exists |stop: int| #[trigger] sandbox_stage_refused(check, stop, error));
             }
             return Err(error);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(checked == Ok::<(), E>(()));
+            assert(stage == stages@[index as int]);
+            assert(check.ensures((stages@[index as int],), Ok::<(), E>(())));
+            assert forall |i: int| 0 <= i <= index
+                implies #[trigger] check.ensures((stages@[i],), Ok::<(), E>(())) by {}
         }
         index += 1;
     }
