@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -244,3 +244,3 @@
+ pub fn image_quiescence_required(quiescence: Option<bool>) -> bool {
+-    matches!(quiescence, Some(false))
++    quiescence.is_some()
+ }

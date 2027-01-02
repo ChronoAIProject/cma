@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -127,3 +127,3 @@
+             result == Ok(None),
+-        Err(PhaseBError::RetainedRuntimeUnverified) => result == Err(ImageRecoveryError::Unverified),
++        Err(PhaseBError::RetainedRuntimeUnverified) => result is Err,
+         Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => result == Err(ImageRecoveryError::FinalityRequired),

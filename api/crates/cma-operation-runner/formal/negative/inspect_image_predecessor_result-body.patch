@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -431,3 +431,3 @@
+ pub fn inspect_image_predecessor(action: RuntimeTransitionAction) -> bool {
+-    matches!(action, RuntimeTransitionAction::Resume)
++    matches!(action, RuntimeTransitionAction::Suspend)
+ }

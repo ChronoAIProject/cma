@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -345,3 +345,3 @@
+         (Err(error), _, _) => result == Err(error),
+-        (Ok(_), None, _) => result == Err(conflict),
++        (Ok(_), None, _) => result is Err,
+         (Ok(_), Some(_), None) => result matches Ok(PermitValidation::Ready),

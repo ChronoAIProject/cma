@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -267,3 +267,3 @@
+         ImageEffectDecision::RetryAfterSeconds(seconds) =>
+-            seconds == 1 && (error is Unavailable || error is Refused && unpublished),
++            error is Unavailable || error is Refused && unpublished,
+         ImageEffectDecision::Fatal => error is Refused && !unpublished,

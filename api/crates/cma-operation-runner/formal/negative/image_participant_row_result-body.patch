@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1506,3 +1506,3 @@
+ ) -> Option<Result<T, E>> {
+-    if count == maximum {
++    if count > maximum {
+         None

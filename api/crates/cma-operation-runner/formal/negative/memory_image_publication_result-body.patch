@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1648,3 +1648,3 @@
+                 completed: true,
+-                exact: true,
++                exact: _,
+             },

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -787,3 +787,3 @@
+     let Some(uid) = authority.uid else {
+-        return Err(conflict);
++        return Ok(PermitValidation::Ready);
+     };

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -957,3 +957,3 @@
+     match staged {
+-        Ok(Confirmed::Applied(Some(permit))) => ImagePermitStage::Commit(permit),
++        Ok(Confirmed::Replayed(Some(permit))) => ImagePermitStage::Commit(permit),
+         other => ImagePermitStage::Abort(other),

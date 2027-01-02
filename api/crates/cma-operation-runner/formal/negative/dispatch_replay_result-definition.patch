@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -638,3 +638,3 @@
+         Ok(live) => (live && result == Ok(Confirmed::Replayed(())))
+-            || (!live && result == Ok(Confirmed::Superseded)),
++            || (!live && result is Ok),
+         Err(error) => result == Err(error),

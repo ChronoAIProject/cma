@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -307,3 +307,3 @@
+         ImageRecoveryRead::Pending => ImageRecoveryStep::ReadHome,
+-        ImageRecoveryRead::Observed(Some(home)) if home == source.home => ImageRecoveryStep::Admit,
++        ImageRecoveryRead::Observed(Some(_)) => ImageRecoveryStep::Admit,
+         ImageRecoveryRead::Observed(_) => ImageRecoveryStep::Refuse,

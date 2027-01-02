@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -189,3 +189,3 @@
+         (leg, rollback),
+-        (Some(ImageLeg::Target), false) | (Some(ImageLeg::Anchor), true)
++        (Some(ImageLeg::Target), _) | (Some(ImageLeg::Anchor), true)
+     )

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1373,3 +1373,3 @@
+ pub fn image_worktree(status: WorktreeStatus, assigned: Option<&str>, agent: &str) -> bool {
+-    matches!(status, WorktreeStatus::Ready) && matches!(assigned, Some(owner) if owner == agent)
++    matches!(status, WorktreeStatus::Ready) && assigned.is_some()
+ }

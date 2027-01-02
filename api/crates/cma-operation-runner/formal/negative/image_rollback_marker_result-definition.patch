@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -451,3 +451,3 @@
+     match marker {
+-        ImageRollbackMarker::Keep => existing is Some && phase is FencingRollback,
++        ImageRollbackMarker::Keep => existing is Some,
+         ImageRollbackMarker::Record(failure) => existing == Some(failure) && phase is Executing,

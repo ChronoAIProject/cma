@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -824,3 +824,3 @@
+ pub fn stored_anchor(target: u64, generation: u64, deadline: i64) -> bool {
+-    target < u64::MAX && generation == target + 1 && deadline > 0
++    target < u64::MAX && generation == target + 1 && deadline >= 0
+ }

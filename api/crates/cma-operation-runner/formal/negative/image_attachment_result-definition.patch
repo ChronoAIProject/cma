@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -719,3 +719,3 @@
+         && (agent.conversation matches Some(id) && id@ == attachment.conversation@);
+-    &&& (result is Some <==> generation && authority && receipt)
++    &&& (result is Some ==> generation && authority && receipt)
+     &&& (result is Some ==> result == agent.generation)

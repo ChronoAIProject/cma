@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -543,3 +543,3 @@
+     let bytes = boot.spec_bytes();
+-    valid <==> digest_valid
++    valid ==> digest_valid
+         && observed.runtime@ == expected.runtime@ && observed.sandbox@ == expected.sandbox@

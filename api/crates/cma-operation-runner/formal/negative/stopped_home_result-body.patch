@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -460,3 +460,3 @@
+     match home {
+-        Some(identity) if identity == source.1 => Some(source.0),
++        Some(_) => Some(source.0),
+         _ => None,
