@@ -6,8 +6,9 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_receipt, turn_claim_window, turn_inline, turn_settlement, ClaimReceipt, ClaimWindow,
-    ClaimedTurn, ExpectedClaim, InlineObservation, InlineStep, TurnAttempt, TurnClaim, TurnClock,
+    turn_claim_receipt, turn_claim_window, turn_inline, turn_missed_claim, turn_settlement,
+    AppendWait, ClaimReceipt, ClaimWindow, ClaimedTurn, ExpectedClaim, FollowupTarget,
+    InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
     TurnReadback, TurnSettlement,
 };
 use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
@@ -496,82 +497,100 @@ impl AgentCommandWorker {
                 .await?
                 .ok_or(CommandLedgerError::NotFound)?;
             current.validate()?;
-            if current != candidate {
+            let mut read = MissedClaim {
+                unchanged: current == candidate,
+                followup: None,
+                recovery: None,
+                ready_append: None,
+                interrupt: matches!(current.receipt.envelope.command, AgentCommand::Interrupt),
+                next_check: None,
+            };
+            if turn_missed_claim(read) == MissedStep::Changed {
                 return Ok(Duration::ZERO);
             }
-            // A prior command can still hold this lane. An active parent
-            // needs no revival. The next attempt checks readiness afresh.
+            // A prior command can still hold the lane. Recover it under this
+            // observation before reading readiness or sampling the retry clock.
             let envelope = &current.receipt.envelope;
-            if let Some((agent, _)) = authority
+            if let Some((agent, parent)) = authority
                 .as_ref()
                 .and_then(|proof| proof.readiness_target(envelope))
-                .filter(|(agent, parent)| {
-                    envelope.is_interactive_followup()
-                        && parent.status == crate::sandbox::SandboxStatus::Active
-                        && agent.status == crate::sandbox::AgentStatus::Ready
-                        && agent.conversation.operation.as_ref().is_some_and(|op| {
-                            op.blocks_dispatch()
-                                && op.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
-                        })
-                })
+                .filter(|_| envelope.is_interactive_followup())
             {
-                if bounded(self.store.recover_ended_interrupt(agent)).await? {
-                    tracing::info!(
-                        event = "ended_interrupt_retired",
-                        command_id = %envelope.command_id,
-                        agent_id = %envelope.agent_id,
-                        "Retired an expired Stop after its turn ended"
-                    );
-                    return Ok(Duration::ZERO);
+                read.followup = Some(FollowupTarget {
+                    active_parent: parent.status == crate::sandbox::SandboxStatus::Active,
+                    ready_agent: agent.status == crate::sandbox::AgentStatus::Ready,
+                    blocking_interrupt: agent.conversation.operation.as_ref().is_some_and(|op| {
+                        op.blocks_dispatch()
+                            && op.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+                    }),
+                });
+                if turn_missed_claim(read) == MissedStep::ReadRecovery {
+                    read.recovery = Some(bounded(self.store.recover_ended_interrupt(agent)).await?);
+                    if turn_missed_claim(read) == MissedStep::Retired {
+                        tracing::info!(
+                            event = "ended_interrupt_retired",
+                            command_id = %envelope.command_id,
+                            agent_id = %envelope.agent_id,
+                            "Retired an expired Stop after its turn ended"
+                        );
+                        return Ok(Duration::ZERO);
+                    }
+                    self.record_wait(&current, "interrupt_recovery_unproven");
                 }
-                self.record_wait(&current, "interrupt_recovery_unproven");
             }
             if let Some(proof) = authority
                 .as_ref()
-                .filter(|proof| proof.ready_append(&current.receipt.envelope))
+                .filter(|proof| proof.ready_append(envelope))
             {
-                let reason = match proof.readiness_target(&current.receipt.envelope) {
-                    Some((agent, _))
-                        if agent
-                            .conversation
-                            .operation
-                            .as_ref()
-                            .is_some_and(|op| op.blocks_dispatch()) =>
-                    {
-                        "previous_operation"
-                    }
-                    Some((agent, _))
-                        if agent
-                            .conversation
-                            .turn_timeout
-                            .as_ref()
-                            .is_some_and(|timeout| timeout.blocks_dispatch()) =>
-                    {
-                        "turn_timeout"
-                    }
-                    Some((agent, _))
-                        if agent.conversation.queued_messages.iter().any(|item| {
-                            item.state != crate::sandbox::QueuedMessageState::Delivered
-                        }) =>
-                    {
-                        "previous_message"
-                    }
-                    _ => "lane_unclaimed",
-                };
-                self.record_wait(&current, reason);
-                return Ok(unclaimed_cooldown(
-                    &current,
-                    prepare_recheck_delay(&current),
-                ));
+                let target = proof.readiness_target(envelope);
+                read.ready_append =
+                    Some(AppendWait {
+                        operation: target.is_some_and(|(agent, _)| {
+                            agent
+                                .conversation
+                                .operation
+                                .as_ref()
+                                .is_some_and(|op| op.blocks_dispatch())
+                        }),
+                        timeout: target.is_some_and(|(agent, _)| {
+                            agent
+                                .conversation
+                                .turn_timeout
+                                .as_ref()
+                                .is_some_and(|timeout| timeout.blocks_dispatch())
+                        }),
+                        message: target.is_some_and(|(agent, _)| {
+                            agent.conversation.queued_messages.iter().any(|item| {
+                                item.state != crate::sandbox::QueuedMessageState::Delivered
+                            })
+                        }),
+                    });
             }
-            // Interrupt needs no revival. If normal preparation pacing would
-            // reach expiry, revisit the lane while its original Turn is eligible.
-            if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-                && current.queue_expired(&rfc3339_at(SystemTime::now() + UNCLAIMED_RECHECK_DELAY))
-            {
-                return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY));
+            let mut step = turn_missed_claim(read);
+            if step == MissedStep::ReadClock {
+                let next = rfc3339_at(SystemTime::now() + UNCLAIMED_RECHECK_DELAY);
+                read.next_check = Some(TurnClock {
+                    now: crate::seconds_from_rfc3339(&next),
+                    deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
+                });
+                step = turn_missed_claim(read);
             }
-            return self.prepare_unclaimed(id, current, None).await;
+            let reason = match step {
+                MissedStep::PreviousOperation => "previous_operation",
+                MissedStep::TurnTimeout => "turn_timeout",
+                MissedStep::PreviousMessage => "previous_message",
+                MissedStep::LaneUnclaimed => "lane_unclaimed",
+                MissedStep::RecheckControl => {
+                    return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY))
+                }
+                MissedStep::Prepare => return self.prepare_unclaimed(id, current, None).await,
+                _ => return Err(CommandLedgerError::Corrupt),
+            };
+            self.record_wait(&current, reason);
+            return Ok(unclaimed_cooldown(
+                &current,
+                prepare_recheck_delay(&current),
+            ));
         };
         command.validate()?;
         let lease = command
