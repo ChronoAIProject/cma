@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -101,3 +101,3 @@
+ pub fn lifecycle_update_failure(status: SandboxStatus, failed_at: Option<&str>) -> bool {
+-    !matches!(status, SandboxStatus::Rotating) || failed_at.is_none()
++    !matches!(status, SandboxStatus::Rotating) || failed_at.is_some()
+ }

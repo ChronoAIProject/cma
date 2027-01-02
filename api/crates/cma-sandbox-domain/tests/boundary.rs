@@ -958,3 +958,27 @@ mod background_checkpoint_validation;
 mod retained_checkpoint_validation;
 #[path = "boundary/retained_home_validation.rs"]
 mod retained_home_validation;
+
+#[path = "boundary/sandbox_credential_state.rs"]
+mod sandbox_credential_state;
+#[path = "boundary/sandbox_credential_validation.rs"]
+mod sandbox_credential_validation;
+
+#[path = "boundary/sandbox_entry_validation.rs"]
+mod sandbox_entry_validation;
+
+#[path = "boundary/sandbox_lifecycle_validation.rs"]
+mod sandbox_lifecycle_validation;
+
+#[path = "boundary/sandbox_runtime_validation.rs"]
+mod sandbox_runtime_validation;
+
+#[path = "boundary/sandbox_service_validation.rs"]
+mod sandbox_service_validation;
+
+#[path = "boundary/sandbox_validation_order.rs"]
+mod sandbox_validation_order;
+#[path = "boundary/sandbox_validation.rs"]
+mod sandbox_validation;
+
+mod rotation_agent_roster;

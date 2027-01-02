@@ -1,0 +1,5 @@
+--- a/src/rotation_agent_roster.rs
++++ b/src/rotation_agent_roster.rs
+@@ -41,1 +41,1 @@
+-            || row.conversation.as_bytes().len() > 512
++            || row.conversation.as_bytes().len() >= 512

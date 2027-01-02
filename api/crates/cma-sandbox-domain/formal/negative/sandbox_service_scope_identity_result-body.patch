@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation.rs
++++ b/src/sandbox_service_validation.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    managed && revision > 0 && owner == author
++    managed && revision > 1 && owner == author
+ }

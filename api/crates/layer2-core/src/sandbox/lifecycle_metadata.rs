@@ -1,17 +1,18 @@
 //! Durable Sandbox metadata for retained Home and numbered operations.
 
+use cma_sandbox_domain::lease::LeaseObservation;
+use cma_sandbox_domain::sandbox_lifecycle_validation::{
+    lifecycle_capture_stamp, lifecycle_home_recovery, lifecycle_pause, lifecycle_recovery_attempt,
+    lifecycle_retained_home, lifecycle_update_failure, numbered_lifecycle, numbered_lifecycle_home,
+    numbered_lifecycle_lease, NumberedLifecycle,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::seconds_from_rfc3339;
-
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use super::lifecycle::ActiveOpLease;
 use super::{
     Sandbox, SandboxCheckpointCapture, SandboxCheckpointHistory, SandboxModelError,
-    SandboxRotationAccounting, SandboxRuntimeProvisionReservation, SandboxStatus,
+    SandboxRotationAccounting, SandboxRuntimeProvisionReservation,
 };
-
-const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
-const MAX_PAUSED_NOTICE_BYTES: usize = 512;
 
 /// All durable lifecycle data that is not part of runtime or credential authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,21 +139,18 @@ impl Default for SandboxLifecycleMetadata {
 }
 
 impl SandboxLifecycleMetadata {
+    // formal: open — The delegated retained-state validators still need their containing proofs.
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        let numbered = sandbox.in_flight_operation().filter(|lease| {
-            matches!(
-                lease.op_kind,
-                MajorOpKind::PauseSandbox
-                    | MajorOpKind::ReviveSandbox
-                    | MajorOpKind::UpdateSandboxImage
-            )
-        });
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
-        ) {
-            self.validate_numbered_operation(sandbox, numbered.ok_or_else(invalid_lifecycle)?)?;
-        }
+        let held = sandbox.in_flight_operation().map(ActiveOpLease::observe);
+        let numbered = match numbered_lifecycle(sandbox.status, held.as_ref())
+            .map_err(|()| invalid_lifecycle())?
+        {
+            NumberedLifecycle::Outside(lease) => lease,
+            NumberedLifecycle::Required(lease) => {
+                self.validate_numbered_operation(sandbox, lease)?;
+                Some(lease)
+            }
+        };
         sandbox.validate_home_restore()?;
         sandbox.validate_retirement_archive()?;
         sandbox.validate_runtime_image_origin()?;
@@ -164,15 +162,13 @@ impl SandboxLifecycleMetadata {
         if let Some(recovery) = &self.unpublished_recovery {
             recovery.validate_for(sandbox)?;
         }
-        if self.unpublished_recovery_attempted
-            && !numbered.is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
-        {
+        if !lifecycle_recovery_attempt(self.unpublished_recovery_attempted, numbered) {
             return Err(invalid_lifecycle());
         }
         if let Some(update) = &self.runtime_update {
             update.validate()?;
             if let Some(request) = &update.request {
-                if request.failed_at.is_some() && sandbox.status == SandboxStatus::Rotating {
+                if !lifecycle_update_failure(sandbox.status, request.failed_at.as_deref()) {
                     return Err(invalid_lifecycle());
                 }
                 if let Some(retained) = &request.retained_transition {
@@ -188,62 +184,45 @@ impl SandboxLifecycleMetadata {
         }
         if let Some(recovery) = &self.home_recovery {
             recovery.validate_for(sandbox)?;
-            let operation_allows_home =
-                numbered.is_some() || sandbox.status == SandboxStatus::Paused;
-            let interrupted_pause = numbered.is_some_and(|lease| {
-                (lease.op_kind == MajorOpKind::ReviveSandbox && self.interruption.is_some())
-                    || (lease.op_kind == MajorOpKind::UpdateSandboxImage
-                        && (self.unpublished_recovery.is_some()
-                            || self.unpublished_recovery_attempted))
-            });
-            if !operation_allows_home || (recovery.resume_pause.is_some() && !interrupted_pause) {
+            if !lifecycle_home_recovery(
+                sandbox.status,
+                numbered,
+                recovery.resume_pause.as_ref(),
+                self.interruption.as_ref(),
+                self.unpublished_recovery.as_ref(),
+                self.unpublished_recovery_attempted,
+            ) {
                 return Err(invalid_lifecycle());
             }
         }
         if let Some(home) = &self.home {
             home.validate(&sandbox.id)?;
-            let released_allowed = matches!(
+            let attachment = sandbox.runtime.as_ref().and_then(|_| home.attachment());
+            if !lifecycle_retained_home(
                 sandbox.status,
-                SandboxStatus::Retiring | SandboxStatus::Retired
-            ) || (sandbox.status == SandboxStatus::Failed
-                && sandbox.runtime.is_none()
-                && home.receipt.is_none()
-                && home.native_pool.is_none());
-            if (sandbox.runtime.is_some() && home.attachment().is_none())
-                || (home.released && !released_allowed)
-                || (sandbox.status == SandboxStatus::Retired && !home.released)
-            {
+                sandbox.runtime.as_ref(),
+                attachment,
+                home.released,
+                home.receipt.as_ref(),
+                home.native_pool.as_ref(),
+            ) {
                 return Err(invalid_lifecycle());
             }
         }
-        if self.next_authority == 0
-            || self
-                .checkpoint_capture_completed_at
-                .as_deref()
-                .is_some_and(|at| seconds_from_rfc3339(at).is_none())
-        {
+        if !lifecycle_capture_stamp(
+            self.next_authority,
+            self.checkpoint_capture_completed_at.as_deref(),
+        ) {
             return Err(invalid_lifecycle());
         }
         self.checkpoints.validate()?;
         self.rotation.validate()?;
-        if paused_notice_is_invalid(self.paused_notice.as_deref()) {
-            return Err(invalid_lifecycle());
-        }
-        if self.paused_notice.is_some()
-            && !matches!(
-                sandbox.status,
-                SandboxStatus::Pausing
-                    | SandboxStatus::Paused
-                    | SandboxStatus::Reviving
-                    | SandboxStatus::Rotating
-            )
-        {
-            return Err(invalid_lifecycle());
-        }
-        if sandbox.status == SandboxStatus::Paused
-            && self.checkpoints.latest.is_none()
-            && self.home_recovery.is_none()
-        {
+        if !lifecycle_pause(
+            sandbox.status,
+            self.paused_notice.as_deref(),
+            self.checkpoints.latest.as_ref(),
+            self.home_recovery.as_ref(),
+        ) {
             return Err(invalid_lifecycle());
         }
         Ok(())
@@ -252,24 +231,20 @@ impl SandboxLifecycleMetadata {
     fn validate_numbered_operation(
         &self,
         sandbox: &Sandbox,
-        lease: &ActiveOpLease,
+        lease: &LeaseObservation<'_>,
     ) -> Result<(), SandboxModelError> {
-        if lease.op_id.trim().is_empty()
-            || lease.op_id.len() > MAX_LIFECYCLE_OPERATION_ID_BYTES
-            || lease.op_id.chars().any(char::is_control)
-            || lease.owner_member.trim().is_empty()
-            || !(1..=lease.op_fence).contains(&lease.originating_fence())
-            || lease.deadline_at_ms <= 0
-            || lease.lease_until_ms <= 0
-            || self
-                .home
-                .as_ref()
-                .is_none_or(|home| home.released || home.attachment().is_none())
-            || (matches!(
-                sandbox.status,
-                SandboxStatus::Pausing | SandboxStatus::Reviving
-            ) && self.home_recovery.is_none())
-        {
+        if !numbered_lifecycle_lease(lease) {
+            return Err(invalid_lifecycle());
+        }
+        let home = self.home.as_ref().map(|home| {
+            let attachment = if home.released {
+                None
+            } else {
+                home.attachment()
+            };
+            (home.released, attachment)
+        });
+        if !numbered_lifecycle_home(sandbox.status, home, self.home_recovery.as_ref()) {
             return Err(invalid_lifecycle());
         }
         Ok(())
@@ -285,14 +260,6 @@ impl SandboxLifecycleMetadata {
     }
 }
 
-fn paused_notice_is_invalid(notice: Option<&str>) -> bool {
-    notice.is_some_and(|notice| {
-        notice.trim().is_empty()
-            || notice.len() > MAX_PAUSED_NOTICE_BYTES
-            || notice.chars().any(char::is_control)
-    })
-}
-
 const fn invalid_lifecycle() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.lifecycle")
 }
@@ -302,7 +269,7 @@ mod tests {
     use super::*;
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
     use crate::sandbox::runtime_update_test_support::native;
-    use crate::sandbox::{SandboxHome, TypedFailure};
+    use crate::sandbox::{SandboxHome, SandboxStatus, TypedFailure};
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
     fn policy() -> HomeVolumePolicy {

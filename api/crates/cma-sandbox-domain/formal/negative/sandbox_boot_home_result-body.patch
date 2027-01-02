@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -59,3 +59,3 @@
+         Some(runtime) => Ok(runtime.boot_id.is_some()),
+-        None => Ok(false),
++        None => Ok(true),
+     }

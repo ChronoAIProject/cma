@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -151,3 +151,3 @@
+         && (!released || can_release)
+-        && (!matches!(status, SandboxStatus::Retired) || released)
++        && (!matches!(status, SandboxStatus::Retired) || !released)
+ }

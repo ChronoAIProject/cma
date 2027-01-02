@@ -1,0 +1,7 @@
+--- a/src/sandbox_validation.rs
++++ b/src/sandbox_validation.rs
+@@ -90,3 +90,3 @@
+         && nonblank(profile)
+-        && revision > 0
++        && revision > 1
+         && cma_types::resource_access::digest_valid(digest)

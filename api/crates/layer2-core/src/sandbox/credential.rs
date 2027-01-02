@@ -1,3 +1,9 @@
+use cma_sandbox_domain::sandbox_credential_state::{
+    sandbox_credential_state, CredentialState, InitialCredentialScope,
+};
+use cma_sandbox_domain::sandbox_credential_validation::{
+    sandbox_credential_accepts, sandbox_credential_source, CredentialSource, RecordedCredential,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ServiceId, SubjectId};
@@ -40,51 +46,26 @@ impl SandboxCredentialSource {
         }
     }
 
-    pub fn validate(&self) -> bool {
+    pub(super) fn validation_source(&self) -> CredentialSource<'_> {
         match self {
-            Self::Managed | Self::ManagedConnection { .. } => true,
+            Self::Managed | Self::ManagedConnection { .. } => CredentialSource::Managed,
+            Self::Provided { key_sha256 } => CredentialSource::Provided(key_sha256),
             Self::Binding {
                 binding_id,
                 tool_endpoint,
-            } => {
-                super::binding::valid_binding_id(binding_id)
-                    && tool_endpoint
-                        .as_deref()
-                        .is_none_or(super::binding::valid_tool_endpoint)
-            }
-            Self::Provided { key_sha256 } => {
-                key_sha256.len() == 64
-                    && key_sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            }
+            } => CredentialSource::Binding {
+                identifier_valid: super::binding::valid_binding_id(binding_id),
+                endpoint: tool_endpoint.as_deref(),
+            },
         }
     }
 
+    pub fn validate(&self) -> bool {
+        sandbox_credential_source(self.validation_source())
+    }
+
     pub fn accepts(&self, authority: &SandboxCredentialAuthority) -> bool {
-        match self {
-            Self::Managed | Self::ManagedConnection { .. } => !authority.expires_at.is_empty(),
-            Self::Binding { .. } => {
-                self.validate()
-                    && authority
-                        .provider_key_id
-                        .strip_prefix("provided-")
-                        .is_some_and(|hash| {
-                            hash.len() == 64
-                                && hash
-                                    .bytes()
-                                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                        })
-                    && authority.provider_state_version == 1
-                    && authority.expires_at.is_empty()
-            }
-            Self::Provided { key_sha256 } => {
-                self.validate()
-                    && authority.provider_key_id == format!("provided-{key_sha256}")
-                    && authority.provider_state_version == 1
-                    && authority.expires_at.is_empty()
-            }
-        }
+        sandbox_credential_accepts(self.validation_source(), authority.observed())
     }
 }
 
@@ -163,6 +144,18 @@ pub struct SandboxCredentialAuthority {
     pub issued_at: String,
     pub expires_at: String,
     pub grant_fingerprint: String,
+}
+
+impl SandboxCredentialAuthority {
+    fn observed(&self) -> RecordedCredential<'_> {
+        RecordedCredential {
+            generation: self.generation,
+            provider_key: &self.provider_key_id,
+            provider_version: self.provider_state_version,
+            expiry: &self.expires_at,
+            grant_fingerprint: &self.grant_fingerprint,
+        }
+    }
 }
 
 /// A provider key which must remain visible until revocation succeeds.
@@ -281,44 +274,45 @@ impl SandboxCredentialState {
         self.effective_reaches()
     }
 
+    // formal: open — Bind the original service reach and both recorded authorities to the whole credential check.
     pub fn validate(&self) -> bool {
-        let authority_valid = |authority: &SandboxCredentialAuthority| {
-            self.source.accepts(authority)
-                && authority.generation > 0
-                && authority.generation <= self.key_generation
-                && !authority.provider_key_id.trim().is_empty()
-                && authority.provider_state_version > 0
-                && authority.grant_fingerprint.len() == 64
-                && authority
-                    .grant_fingerprint
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-        };
-        self.source.validate()
-            && self
-                .source
-                .initial_connection()
-                .is_none_or(|initial| initial.selection.matches_scope(&self.reaches))
-            && (self.source.is_managed()
-                || (self.service_grants.is_empty() && self.service_scope.is_none()))
-            && self.current.as_ref().is_none_or(authority_valid)
-            && self.pending.as_ref().is_none_or(authority_valid)
-            && self.delivered == self.current.is_some()
-            && self
-                .pending
-                .as_ref()
-                .is_none_or(|pending| pending.generation == self.key_generation)
-            && self.revoke_debt.iter().all(|debt| {
-                !debt.provider_key_id.trim().is_empty()
-                    && self
-                        .current
-                        .as_ref()
-                        .is_none_or(|current| current.provider_key_id != debt.provider_key_id)
-                    && self
-                        .pending
-                        .as_ref()
-                        .is_none_or(|pending| pending.provider_key_id != debt.provider_key_id)
-            })
+        let selection = self
+            .source
+            .initial_connection()
+            .map(|initial| &initial.selection);
+        let reaches = selection.map(|_| {
+            self.reaches
+                .iter()
+                .map(ServiceId::as_str)
+                .collect::<Vec<_>>()
+        });
+        let initial = selection
+            .zip(reaches.as_deref())
+            .map(|(selection, reaches)| InitialCredentialScope {
+                service: selection.service.as_str(),
+                connection: &selection.connection_id,
+                reaches,
+            });
+        sandbox_credential_state(
+            CredentialState {
+                source: self.source.validation_source(),
+                initial,
+                grants: &self.service_grants,
+                revision: self.service_scope.as_ref(),
+                reserved_generation: self.key_generation,
+                current: self
+                    .current
+                    .as_ref()
+                    .map(SandboxCredentialAuthority::observed),
+                pending: self
+                    .pending
+                    .as_ref()
+                    .map(SandboxCredentialAuthority::observed),
+                delivered: self.delivered,
+                debts: &self.revoke_debt,
+            },
+            |debt| debt.provider_key_id.as_str(),
+        )
     }
 
     pub fn next_generation(&self) -> Option<u64> {

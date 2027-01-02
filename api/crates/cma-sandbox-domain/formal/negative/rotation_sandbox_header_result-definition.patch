@@ -1,0 +1,9 @@
+--- a/src/sandbox_validation_spec.rs
++++ b/src/sandbox_validation_spec.rs
+@@ -38,4 +38,4 @@
+ ) -> bool {
+-    valid <==> has_non_whitespace(sandbox@) && has_non_whitespace(owner@)
+-        && has_non_whitespace(profile@) && revision > 0 && digest_rule(digest.spec_bytes())
++    (has_non_whitespace(sandbox@) && has_non_whitespace(owner@)
++        && has_non_whitespace(profile@) && revision > 0 && digest_rule(digest.spec_bytes())) ==> valid
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation.rs
++++ b/src/sandbox_service_validation.rs
+@@ -88,3 +88,3 @@
+     };
+-    if total <= 32 {
++    if total < 32 {
+         Some(total)

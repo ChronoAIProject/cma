@@ -1,4 +1,9 @@
 //! Exact owner scope revisions retain runtime, home and conversation identity.
+use cma_sandbox_domain::sandbox_service_validation::{
+    sandbox_runtime_service, sandbox_service_pair, sandbox_service_scope_floor,
+    sandbox_service_scope_identity, sandbox_service_scope_stamps,
+};
+
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
 
 use super::credential::ServiceConnectionSelection;
@@ -9,15 +14,20 @@ impl Sandbox {
         let Some(scope) = &self.credential.service_scope else {
             return Ok(());
         };
-        if !self.credential.source.is_managed()
-            || scope.revision == 0
-            || scope.authorized_by != self.owner
-            || !valid_services(&scope.services)
+        if !sandbox_service_scope_identity(
+            self.credential.source.is_managed(),
+            scope.revision,
+            self.owner.as_str(),
+            scope.authorized_by.as_str(),
+        ) || !valid_services(&scope.services)
             || scope
                 .connection
                 .as_ref()
                 .is_some_and(|connection| !connection.matches_scope(&scope.services))
-            || !scope.services.windows(2).all(|pair| pair[0] < pair[1])
+            || !scope
+                .services
+                .windows(2)
+                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
             || !super::lifecycle_execution_support::valid_runtime_binding(
                 &scope.runtime,
                 &scope.runtime.bound_at,
@@ -29,23 +39,25 @@ impl Sandbox {
             || !scope
                 .runtime_services
                 .windows(2)
-                .all(|pair| pair[0] < pair[1])
-            || scope.runtime_services.iter().any(|service| {
-                let value = service.as_str();
-                value.is_empty() || value.len() > 512 || value.chars().any(char::is_control)
-            })
-            || seconds_from_rfc3339(&scope.runtime.bound_at)
-                .zip(seconds_from_rfc3339(&scope.authorized_at))
-                .is_none_or(|(bound, authorized)| bound > authorized)
-            || seconds_from_rfc3339(&scope.authorized_at)
-                .zip(seconds_from_rfc3339(&self.created_at))
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|((at, created), updated)| at < created || at > updated)
-            || scope.credential_generation_floor == 0
-            || scope.credential_generation_floor > self.credential.key_generation
-            || self.credential.service_grants.last().is_some_and(|grant| {
-                grant.credential_generation_floor >= scope.credential_generation_floor
-            })
+                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
+            || scope
+                .runtime_services
+                .iter()
+                .any(|service| !sandbox_runtime_service(service.as_str()))
+            || !sandbox_service_scope_stamps(
+                &scope.runtime.bound_at,
+                &scope.authorized_at,
+                &self.created_at,
+                &self.updated_at,
+            )
+            || !sandbox_service_scope_floor(
+                scope.credential_generation_floor,
+                self.credential.key_generation,
+                self.credential
+                    .service_grants
+                    .last()
+                    .map(|grant| grant.credential_generation_floor),
+            )
         {
             return Err(invalid());
         }
@@ -142,16 +154,14 @@ impl Sandbox {
 }
 
 fn valid_services(services: &[ServiceId]) -> bool {
-    !services.is_empty()
-        && services.len() <= 32
-        && services.iter().all(|service| {
-            let value = service.as_str();
-            !value.is_empty()
-                && value.len() <= 128
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
+    if services.is_empty() || services.len() > 32 {
+        return false;
+    }
+    let names = services
+        .iter()
+        .map(|service| service.as_str().to_owned())
+        .collect::<Vec<_>>();
+    cma_sandbox_domain::validate_access_services(&names, ()).is_ok()
 }
 
 fn invalid() -> SandboxModelError {

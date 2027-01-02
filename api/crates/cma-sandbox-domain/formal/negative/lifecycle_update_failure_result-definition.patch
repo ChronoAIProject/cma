@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn lifecycle_update_failure_result(status: SandboxStatus, failed_at: Option<&str>, valid: bool) -> bool {
+-    valid <==> !(status is Rotating && failed_at is Some)
++    valid ==> !(status is Rotating && failed_at is Some)
+ }

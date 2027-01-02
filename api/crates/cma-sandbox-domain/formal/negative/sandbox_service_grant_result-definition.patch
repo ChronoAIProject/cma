@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation_spec.rs
++++ b/src/sandbox_service_validation_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        Ok(at) => utc_text_result(grant.authorized_at, Some(at)) && service_grant_authorized(grant, at),
++        Ok(at) => utc_text_result(grant.authorized_at, Some(at)) && (service_grant_authorized(grant, at) || grant.floor == grant.previous_floor),
+         Err(()) => utc_text_result(grant.authorized_at, None) ||

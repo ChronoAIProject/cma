@@ -3,9 +3,6 @@ use crate::seconds_from_rfc3339;
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
-const MAX_RUNTIME_ID_BYTES: usize = 512;
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
-
 impl Sandbox {
     pub(super) fn apply_claimed<T>(
         &mut self,
@@ -74,17 +71,7 @@ impl Sandbox {
 }
 
 pub(super) fn valid_runtime_binding(binding: &RuntimeBinding, at: &str) -> bool {
-    binding.valid_boot_id()
-        && binding.runtime_id.trim() == binding.runtime_id
-        && !binding.runtime_id.is_empty()
-        && binding.runtime_id.len() <= MAX_RUNTIME_ID_BYTES
-        && !binding.runtime_id.chars().any(char::is_control)
-        && binding.runtime_version.trim() == binding.runtime_version
-        && !binding.runtime_version.is_empty()
-        && binding.runtime_version.len() <= MAX_RUNTIME_VERSION_BYTES
-        && !binding.runtime_version.chars().any(char::is_control)
-        && binding.bound_at == at
-        && seconds_from_rfc3339(&binding.bound_at).is_some()
+    cma_sandbox_domain::sandbox_runtime_validation::sandbox_runtime_binding(binding, at)
 }
 
 pub(super) const fn invalid_execution() -> SandboxModelError {

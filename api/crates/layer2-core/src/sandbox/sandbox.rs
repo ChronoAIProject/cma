@@ -1,5 +1,12 @@
 pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_sandbox_domain::sandbox_entry_validation::{sandbox_entry_header, SandboxEntryRefusal};
 use cma_sandbox_domain::sandbox_operation::operation_owns_work;
+use cma_sandbox_domain::sandbox_validation::{
+    sandbox_tail, SandboxHeaderRefusal, SandboxTailRefusal,
+};
+use cma_sandbox_domain::sandbox_validation_order::{
+    sandbox_validation_order, SandboxValidationStage,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -116,64 +123,95 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: open — Run the original ordered Sandbox validators through the aggregate rule.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if let Some(execution) = self.work.execution {
-            execution.validate()?;
-        }
-        if self.name.trim().is_empty() || self.name.len() > 64 {
-            return Err(SandboxModelError::invalid_value("sandbox.name"));
-        }
-        if !(1..=16).contains(&self.limits.max_workspaces)
-            || !(1..=16).contains(&self.limits.max_agents_per_workspace)
-        {
-            return Err(SandboxModelError::invalid_value("sandbox.limits"));
-        }
-        if self.revision == 0 {
-            return Err(SandboxModelError::invalid_value("sandbox.revision"));
-        }
-        if (self.status == SandboxStatus::Failed) != self.failure.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.failure"));
-        }
-        if self
-            .work
-            .retirement_credential_recovery
-            .is_some_and(|recovery| {
-                !self.allows_retirement_credential_recovery()
-                    || recovery
-                        .admitted
-                        .is_some_and(|version| !recovery.admits(version))
+        use SandboxValidationStage::*;
+        sandbox_validation_order(|stage| match stage {
+            Header => self.validate_header(),
+            RetirementRecovery => self.validate_retirement_recovery(),
+            CredentialAndWork => self.validate_credential_and_work(),
+            ServiceAccess => self.validate_service_access(),
+            Lifecycle => self.lifecycle.validate(self),
+            RuntimeGeneration => self.validate_runtime_generation(),
+            CheckpointCapture => self.validate_checkpoint_capture(),
+            Tail => self.validate_tail(),
+        })
+    }
+
+    fn validate_header(&self) -> Result<(), SandboxModelError> {
+        sandbox_entry_header(
+            self.work.execution.map(|execution| {
+                (
+                    execution.command_timeout_seconds,
+                    execution.total_timeout_seconds,
+                    execution.clone_depth,
+                )
+            }),
+            &self.name,
+            self.limits.max_workspaces,
+            self.limits.max_agents_per_workspace,
+            self.revision,
+            self.status,
+            self.failure.as_ref(),
+        )
+        .map_err(|refusal| {
+            SandboxModelError::invalid_value(match refusal {
+                SandboxEntryRefusal::Execution => "provisioning.execution",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Name) => "sandbox.name",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Limits) => "sandbox.limits",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Revision) => "sandbox.revision",
+                SandboxEntryRefusal::Header(SandboxHeaderRefusal::Failure) => "sandbox.failure",
             })
-        {
+        })
+    }
+
+    fn validate_retirement_recovery(&self) -> Result<(), SandboxModelError> {
+        use cma_sandbox_domain::sandbox_credential_validation::sandbox_retirement_recovery;
+
+        let recovery = self.work.retirement_credential_recovery.as_ref();
+        if !sandbox_retirement_recovery(
+            self.status,
+            recovery.and_then(|_| self.in_flight_operation()),
+            self.credential.source.is_managed(),
+            recovery.map(|recovery| recovery.observe()),
+        ) {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.work.retirement_credential_recovery",
             ));
         }
+        Ok(())
+    }
+
+    fn validate_credential_and_work(&self) -> Result<(), SandboxModelError> {
+        use cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work;
+
         if !self.credential.validate()
-            || self.work.next_fence == 0
-            || self
-                .work
-                .prepared_installation_digest
-                .as_ref()
-                .is_some_and(|digest| !super::store::valid_admission_fingerprint(digest))
+            || !sandbox_credential_work(
+                self.work.next_fence,
+                self.work.prepared_installation_digest.as_deref(),
+            )
         {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.credential_or_work",
             ));
         }
-        self.validate_service_access()?;
-        self.lifecycle.validate(self)?;
-        self.validate_runtime_generation()?;
-        self.validate_checkpoint_capture()?;
-        if self.status == SandboxStatus::Paused && self.runtime.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.runtime"));
-        }
-        if (self.status == SandboxStatus::Retired) != self.retired_at.is_some() {
-            return Err(SandboxModelError::invalid_value("sandbox.retired_at"));
-        }
-        if self.purge_after.is_some() && self.retired_at.is_none() {
-            return Err(SandboxModelError::invalid_value("sandbox.purge_after"));
-        }
         Ok(())
+    }
+
+    fn validate_tail(&self) -> Result<(), SandboxModelError> {
+        sandbox_tail(
+            self.status,
+            self.runtime.as_ref(),
+            self.retired_at.as_deref(),
+            self.purge_after.as_deref(),
+        )
+        .map_err(|refusal| {
+            SandboxModelError::invalid_value(match refusal {
+                SandboxTailRefusal::Runtime => "sandbox.runtime",
+                SandboxTailRefusal::Retirement => "sandbox.retired_at",
+                SandboxTailRefusal::Purge => "sandbox.purge_after",
+            })
+        })
     }
 
     pub fn transition(
@@ -231,9 +269,13 @@ impl Sandbox {
 
     /// The owner can restore revocation authority at any credential-bearing retirement step.
     pub fn allows_retirement_credential_recovery(&self) -> bool {
-        self.status == SandboxStatus::Retiring
-            && self.in_flight_operation().is_some()
-            && self.credential.source.is_managed()
+        use cma_sandbox_domain::sandbox_credential_validation::retirement_credential_route;
+
+        retirement_credential_route(
+            self.status,
+            self.in_flight_operation(),
+            self.credential.source.is_managed(),
+        )
     }
 
     /// Exhausted retirements keep their deletion intent and outstanding custody.

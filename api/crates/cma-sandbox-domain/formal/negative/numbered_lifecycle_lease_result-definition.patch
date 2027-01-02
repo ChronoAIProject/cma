@@ -1,0 +1,10 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -31,5 +31,5 @@
+ pub open spec fn numbered_lifecycle_lease_result(lease: &LeaseObservation<'_>, valid: bool) -> bool {
+-    valid <==> has_non_whitespace(lease.id@) && lease.id.spec_bytes().len() <= 256
++    (has_non_whitespace(lease.id@) && lease.id.spec_bytes().len() <= 256
+         && !has_control_character(lease.id@) && has_non_whitespace(lease.owner@)
+-        && 1 <= lease.origin <= lease.fence && lease.deadline_ms > 0 && lease.until_ms > 0
++        && 1 <= lease.origin <= lease.fence && lease.deadline_ms > 0 && lease.until_ms > 0) ==> valid
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation.rs
++++ b/src/sandbox_service_validation.rs
+@@ -138,3 +138,3 @@
+         && match prior {
+-            Some(prior) => prior < floor,
++            Some(prior) => prior <= floor,
+             None => true,

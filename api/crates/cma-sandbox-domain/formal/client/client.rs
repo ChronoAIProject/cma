@@ -262,3 +262,19 @@ mod bootstrap_inputs_client;
 mod background_checkpoint_validation_client;
 mod retained_checkpoint_validation_client;
 mod retained_home_validation_client;
+
+mod sandbox_credential_state_client;
+mod sandbox_credential_validation_client;
+
+mod sandbox_entry_validation_client;
+
+mod sandbox_lifecycle_validation_client;
+
+mod sandbox_runtime_validation_client;
+
+mod sandbox_service_validation_client;
+
+mod sandbox_validation_order_client;
+mod sandbox_validation_client;
+
+mod rotation_agent_roster_client;

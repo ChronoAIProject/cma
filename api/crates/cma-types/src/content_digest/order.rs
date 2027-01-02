@@ -54,22 +54,6 @@ pub fn sort_entries<'a, T>(entries: &mut [(&'a str, T)]) {
     );
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        proof fn exclusive(a: Seq<u8>, b: Seq<u8>)
-            ensures lex_less(a,b) ==> a != b && !lex_less(b,a),
-        {
-            if lex_less(a,b) {
-                let i = choose |i:int| first_difference(a,b,i);
-                if lex_less(b,a) {
-                    let j = choose |j:int| first_difference(b,a,j);
-                    if i < j {
-                        assert(symbol(a,i) == symbol(b,i));
-                    } else if j < i {
-                        assert(symbol(a,j) == symbol(b,j));
-                    }
-                }
-            }
-        }
-
         proof fn transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
             requires lex_less(a,b), lex_less(b,c),
             ensures lex_less(a,c),
@@ -140,8 +124,8 @@ pub fn sort_entries<'a, T>(entries: &mut [(&'a str, T)]) {
                 implies o2 == match o1 { Ordering::Less => Ordering::Greater, Ordering::Greater => Ordering::Less,
                     Ordering::Equal => Ordering::Equal }
             by {
-                exclusive(entries@[i].0.spec_bytes(),entries@[j].0.spec_bytes());
-                exclusive(entries@[j].0.spec_bytes(),entries@[i].0.spec_bytes());
+                lex_order_excludes_reverse(entries@[i].0.spec_bytes(),entries@[j].0.spec_bytes());
+                lex_order_excludes_reverse(entries@[j].0.spec_bytes(),entries@[i].0.spec_bytes());
             }
             assert forall |i:int,j:int,o1:Ordering,o2:Ordering|
                 0 <= i < entries@.len() && 0 <= j < entries@.len()
@@ -149,8 +133,8 @@ pub fn sort_entries<'a, T>(entries: &mut [(&'a str, T)]) {
                 && #[trigger] call_ensures(cmp, (&entries@[i], &entries@[j]), o2)
                 implies o1 == o2
             by {
-                exclusive(entries@[i].0.spec_bytes(),entries@[j].0.spec_bytes());
-                exclusive(entries@[j].0.spec_bytes(),entries@[i].0.spec_bytes());
+                lex_order_excludes_reverse(entries@[i].0.spec_bytes(),entries@[j].0.spec_bytes());
+                lex_order_excludes_reverse(entries@[j].0.spec_bytes(),entries@[i].0.spec_bytes());
             }
             assert forall |i:int,j:int,k:int,o1:Ordering,o2:Ordering,o3:Ordering|
                 0 <= i < entries@.len() && 0 <= j < entries@.len() && 0 <= k < entries@.len()
@@ -166,7 +150,7 @@ pub fn sort_entries<'a, T>(entries: &mut [(&'a str, T)]) {
                 if o1 == Ordering::Less && o2 == Ordering::Less {
                     transitive(a,b,c);
                 }
-                exclusive(a,c);
+                lex_order_excludes_reverse(a,c);
             }
         }
     }

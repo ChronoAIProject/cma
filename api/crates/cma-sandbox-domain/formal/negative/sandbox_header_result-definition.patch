@@ -1,0 +1,9 @@
+--- a/src/sandbox_validation_spec.rs
++++ b/src/sandbox_validation_spec.rs
+@@ -13,4 +13,4 @@
+     let failure_valid = (status is Failed) == (failure is Some);
+-    &&& ((result matches Err(SandboxHeaderRefusal::Name)) <==> !name_valid)
+-    &&& ((result matches Err(SandboxHeaderRefusal::Limits)) <==> name_valid && !limits_valid)
++    &&& ((result matches Err(SandboxHeaderRefusal::Name)) ==> !name_valid)
++    &&& ((result matches Err(SandboxHeaderRefusal::Limits)) ==> !(name_valid && limits_valid))
+     &&& ((result matches Err(SandboxHeaderRefusal::Revision)) <==> name_valid && limits_valid && revision == 0)
