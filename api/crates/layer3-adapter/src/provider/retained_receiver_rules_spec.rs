@@ -117,15 +117,29 @@ pub open spec fn retained_successor_rule(
     }
 }
 
+pub open spec fn optional_container_id(id: Option<&str>) -> Option<Seq<char>> {
+    match id {
+        Some(id) => Some(id@),
+        None => None,
+    }
+}
+
 pub open spec fn replacement_observation_rule(
     old_generation: u64, new_generation: u64,
-    member_version: &str, reread_version: &str, pod_uid: &str, reread_pod_uid: &str,
-    same_binding: bool, result: bool,
+    member_version: &str, reread_version: &str,
+    before: RetainedPodBinding<'_>, after: RetainedPodBinding<'_>, result: bool,
 ) -> bool {
-    (old_generation < new_generation && old_generation != 0
-        && member_version@.len() != 0 && pod_uid@.len() != 0
-        && (member_version@, pod_uid@) == (reread_version@, reread_pod_uid@)
-        && same_binding) == result
+    result <==> {
+        &&& 0 < old_generation < new_generation
+        &&& member_version@.len() != 0 && member_version@ == reread_version@
+        &&& before.pod_uid@.len() != 0
+        &&& (before.sandbox_name@, before.sandbox_uid@, before.pod_name@, before.pod_uid@)
+            == (after.sandbox_name@, after.sandbox_uid@, after.pod_name@, after.pod_uid@)
+        &&& (before.ipv6, before.ip_bits) == (after.ipv6, after.ip_bits)
+        &&& (before.runtime_generation, before.runtime_restart_count)
+            == (after.runtime_generation, after.runtime_restart_count)
+        &&& optional_container_id(before.runtime_container_id) == optional_container_id(after.runtime_container_id)
+    }
 }
 
 }

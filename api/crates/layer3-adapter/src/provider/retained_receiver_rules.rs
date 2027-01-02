@@ -229,22 +229,47 @@ pub fn retained_successor(
         && !captured_pod.is_empty()
 }
 
+/// The full Pod binding sampled on each side of the Runtime status exchange.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedPodBinding<'a> {
+    pub sandbox_name: &'a str,
+    pub sandbox_uid: &'a str,
+    pub pod_name: &'a str,
+    pub pod_uid: &'a str,
+    pub ipv6: bool,
+    pub ip_bits: u128,
+    pub runtime_generation: Option<u64>,
+    pub runtime_container_id: Option<&'a str>,
+    pub runtime_restart_count: Option<i32>,
+}
+
 /// Rule — A replacement must be newer and retain the same provider revision and full Pod binding around the observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, pod_uid, reread_pod_uid, same_binding, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_observation_rule(old_generation, new_generation, member_version, reread_version, before, after, result)))]
 pub fn replacement_observation(
     old_generation: u64,
     new_generation: u64,
     member_version: &str,
     reread_version: &str,
-    pod_uid: &str,
-    reread_pod_uid: &str,
-    same_binding: bool,
+    before: RetainedPodBinding<'_>,
+    after: RetainedPodBinding<'_>,
 ) -> bool {
     old_generation > 0
         && new_generation > old_generation
         && !member_version.is_empty()
         && member_version == reread_version
-        && !pod_uid.is_empty()
-        && pod_uid == reread_pod_uid
-        && same_binding
+        && !before.pod_uid.is_empty()
+        && before.sandbox_name == after.sandbox_name
+        && before.sandbox_uid == after.sandbox_uid
+        && before.pod_name == after.pod_name
+        && before.pod_uid == after.pod_uid
+        && before.ipv6 == after.ipv6
+        && before.ip_bits == after.ip_bits
+        && before.runtime_generation == after.runtime_generation
+        && match (before.runtime_container_id, after.runtime_container_id) {
+            (Some(before), Some(after)) => before == after,
+            (None, None) => true,
+            _ => false,
+        }
+        && before.runtime_restart_count == after.runtime_restart_count
 }

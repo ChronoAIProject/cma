@@ -213,9 +213,20 @@ pub fn check_workspace_pinned_stops() {
     let pause = WorkspacePinnedStop { recorded_pause: true, recorded_runtime_loss: false };
     let loss = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: true };
     let missing = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: false };
-    let complete = workspace_pinned_stops(&[pause, loss]);
-    let first_missing = workspace_pinned_stops(&[missing, loss]);
-    let last_missing = workspace_pinned_stops(&[pause, missing]);
+    let covered = [pause, loss];
+    let uncovered_first = [missing, loss];
+    let uncovered_last = [pause, missing];
+    let complete = workspace_pinned_stops(&covered);
+    let first_missing = workspace_pinned_stops(&uncovered_first);
+    let last_missing = workspace_pinned_stops(&uncovered_last);
+    proof {
+        assert forall|i: int| 0 <= i < covered@.len()
+            implies #[trigger] pinned_stop_covered(covered@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+        assert(!pinned_stop_covered(uncovered_first@[0]));
+        assert(!pinned_stop_covered(uncovered_last@[1]));
+    }
     assert(complete && !first_missing && !last_missing); // checks workspace_pinned_stops_rule with workspace_displacement_client::check_workspace_pinned_stops in workspace_displacement::resume_requires_every_pinned_workspace_stop
     let empty = workspace_pinned_stops(&[]);
     assert(empty);

@@ -213,25 +213,36 @@ fn replacement_requires_a_single_owned_pod() {
 
 #[test]
 fn replacement_requires_the_same_member_and_pod() {
-    assert!(replacement_observation(
-        4, 5, "rev", "rev", "pod", "pod", true
-    ));
-    assert!(!replacement_observation(
-        4, 4, "rev", "rev", "pod", "pod", true
-    ));
-    assert!(!replacement_observation(
-        0, 5, "rev", "rev", "pod", "pod", true
-    ));
-    assert!(!replacement_observation(
-        4, 5, "rev", "other", "pod", "pod", true
-    ));
-    assert!(!replacement_observation(
-        4, 5, "rev", "rev", "pod", "other", true
-    ));
-    assert!(!replacement_observation(4, 5, "", "", "pod", "pod", true));
-    assert!(!replacement_observation(
-        4, 5, "rev", "rev", "pod", "pod", false
-    ));
+    use layer3_adapter::provider::retained_receiver_rules::RetainedPodBinding;
+    let pod = RetainedPodBinding {
+        sandbox_name: "sandbox",
+        sandbox_uid: "member",
+        pod_name: "runtime",
+        pod_uid: "pod",
+        ipv6: false,
+        ip_bits: 1,
+        runtime_generation: Some(5),
+        runtime_container_id: Some("container"),
+        runtime_restart_count: Some(0),
+    };
+    assert!(replacement_observation(4, 5, "rev", "rev", pod, pod));
+    assert!(!replacement_observation(4, 4, "rev", "rev", pod, pod));
+    assert!(!replacement_observation(0, 5, "rev", "rev", pod, pod));
+    assert!(!replacement_observation(4, 5, "rev", "other", pod, pod));
+    assert!(!replacement_observation(4, 5, "", "", pod, pod));
+    for changed in [
+        RetainedPodBinding { sandbox_name: "other", ..pod },
+        RetainedPodBinding { sandbox_uid: "other", ..pod },
+        RetainedPodBinding { pod_name: "other", ..pod },
+        RetainedPodBinding { pod_uid: "other", ..pod },
+        RetainedPodBinding { ipv6: true, ..pod },
+        RetainedPodBinding { ip_bits: 2, ..pod },
+        RetainedPodBinding { runtime_generation: Some(6), ..pod },
+        RetainedPodBinding { runtime_container_id: None, ..pod },
+        RetainedPodBinding { runtime_restart_count: Some(1), ..pod },
+    ] {
+        assert!(!replacement_observation(4, 5, "rev", "rev", pod, changed));
+    }
 }
 
 #[test]

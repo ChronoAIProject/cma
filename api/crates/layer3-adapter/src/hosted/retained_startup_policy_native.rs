@@ -1,7 +1,7 @@
 use super::AgentSandboxBackend;
 use crate::provider::retained_receiver_rules::{
     exact_owned_pod, replacement_observation, retained_pod_capture, retained_runtime_boot,
-    retained_successor, RetainedRuntimeIdentity,
+    retained_successor, RetainedPodBinding, RetainedRuntimeIdentity,
 };
 use crate::{provider::ProviderSandboxRequest, AdapterError, Result, RuntimeHandle};
 use kube::ResourceExt as _;
@@ -199,9 +199,8 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             identity.generation,
             &version,
             &reread_version,
-            &pod.pod_uid,
-            &after.pod().pod_uid,
-            after.pod() == pod,
+            retained_pod_binding(pod),
+            retained_pod_binding(after.pod()),
         ) {
             return Err(missing());
         }
@@ -260,5 +259,24 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         self.transport
             .verify_retained_startup_policy(handle, readback)
             .await
+    }
+}
+
+// formal: blocked — Project every field of the provider Pod binding. | std::net::IpAddr | Carry the address family and exact address bits into the replacement rule. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
+fn retained_pod_binding(pod: &crate::agent_sandbox::PodBinding) -> RetainedPodBinding<'_> {
+    let (ipv6, ip_bits) = match pod.pod_ip {
+        std::net::IpAddr::V4(ip) => (false, u128::from(ip.to_bits())),
+        std::net::IpAddr::V6(ip) => (true, ip.to_bits()),
+    };
+    RetainedPodBinding {
+        sandbox_name: &pod.sandbox_name,
+        sandbox_uid: &pod.sandbox_uid,
+        pod_name: &pod.pod_name,
+        pod_uid: &pod.pod_uid,
+        ipv6,
+        ip_bits,
+        runtime_generation: pod.runtime_generation,
+        runtime_container_id: pod.runtime_container_id.as_deref(),
+        runtime_restart_count: pod.runtime_restart_count,
     }
 }

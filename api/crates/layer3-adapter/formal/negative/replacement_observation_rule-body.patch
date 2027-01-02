@@ -1,7 +1,6 @@
 --- a/src/provider/retained_receiver_rules.rs
 +++ b/src/provider/retained_receiver_rules.rs
-@@ -248,3 +248,2 @@
-         && pod_uid == reread_pod_uid
--        && same_binding
--}
-+}
+@@ -266,3 +266,2 @@
+         && before.ipv6 == after.ipv6
+-        && before.ip_bits == after.ip_bits
+         && before.runtime_generation == after.runtime_generation
