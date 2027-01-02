@@ -75,13 +75,24 @@ pub struct AgentObservations {
 impl AgentObservations {
     // formal: no decision — Pass the original observation slots to cma_sandbox_domain::agent_observations::agent_observations_empty.
     pub fn is_empty(&self) -> bool {
+        let Self {
+            metadata,
+            usage,
+            task_acceptance,
+        } = self;
+        let AgentRuntimeMetadata {
+            working_directory,
+            description,
+            description_source,
+            description_is_setup_preview,
+        } = metadata;
         cma_sandbox_domain::agent_observations::agent_observations_empty(
-            self.metadata.working_directory.as_ref(),
-            self.metadata.description.as_ref(),
-            self.metadata.description_source.as_ref(),
-            self.metadata.description_is_setup_preview,
-            self.usage.as_ref(),
-            self.task_acceptance.as_ref(),
+            working_directory.as_ref(),
+            description.as_ref(),
+            description_source.as_ref(),
+            *description_is_setup_preview,
+            usage.as_ref(),
+            task_acceptance.as_ref(),
         )
     }
 }
