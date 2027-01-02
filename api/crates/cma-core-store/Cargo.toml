@@ -6650,3 +6650,28 @@ text = "Validate every retained desktop lease field before classifying its stora
 items = [
     "sandbox_storage::desktop_lease_evidence::rules::desktop_lease_shape_from_fields",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a stored suggestion to the exact requested identity."
+items = [
+    "suggestions::rules::SuggestionIdentity",
+    "suggestions::rules::SuggestionIdentity::agent",
+    "suggestions::rules::SuggestionIdentity::owner",
+    "suggestions::rules::SuggestionIdentity::scope",
+    "suggestions::rules::SuggestionIdentity::strategy",
+    "suggestions::rules::suggestion_identity_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and classify stored task audit evidence."
+items = [
+    "task_audit::StoredEvidence",
+    "task_audit::StoredEvidence::0",
+    "task_audit::evidence_rules::StoredAuditFailure",
+    "task_audit::evidence_rules::StoredAuditFailure::Driver",
+    "task_audit::evidence_rules::StoredAuditFailure::Unavailable",
+    "task_audit::evidence_rules::StoredAuditFailure::OtherDomain",
+    "task_audit::evidence_rules::audit_evidence_failure",
+]

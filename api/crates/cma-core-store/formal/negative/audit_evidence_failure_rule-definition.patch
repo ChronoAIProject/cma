@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules_spec.rs
++++ b/src/task_audit/evidence_rules_spec.rs
+@@ -127,1 +127,1 @@
+-        &&& error is Unavailable <==> observed is Unavailable
++        &&& error is Unavailable ==> observed is Unavailable

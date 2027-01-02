@@ -149,3 +149,24 @@ pub fn suggestion_parent_fence<'a, D>(
         increment: 1,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SuggestionIdentity<'a> {
+    pub owner: &'a str,
+    pub agent: &'a str,
+    pub strategy: &'a str,
+    pub scope: SuggestionScope,
+}
+
+// Rule — A stored suggestion may answer only the requested owner, Agent, strategy, turn and answer.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures suggestion_identity_rule(stored, requested, matched)))]
+pub fn suggestion_identity_matches(
+    stored: SuggestionIdentity<'_>,
+    requested: SuggestionIdentity<'_>,
+) -> bool {
+    stored.owner == requested.owner
+        && stored.agent == requested.agent
+        && stored.strategy == requested.strategy
+        && suggestion_scope_matches(stored.scope, requested.scope)
+}

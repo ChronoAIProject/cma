@@ -328,6 +328,55 @@ fn verified_status_must_match_the_durable_status() {
 }
 
 #[test]
+fn a_stored_error_keeps_its_kind() {
+    assert_eq!(
+        audit_evidence_failure(StoredAuditFailure::Driver),
+        AuditReadError::Driver
+    );
+    assert_eq!(
+        audit_evidence_failure(StoredAuditFailure::Unavailable),
+        AuditReadError::Unavailable
+    );
+    assert_eq!(
+        audit_evidence_failure(StoredAuditFailure::OtherDomain),
+        AuditReadError::Invalid
+    );
+}
+
+#[tokio::test]
+async fn stored_evidence_is_read_through_the_lent_logs() {
+    use super::{
+        agent_log_conversation::{conversing, in_segments, row},
+        agent_log_legacy_proof::LentStore,
+        played_server::{page, refused},
+    };
+    use cma_core_store::task_audit::{AuditEvidencePort, StoredEvidence};
+
+    let (store, server) = LentStore::played(false).await;
+    let evidence = StoredEvidence(store.logs());
+    let agent = conversing(4);
+    assert_eq!(evidence.decode_agent(&row(4)).unwrap(), agent);
+    let mut session = store.session().await;
+
+    // An Agent without segments has no certified source, and a changed Agent has none to trust.
+    let source = evidence.read_source(&agent, &row(4), &mut session).await;
+    assert!(matches!(source, Ok(None)));
+    let source = evidence.read_source(&agent, &row(5), &mut session).await;
+    assert!(matches!(source, Err(AuditReadError::Invalid)));
+
+    let scan = async |answer, session: &mut _| {
+        server.lock().unwrap().find("agents", answer);
+        let scan = evidence.scan_legacy(&agent, session, |_| Ok(())).await;
+        server.lock().unwrap().finds.clear();
+        scan
+    };
+    let driver = scan(refused(), &mut session).await;
+    assert_eq!(driver, Err(AuditReadError::Driver));
+    let segmented = scan(page(vec![in_segments(row(4))]), &mut session).await;
+    assert_eq!(segmented, Err(AuditReadError::Unavailable));
+}
+
+#[test]
 fn evidence_errors_preserve_driver_and_domain_classification() {
     assert_eq!(audit_read_failure(AuditReadError::Driver), Err("database"));
     assert_eq!(
@@ -928,8 +977,8 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
     };
 
     // No command of this cohort was dispatched, so no evidence is read.
-    struct Port(Mutex<Vec<Binary>>);
-    impl AuditEvidencePort for Port {
+    struct NoEvidence;
+    impl AuditEvidencePort for NoEvidence {
         type Source = ();
 
         fn decode_agent(&self, _: &Document) -> Result<Agent, SandboxStoreError> {
@@ -960,6 +1009,7 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
             unreachable!()
         }
     }
+    struct Port(Mutex<Vec<Binary>>);
     impl AuditSnapshotPort for Port {
         async fn command_cohort_identity(
             &self,
@@ -967,9 +1017,6 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
         ) -> Result<Binary, &'static str> {
             assert_eq!(database.name(), "peer");
             self.0.lock().unwrap().pop().ok_or("no identity is planned")
-        }
-        async fn abort_snapshot(&self, session: &mut ClientSession) -> mongodb::error::Result<()> {
-            session.abort_transaction().await
         }
     }
 
@@ -1019,6 +1066,7 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
         let port = Port(Mutex::new(current.into_iter().collect()));
         let report = store
             .observe_audit_snapshot(
+                &NoEvidence,
                 &port,
                 &selection,
                 observed,
@@ -1054,12 +1102,15 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
     let peer = Peer::start([count, rows, ended]).await;
     let store = CoreStore::new(peer.client.database("peer"));
     let port = Port(Mutex::new(vec![identity(7), identity(7)]));
-    let report = store.observe_task_audit(&port, &selection).await.unwrap();
+    let report = store
+        .observe_task_audit(&NoEvidence, &port, &selection)
+        .await
+        .unwrap();
     assert_eq!(report.accepted, 1);
     assert!(port.0.lock().unwrap().is_empty());
     assert_eq!(peer.commands().len(), 3);
     let absent = store
-        .observe_task_audit(&Port(Mutex::new(vec![])), &selection)
+        .observe_task_audit(&NoEvidence, &Port(Mutex::new(vec![])), &selection)
         .await;
     assert_eq!(absent.err(), Some("database"));
     assert!(peer.commands().is_empty());

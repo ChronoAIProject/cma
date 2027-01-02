@@ -214,3 +214,22 @@ pub fn audit_observed_evidence<T, E>(evidence: Option<T>, observed: Result<(), E
         Err(_) => None,
     }
 }
+
+/// The observed class of a failure before an audit can read its evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredAuditFailure {
+    Driver,
+    Unavailable,
+    OtherDomain,
+}
+
+// Rule — A driver failure ends the audit. A store unavailable error marks unavailable evidence, and every other domain failure marks invalid evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(error => ensures audit_evidence_failure_rule(observed, error)))]
+pub fn audit_evidence_failure(observed: StoredAuditFailure) -> AuditReadError {
+    match observed {
+        StoredAuditFailure::Driver => AuditReadError::Driver,
+        StoredAuditFailure::Unavailable => AuditReadError::Unavailable,
+        StoredAuditFailure::OtherDomain => AuditReadError::Invalid,
+    }
+}

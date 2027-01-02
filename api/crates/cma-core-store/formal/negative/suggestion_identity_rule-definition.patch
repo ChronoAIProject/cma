@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -80,1 +80,1 @@
+-        matched <==> same_scope && same_row
++        matched ==> same_scope && same_row

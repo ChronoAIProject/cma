@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -232,1 +232,1 @@
+-        StoredAuditFailure::Unavailable => AuditReadError::Unavailable,
++        StoredAuditFailure::Unavailable => AuditReadError::Invalid,

@@ -13,7 +13,8 @@ pub mod parent;
 pub mod rules;
 
 use rules::{
-    suggestion_document_coordinates, suggestion_lookup, suggestion_scope_matches, SuggestionScope,
+    suggestion_document_coordinates, suggestion_identity_matches, suggestion_lookup,
+    SuggestionIdentity, SuggestionScope,
 };
 
 pub(crate) const COLLECTION: &str = "agent_suggestions";
@@ -103,7 +104,7 @@ pub fn lookup_filter(owner: &SubjectId, agent: &AgentId, scope: &AnswerContext) 
 }
 
 impl CoreStore {
-    // formal: blocked — Look up and decode the optional row; the retained and requested scope must match exactly. | MongoDB Collection and ClientSession | Decided by suggestions::rules::suggestion_lookup and suggestions::rules::suggestion_scope_matches. | suggestions::a_stored_suggestion_answers_only_its_own_turn
+    // formal: blocked — Read and decode the optional row before comparing all five coordinates to the request. | MongoDB Collection and ClientSession | Decided by suggestions::rules::suggestion_lookup and suggestions::rules::suggestion_identity_matches. | suggestions::a_stored_suggestion_answers_only_the_requested_identity
     pub async fn read_suggestion_work(
         &self,
         owner: &SubjectId,
@@ -121,7 +122,19 @@ impl CoreStore {
             return Ok(None);
         };
         let work = decode(&row)?;
-        if !suggestion_scope_matches((&work.scope).into(), scope.into()) {
+        let stored = SuggestionIdentity {
+            owner: work.owner.as_str(),
+            agent: work.agent_id.as_str(),
+            strategy: &work.strategy_version,
+            scope: (&work.scope).into(),
+        };
+        let requested = SuggestionIdentity {
+            owner: owner.as_str(),
+            agent: agent.as_str(),
+            strategy: STRATEGY_VERSION,
+            scope: scope.into(),
+        };
+        if !suggestion_identity_matches(stored, requested) {
             return Err(AgentReadError::NotFound);
         }
         Ok(Some(work))

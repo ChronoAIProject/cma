@@ -90,4 +90,14 @@ verus! {
             },
         }
     }
+
+    fn identity(stored: SuggestionIdentity<'_>, requested: SuggestionIdentity<'_>) {
+        let matched = suggestion_identity_matches(stored, requested);
+        let ghost exact = stored.owner@ == requested.owner@
+            && stored.agent@ == requested.agent@
+            && stored.strategy@ == requested.strategy@
+            && stored.scope.turn == requested.scope.turn
+            && stored.scope.answer == requested.scope.answer;
+        assert(matched == exact); // checks suggestion_identity_rule with suggestions_client::identity in suggestions::a_stored_suggestion_answers_only_the_requested_identity
+    }
 }

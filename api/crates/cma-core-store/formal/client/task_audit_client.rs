@@ -456,4 +456,11 @@ verus! {
         let cancelled = audit_response_status(AgentResponseStatus::Cancelled);
         assert(queued is Queued && running is InProgress && waiting is WaitingAction && completed is Completed && failed is Failed && cancelled is Cancelled); // checks audit_response_status_rule with task_audit_client::response_status in task_audit::each_response_status_keeps_its_audit_status
     }
+
+    fn evidence_failure() {
+        let driver = audit_evidence_failure(StoredAuditFailure::Driver);
+        let unavailable = audit_evidence_failure(StoredAuditFailure::Unavailable);
+        let damaged = audit_evidence_failure(StoredAuditFailure::OtherDomain);
+        assert(driver is Driver && unavailable is Unavailable && damaged is Invalid); // checks audit_evidence_failure_rule with task_audit_client::evidence_failure in task_audit::a_stored_error_keeps_its_kind
+    }
 }

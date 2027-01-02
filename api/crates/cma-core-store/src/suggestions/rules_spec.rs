@@ -71,4 +71,12 @@ verus! {
             },
         }
     }
+
+    pub open spec fn suggestion_identity_rule(
+        stored: SuggestionIdentity<'_>, requested: SuggestionIdentity<'_>, matched: bool,
+    ) -> bool {
+        let same_scope = stored.scope.turn == requested.scope.turn && stored.scope.answer == requested.scope.answer;
+        let same_row = stored.owner@ == requested.owner@ && stored.agent@ == requested.agent@ && stored.strategy@ == requested.strategy@;
+        matched <==> same_scope && same_row
+    }
 }

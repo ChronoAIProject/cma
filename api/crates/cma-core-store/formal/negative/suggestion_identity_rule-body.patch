@@ -1,0 +1,4 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -170,1 +169,0 @@
+-        && stored.strategy == requested.strategy

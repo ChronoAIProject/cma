@@ -276,3 +276,90 @@ async fn a_stored_suggestion_answers_only_its_own_turn() {
         assert_eq!(command.get_document("lsid").unwrap(), &session_id);
     }
 }
+
+#[tokio::test]
+async fn a_stored_suggestion_answers_only_the_requested_identity() {
+    use super::mongo_peer::{batch, Peer};
+    use cma_core_store::{
+        suggestions::{decode, document},
+        CoreStore,
+    };
+    use layer2_core::sandbox::{suggestions::SuggestionWork, AgentReadError};
+
+    let peer = Peer::start([]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let mut session = peer.client.start_session().await.unwrap();
+    let session_id = session.id().clone();
+    let work = suggestion_work();
+    let other_turn = AnswerContext {
+        turn_sequence: 2,
+        ..work.scope
+    };
+    let other_answer = AnswerContext {
+        answer_sequence: 8,
+        ..work.scope
+    };
+    for (field, changed) in [
+        (
+            "owner",
+            SuggestionWork {
+                owner: SubjectId::new("another-subject"),
+                ..work.clone()
+            },
+        ),
+        (
+            "Agent",
+            SuggestionWork {
+                agent_id: AgentId("agt_other".into()),
+                ..work.clone()
+            },
+        ),
+        (
+            "strategy",
+            SuggestionWork {
+                strategy_version: "another-strategy".into(),
+                ..work.clone()
+            },
+        ),
+        (
+            "turn",
+            SuggestionWork {
+                scope: other_turn,
+                ..work.clone()
+            },
+        ),
+        (
+            "answer",
+            SuggestionWork {
+                scope: other_answer,
+                ..work.clone()
+            },
+        ),
+    ] {
+        let row = document(&changed).unwrap();
+        assert_eq!(decode(&row).unwrap(), changed, "{field}");
+        peer.plan([batch("agent_suggestions", [row])]);
+        let result = store
+            .read_suggestion_work(&work.owner, &work.agent_id, &work.scope, &mut session)
+            .await;
+        assert_eq!(result, Err(AgentReadError::NotFound), "{field}");
+        let commands = peer.commands();
+        let [command] = commands.as_slice() else {
+            panic!("expected one read: {commands:?}");
+        };
+        assert_eq!(command.get_str("find").unwrap(), "agent_suggestions");
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            &lookup_filter(&work.owner, &work.agent_id, &work.scope)
+        );
+        assert_eq!(command.get_document("lsid").unwrap(), &session_id);
+    }
+    peer.plan([batch("agent_suggestions", [document(&work).unwrap()])]);
+    assert_eq!(
+        store
+            .read_suggestion_work(&work.owner, &work.agent_id, &work.scope, &mut session)
+            .await
+            .unwrap(),
+        Some(work)
+    );
+}

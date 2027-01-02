@@ -121,4 +121,9 @@ verus! {
         &&& (kept is Some) == (evidence is Some && observed.is_ok())
         &&& (kept is Some ==> kept == evidence)
     }
+
+    pub open spec fn audit_evidence_failure_rule(observed: StoredAuditFailure, error: AuditReadError) -> bool {
+        &&& error is Driver <==> observed is Driver
+        &&& error is Unavailable <==> observed is Unavailable
+    }
 }

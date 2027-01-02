@@ -199,6 +199,68 @@ fn retirement_expected_debts_check_every_home_reference() {
 }
 
 #[test]
+fn retirement_expected_debts_refuse_foreign_evidence_and_debts() {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke};
+
+    let origin = origin();
+    let admitted = |kind| DebtRef {
+        key: origin.debt_key(kind),
+        kind,
+        origin_fence: origin.op_fence,
+    };
+    let group = |reference| ExpectedDebtGroup::Debts {
+        debts: vec![reference],
+    };
+    let credential = admitted(CredentialRevoke);
+    let channel = admitted(ChannelUnbind);
+    let expected = ExpectedDebtGroups {
+        credential: group(credential.clone()),
+        channel: group(channel.clone()),
+        ..empty_inventory(&mut plan(&origin))
+    };
+    assert!(validate_expected_debts(&origin, &expected).is_ok());
+
+    for (case, invalid) in [
+        (
+            "no-effect ID from another group",
+            ExpectedDebtGroups {
+                home: ExpectedDebtGroup::NoEffect {
+                    evidence_id: no_effect_id(&origin, CredentialRevoke),
+                },
+                ..expected.clone()
+            },
+        ),
+        (
+            "credential debt with the wrong admission fence",
+            ExpectedDebtGroups {
+                credential: group(DebtRef {
+                    origin_fence: origin.write_fence,
+                    ..credential
+                }),
+                ..expected.clone()
+            },
+        ),
+        (
+            "channel debt with the wrong kind",
+            ExpectedDebtGroups {
+                channel: group(DebtRef {
+                    kind: CredentialRevoke,
+                    ..channel
+                }),
+                ..expected
+            },
+        ),
+    ] {
+        assert!(
+            matches!(validate_expected_debts(&origin, &invalid),
+                Err(RetirementApplyError::Domain(SandboxStoreError::Corrupt(message)))
+                    if message == "retirement expected debts disagree with the admitted operation"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn only_the_outbox_identity_duplicate_can_replay_a_retirement_body() {
     use super::super::OutboxIdentityCollision;
     use crate::store::outbox_debts::WriterError;
