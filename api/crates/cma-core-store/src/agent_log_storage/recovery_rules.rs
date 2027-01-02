@@ -50,3 +50,13 @@ pub fn successor_bound(agent: &str, head: u64, tail: Tail<'_>) -> Option<i64> {
 pub fn confirms_head<R>(successor: Option<&R>) -> bool {
     successor.is_none()
 }
+
+/// Rule — A missing terminal log entry leaves recovery unconfirmed. Preserve a present entry's exact decode result.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures recovery_tail_read_result(&observed, &read)))]
+pub fn recovery_tail_read<T, E>(observed: Option<Result<T, E>>) -> Result<Option<T>, E> {
+    match observed {
+        None => Ok(None),
+        Some(Ok(entry)) => Ok(Some(entry)),
+        Some(Err(error)) => Err(error),
+    }
+}

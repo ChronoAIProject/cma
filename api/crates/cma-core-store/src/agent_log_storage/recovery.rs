@@ -7,7 +7,7 @@ use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::TransactionLogError,
 };
-use layer2_core::ids::AgentId;
+use layer2_core::{ids::AgentId, sandbox::store::SandboxStoreError};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
@@ -17,7 +17,7 @@ use mongodb::{
 #[path = "recovery_rules.rs"]
 pub mod rules;
 
-// formal: core — Confirm the original terminal log head on one caller session. | BSON and MongoDB driver | Run the admitted reads in order and preserve driver refusal. | agent_log_storage::recovery::rules::successor_bound
+// formal: core — Confirm the original terminal log head on one caller session. | BSON and MongoDB driver | Run the admitted reads in order and preserve driver and codec refusals through recovery_tail_read. | agent_log_storage::recovery::rules::successor_bound
 pub async fn exact_recovery_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &AgentId,
@@ -25,20 +25,22 @@ pub async fn exact_recovery_head<A: Sync, P: ReadPort>(
     row: &Document,
     session: &mut ClientSession,
 ) -> Result<bool, TransactionLogError> {
-    use rules::{FirstRead, Tail};
+    use rules::{recovery_tail_read, FirstRead, Tail};
 
     let bound = match rules::first_read(head, row.contains_key(QUARANTINE_FIELD)) {
         FirstRead::Refuse => return Ok(false),
         FirstRead::LookForSuccessor => None,
         FirstRead::ReadTail(sequence) => {
             let point = doc! { "_id": log_id(agent, sequence) };
-            let Some(raw) = point_read(store, point, false, session, false).await? else {
-                return Ok(false);
-            };
-            let Ok(document) = Document::try_from(&raw) else {
-                return Ok(false);
-            };
-            let Ok(entry) = read_entry(&document) else {
+            let decoded = point_read(store, point, false, session, false)
+                .await?
+                .map(|raw| {
+                    let document = Document::try_from(&raw)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    let entry = read_entry(&document)?;
+                    Ok::<_, SandboxStoreError>((document, entry))
+                });
+            let Some((document, entry)) = recovery_tail_read(decoded)? else {
                 return Ok(false);
             };
             let tail = Tail {
