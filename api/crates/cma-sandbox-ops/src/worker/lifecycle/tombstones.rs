@@ -125,4 +125,25 @@ mod tests {
             Ordering::Less
         );
     }
+
+    #[test]
+    fn reopen_tombstones_keep_distinct_incarnations_of_one_directory() {
+        let entries = [
+            ("home", "/", "a"),
+            ("home", "/", "a"),
+            ("home", "/", "b"),
+            ("home", "/new", "b"),
+        ];
+        let expected = vec![entries[0], entries[2], entries[3]];
+        assert_eq!(normalize_tombstones("home", entries.to_vec()), Some(expected));
+        assert_eq!(normalize_tombstones("home", Vec::new()), Some(Vec::new()));
+        for invalid in [
+            ("other", "/", "b"),
+            ("home", "/", ""),
+            ("home", "a", "a"),
+            ("home", "", "a"),
+        ] {
+            assert_eq!(normalize_tombstones("home", vec![entries[0], invalid]), None);
+        }
+    }
 }

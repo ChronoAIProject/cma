@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -890,2 +890,1 @@
+@@ -854,2 +854,1 @@
  pub open spec fn retained_reopen_paused_rule(statuses: Seq<AgentStatus>, selected: Seq<usize>) -> bool {
 -    &&& selected == retained_paused_prefix(statuses, statuses.len() as int)

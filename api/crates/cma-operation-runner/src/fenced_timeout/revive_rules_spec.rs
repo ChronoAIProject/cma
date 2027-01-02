@@ -814,42 +814,6 @@ pub open spec fn retained_reopen_roster_rule<A, P>(
         ==> #[trigger] retained_reopen_roster_row(sandbox, ordered, i))
 }
 
-pub open spec fn valid_reopen_tombstone(home: &str, entry: (&str, &str, &str)) -> bool {
-    let path = vstd::utf8::encode_utf8(entry.0@);
-    entry.2@ == home@ && entry.1@.len() > 0 && path.len() > 0 && path[0] == b'/'
-}
-
-pub open spec fn valid_reopen_tombstones(home: &str, entries: Seq<(&str, &str, &str)>, end: int) -> bool {
-    forall |i: int| 0 <= i < end ==> valid_reopen_tombstone(home, #[trigger] entries[i])
-}
-
-pub open spec fn retained_directory_prefix(entries: Seq<(&str, &str, &str)>, end: int) -> Seq<usize>
-    decreases end,
-{
-    if end <= 0 {
-        Seq::empty()
-    } else {
-        let index = end - 1;
-        let previous = retained_directory_prefix(entries, index);
-        if index == 0 || (entries[index - 1].0@, entries[index - 1].1@)
-            != (entries[index].0@, entries[index].1@) {
-            previous.push(index as usize)
-        } else {
-            previous
-        }
-    }
-}
-
-pub open spec fn retained_reopen_tombstones_rule(
-    home: &str, entries: Seq<(&str, &str, &str)>, result: Option<Vec<usize>>,
-) -> bool {
-    &&& (result is Some <==> valid_reopen_tombstones(home, entries, entries.len() as int))
-    &&& (result matches Some(positions) ==> positions@ == retained_directory_prefix(entries, entries.len() as int))
-    &&& (result matches Some(positions) ==> forall |i: int| 0 <= i < positions@.len()
-        ==> #[trigger] positions@[i] < entries.len())
-}
-
-
 pub open spec fn retained_reopen_verify_rule<E>(
     observed: ReopenVerification<'_, E>, step: ReopenVerificationStep<E>,
 ) -> bool {

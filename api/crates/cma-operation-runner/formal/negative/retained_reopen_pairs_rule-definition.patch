@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -874,2 +874,1 @@
+@@ -838,2 +838,1 @@
      &&& (pairs.len() == positions.len() || pairs.len() == outcomes.len())
 -    &&& forall |i: int| 0 <= i < pairs.len() ==> #[trigger] pairs[i] == (&positions[i], &outcomes[i])

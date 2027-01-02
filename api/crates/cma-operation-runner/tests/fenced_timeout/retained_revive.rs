@@ -1892,33 +1892,6 @@ fn reopen_roster_keeps_every_agent_and_plan_in_order() {
 }
 
 #[test]
-fn reopen_tombstones_keep_distinct_incarnations_of_one_directory() {
-    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_tombstones;
-    let entries = [
-        ("/", "a", "home"),
-        ("/", "a", "home"),
-        ("/", "b", "home"),
-        ("/new", "b", "home"),
-    ];
-    assert_eq!(
-        retained_reopen_tombstones("home", &entries),
-        Some(vec![0, 2, 3])
-    );
-    assert_eq!(retained_reopen_tombstones("home", &[]), Some(Vec::new()));
-    for invalid in [
-        ("/", "b", "other"),
-        ("/", "", "home"),
-        ("a", "a", "home"),
-        ("", "a", "home"),
-    ] {
-        assert_eq!(
-            retained_reopen_tombstones("home", &[entries[0], invalid]),
-            None
-        );
-    }
-}
-
-#[test]
 fn reopen_verification_preserves_custody_and_wire_refusals() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         retained_reopen_verify, ReopenVerification, ReopenVerificationStep, RetainedReopenAttempt,

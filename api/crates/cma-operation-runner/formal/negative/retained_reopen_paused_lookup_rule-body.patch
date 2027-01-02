@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -2064,3 +2064,4 @@
+@@ -2022,3 +2022,4 @@
          slot += 1;
      }
 -    (count, selected)

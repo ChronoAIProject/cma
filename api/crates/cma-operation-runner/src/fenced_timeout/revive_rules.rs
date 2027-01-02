@@ -1593,48 +1593,6 @@ pub fn retained_reopen_roster<A, P>(
     true
 }
 
-/// Rule — Validate every directory against the held Home and retain the
-/// first of each exact (path, incarnation) pair from the ordered input.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_reopen_tombstones_rule(home, entries@, result)))]
-pub fn retained_reopen_tombstones(
-    home: &str,
-    entries: &[(&str, &str, &str)],
-) -> Option<Vec<usize>> {
-    let mut positions = Vec::new();
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
-        index <= entries.len(),
-        valid_reopen_tombstones(home, entries@, index as int),
-        positions@ == retained_directory_prefix(entries@, index as int),
-        forall |i: int| 0 <= i < positions@.len() ==> #[trigger] positions@[i] < index,
-        decreases entries.len() - index,
-    ))]
-    while index < entries.len() {
-        let (path, incarnation, stored_home) = entries[index];
-        let bytes = path.as_bytes();
-        if stored_home != home || incarnation.is_empty() || bytes.is_empty() || bytes[0] != b'/' {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(!valid_reopen_tombstone(home, entries@[index as int]));
-                assert(!valid_reopen_tombstones(home, entries@, entries@.len() as int));
-            }
-            return None;
-        }
-        if index == 0 || entries[index - 1].0 != path || entries[index - 1].1 != incarnation {
-            positions.push(index);
-        }
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            reveal_with_fuel(retained_directory_prefix, 2);
-            assert(valid_reopen_tombstone(home, entries@[index as int]));
-            assert(valid_reopen_tombstones(home, entries@, index as int + 1));
-            assert(positions@ == retained_directory_prefix(entries@, index as int + 1));
-        }
-        index += 1;
-    }
-    Some(positions)
-}
-
 /// The same live guard runs before examining the response and its positions.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReopenVerification<'a, E> {

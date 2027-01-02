@@ -1190,34 +1190,6 @@ pub fn check_retained_reopen_roster() {
     assert(order); // checks retained_reopen_roster_rule with revive_client::check_retained_reopen_roster in fenced_timeout::retained_revive::reopen_roster_keeps_every_agent_and_plan_in_order
 }
 
-pub fn check_retained_reopen_tombstones() {
-    use cma_operation_runner::fenced_timeout::revive_rules::{
-        retained_reopen_tombstones, retained_directory_prefix,
-    };
-    proof! {
-        reveal_strlit("/");
-        reveal_strlit("a");
-        reveal_strlit("b");
-        reveal_strlit("home");
-        reveal_strlit("other");
-        assert("a"@[0] != "b"@[0]);
-        assert("home"@.len() != "other"@.len());
-        assert(vstd::utf8::encode_utf8("/"@) == seq![47u8]);
-    }
-    let entries = [("/", "a", "home"), ("/", "a", "home"), ("/", "b", "home")];
-    let kept = retained_reopen_tombstones("home", &entries);
-    let foreign = retained_reopen_tombstones("home", &[("/", "a", "home"), ("/", "b", "other")]);
-    let missing = retained_reopen_tombstones("home", &[("/", "", "home")]);
-    let relative = retained_reopen_tombstones("home", &[("a", "a", "home")]);
-    proof! { reveal_with_fuel(retained_directory_prefix, 5); reveal_strlit(""); }
-    let ghost exact = match &kept {
-        Some(positions) => positions@ == seq![0usize, 2usize],
-        None => kept is Some,
-    };
-    assert(exact && foreign is None && missing is None && relative is None); // checks retained_reopen_tombstones_rule with revive_client::check_retained_reopen_tombstones in fenced_timeout::retained_revive::reopen_tombstones_keep_distinct_incarnations_of_one_directory
-}
-
-
 pub fn check_retained_reopen_verify(
     live: &cma_sandbox_domain::lease::ActiveOpLease,
     moved: &cma_sandbox_domain::lease::ActiveOpLease,

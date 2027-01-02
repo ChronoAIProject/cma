@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -908,2 +908,2 @@
+@@ -872,2 +872,2 @@
              let exact = revive_participant_roster_rule(sandbox, paused_count, positions@, true);
 -            &&& (step == ReopenPublicationStep::Publish(material) <==> exact)
 +            &&& (step is Publish <==> exact)

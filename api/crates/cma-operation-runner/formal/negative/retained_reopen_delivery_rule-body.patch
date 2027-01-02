@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -1852,2 +1852,5 @@
+@@ -1810,2 +1810,5 @@
          ReopenDelivery::Completed(None) => Lost,
 -        ReopenDelivery::Confirmed(Ok(Some(Ok(receipt)))) => Return(receipt),
 +        ReopenDelivery::Confirmed(Ok(Some(Ok(receipt)))) => {

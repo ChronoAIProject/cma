@@ -265,7 +265,6 @@ items = [
     "fenced_timeout::revive_rules::ReopenRosterRow",
     "fenced_timeout::revive_rules::retained_reopen_construction",
     "fenced_timeout::revive_rules::retained_reopen_roster",
-    "fenced_timeout::revive_rules::retained_reopen_tombstones",
     "fenced_timeout::remove_workspace_rules::removal_offline_offer",
     "fenced_timeout::revive_caller_rules",
     "fenced_timeout::revive_caller_rules::RetainedSuccessor",
