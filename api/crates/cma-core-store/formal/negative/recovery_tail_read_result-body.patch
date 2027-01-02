@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules.rs
++++ b/src/agent_log_storage/recovery_rules.rs
+@@ -59,3 +59,3 @@
+         Some(Ok(entry)) => Ok(Some(entry)),
+-        Some(Err(error)) => Err(error),
++        Some(Err(_)) => Ok(None),
+     }

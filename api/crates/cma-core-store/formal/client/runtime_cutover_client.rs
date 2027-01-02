@@ -12,10 +12,13 @@ pub fn check_cutover_step() {
 }
 
 pub fn check_retained_row() {
-    let held = retained_row(true, Some(7u64));
-    let ready = retained_row(false, Some(7u64));
-    let damaged = retained_row::<u64>(false, None);
-    assert(held is Held && ready == RetainedRow::Ready(7u64) && damaged is Damaged); // checks retained_row_rule with runtime_cutover_client::check_retained_row in runtime_cutover::a_held_row_is_skipped_even_when_it_can_be_read
+    let held = retained_row(true, Ok::<_, u8>(7u64));
+    let held_unreadable = retained_row::<u64, _>(true, Err(19u8));
+    let ready = retained_row(false, Ok::<_, u8>(7u64));
+    let refused = retained_row::<u64, _>(false, Err(29u8));
+    let ghost exact = held is Held && held_unreadable is Held
+        && ready == RetainedRow::Ready(7u64) && refused == RetainedRow::Refused(29u8);
+    assert(exact); // checks retained_row_rule with runtime_cutover_client::check_retained_row in runtime_cutover::a_held_row_is_skipped_even_when_it_can_be_read
 }
 
 pub fn check_receipt_reply() {

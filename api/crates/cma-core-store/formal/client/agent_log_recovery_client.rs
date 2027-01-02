@@ -1,5 +1,5 @@
 use cma_core_store::agent_log_storage::recovery::rules::{
-    confirms_head, first_read, successor_bound, FirstRead, Tail,
+    confirms_head, first_read, recovery_tail_read, successor_bound, FirstRead, Tail,
 };
 use vstd::prelude::*;
 
@@ -32,6 +32,14 @@ pub fn a_present_successor_refuses_confirmation() {
     let empty = confirms_head(None::<&u64>);
     let present = confirms_head(Some(&8u64));
     assert(empty && !present); // checks recovery_head_confirmation with agent_log_recovery_client::a_present_successor_refuses_confirmation in agent_log_strand_c::agent_log_recovery::terminal_recovery_preserves_the_read_order_and_filters
+}
+
+pub fn missing_tail_and_a_decode_error_are_distinct() {
+    let missing = recovery_tail_read::<u8, u8>(None);
+    let decoded = recovery_tail_read(Some(Ok::<u8, u8>(11)));
+    let corrupt = recovery_tail_read::<u8, u8>(Some(Err(13)));
+    let ghost exact = missing == Ok(None) && decoded == Ok(Some(11)) && corrupt == Err(13);
+    assert(exact); // checks recovery_tail_read_result with agent_log_recovery_client::missing_tail_and_a_decode_error_are_distinct in agent_log_strand_c::agent_log_recovery::terminal_recovery_preserves_the_read_order_and_filters
 }
 
 }

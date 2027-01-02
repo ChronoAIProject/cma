@@ -96,7 +96,6 @@ async fn terminal_recovery_preserves_the_read_order_and_filters() {
         None,
         Some(log_row("agt_other", 7)),
         Some(log_row("agt_fixture", 6)),
-        Some(doc! {}),
         Some(quarantined),
     ] {
         supply(&server, [invalid]);
@@ -107,4 +106,16 @@ async fn terminal_recovery_preserves_the_read_order_and_filters() {
         );
         assert_eq!(reads(&server, &session), [(tail.clone(), false)]);
     }
+
+    let malformed = doc! {"_id": "agt_fixture:00000000000000000007"};
+    let expected = cma_core_store::agent_log_codec::read_entry(&malformed)
+        .unwrap_err()
+        .to_string();
+    supply(&server, [Some(malformed)]);
+    assert!(matches!(
+        exact_recovery_head(store.logs(), &agent, 7, &aggregate, &mut session).await,
+        Err(cma_core_store::agent_log_segments::TransactionLogError::Domain(error))
+            if error.to_string() == expected
+    ));
+    assert_eq!(reads(&server, &session), [(tail, false)]);
 }
