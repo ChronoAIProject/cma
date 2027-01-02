@@ -12,7 +12,7 @@ pub fn a_retired_status_is_one_of_three(open: &str)
     let deleted = retired_status("deleted");
     let removed = retired_status("removed");
     let other = retired_status(open);
-    assert(retired && deleted && removed && !other); // checks retired_status_rule as log-retirement-status with log_retirement_client::a_retired_status_is_one_of_three in agent_log_retirement::a_retired_status_is_one_of_three
+    assert(retired && deleted && removed && !other);
 }
 
 pub fn an_agent_is_closed_once_by_its_own_deletion(operation: &[u8], empty: &[u8], open: &str, agent: &str, stranger: &str)
@@ -42,13 +42,13 @@ pub fn a_retirement_takes_the_next_fence() {
     let negative = retirement_fence(StoredLease::Fence(-1));
     let unfenced = retirement_fence(StoredLease::Unfenced);
     let other = retirement_fence(StoredLease::Other);
-    assert(first == Ok::<_, FenceRefusal>(RetirementFence { current: None, next: 1 }) && zero == Ok::<_, FenceRefusal>(RetirementFence { current: Some(0), next: 1 }) && next == Ok::<_, FenceRefusal>(RetirementFence { current: Some(7), next: 8 }) && last == Err::<RetirementFence, _>(FenceRefusal::Exhausted) && negative == Err::<RetirementFence, _>(FenceRefusal::InvalidFence) && unfenced == Err::<RetirementFence, _>(FenceRefusal::InvalidFence) && other == Err::<RetirementFence, _>(FenceRefusal::InvalidLease)); // checks retirement_fence_rule as log-retirement-fence with log_retirement_client::a_retirement_takes_the_next_fence in agent_log_retirement::a_retirement_takes_the_next_fence
+    assert(first == Ok::<_, FenceRefusal>(RetirementFence { current: None, next: 1 }) && zero == Ok::<_, FenceRefusal>(RetirementFence { current: Some(0), next: 1 }) && next == Ok::<_, FenceRefusal>(RetirementFence { current: Some(7), next: 8 }) && last == Err::<RetirementFence, _>(FenceRefusal::Exhausted) && negative == Err::<RetirementFence, _>(FenceRefusal::InvalidFence) && unfenced == Err::<RetirementFence, _>(FenceRefusal::InvalidFence) && other == Err::<RetirementFence, _>(FenceRefusal::InvalidLease));
 }
 
 pub fn a_retirement_writes_only_the_row_it_read() {
     let held = retirement_condition(Some(7));
     let free = retirement_condition(None);
-    assert(held.fence.0@ == "op_lease.op_fence"@ && held.fence.1 == Some(7i64) && free.fence.1 is None && held.closed.0@ == "status"@ && held.closed.1[0]@ == "retired"@ && held.closed.1[1]@ == "deleted"@ && held.closed.1[2]@ == "removed"@); // checks retirement_condition_rule as log-retirement-condition with log_retirement_client::a_retirement_writes_only_the_row_it_read in agent_log_retirement::a_retirement_writes_only_the_row_it_read
+    assert(held.fence.0@ == "op_lease.op_fence"@ && held.fence.1 == Some(7i64) && free.fence.1 is None && held.closed.0@ == "status"@ && held.closed.1[0]@ == "retired"@ && held.closed.1[1]@ == "deleted"@ && held.closed.1[2]@ == "removed"@);
 }
 
 pub fn a_settlement_records_the_retired_revision() {

@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -56,3 +56,3 @@
+             &&& (terminal ==> selected is None)
+-            &&& (!terminal ==> selected == Some(value))
++            &&& (!terminal ==> (selected is None || selected == Some(value)))
+         },

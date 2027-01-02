@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -33,3 +33,3 @@
+ pub fn retired_status(status: &str) -> bool {
+-    status == "retired" || status == "deleted" || status == "removed"
++    status == "retired" || status == "deleted"
+ }

@@ -1,0 +1,7 @@
+--- a/src/guarded_write_rules_spec.rs
++++ b/src/guarded_write_rules_spec.rs
+@@ -45,3 +45,3 @@
+     &&& (result matches Some(plan) ==>
+-        plan.current == current && plan.create_set == !has_set
++        plan.current == current && plan.create_set == plan.create_set
+             && plan.next as int == match current { Some(fence) => fence as int + 1, None => 1 })

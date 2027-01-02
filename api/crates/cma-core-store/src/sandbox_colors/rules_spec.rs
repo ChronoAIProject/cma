@@ -1,3 +1,5 @@
+pub use cma_kit_mongo::guarded::rules::update_matched_rule as palette_update_rule;
+
 verus! {
     pub open spec fn palette_write_rule(revision: u64, plan: PaletteWrite) -> bool {
         match plan {
@@ -7,10 +9,6 @@ verus! {
             }
             PaletteWrite::InvalidRevision => revision as int >= i64::MAX as int,
         }
-    }
-
-    pub open spec fn palette_update_rule(matched: u64, confirmed: bool) -> bool {
-        confirmed == (matched > 0)
     }
 
     pub open spec fn palette_store_write_rule(owner: &str, revision: u64, plan: PaletteStoreWrite) -> bool {

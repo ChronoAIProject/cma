@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -23,3 +23,3 @@
+         } else {
+-            fence matches Ok(taken) && taken.current == Some(value) && taken.next as int == value + 1
++            fence matches Ok(taken) && taken.current == Some(value) && taken.next as int >= value
+         },

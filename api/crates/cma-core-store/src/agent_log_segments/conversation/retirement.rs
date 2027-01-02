@@ -6,7 +6,7 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
     DeterministicKeyTree,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 
 use crate::{
     agent_log_codec::log_event,
@@ -27,8 +27,8 @@ pub mod rules;
 use crate::retained_agent_reads::observed_retirement_status;
 use crate::stored_value::{text, StoredNull};
 use rules::{
-    lease_of, retirement_condition, retirement_fence, retirement_settlement, ClosingEntry,
-    FenceCell, FenceRefusal, LeaseCell, RetirementFacts, RetirementSettlement, StoredLease,
+    retirement_condition, retirement_fence, retirement_settlement, ClosingEntry, FenceRefusal,
+    RetirementFacts, RetirementSettlement, StoredLease,
 };
 
 /// One retired Agent, its last log entries and the lease of the operation that retires it.
@@ -153,19 +153,9 @@ pub async fn plan_retirement<A: Sync, P: ReadPort, B>(
 }
 
 /// The operation lease of the stored row, before anything is decided about it.
-// formal: core — Name the BSON type of the lease and of its fence, with the fence value. | BSON | Every value is passed as stored and the answer is returned unchanged. | agent_log_segments::conversation::retirement::rules::lease_of
+// formal: no decision — Forward the original lease field to cma_kit_mongo::guarded::decode_stored_lease. Case agent_log_retirement::a_stored_lease_keeps_its_fence
 pub fn stored_lease(row: &Document) -> StoredLease {
-    lease_of(match row.get("op_lease") {
-        None => LeaseCell::Missing,
-        Some(Bson::Null) => LeaseCell::Null,
-        Some(Bson::Document(lease)) => LeaseCell::Record(match lease.get("op_fence") {
-            None => FenceCell::Missing,
-            Some(Bson::Int32(fence)) => FenceCell::Int32(*fence),
-            Some(Bson::Int64(fence)) => FenceCell::Int64(*fence),
-            Some(_) => FenceCell::Other,
-        }),
-        Some(_) => LeaseCell::Other,
-    })
+    cma_kit_mongo::guarded::decode_stored_lease(row.get("op_lease"))
 }
 
 /// The message that a refused fence has always had.

@@ -55,7 +55,7 @@ pub fn a_stored_lease_keeps_either_width(fence: i32) {
     let empty = lease_of(LeaseCell::Record(FenceCell::Missing));
     let text = lease_of(LeaseCell::Record(FenceCell::Other));
     let other = lease_of(LeaseCell::Other);
-    assert(missing is Absent && null is Absent && short == StoredLease::Fence(fence as i64) && long == StoredLease::Fence(9) && empty is Unfenced && text is Unfenced && other is Other); // checks retirement_stored_lease_rule with agent_log_rows_client::a_stored_lease_keeps_either_width in agent_log_retirement::a_stored_lease_keeps_its_fence
+    assert(missing is Absent && null is Absent && short == StoredLease::Fence(fence as i64) && long == StoredLease::Fence(9) && empty is Unfenced && text is Unfenced && other is Other);
 }
 
 pub fn all_three_counters_are_signed() {

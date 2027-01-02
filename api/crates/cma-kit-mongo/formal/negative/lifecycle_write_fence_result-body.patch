@@ -1,0 +1,7 @@
+--- a/src/guarded_write_rules.rs
++++ b/src/guarded_write_rules.rs
+@@ -80,3 +80,3 @@
+         Some(Some(fence)) if expected == Some(fence) => LifecycleFenceRead::Current,
+-        Some(Some(_)) => LifecycleFenceRead::Stale,
++        Some(Some(_)) => LifecycleFenceRead::Superseded,
+         _ => LifecycleFenceRead::Superseded,

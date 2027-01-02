@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -176,3 +176,3 @@
+     match document {
+-        None => Err(MutationRefusal::DocumentRequired),
++        None => Err(MutationRefusal::OperatorRequired),
+         Some(fields) if prefix.len() > 0 && prefix[0] == b'$' => Ok(fields),

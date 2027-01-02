@@ -518,9 +518,10 @@ async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
         doc! { "_id": "paused", STATUS: "paused", LEASE: Bson::Null },
         doc! { "_id": "active", STATUS: "active" },
         doc! { "_id": "failed", STATUS: "failed", LEASE: { FENCE: 3 } },
-        doc! { "_id": "retired", STATUS: "retired" },
-        doc! { "_id": "deleted", STATUS: "deleted" },
+        doc! { "_id": "retired", STATUS: "retired", LEASE: true },
+        doc! { "_id": "deleted", STATUS: "deleted", LEASE: { FENCE: "malformed" } },
         doc! { "_id": "removed", STATUS: "removed" },
+        doc! { "_id": "invalid-status", STATUS: ["retired"], LEASE: true },
         doc! { "_id": "overflow", STATUS: "starting", LEASE: { FENCE: i64::MAX } },
     ])
     .await
@@ -602,6 +603,10 @@ async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
             PreemptionOutcome::Superseded
         );
     }
+    assert!(matches!(
+        preempt_with_fence(&coll, &mut session, "invalid-status", lease.clone(), mutation.clone()).await,
+        Err(GuardedWriteError::Invalid(message)) if message == "invalid stored op_lease"
+    ));
     assert!(matches!(
         preempt_with_fence(&coll, &mut session, "overflow", lease, mutation).await,
         Err(GuardedWriteError::Invalid(_))

@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -92,3 +92,3 @@
+         StoredLease::Absent => Ok(None),
+-        StoredLease::Fence(fence) if fence >= 0 => Ok(Some(fence)),
++        StoredLease::Fence(fence) if fence > 0 => Ok(Some(fence)),
+         StoredLease::Fence(_) | StoredLease::Unfenced => Err(FenceRefusal::InvalidFence),

@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -157,3 +157,3 @@
+     match row {
+-        Some((_, Ok(status))) if retired_status(status) => None,
++        Some((_, Ok(status))) if !retired_status(status) => None,
+         Some((row, _)) => Some(row),
