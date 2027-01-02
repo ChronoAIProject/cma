@@ -157,3 +157,67 @@ async fn foreign_scope_or_stale_grant_leaves_the_debt_parked_unsent() {
     f.server.abort();
     f.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sealed_debt_rechecks_the_claim_after_delete() {
+    use crate::outbox::credential::{deliver_with_schedule, CredentialFailure};
+    use cma_auth::person_access::StoredAccess;
+    #[derive(Default)]
+    struct Owner(Mutex<Vec<&'static str>>);
+    #[async_trait::async_trait]
+    impl OwnerTokenSource for Owner {
+        async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
+            self.0.lock().unwrap().push("owner");
+            Ok(None)
+        }
+        async fn retirement_access(&self, _: &SubjectId) -> Option<StoredAccess> {
+            self.0.lock().unwrap().push("access");
+            Some(StoredAccess::Absent)
+        }
+    }
+
+    let f = sealed("sbx_delete_claim").await;
+    let DebtPayload::Credentials(targets) = &f.credential.payload else {
+        unreachable!()
+    };
+    let store = f.store.outbox_debts();
+    for (before, client) in [(0, "unrecognized"), (1, "client")] {
+        let issuer = Arc::new(
+            KeyIssuer::new(reqwest::Client::new(), &f.base, "fixture")
+                .with_client_retirement(client, "fixture"),
+        );
+        let owner = Arc::new(Owner::default());
+        let effects = super::super::credential_effects(issuer, owner.clone(), false, false);
+        let current = || {
+            let live = f.ledger.requests.load(Ordering::SeqCst) == before;
+            owner
+                .0
+                .lock()
+                .unwrap()
+                .push(if live { "claim" } else { "lost" });
+            live
+        };
+        let result = deliver_with_schedule(
+            Some(&effects),
+            &store,
+            &f.credential,
+            targets,
+            &current,
+            Default::default(),
+        )
+        .await;
+        assert!(matches!(result, Err(CredentialFailure::CustodyLost)));
+        assert_eq!(f.ledger.requests.load(Ordering::SeqCst), before + 1);
+        assert_eq!(
+            *owner.0.lock().unwrap(),
+            ["claim", "owner", "claim", "access", "claim", "lost"]
+        );
+    }
+    assert_eq!(
+        *f.ledger.deletes.lock().unwrap(),
+        [(ISSUED.to_owned(), 200)]
+    );
+    f.server.abort();
+    f.database.drop().await.unwrap();
+}

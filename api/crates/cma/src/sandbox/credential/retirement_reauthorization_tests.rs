@@ -445,3 +445,6 @@ async fn an_unreadable_original_grant_keeps_a_missing_retirement_grant_retryable
         Err(CredentialError::Unavailable("lookup unavailable".into()))
     );
 }
+
+#[path = "retirement_claim_tests.rs"]
+mod retirement_claim_tests;

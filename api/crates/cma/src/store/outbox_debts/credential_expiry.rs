@@ -76,7 +76,7 @@ pub(super) fn covered_key(
 }
 
 impl SealedCredentialAuthority {
-    // formal: core — Require a sealed target list for this exact owner and Sandbox. A mint must be covered by the same issued key. | covered_retirement_key_rule
+    // formal: core — Select the only covered key from the seal validated by access_retirement::retirement. | covered_retirement_key_rule
     pub(crate) fn retirement_key<'a>(
         &'a self,
         row: &DebtCandidate,
