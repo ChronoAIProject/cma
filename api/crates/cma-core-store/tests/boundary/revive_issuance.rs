@@ -127,21 +127,41 @@ fn a_revive_checks_every_stored_source_field() {
 
 #[test]
 fn only_the_rollback_of_a_revive_reads_its_credential() {
-    const REVIVE: RolledBackRevive = RolledBackRevive {
+    const REVIVE: RolledBackRevive<'static> = RolledBackRevive {
         kind: MajorOpKind::ReviveSandbox,
         phase: OpExecPhase::FencingRollback,
-        same_sandbox: true,
-        generations: (2, Some(2)),
-        managed: true,
+        sandboxes: ("sbx_one", "sbx_one"),
+        generations: (1, 2),
+        source: IssuedCredentialSource::Managed,
     };
     assert!(rollback_reads_mint(REVIVE));
-    let changes: [fn(&mut RolledBackRevive); 6] = [
+    assert!(rollback_reads_mint(RolledBackRevive {
+        source: IssuedCredentialSource::ManagedConnection {
+            service: "source-control",
+            connection: "connection",
+            access: IssuedRepositoryAccess::PrivateRead,
+            repository: "owner/project",
+        },
+        ..REVIVE
+    }));
+    assert!(rollback_reads_mint(RolledBackRevive {
+        generations: (u64::MAX - 1, u64::MAX),
+        ..REVIVE
+    }));
+    let changes: [fn(&mut RolledBackRevive<'_>); 8] = [
         |revive| revive.kind = MajorOpKind::ProvisionSandbox,
         |revive| revive.phase = OpExecPhase::Executing,
-        |revive| revive.same_sandbox = false,
-        |revive| revive.generations.1 = Some(3),
-        |revive| revive.generations.1 = None,
-        |revive| revive.managed = false,
+        |revive| revive.sandboxes.0 = "sbx_two",
+        |revive| revive.generations.1 = 3,
+        |revive| revive.generations.1 = 1,
+        |revive| revive.generations = (u64::MAX, 0),
+        |revive| revive.source = IssuedCredentialSource::Provided("provided"),
+        |revive| {
+            revive.source = IssuedCredentialSource::Binding {
+                id: "binding",
+                tool_endpoint: None,
+            }
+        },
     ];
     for (place, change) in changes.into_iter().enumerate() {
         let mut revive = REVIVE;

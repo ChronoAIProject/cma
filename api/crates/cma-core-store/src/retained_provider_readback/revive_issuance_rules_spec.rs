@@ -1,8 +1,10 @@
 verus! {
 
-pub open spec fn rollback_reads_mint_rule(revive: RolledBackRevive, reads: bool) -> bool {
-    reads == (revive.kind is ReviveSandbox && revive.phase is FencingRollback && revive.same_sandbox
-        && revive.generations.1 == Some(revive.generations.0) && revive.managed)
+pub open spec fn rollback_reads_mint_rule(revive: RolledBackRevive<'_>, reads: bool) -> bool {
+    let eligible = revive.kind is ReviveSandbox && revive.phase is FencingRollback
+        && revive.generations.1 as int == revive.generations.0 as int + 1
+        && (revive.source is Managed || revive.source is ManagedConnection);
+    reads == (eligible && revive.sandboxes.0@ == revive.sandboxes.1@)
 }
 
 pub open spec fn issued_row_rule<T, E>(observed: Option<T>, missing: E, result: Result<T, E>) -> bool {
