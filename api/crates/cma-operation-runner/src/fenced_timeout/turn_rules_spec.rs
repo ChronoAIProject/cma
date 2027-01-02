@@ -374,4 +374,30 @@ pub open spec fn turn_drive_result<A>(observed: DriveObservation<A>, step: Drive
             && !renewal_ended && completed == Some(attempt),
     }
 }
+
+pub open spec fn turn_bind_input_result(input: BindInput, step: BindInputStep) -> bool {
+    match input {
+        BindInput::Message {
+            ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
+            after, latest, second_log, metadata,
+        } => {
+            let idle = ready && !has_turn && !undelivered;
+            let vacant = idle && first_permits == Some(true) && !targeted;
+            let next = turn as int == sequence as int + 1 && (after is None || after == latest);
+            let starts = next && second_log == Some(true);
+            match step {
+                BindInputStep::CheckFirst => idle && first_permits is None,
+                BindInputStep::CheckSecond => vacant && next && second_log is None,
+                BindInputStep::Corrupt => vacant && sequence == u64::MAX,
+                BindInputStep::Message => vacant && starts && !metadata,
+                BindInputStep::MessageWithMetadata => vacant && starts && metadata,
+                _ => step is Conflict && (!idle
+                    || (first_permits is Some && (!vacant || (sequence < u64::MAX
+                        && (!next || second_log == Some(false)))))),
+            }
+        }
+        BindInput::Answer { resolved } => (step is Answer && resolved) || (step is Conflict && !resolved),
+        BindInput::Text { converted } => (step is Text && converted) || (step is NotAdmissible && !converted),
+    }
+}
 }

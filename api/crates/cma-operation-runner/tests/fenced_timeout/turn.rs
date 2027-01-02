@@ -1095,3 +1095,34 @@ fn drive_stops_at_cutoff_and_prioritizes_renewal_loss() {
         assert_eq!(turn_drive(Poll { renewal_ended, completed }), expected);
     }
 }
+
+#[test]
+fn binding_requires_a_vacant_turn_and_the_expected_log() {
+    use BindInputStep::*;
+    let message = |has_turn, sequence, after, first_permits, second_log, metadata| BindInput::Message {
+        ready: true,
+        has_turn,
+        undelivered: false,
+        first_permits,
+        targeted: false,
+        sequence,
+        turn: 9,
+        after,
+        latest: Some(3),
+        second_log,
+        metadata,
+    };
+    assert_eq!(turn_bind_input(message(true, u64::MAX, None, None, None, false)), Conflict);
+    assert_eq!(turn_bind_input(message(false, 8, None, None, None, false)), CheckFirst);
+    assert_eq!(turn_bind_input(message(false, 8, None, Some(false), None, false)), Conflict);
+    assert_eq!(turn_bind_input(message(false, u64::MAX, None, Some(true), None, false)), Corrupt);
+    assert_eq!(turn_bind_input(message(false, 8, Some(4), Some(true), None, false)), Conflict);
+    assert_eq!(turn_bind_input(message(false, 8, Some(3), Some(true), None, false)), CheckSecond);
+    assert_eq!(turn_bind_input(message(false, 8, Some(3), Some(true), Some(false), false)), Conflict);
+    assert_eq!(turn_bind_input(message(false, 8, Some(3), Some(true), Some(true), true)), MessageWithMetadata);
+    assert_eq!(turn_bind_input(message(false, 8, None, Some(true), Some(true), false)), Message);
+    assert_eq!(turn_bind_input(BindInput::Answer { resolved: false }), Conflict);
+    assert_eq!(turn_bind_input(BindInput::Answer { resolved: true }), Answer);
+    assert_eq!(turn_bind_input(BindInput::Text { converted: false }), NotAdmissible);
+    assert_eq!(turn_bind_input(BindInput::Text { converted: true }), Text);
+}

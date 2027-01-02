@@ -407,4 +407,26 @@ pub fn check_turn_drive(observed: DriveObservation<u64>) {
         && tied is Retry && timeout is Retry && (result matches DriveStep::Settle(value) && value == 7);
     assert(exact); // checks turn_drive_result with turn_client::check_turn_drive in fenced_timeout::turn::drive_stops_at_cutoff_and_prioritizes_renewal_loss
 }
+
+pub fn check_turn_bind_input(input: BindInput) {
+    let step = turn_bind_input(input);
+    let busy = turn_bind_input(BindInput::Message {
+        ready: true, has_turn: true, undelivered: false, first_permits: Some(true), targeted: false,
+        sequence: u64::MAX, turn: 9, after: None, latest: None, second_log: Some(true), metadata: false,
+    });
+    let stale = turn_bind_input(BindInput::Message {
+        ready: true, has_turn: false, undelivered: false, first_permits: Some(true), targeted: false,
+        sequence: 8, turn: 9, after: Some(3), latest: Some(4), second_log: Some(true), metadata: false,
+    });
+    let missing = turn_bind_input(BindInput::Answer { resolved: false });
+    let bad = turn_bind_input(BindInput::Text { converted: false });
+    let ghost exact = (step is Message || step is MessageWithMetadata ==> input matches BindInput::Message {
+        ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
+        after, latest, second_log, metadata,
+    } && ready && !has_turn && !undelivered && first_permits == Some(true) && !targeted
+        && turn as int == sequence as int + 1 && second_log == Some(true) && (after is None || after == latest)
+        && (step is MessageWithMetadata <==> metadata))
+        && busy is Conflict && stale is Conflict && missing is Conflict && bad is NotAdmissible;
+    assert(exact); // checks turn_bind_input_result with turn_client::check_turn_bind_input in fenced_timeout::turn::binding_requires_a_vacant_turn_and_the_expected_log
+}
 }

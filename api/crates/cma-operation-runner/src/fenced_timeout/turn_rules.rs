@@ -1093,3 +1093,91 @@ pub fn turn_drive<A: Copy>(observed: DriveObservation<A>) -> DriveStep<A> {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindInput {
+    Message {
+        ready: bool,
+        has_turn: bool,
+        undelivered: bool,
+        first_permits: Option<bool>,
+        targeted: bool,
+        sequence: u64,
+        turn: u64,
+        after: Option<u64>,
+        latest: Option<u64>,
+        second_log: Option<bool>,
+        metadata: bool,
+    },
+    Answer { resolved: bool },
+    Text { converted: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindInputStep {
+    Conflict,
+    Corrupt,
+    NotAdmissible,
+    Message,
+    MessageWithMetadata,
+    CheckFirst,
+    CheckSecond,
+    Answer,
+    Text,
+}
+
+// Rule — A new message must start the next turn. An answer needs its own resolution log.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_input_result(input, step),
+))]
+pub fn turn_bind_input(input: BindInput) -> BindInputStep {
+    match input {
+        BindInput::Message {
+            ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
+            after, latest, second_log, metadata,
+        } => {
+            if !ready || has_turn || undelivered {
+                return BindInputStep::Conflict;
+            }
+            let Some(first) = first_permits else {
+                return BindInputStep::CheckFirst;
+            };
+            if !first || targeted {
+                return BindInputStep::Conflict;
+            }
+            let Some(next) = sequence.checked_add(1) else {
+                return BindInputStep::Corrupt;
+            };
+            if next != turn || (after.is_some() && after != latest) {
+                return BindInputStep::Conflict;
+            }
+            let Some(log) = second_log else {
+                return BindInputStep::CheckSecond;
+            };
+            if !log {
+                return BindInputStep::Conflict;
+            }
+            if metadata {
+                BindInputStep::MessageWithMetadata
+            } else {
+                BindInputStep::Message
+            }
+        }
+        BindInput::Answer { resolved } => {
+            if resolved {
+                BindInputStep::Answer
+            } else {
+                BindInputStep::Conflict
+            }
+        }
+        BindInput::Text { converted } => {
+            if converted {
+                BindInputStep::Text
+            } else {
+                BindInputStep::NotAdmissible
+            }
+        }
+    }
+}
