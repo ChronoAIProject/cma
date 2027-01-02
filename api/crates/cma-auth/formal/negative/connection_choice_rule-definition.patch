@@ -1,6 +1,6 @@
 --- a/src/access_consent_spec.rs
 +++ b/src/access_consent_spec.rs
-@@ -75,3 +75,3 @@
+@@ -77,3 +77,3 @@
      } else if evidence && catalog is None {
 -        result is ReadCatalog
 +        result is ReadCatalog || result is Refuse

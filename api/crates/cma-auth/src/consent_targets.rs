@@ -200,7 +200,7 @@ pub enum ScopeChange {
     Pin { index: usize },
 }
 
-// Rule — Validate the supplied or default permissions. Add GitHub once for nonpublic repository work and pin only the first exact service in a selected grant.
+// Rule — Select the permission source. Add GitHub once to validated services for nonpublic repository work and pin only the first exact service in a selected grant.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures inline_scope_rule(step, result)
 ))]

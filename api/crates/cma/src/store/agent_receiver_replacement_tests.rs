@@ -4,6 +4,49 @@ use crate::store::sandbox_mongo_integration_tests::{native_home_fixture::native_
 use crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget;
 
 #[test]
+fn stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control() {
+    use crate::store::work_schema::key_access::guidance;
+    let lease = ActiveOpLease::successor(
+        None,
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "test-member".into(),
+        0,
+    )
+    .unwrap();
+    let read = |raw: &str| {
+        let row = doc! { "op_key_access": {
+            "op_id": &lease.op_id, "origin": lease.originating_fence().to_string(),
+            "state": "missing", "services": ["model"], "consent_url": raw,
+        }};
+        guidance(&lease, &row)
+    };
+    let link = "https://issuer.example.test/oauth-consent?app=client&service=model";
+    let tab = format!("\t{link}");
+    let space = format!(" {link}");
+    assert_eq!(url::Url::parse(&tab).unwrap().as_str(), link);
+    assert_eq!(read(&tab), Some((vec!["model".to_owned()], None)));
+    assert_eq!(
+        read(&space),
+        Some((vec!["model".to_owned()], Some(space.clone())))
+    );
+
+    let ordered = format!("{link}&service=repo");
+    let reversed =
+        "https://issuer.example.test/oauth-consent?app=client&service=repo&service=model";
+    for (raw, expected) in [(ordered.as_str(), Some(ordered.clone())), (reversed, None)] {
+        let row = doc! { "op_key_access": {
+            "op_id": &lease.op_id, "origin": lease.originating_fence().to_string(),
+            "state": "missing", "services": ["model", "repo"], "consent_url": raw,
+        }};
+        assert_eq!(
+            guidance(&lease, &row),
+            Some((vec!["model".to_owned(), "repo".to_owned()], expected))
+        );
+    }
+}
+
+#[test]
 fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver() {
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::SandboxHomeRecovery;

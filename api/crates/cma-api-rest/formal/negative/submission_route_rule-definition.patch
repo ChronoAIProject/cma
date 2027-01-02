@@ -1,9 +1,9 @@
 --- a/src/rest/consent_routes_spec.rs
 +++ b/src/rest/consent_routes_spec.rs
-@@ -13,4 +13,4 @@
-     &&& result is Profile <==> !create && profile
--    &&& result is Agent <==> !create && !profile && agent
--    &&& result is Conversation <==> !create && !profile && !agent && conversation
-+    &&& result is Agent ==> !create && !profile && agent
-+    &&& result is Conversation ==> !create && !profile && (agent || conversation)
-     &&& result is Unknown <==> !create && !profile && !agent && !conversation
+@@ -17,4 +17,4 @@
+         &&& result is Profile <==> !create && profile
+-        &&& result is Agent <==> !create && !profile && agent
+-        &&& result is Conversation <==> !create && !profile && !agent && conversation
++        &&& result is Agent ==> !create && !profile && agent
++        &&& result is Conversation ==> !create && !profile && (agent || conversation)
+         &&& result is Unknown <==> !create && !profile && !agent && !conversation

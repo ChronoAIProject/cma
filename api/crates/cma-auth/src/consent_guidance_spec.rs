@@ -8,38 +8,53 @@ pub open spec fn refusal_step_rule(guidance: bool, count: Option<usize>, result:
 }
 
 pub open spec fn consent_destination_rule(
-    url: Option<Destination>, request: LinkRequest, result: LinkAction,
+    url: Option<Destination>, request: LinkRequest<'_>, result: LinkAction,
 ) -> bool {
     let secure = url is Some && {
         let u = url.unwrap();
-        u.https && u.host && !u.username && !u.password && !u.control
+        u.https && u.host && !u.username && !u.password
     };
-    let initial = secure && !url.unwrap().whitespace;
     match request {
-        LinkRequest::Parse { bytes } => {
-            &&& result is Parse <==> bytes <= 2048
-            &&& result is Discard <==> bytes > 2048
+        LinkRequest::Receipt { current, missing } => {
+            &&& result is ReadNames <==> current && missing
+            &&& result is Discard <==> !current || !missing
+        },
+        LinkRequest::Services { names, increasing } => {
+            let usable = increasing && names.count > 0 && !names.blank && !names.control;
+            &&& result is ReadLink <==> usable
+            &&& result is Discard <==> !usable
+        },
+        LinkRequest::Length { bytes, stored_names } => {
+            let bounded = bytes <= 2048 && (stored_names is None || stored_names.unwrap() <= 40);
+            &&& result is CheckText <==> bounded
+            &&& result is NamesOnly <==> stored_names is Some && !bounded
+            &&& result is Discard <==> stored_names is None && !bounded
+        },
+        LinkRequest::Text { stored, control, whitespace } => {
+            &&& result is Parse <==> !control && (stored || !whitespace)
+            &&& result is NamesOnly <==> stored && control
+            &&& result is Discard <==> !stored && (control || whitespace)
         },
         LinkRequest::Provider => {
-            &&& result is Use <==> initial
-            &&& result is Discard <==> !initial
+            &&& result is Use <==> secure
+            &&& result is Discard <==> !secure
         },
         LinkRequest::Application { client } => {
-            &&& result is Build <==> initial && client
-            &&& result is Discard <==> !initial || !client
+            &&& result is Build <==> secure && client
+            &&& result is Discard <==> !secure || !client
         },
         LinkRequest::Named { names } => {
-            let usable = initial && 1 <= names.count <= 40 && !names.blank && !names.control;
+            let usable = secure && 1 <= names.count <= 40 && !names.blank && !names.control;
             &&& result is ReplaceServices <==> usable
             &&& result is Discard <==> !usable
         },
-        LinkRequest::Stored { current, missing, names, increasing, path, fragment, ordered, apps, pairs } => {
-            let guidance = current && missing && increasing && names.count > 0 && !names.blank && !names.control;
-            let exact = secure && names.count <= 40 && path && !fragment && ordered && apps == 1
-                && pairs as int == names.count as int + 1;
-            &&& result is Discard <==> !guidance
-            &&& result is Use <==> guidance && exact
-            &&& result is NamesOnly <==> guidance && !exact
+        LinkRequest::Stored { names, services, path, fragment, apps, pairs } => {
+            let ordered = names@.len() == services@.len()
+                && forall |i: int| 0 <= i < names@.len() ==> (#[trigger] names@[i])@ == services@[i]@;
+            let exact = secure && path && !fragment && ordered && apps == 1
+                && pairs as int == names@.len() + 1;
+            &&& result is Use <==> exact
+            &&& result is NamesOnly <==> !exact
         },
     }
 }

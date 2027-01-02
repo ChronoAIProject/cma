@@ -1,7 +1,7 @@
 --- a/src/consent_guidance.rs
 +++ b/src/consent_guidance.rs
-@@ -121,3 +121,3 @@
-             && apps == 1
--            && pairs == names.count + 1
-+            && pairs >= names.count + 1
-         {
+@@ -158,3 +158,3 @@
+                 || pairs == 0
+-                || pairs - 1 != names.len()
++                || pairs - 1 < names.len()
+                 || services.len() != names.len()

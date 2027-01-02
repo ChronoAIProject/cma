@@ -1,19 +1,23 @@
 verus! {
 
-pub open spec fn submission_route_rule(reader: bool, path: Option<&str>, result: Submission) -> bool {
-    if !reader || path is None {
-        result is Unavailable
-    } else {
-    let path = path.unwrap();
+pub open spec fn submission_paths(path: &str) -> (bool, bool, bool, bool) {
     let create = path@ == "/api/v1/agents"@;
     let profile = path@ == "/api/v1/sandboxes"@;
     let agent = path@ == "/api/v1/agents/{id}/input"@ || path@ == "/api/v2/agents/{agent_id}/responses"@;
     let conversation = path@ == "/api/v1/responses"@ || path@ == "/api/v2/responses"@;
-    &&& result is Create <==> create
-    &&& result is Profile <==> !create && profile
-    &&& result is Agent <==> !create && !profile && agent
-    &&& result is Conversation <==> !create && !profile && !agent && conversation
-    &&& result is Unknown <==> !create && !profile && !agent && !conversation
+    (create, profile, agent, conversation)
+}
+
+pub open spec fn submission_route_rule(reader: bool, path: Option<&str>, result: Submission) -> bool {
+    if !reader || path is None {
+        result is Unavailable
+    } else {
+        let (create, profile, agent, conversation) = submission_paths(path.unwrap());
+        &&& result is Create <==> create
+        &&& result is Profile <==> !create && profile
+        &&& result is Agent <==> !create && !profile && agent
+        &&& result is Conversation <==> !create && !profile && !agent && conversation
+        &&& result is Unknown <==> !create && !profile && !agent && !conversation
     }
 }
 
@@ -37,8 +41,9 @@ pub open spec fn review_route_rule(input: ReviewInput, result: ReviewRoute) -> b
 pub open spec fn consent_response_rule(
     path: &str, conflict: bool, inline: bool, empty: bool, period: bool, content: bool, result: ResponseEdit,
 ) -> bool {
-    let creation = path@ == "/api/v1/agents"@ || path@ == "/api/v1/sandboxes"@;
-    let known = !submission_route_rule(true, Some(path), Submission::Unknown);
+    let (create, profile, agent, conversation) = submission_paths(path);
+    let creation = create || profile;
+    let known = creation || agent || conversation;
     match result {
         ResponseEdit::Keep => !inline || !known,
         ResponseEdit::Extend { separator, services, insert_schema } => {

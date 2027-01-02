@@ -315,15 +315,20 @@ pub enum ServiceRead {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReviewPoint {
+pub enum ReviewPoint<'a> {
     Start {
         offered: bool,
         provider: bool,
     },
     Owner {
-        present: bool,
-        same: bool,
+        owner: &'a str,
+        subject: Option<&'a str>,
         valid: bool,
+    },
+    Requirements {
+        key: bool,
+        handle: bool,
+        empty: bool,
     },
     Credential {
         handle: bool,
@@ -354,6 +359,7 @@ pub enum ReviewAction {
     Skip,
     ReadOwner,
     CheckCredential,
+    ReadToken,
     ReadConnections,
     Compare,
     Propagate,
@@ -362,11 +368,11 @@ pub enum ReviewAction {
     Unavailable,
 }
 
-// Rule — Check the selected key token before skipping, defer ungranted new connections, and renew a deficient new grant once while the same handle remains offered.
+// Rule — Check a selected token before skipping. For a new key, skip before reading the clock, defer ungranted connections and renew a deficient grant once on the same offered handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures review_services_rule(point, result)
 ))]
-pub fn review_services(point: ReviewPoint) -> ReviewAction {
+pub fn review_services(point: ReviewPoint<'_>) -> ReviewAction {
     use ReviewAction::*;
     match point {
         ReviewPoint::Start { offered, provider } => {
@@ -377,14 +383,21 @@ pub fn review_services(point: ReviewPoint) -> ReviewAction {
             }
         }
         ReviewPoint::Owner {
-            present,
-            same,
+            owner,
+            subject,
             valid,
         } => {
-            if present && same && valid {
+            if matches!(subject, Some(id) if id == owner) && valid {
                 CheckCredential
             } else {
                 Unavailable
+            }
+        }
+        ReviewPoint::Requirements { key, handle, empty } => {
+            if key || (handle && !empty) {
+                ReadToken
+            } else {
+                Skip
             }
         }
         ReviewPoint::Credential {
