@@ -122,7 +122,7 @@ pub(in crate::sandbox) fn revive_resume_replay_permit(
     })
 }
 
-// formal: blocked — Select the original permit by its exact effect key after checking provider placement. | Tokio task-local receiver scope and Runner comparison | The scoped receiver checks placement, then the Runner rule tests the exact retained effect key. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::image_update_replays_exact_launch_before_or_after_provider_application
+// formal: blocked — Select the original permit by its exact effect key after checking provider placement. | Tokio task-local receiver scope and Runner comparison | The scoped receiver checks placement, then the Runner rule tests the exact retained effect key. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
 pub(in crate::sandbox) fn image_update_replay_permit(
     claim: &OperationContext,
     effect: ImageUpdateEffect,
