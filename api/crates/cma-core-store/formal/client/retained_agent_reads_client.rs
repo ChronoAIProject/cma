@@ -1,5 +1,5 @@
 use cma_core_store::agent_log_codec::turn::{LogEvent, StoredOrdinal, TurnEvent};
-use cma_core_store::agent_log_segments::conversation::retirement::rules::{ClosingEntry, RetirementFacts};
+use cma_core_store::agent_log_segments::conversation::retirement::rules::{retirement_closes_rule, ClosingEntry, RetirementFacts};
 use cma_core_store::restart_acceptance_receipt::rules::HistoricalSource;
 use cma_core_store::retained_agent_reads::*;
 use cma_core_store::stored_value::StoredValue::{Absent, Malformed, Present};
@@ -28,8 +28,18 @@ fn retirement_checks_the_predecessor_and_the_observed_status() {
         operation: Some(&operation),
         stored_status: None,
     };
-    assert(facts.operation is Some && facts.operation->0@.len() == 1);
-    let refused = observed_retirement_status(RetirementFacts { active_turn: true, ..facts }, Malformed);
+    let active = RetirementFacts { active_turn: true, ..facts };
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("deleted");
+        assert(facts.operation is Some && facts.operation->0@.len() == 1);
+        assert(retirement_closes_rule(facts, true));
+        assert(exists |accepted: bool| #[trigger] retirement_closes_rule(facts, accepted) && accepted);
+        assert(retirement_closes_rule(active, false));
+        assert(!(exists |accepted: bool| #[trigger] retirement_closes_rule(active, accepted) && accepted));
+        assert(retirement_closes_rule(RetirementFacts { stored_status: Some("deleted"), ..facts }, false));
+    }
+    let refused = observed_retirement_status(active, Malformed);
     let unreadable = observed_retirement_status(facts, Malformed);
     let missing = observed_retirement_status(facts, Absent);
     let closed = observed_retirement_status(facts, Present("deleted"));
