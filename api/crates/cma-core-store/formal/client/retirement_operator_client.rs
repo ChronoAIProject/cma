@@ -3,8 +3,9 @@ use cma_sandbox_domain::{lease::{LeaseObservation, MajorOpKind}, status::Sandbox
 use vstd::prelude::*;
 
 verus! {
-    #[verus_spec(observed => ensures observed.id@ == id@, observed.kind == kind, observed.fence == fence)]
-    fn held(id: &str, kind: MajorOpKind, fence: u64) -> LeaseObservation<'_> {
+    fn held(id: &str, kind: MajorOpKind, fence: u64) -> (observed: LeaseObservation<'_>)
+        ensures observed.id@ == id@, observed.kind == kind, observed.fence == fence,
+    {
         LeaseObservation {
             id, kind, fence, owner: "holder", until_ms: 300, deadline_ms: 930,
             phase: OpExecPhase::Executing, origin: 17,
