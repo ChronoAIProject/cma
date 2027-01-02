@@ -1435,7 +1435,8 @@ pub fn check_image_directory_source<P, E>(stored: Result<Option<P>, E>) {
     use cma_operation_runner::fenced_timeout::image_update_rules::{image_directory_source, ImageDirectorySource};
     let ghost input = stored;
     let step = image_directory_source(stored);
-    let ghost exact = match step {
+    let ghost outcome = step;
+    let ghost exact = match outcome {
         Ok(ImageDirectorySource::Replay(list)) => input == Ok(Some(list)),
         Ok(ImageDirectorySource::ReadPending) => input == Ok(None),
         Err(error) => input == Err(error),
@@ -1451,7 +1452,8 @@ pub fn check_image_required_dispatch<P>(stored: Option<(P, bool)>) {
     use cma_operation_runner::fenced_timeout::image_update_rules::image_required_dispatch;
     let ghost observed = stored;
     let selected = image_required_dispatch(stored);
-    let ghost exact = match selected {
+    let ghost outcome = selected;
+    let ghost exact = match outcome {
         Ok(dispatch) => observed matches Some((held, valid)) && valid && held == dispatch,
         Err(_) => observed is None || (observed matches Some((_, valid)) && !valid),
     };
@@ -1464,7 +1466,8 @@ pub fn check_image_replay_guard<P>(field: cma_operation_runner::fenced_timeout::
     use cma_operation_runner::fenced_timeout::image_update_rules::{image_replay_guard, ImageReplayField, ImageReplayGuard};
     let ghost observed = field;
     let guard = image_replay_guard(field);
-    let ghost exact = match guard {
+    let ghost outcome = guard;
+    let ghost exact = match outcome {
         ImageReplayGuard::WholeValue => observed matches ImageReplayField::Value(None),
         ImageReplayGuard::IntegerAndValue => observed matches ImageReplayField::Value(Some(_)),
         ImageReplayGuard::Successor => observed matches ImageReplayField::Pause(None),
@@ -1683,7 +1686,8 @@ pub fn check_image_terminal_failure<F>(existing: Option<F>, cause: RollbackCause
     use cma_operation_runner::fenced_timeout::image_update_rules::{image_terminal_failure, ImageTerminalFailure};
     let ghost held = existing;
     let result = image_terminal_failure(existing, cause);
-    let ghost exact = match result {
+    let ghost outcome = result;
+    let ghost exact = match outcome {
         ImageTerminalFailure::Retain(saved) => held == Some(saved),
         ImageTerminalFailure::Record(reason) => held is None && reason == cause,
     };
@@ -1734,7 +1738,8 @@ pub fn check_image_home_identity<H, E>(read: Result<H, E>) {
     use cma_operation_runner::fenced_timeout::image_update_rules::image_home_identity;
     let ghost observed = read;
     let home = image_home_identity(read);
-    let ghost exact = match home {
+    let ghost outcome = home;
+    let ghost exact = match outcome {
         Some(identity) => observed == Ok(identity),
         None => observed is Err,
     };
@@ -1961,7 +1966,8 @@ pub fn check_image_publication_target<P>(request: Option<(&str, P)>, installed: 
     use cma_operation_runner::fenced_timeout::image_update_rules::image_publication_target;
     let ghost original = request;
     let step = image_publication_target(request, installed);
-    let ghost exact = match step {
+    let ghost outcome = step;
+    let ghost exact = match outcome {
         Ok(None) => original is None,
         Ok(Some(pending)) => original matches Some((target, held)) && pending == held
             && (installed matches Some(binding) && target@ == binding@),
@@ -1993,7 +1999,8 @@ pub fn check_image_memory_source<T, H, B>(target: Option<T>, home: Option<H>, bi
     use cma_operation_runner::fenced_timeout::image_update_rules::image_memory_source;
     let ghost before = (target, home, binding);
     let selected = image_memory_source(target, home, binding);
-    let ghost exact = match selected {
+    let ghost outcome = selected;
+    let ghost exact = match outcome {
         Some((image, original, next)) => before == (Some(image), Some(original), Some(next)),
         None => before.0 is None || before.1 is None || before.2 is None,
     };
@@ -2086,7 +2093,8 @@ pub fn check_image_quiescence_source<R>(operation: &str, observed: Option<(&str,
     use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_source;
     let ghost original = observed;
     let selected = image_quiescence_source(operation, observed);
-    let ghost exact = match selected {
+    let ghost outcome = selected;
+    let ghost exact = match outcome {
         Some(saved) => original matches Some((id, value)) && operation@ == id@ && value == saved,
         None => original is None || (original matches Some((id, _)) && id@ != operation@),
     };
@@ -2154,7 +2162,8 @@ pub fn check_image_quiescence_path<T>(recorded: bool, current: Option<bool>, boo
     use cma_operation_runner::fenced_timeout::image_update_rules::{image_quiescence_path, ImageQuiescencePath};
     let ghost held = boot;
     let path = image_quiescence_path(recorded, current, boot);
-    let ghost exact = match path {
+    let ghost outcome = path;
+    let ghost exact = match outcome {
         ImageQuiescencePath::Refuse => recorded || (current matches Some(same) && !same),
         ImageQuiescencePath::ReadParent => !recorded && current is None,
         ImageQuiescencePath::Nonexecuting => !recorded && (current matches Some(same) && same) && held is None,
