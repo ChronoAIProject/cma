@@ -1,7 +1,9 @@
 --- a/src/stale_turns/terminal_rules_spec.rs
 +++ b/src/stale_turns/terminal_rules_spec.rs
-@@ -111,3 +111,3 @@
-         ProofCheck::Size { bytes_read, encoded_bytes, limit } => {
--            let largest = if bytes_read >= encoded_bytes { bytes_read } else { encoded_bytes };
-+            let largest = if bytes_read <= encoded_bytes { bytes_read } else { encoded_bytes };
-             largest <= limit
+@@ -116,4 +116,4 @@
+         ProofCheck::Identity { kind, matches_unwritten, matches_admitted_stop, our_stop_key } => match kind {
+-            ProofKind::Unwritten => matches_unwritten && our_stop_key,
+-            ProofKind::Stopped => matches_admitted_stop,
++            ProofKind::Unwritten => matches_admitted_stop && our_stop_key,
++            ProofKind::Stopped => matches_unwritten,
+         },

@@ -20,6 +20,12 @@ pub fn an_early_question_keeps_its_restriction() {
     assert(!observe.for_terminal && !observe.prewrite_only && early.for_terminal && early.prewrite_only && stop.for_terminal && !stop.prewrite_only && prewrite.for_terminal && prewrite.prewrite_only); // checks turn_investigation_rule with stale_turn_terminal_client::an_early_question_keeps_its_restriction in stale_turn_terminal::an_early_question_keeps_its_restriction
 }
 
+pub fn an_early_hold_keeps_no_check() {
+    let selected = select_check(17u64, None);
+    let held = select_check(17u64, Some("tool_active"));
+    assert(selected.0 == Some(17u64) && selected.1 is None && held.0 is None && (held.1 matches Some(reason) && reason@ == "tool_active"@)); // checks turn_select_check_rule with stale_turn_terminal_client::an_early_hold_keeps_no_check in stale_turn_terminal::an_early_hold_keeps_no_check
+}
+
 pub fn refresh_preserves_the_correct_hold() {
     let quiet = observation_action(ObservationUse::Investigate, TurnObservation::Quiet(42u64));
     let open = observation_action::<u64>(ObservationUse::Investigate, TurnObservation::Progressing);
@@ -51,11 +57,11 @@ pub fn only_the_permitted_terminal_action_follows() {
     let read = terminal_action::<u64>(TerminalAnswer::Decline { prewrite_only: false, answer: Some(Err(ProducerRefusal::Unsupported)) });
     let read_unconfirmed = terminal_action::<u64>(TerminalAnswer::Decline { prewrite_only: false, answer: Some(Err(ProducerRefusal::Unconfirmed)) });
     let read_not_asked = terminal_action::<u64>(TerminalAnswer::Decline { prewrite_only: false, answer: None });
-    let seal = terminal_action(TerminalAnswer::Seal { answer: Ok(6u64), has_partial_output: true });
-    let denied = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unsupported), has_partial_output: false });
-    let canonical = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::CanonicalResult), has_partial_output: true });
-    let partial = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unconfirmed), has_partial_output: true });
-    let refresh = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unconfirmed), has_partial_output: false });
+    let seal = terminal_action(TerminalAnswer::Seal { answer: Ok(6u64), empty: Some(false) });
+    let denied = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unsupported), empty: Some(true) });
+    let canonical = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::CanonicalResult), empty: Some(false) });
+    let partial = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unconfirmed), empty: Some(false) });
+    let refresh = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unconfirmed), empty: Some(true) });
     let pending = terminal_action::<u64>(TerminalAnswer::Stop(Ok(())));
     let stopped_canonical = terminal_action::<u64>(TerminalAnswer::Stop(Err(ProducerRefusal::CanonicalResult)));
     let refused = terminal_action::<u64>(TerminalAnswer::Stop(Err(ProducerRefusal::Unsupported)));
@@ -63,15 +69,25 @@ pub fn only_the_permitted_terminal_action_follows() {
     assert(proof == (TerminalAction::UseProof { kind: ProofKind::Unwritten, value: 5u64 }) && (early_unsupported matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unavailable"@) && (early_unconfirmed matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unconfirmed"@) && (early_not_asked matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unconfirmed"@) && (answered matches TerminalAction::Hold(reason) && reason@ == "canonical_result"@) && read is ReadSeal && read_unconfirmed is ReadSeal && read_not_asked is ReadSeal && seal == (TerminalAction::UseProof { kind: ProofKind::Stopped, value: 6u64 }) && (denied matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unavailable"@) && (canonical matches TerminalAction::Hold(reason) && reason@ == "canonical_result"@) && (partial matches TerminalAction::Hold(reason) && reason@ == "output_uncommitted"@) && refresh is RefreshForStop && (pending matches TerminalAction::Hold(reason) && reason@ == "producer_stop_pending"@) && (stopped_canonical matches TerminalAction::Hold(reason) && reason@ == "canonical_result"@) && (refused matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unconfirmed"@) && (unconfirmed matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unconfirmed"@)); // checks turn_terminal_action_rule with stale_turn_terminal_client::only_the_permitted_terminal_action_follows in stale_turn_terminal::only_the_permitted_terminal_action_follows
 }
 
+pub fn a_missing_checkpoint_still_allows_a_stop_refresh() {
+    let absent = terminal_action::<u64>(TerminalAnswer::Seal { answer: Err(ProducerRefusal::Unconfirmed), empty: None });
+    assert(absent is RefreshForStop); // checks turn_terminal_action_rule as turn_terminal_absent_assembly with stale_turn_terminal_client::a_missing_checkpoint_still_allows_a_stop_refresh in stale_turn_terminal::only_the_permitted_terminal_action_follows definition of stale_turns::terminal_rules::terminal_action
+}
+
 pub fn proof_counts_both_sizes_and_the_exact_key() {
-    let exact = proof_valid(ProofCheck::Identity { kind: ProofKind::Unwritten, matches: true, our_stop_key: true });
-    let other_key = proof_valid(ProofCheck::Identity { kind: ProofKind::Unwritten, matches: true, our_stop_key: false });
-    let other_turn = proof_valid(ProofCheck::Identity { kind: ProofKind::Stopped, matches: false, our_stop_key: true });
-    let stopped = proof_valid(ProofCheck::Identity { kind: ProofKind::Stopped, matches: true, our_stop_key: false });
+    let exact = proof_valid(ProofCheck::Identity { kind: ProofKind::Unwritten, matches_unwritten: true, matches_admitted_stop: false, our_stop_key: true });
+    let other_key = proof_valid(ProofCheck::Identity { kind: ProofKind::Unwritten, matches_unwritten: true, matches_admitted_stop: false, our_stop_key: false });
+    let other_turn = proof_valid(ProofCheck::Identity { kind: ProofKind::Stopped, matches_unwritten: true, matches_admitted_stop: false, our_stop_key: true });
+    let stopped = proof_valid(ProofCheck::Identity { kind: ProofKind::Stopped, matches_unwritten: false, matches_admitted_stop: true, our_stop_key: false });
+    let wrong_kind = proof_valid(ProofCheck::Identity { kind: ProofKind::Unwritten, matches_unwritten: false, matches_admitted_stop: true, our_stop_key: true });
+    assert(exact && !other_key && !other_turn && stopped && !wrong_kind); // checks turn_terminal_proof_rule with stale_turn_terminal_client::proof_counts_both_sizes_and_the_exact_key in stale_turn_terminal::proof_counts_both_sizes_and_the_exact_key
+}
+
+pub fn both_size_observations_fit_the_limit() {
     let last = proof_valid(ProofCheck::Size { bytes_read: 4096, encoded_bytes: 4096, limit: 4096 });
     let read = proof_valid(ProofCheck::Size { bytes_read: 4097, encoded_bytes: 4096, limit: 4096 });
     let encoded = proof_valid(ProofCheck::Size { bytes_read: 4096, encoded_bytes: 4097, limit: 4096 });
-    assert(exact && !other_key && !other_turn && stopped && last && !read && !encoded); // checks turn_terminal_proof_rule with stale_turn_terminal_client::proof_counts_both_sizes_and_the_exact_key in stale_turn_terminal::proof_counts_both_sizes_and_the_exact_key
+    assert(last && !read && !encoded); // checks turn_terminal_proof_rule as turn_terminal_size_limit with stale_turn_terminal_client::both_size_observations_fit_the_limit in stale_turn_terminal::proof_counts_both_sizes_and_the_exact_key definition of stale_turns::terminal_rules::proof_valid
 }
 
 pub fn a_changed_turn_or_lost_recorder_refuses_the_effect() {

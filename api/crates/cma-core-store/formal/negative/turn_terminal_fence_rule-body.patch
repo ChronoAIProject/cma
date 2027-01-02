@@ -1,6 +1,6 @@
 --- a/src/stale_turns/terminal_rules.rs
 +++ b/src/stale_turns/terminal_rules.rs
-@@ -281,3 +281,3 @@
+@@ -295,3 +295,3 @@
          | TurnFence::StopKey(false) => Err("identity_changed"),
 -        TurnFence::Recorder(false) => Err("recorder_unavailable"),
 +        TurnFence::Recorder(false) => Ok(()),

@@ -3,11 +3,10 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use cma_core_store::stale_turns::terminal_rules::{
-    check_end, decline_action, investigation_plan, observation_action, proof_valid,
+    check_end, decline_action, investigation_plan, observation_action, proof_valid, select_check,
     settlement_hold, terminal_action, terminal_fence, CheckAction, CheckMode, DeclineAction,
-    DeclineCheck, ObservationAction, ObservationUse, ProducerRefusal, ProofCheck, ProofKind,
-    TerminalAction, TerminalAnswer, TurnFence, TurnObservation, OBSERVATION_TIMEOUT,
-    TERMINAL_TIMEOUT,
+    DeclineCheck, ObservationAction, ObservationUse, ProducerRefusal, ProofCheck, TerminalAction,
+    TerminalAnswer, TurnFence, TurnObservation, OBSERVATION_TIMEOUT, TERMINAL_TIMEOUT,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -290,7 +289,7 @@ impl TurnChecks for Checks {
         self.ownership.is_ready()
     }
 
-    // formal: core — Select the candidate, its check mode and any early hold in that order. | BSON and clock | Pass the original row through Candidate::from_row and Candidate::early_hold. | layer2_core::sandbox::store::open_send_rules::turn_check
+    // formal: core — Select the candidate and its mode, report any early hold, and check only an unheld candidate. | BSON and clock | Use the original row for the candidate and the hold, and the selected mode from turn_check and investigation_plan. | cma_core_store::stale_turns::terminal_rules::select_check
     fn choose(&mut self, row: &Document) -> Result<Option<Choice<TurnCheck>>, SandboxStoreError> {
         command_key(row)?;
         let Some(candidate) = Candidate::from_row(row, self.now) else {
@@ -305,11 +304,12 @@ impl TurnChecks for Checks {
             candidate.interrupt.is_some(),
             Candidate::send_state(row),
         );
-        if let Some(reason) = Candidate::early_hold(row, check != TurnCheck::Observe) {
+        let plan = investigation_plan(check_mode(check), false);
+        let (check, hold) = select_check(check, Candidate::early_hold(row, plan.for_terminal));
+        if let Some(reason) = hold {
             self.report_hold(candidate.clone(), reason);
-            return Ok(Some((candidate, None)));
         }
-        Ok(Some((candidate, Some(check))))
+        Ok(Some((candidate, check)))
     }
 
     // formal: no decision — Box the existing check future for TurnChecks.
@@ -354,11 +354,7 @@ impl Checks {
         reading: &mut TurnReading,
         stop: Instant,
     ) -> Result<CheckEnd, &'static str> {
-        let mode = match check {
-            TurnCheck::Observe => CheckMode::Observe,
-            TurnCheck::Ask => CheckMode::Ask,
-            TurnCheck::Stop => CheckMode::Stop,
-        };
+        let mode = check_mode(check);
         let plan = investigation_plan(mode, false);
         let now = self.now;
         let observation = tokio::time::timeout_at(stop, async {
@@ -494,15 +490,18 @@ impl Checks {
             let answer = producer
                 .observe_stale_turn_seal(&expected, MAX_SEAL_BYTES)
                 .await;
-            let has_partial_output = matches!(&answer, Err(StaleTurnHold::Unconfirmed))
-                && evidence
-                    .snapshot
-                    .checkpoint
-                    .as_ref()
-                    .is_some_and(|checkpoint| !checkpoint.assembly.is_empty());
+            let empty = matches!(&answer, Err(StaleTurnHold::Unconfirmed))
+                .then(|| {
+                    evidence
+                        .snapshot
+                        .checkpoint
+                        .as_ref()
+                        .map(|checkpoint| checkpoint.assembly.is_empty())
+                })
+                .flatten();
             action = terminal_action(TerminalAnswer::Seal {
                 answer: producer_reply(answer),
-                has_partial_output,
+                empty,
             });
         }
         let (kind, producer_evidence) = match action {
@@ -520,9 +519,7 @@ impl Checks {
                 ) {
                     ObservationAction::Continue(quiet) => quiet,
                     ObservationAction::Hold(reason) => return Err(reason),
-                    ObservationAction::Open => {
-                        unreachable!("a Stop refresh either holds or continues")
-                    }
+                    ObservationAction::Open => return Err("identity_changed"),
                 };
                 let confirmed = StaleTurnSettlement::target(
                     &evidence.snapshot,
@@ -531,9 +528,10 @@ impl Checks {
                     &authority.token,
                 )
                 .map_err(|_| "terminal_evidence_unavailable")?;
+                let same_turn = current == target;
                 terminal_fence(TurnFence::Targets {
-                    same_turn: current == target,
-                    same_receipt: confirmed == expected,
+                    same_turn,
+                    same_receipt: same_turn && confirmed == expected,
                 })?;
                 terminal_fence(TurnFence::StopKey(
                     stop_operation_key(&evidence.command)? == stop_key,
@@ -549,23 +547,18 @@ impl Checks {
                 let TerminalAction::Hold(reason) = terminal_action::<()>(TerminalAnswer::Stop(
                     producer_reply(producer.request_stale_turn_stop(&request).await),
                 )) else {
-                    unreachable!("a Stop request only reports a hold");
+                    return Err("producer_seal_unconfirmed");
                 };
                 return Err(reason);
             }
-            TerminalAction::ReadSeal => unreachable!("the seal has already been read"),
+            TerminalAction::ReadSeal => return Err("producer_seal_unconfirmed"),
         };
         let seal = producer_evidence.seal;
-        let matches = match kind {
-            ProofKind::Unwritten => seal.matches_unwritten(&expected),
-            ProofKind::Stopped => seal.matches_admitted_stop(&expected, stop_key.as_str()),
-        };
         if !proof_valid(ProofCheck::Identity {
             kind,
-            matches,
-            our_stop_key: matches
-                && matches!(kind, ProofKind::Unwritten)
-                && seal.stop_receipt_id == stop_key.as_str(),
+            matches_unwritten: seal.matches_unwritten(&expected),
+            matches_admitted_stop: seal.matches_admitted_stop(&expected, stop_key.as_str()),
+            our_stop_key: seal.stop_receipt_id == stop_key.as_str(),
         }) {
             return Err("producer_seal_unconfirmed");
         }
@@ -590,9 +583,7 @@ impl Checks {
             match observation_action(ObservationUse::ConfirmSettlement, turn_observation(fresh)) {
                 ObservationAction::Continue(quiet) => quiet,
                 ObservationAction::Hold(reason) => return Err(reason),
-                ObservationAction::Open => {
-                    unreachable!("a settlement refresh either holds or continues")
-                }
+                ObservationAction::Open => return Err("progressing"),
             };
         terminal_fence(TurnFence::Targets {
             same_turn: current == target,
@@ -638,6 +629,15 @@ impl Checks {
                 .insert(candidate, (reason, Instant::now() + HOLD_INTERVAL));
         }
         metrics::counter!("cma_stale_turn_hold_total", "reason" => reason).increment(1);
+    }
+}
+
+// formal: no decision — Carry each Layer 2 check mode under the same Core Store tag.
+fn check_mode(check: TurnCheck) -> CheckMode {
+    match check {
+        TurnCheck::Observe => CheckMode::Observe,
+        TurnCheck::Ask => CheckMode::Ask,
+        TurnCheck::Stop => CheckMode::Stop,
     }
 }
 

@@ -19,6 +19,14 @@ pub open spec fn turn_investigation_rule(mode: CheckMode, observed_prewrite: boo
     &&& plan.prewrite_only == (mode == CheckMode::Ask || observed_prewrite)
 }
 
+pub open spec fn turn_select_check_rule<P>(check: P, hold: Option<&str>, selection: (Option<P>, Option<&str>)) -> bool {
+    match hold {
+        Some(reason) => selection.0 is None
+            && (selection.1 matches Some(reported) && reported@ == reason@),
+        None => selection.0 == Some(check) && selection.1 is None,
+    }
+}
+
 pub open spec fn turn_observation_action_rule<T>(
     purpose: ObservationUse,
     answer: TurnObservation<'_, T>,
@@ -78,14 +86,14 @@ pub open spec fn turn_terminal_action_rule<T>(answer: TerminalAnswer<T>, action:
                 }
             },
         },
-        TerminalAnswer::Seal { answer, has_partial_output } => match answer {
+        TerminalAnswer::Seal { answer, empty } => match answer {
             Ok(value) => action == (TerminalAction::UseProof { kind: ProofKind::Stopped, value }),
             Err(ProducerRefusal::Unsupported) =>
                 action matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unavailable"@,
             Err(ProducerRefusal::CanonicalResult) =>
                 action matches TerminalAction::Hold(reason) && reason@ == "canonical_result"@,
             Err(ProducerRefusal::Unconfirmed) => {
-                if has_partial_output {
+                if empty == Some(false) {
                     action matches TerminalAction::Hold(reason) && reason@ == "output_uncommitted"@
                 } else {
                     action is RefreshForStop
@@ -105,8 +113,9 @@ pub open spec fn turn_terminal_action_rule<T>(answer: TerminalAnswer<T>, action:
 
 pub open spec fn turn_terminal_proof_rule(check: ProofCheck, valid: bool) -> bool {
     valid == match check {
-        ProofCheck::Identity { kind, matches, our_stop_key } => {
-            matches && (kind == ProofKind::Stopped || our_stop_key)
+        ProofCheck::Identity { kind, matches_unwritten, matches_admitted_stop, our_stop_key } => match kind {
+            ProofKind::Unwritten => matches_unwritten && our_stop_key,
+            ProofKind::Stopped => matches_admitted_stop,
         },
         ProofCheck::Size { bytes_read, encoded_bytes, limit } => {
             let largest = if bytes_read >= encoded_bytes { bytes_read } else { encoded_bytes };

@@ -1,6 +1,6 @@
 --- a/src/stale_turns/terminal_rules.rs
 +++ b/src/stale_turns/terminal_rules.rs
-@@ -91,3 +91,3 @@
+@@ -100,3 +100,3 @@
          TurnObservation::Quiet(value) => ObservationAction::Continue(value),
 -        _ if matches!(purpose, ObservationUse::ConfirmStop) => {
 +        _ if matches!(purpose, ObservationUse::Investigate) => {

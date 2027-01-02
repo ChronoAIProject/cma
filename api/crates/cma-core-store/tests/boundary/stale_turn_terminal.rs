@@ -36,6 +36,18 @@ fn an_early_question_keeps_its_restriction() {
 }
 
 #[test]
+fn an_early_hold_keeps_no_check() {
+    assert_eq!(
+        select_check(CheckMode::Ask, None),
+        (Some(CheckMode::Ask), None)
+    );
+    assert_eq!(
+        select_check(CheckMode::Ask, Some("tool_active")),
+        (None, Some("tool_active"))
+    );
+}
+
+#[test]
 fn refresh_preserves_the_correct_hold() {
     for (purpose, hold, progress) in [
         (ObservationUse::Investigate, "tool_active", None),
@@ -132,11 +144,11 @@ fn only_the_permitted_terminal_action_follows() {
             });
         }
     }
-    for has_partial_output in [true, false] {
+    for empty in [None, Some(true), Some(false)] {
         assert!(matches!(
             terminal_action(TerminalAnswer::Seal {
                 answer: Ok(11u32),
-                has_partial_output
+                empty
             }),
             TerminalAction::UseProof {
                 kind: ProofKind::Stopped,
@@ -148,12 +160,12 @@ fn only_the_permitted_terminal_action_follows() {
             (CanonicalResult, Some("canonical_result")),
             (
                 Unconfirmed,
-                has_partial_output.then_some("output_uncommitted"),
+                (empty == Some(false)).then_some("output_uncommitted"),
             ),
         ] {
             let action = terminal_action::<u32>(TerminalAnswer::Seal {
                 answer: Err(error),
-                has_partial_output,
+                empty,
             });
             assert!(match hold {
                 Some(expected) =>
@@ -177,20 +189,21 @@ fn only_the_permitted_terminal_action_follows() {
 
 #[test]
 fn proof_counts_both_sizes_and_the_exact_key() {
-    for (kind, matches, our_stop_key, valid) in [
-        (ProofKind::Unwritten, true, true, true),
-        (ProofKind::Unwritten, true, false, false),
-        (ProofKind::Unwritten, false, true, false),
-        (ProofKind::Stopped, false, true, false),
-        (ProofKind::Stopped, true, false, true),
+    for (kind, matches_unwritten, matches_admitted_stop, our_stop_key, valid) in [
+        (ProofKind::Unwritten, true, false, true, true),
+        (ProofKind::Unwritten, true, false, false, false),
+        (ProofKind::Unwritten, false, true, true, false),
+        (ProofKind::Stopped, true, false, true, false),
+        (ProofKind::Stopped, false, true, false, true),
     ] {
         assert_eq!(
             proof_valid(ProofCheck::Identity {
                 kind,
-                matches,
+                matches_unwritten,
+                matches_admitted_stop,
                 our_stop_key
             }),
-            valid
+            valid,
         );
     }
     for (bytes_read, encoded_bytes, valid) in

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/terminal_rules_spec.rs
++++ b/src/stale_turns/terminal_rules_spec.rs
+@@ -23,3 +23,3 @@
+     match hold {
+-        Some(reason) => selection.0 is None
++        Some(reason) => selection.0 == Some(check)
+             && (selection.1 matches Some(reported) && reported@ == reason@),

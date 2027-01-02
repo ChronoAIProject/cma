@@ -1,6 +1,6 @@
 --- a/src/stale_turns/terminal_rules_spec.rs
 +++ b/src/stale_turns/terminal_rules_spec.rs
-@@ -76,3 +76,3 @@
+@@ -84,3 +84,3 @@
                  } else {
 -                    action matches TerminalAction::Hold(reason) && reason@ == "producer_seal_unconfirmed"@
 +                    action is ReadSeal

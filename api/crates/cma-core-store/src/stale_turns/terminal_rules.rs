@@ -59,6 +59,15 @@ pub fn investigation_plan(mode: CheckMode, observed_prewrite: bool) -> Investiga
     }
 }
 
+// Rule — An early hold reports its original reason and leaves no check. Otherwise keep the selected check.
+#[cfg_attr(verus_keep_ghost, verus_spec(selection => ensures turn_select_check_rule(check, hold, selection)))]
+pub fn select_check<P>(check: P, hold: Option<&str>) -> (Option<P>, Option<&str>) {
+    match hold {
+        Some(reason) => (None, Some(reason)),
+        None => (Some(check), None),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObservationUse {
@@ -160,7 +169,7 @@ pub enum TerminalAnswer<T> {
     },
     Seal {
         answer: Result<T, ProducerRefusal>,
-        has_partial_output: bool,
+        empty: Option<bool>,
     },
     Stop(Result<(), ProducerRefusal>),
 }
@@ -217,11 +226,11 @@ pub fn terminal_action<T>(answer: TerminalAnswer<T>) -> TerminalAction<T> {
         },
         TerminalAnswer::Seal {
             answer: Err(ProducerRefusal::Unconfirmed),
-            has_partial_output: true,
+            empty: Some(false),
         } => TerminalAction::Hold("output_uncommitted"),
         TerminalAnswer::Seal {
             answer: Err(ProducerRefusal::Unconfirmed),
-            has_partial_output: false,
+            empty: None | Some(true),
         } => TerminalAction::RefreshForStop,
         TerminalAnswer::Stop(Ok(())) => TerminalAction::Hold("producer_stop_pending"),
     }
@@ -232,7 +241,8 @@ pub fn terminal_action<T>(answer: TerminalAnswer<T>) -> TerminalAction<T> {
 pub enum ProofCheck {
     Identity {
         kind: ProofKind,
-        matches: bool,
+        matches_unwritten: bool,
+        matches_admitted_stop: bool,
         our_stop_key: bool,
     },
     Size {
@@ -248,9 +258,13 @@ pub fn proof_valid(check: ProofCheck) -> bool {
     match check {
         ProofCheck::Identity {
             kind,
-            matches,
+            matches_unwritten,
+            matches_admitted_stop,
             our_stop_key,
-        } => matches && (matches!(kind, ProofKind::Stopped) || our_stop_key),
+        } => match kind {
+            ProofKind::Unwritten => matches_unwritten && our_stop_key,
+            ProofKind::Stopped => matches_admitted_stop,
+        },
         ProofCheck::Size {
             bytes_read,
             encoded_bytes,

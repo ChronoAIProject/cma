@@ -1,6 +1,6 @@
 --- a/src/stale_turns/terminal_rules.rs
 +++ b/src/stale_turns/terminal_rules.rs
-@@ -290,3 +290,3 @@
+@@ -304,3 +304,3 @@
      if conflict {
 -        "terminal_conflict"
 +        "terminal_unconfirmed"

@@ -1,6 +1,6 @@
 --- a/src/stale_turns/terminal_rules_spec.rs
 +++ b/src/stale_turns/terminal_rules_spec.rs
-@@ -55,3 +55,3 @@
+@@ -63,3 +63,3 @@
          DeclineCheck::Assembly { may_ask_now, empty } => {
 -            if may_ask_now && empty == Some(true) {
 +            if may_ask_now && (empty == Some(true) || empty is None) {
