@@ -5,7 +5,8 @@ use crate::store::agent_receiver_pause::RevivePauseProof;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_displacement, workspace_pause_stop, WorkspaceDisplacement,
+    interruption_readback, workspace_displacement, workspace_pause_stop,
+    workspace_replacement_stop, WorkspaceDisplacement, WorkspaceReplacementObservation,
     WorkspaceRuntimePin,
 };
 use layer2_core::sandbox::store::WorkAuthority;
@@ -107,6 +108,57 @@ fn recorded_pause_matches(pinned: WorkspaceRuntimePin<'_>, proof: &RevivePausePr
             home_identity: &proof.runtime.home_identity,
         },
     )
+}
+
+// formal: blocked — Check the provider result against the pinned Runtime and actual Active parent. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace
+fn recorded_replacement_matches(
+    pinned: WorkspaceRuntimePin<'_>,
+    parent: &Sandbox,
+    observed: &layer3_adapter::RetainedRuntimeReplacement,
+) -> Result<bool, SandboxStoreError> {
+    let Some(binding) = parent
+        .runtime
+        .as_ref()
+        .filter(|_| parent.status == layer2_core::sandbox::SandboxStatus::Active)
+    else {
+        return Ok(false);
+    };
+    let (Some(generation), Some(boot_id)) =
+        (binding.provision_generation, binding.boot_id.as_deref())
+    else {
+        return Ok(false);
+    };
+    let Some(home) = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+    else {
+        return Ok(false);
+    };
+    let Some(native) = home.receipt.native_authority.as_ref() else {
+        return Ok(false);
+    };
+    let home_identity = home.identity().map_err(corrupt)?;
+    Ok(workspace_replacement_stop(
+        pinned,
+        WorkspaceRuntimePin {
+            sandbox_id: parent.id.as_str(),
+            runtime_id: &binding.runtime_id,
+            generation,
+            boot_id,
+            home_identity: &home_identity,
+        },
+        &native.sandbox_uid,
+        WorkspaceReplacementObservation {
+            member_uid: &observed.member_uid,
+            provider_version: &observed.resource_version,
+            pod_uid: &observed.pod_uid,
+            generation: observed.generation,
+            boot_id: &observed.boot_id,
+            home_identity: &observed.home_identity,
+        },
+    ))
 }
 
 // formal: blocked — Preserve the committed physical Pause on matching pinned creations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
@@ -386,14 +438,24 @@ fn observe(
         .get(STOP)
         .map(|stored| {
             let proof: StoredStop = bson::deserialize_from_bson(stored.clone()).map_err(corrupt)?;
+            let pinned = target.runtime.borrow(workspace.sandbox_id.as_str());
             if proof.workspace != workspace.id.as_str()
                 || proof.owner != workspace.owner.as_str()
                 || proof.originating_fence != lease.originating_fence()
                 || raw.as_document() != Some(&proof.target)
-                || matches!(&proof.stop.physical, PhysicalStop::Pause(pause)
-                    if !recorded_pause_matches(target.runtime.borrow(workspace.sandbox_id.as_str()), pause))
             {
                 return Err(SandboxStoreError::Conflict);
+            }
+            match &proof.stop.physical {
+                PhysicalStop::Pause(pause) if !recorded_pause_matches(pinned, pause) => {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                PhysicalStop::Replacement(observed) => {
+                    if !recorded_replacement_matches(pinned, parent, observed)? {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                }
+                _ => {}
             }
             Ok(proof.stop)
         })
@@ -439,9 +501,9 @@ async fn observe_replacement(
     else {
         return Ok(None);
     };
-    let Some(native) = home.receipt.native_authority.as_ref() else {
+    if home.receipt.native_authority.is_none() {
         return Ok(None);
-    };
+    }
     let home_identity = home.identity().map_err(corrupt)?;
     if binding.runtime_id != target.runtime.runtime
         || home_identity != target.runtime.home
@@ -465,12 +527,7 @@ async fn observe_replacement(
             return Ok(None);
         }
     };
-    if observed.member_uid != native.sandbox_uid
-        || Some(observed.generation) != binding.provision_generation
-        || observed.boot_id != boot
-        || observed.home_identity != home_identity
-        || observed.resource_version.is_empty()
-        || observed.pod_uid.is_empty()
+    if !recorded_replacement_matches(target.runtime.borrow(parent.id.as_str()), parent, &observed)?
     {
         return Ok(None);
     }

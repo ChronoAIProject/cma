@@ -62,4 +62,21 @@ pub open spec fn workspace_pause_stop_rule(
     same_workspace_runtime_rule(pinned, paused, accepted)
 }
 
+pub open spec fn workspace_replacement_stop_rule(
+    pinned: WorkspaceRuntimePin<'_>, current: WorkspaceRuntimePin<'_>, member_uid: &str,
+    observed: WorkspaceReplacementObservation<'_>, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& (pinned.sandbox_id@, pinned.runtime_id@, pinned.home_identity@)
+            == (current.sandbox_id@, current.runtime_id@, current.home_identity@)
+        &&& 0 < pinned.generation < current.generation
+        &&& pinned.boot_id@.len() > 0 && current.boot_id@.len() > 0
+        &&& pinned.boot_id@ != current.boot_id@
+        &&& member_uid@.len() > 0 && observed.member_uid@ == member_uid@
+        &&& observed.provider_version@.len() > 0 && observed.pod_uid@.len() > 0
+        &&& (observed.generation, observed.boot_id@, observed.home_identity@)
+            == (current.generation, current.boot_id@, current.home_identity@)
+    }
+}
+
 }

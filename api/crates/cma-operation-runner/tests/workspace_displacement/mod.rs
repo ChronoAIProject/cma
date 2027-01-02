@@ -132,3 +132,64 @@ fn recorded_pause_requires_the_exact_pin() {
     };
     assert!(!workspace_pause_stop(pin, wrong_boot));
 }
+
+#[test]
+fn replacement_stop_matches_the_live_successor() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_replacement_stop, WorkspaceReplacementObservation,
+    };
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "original",
+        home_identity: "home",
+    };
+    let current = WorkspaceRuntimePin {
+        generation: 5,
+        boot_id: "successor",
+        ..pin
+    };
+    let observed = WorkspaceReplacementObservation {
+        member_uid: "member",
+        provider_version: "version",
+        pod_uid: "pod",
+        generation: 5,
+        boot_id: "successor",
+        home_identity: "home",
+    };
+    assert!(workspace_replacement_stop(pin, current, "member", observed));
+    for wrong in [
+        WorkspaceReplacementObservation {
+            member_uid: "foreign",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            boot_id: "original",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            generation: 4,
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            home_identity: "foreign",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            provider_version: "",
+            ..observed
+        },
+        WorkspaceReplacementObservation {
+            pod_uid: "",
+            ..observed
+        },
+    ] {
+        assert!(!workspace_replacement_stop(pin, current, "member", wrong));
+    }
+    let moved = WorkspaceRuntimePin {
+        runtime_id: "elsewhere",
+        ..current
+    };
+    assert!(!workspace_replacement_stop(pin, moved, "member", observed));
+}

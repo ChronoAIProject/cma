@@ -106,3 +106,39 @@ pub fn workspace_pause_stop(
         && pinned.boot_id == paused.boot_id
         && pinned.home_identity == paused.home_identity
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceReplacementObservation<'a> {
+    pub member_uid: &'a str,
+    pub provider_version: &'a str,
+    pub pod_uid: &'a str,
+    pub generation: u64,
+    pub boot_id: &'a str,
+    pub home_identity: &'a str,
+}
+
+// Rule — A replacement observation must name the current successor of the exact pinned Runtime and retained Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_replacement_stop_rule(pinned, current, member_uid, observed, accepted)))]
+pub fn workspace_replacement_stop(
+    pinned: WorkspaceRuntimePin<'_>,
+    current: WorkspaceRuntimePin<'_>,
+    member_uid: &str,
+    observed: WorkspaceReplacementObservation<'_>,
+) -> bool {
+    pinned.sandbox_id == current.sandbox_id
+        && pinned.runtime_id == current.runtime_id
+        && pinned.home_identity == current.home_identity
+        && pinned.generation > 0
+        && current.generation > pinned.generation
+        && !pinned.boot_id.is_empty()
+        && !current.boot_id.is_empty()
+        && current.boot_id != pinned.boot_id
+        && !member_uid.is_empty()
+        && observed.member_uid == member_uid
+        && !observed.provider_version.is_empty()
+        && !observed.pod_uid.is_empty()
+        && observed.generation == current.generation
+        && observed.boot_id == current.boot_id
+        && observed.home_identity == current.home_identity
+}

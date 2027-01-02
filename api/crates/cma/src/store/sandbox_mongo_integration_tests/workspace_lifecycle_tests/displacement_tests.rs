@@ -11,13 +11,19 @@ use std::time::SystemTime;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn replaced_runtime_settles_its_pinned_workspace_once() {
-    exercise_replacement(false).await;
+    exercise_replacement(StopFixture::Pause).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_loss_resume_retains_the_original_workspace_stop() {
-    exercise_replacement(true).await;
+    exercise_replacement(StopFixture::RuntimeLoss).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn recorded_replacement_for_another_boot_cannot_settle_the_workspace() {
+    exercise_replacement(StopFixture::ForeignReplacement).await;
 }
 
 #[tokio::test]
@@ -83,7 +89,14 @@ async fn interruption_readback_requires_one_exact_document() {
     client.database(&name).drop().await.unwrap();
 }
 
-async fn exercise_replacement(runtime_loss: bool) {
+#[derive(Clone, Copy)]
+enum StopFixture {
+    Pause,
+    RuntimeLoss,
+    ForeignReplacement,
+}
+
+async fn exercise_replacement(fixture: StopFixture) {
     let (client, name) = database("workspace_stopped_initialization").await;
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let parent = retained_sandbox("sbx_pinned_workspace_runtime");
@@ -123,7 +136,7 @@ async fn exercise_replacement(runtime_loss: bool) {
     assert_eq!(pinned.status, WorkspaceStatus::Preparing);
 
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let reviving = if runtime_loss {
+    let reviving = if matches!(fixture, StopFixture::RuntimeLoss) {
         runtime_loss_fixture(&store, &parent, &candidate.id).await
     } else {
         pause_and_admit_revive(&store, &parent).await
@@ -148,6 +161,39 @@ async fn exercise_replacement(runtime_loss: bool) {
 
     let (replacement, replacement_calls) =
         WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &successor);
+    if matches!(fixture, StopFixture::ForeignReplacement) {
+        let home = successor
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        let native = home.receipt.native_authority.as_ref().unwrap();
+        let generation = successor
+            .runtime
+            .as_ref()
+            .unwrap()
+            .provision_generation
+            .unwrap();
+        let foreign = doc! {"replacement": {
+            "member_uid": &native.sandbox_uid,
+            "resource_version": "fixture-provider-version",
+            "pod_uid": "fixture-replacement-pod",
+            "generation": i64::try_from(generation).unwrap(),
+            "boot_id": "d".repeat(32),
+            "home_identity": home.identity().unwrap(),
+        }};
+        let changed = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$set": {"workspace_initialization_stop_v1.stop.physical": foreign}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
+    }
     store
         .workspaces
         .update_one(
@@ -159,6 +205,28 @@ async fn exercise_replacement(runtime_loss: bool) {
         )
         .await
         .unwrap();
+    if matches!(fixture, StopFixture::ForeignReplacement) {
+        assert_eq!(
+            replacement.run_one(&candidate.id, SystemTime::now()).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        let current = store.get_workspace(&candidate.id).await.unwrap().unwrap();
+        assert_eq!(current.status, WorkspaceStatus::Preparing);
+        assert!(replacement_calls.lock().unwrap().is_empty());
+        let row = store
+            .workspaces
+            .find_one(doc! {"_id": candidate.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!row.contains_key("workspace_initialization_interrupted_v1"));
+        let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+        assert!(!events.iter().any(|event| matches!(&event.kind,
+            SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &candidate.id
+        )));
+        client.database(&name).drop().await.unwrap();
+        return;
+    }
     assert!(replacement
         .run_one(&candidate.id, SystemTime::now())
         .await

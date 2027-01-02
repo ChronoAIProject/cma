@@ -78,4 +78,31 @@ pub fn check_workspace_pause_stop(
     assert(exact && !foreign); // checks workspace_pause_stop_rule with workspace_displacement_client::check_workspace_pause_stop in workspace_displacement::recorded_pause_requires_the_exact_pin
 }
 
+pub fn check_workspace_replacement_stop() {
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("successor");
+        reveal_strlit("member");
+        reveal_strlit("foreign");
+        reveal_strlit("version");
+        reveal_strlit("pod");
+    }
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "original", home_identity: "home",
+    };
+    let current = WorkspaceRuntimePin { generation: 5, boot_id: "successor", ..pin };
+    let observed = WorkspaceReplacementObservation {
+        member_uid: "member", provider_version: "version", pod_uid: "pod",
+        generation: 5, boot_id: "successor", home_identity: "home",
+    };
+    let exact = workspace_replacement_stop(pin, current, "member", observed);
+    let foreign = workspace_replacement_stop(
+        pin, current, "member", WorkspaceReplacementObservation { member_uid: "foreign", ..observed },
+    );
+    let earlier_boot = workspace_replacement_stop(
+        pin, current, "member", WorkspaceReplacementObservation { boot_id: "original", ..observed },
+    );
+    assert(exact && !foreign && !earlier_boot); // checks workspace_replacement_stop_rule with workspace_displacement_client::check_workspace_replacement_stop in workspace_displacement::replacement_stop_matches_the_live_successor
+}
+
 }
