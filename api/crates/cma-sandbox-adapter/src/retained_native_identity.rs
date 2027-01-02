@@ -43,6 +43,31 @@ pub struct RetainedCleanup<'a> {
     pub members: &'a [NativePoolMember],
 }
 
+/// The captured field streams and the original ordered members of one cleanup record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedCleanupObservation<'a> {
+    pub request: Vec<ClaimField<'a>>,
+    pub recorded: Option<Vec<ClaimField<'a>>>,
+    pub members: &'a [NativePoolMember],
+}
+
+impl<'a> RetainedCleanupObservation<'a> {
+    /// Projection — Borrow both exact captured field streams and the original members.
+    #[cfg_attr(verus_keep_ghost, verus_spec(view =>
+        ensures retained_cleanup_view(self, view),
+    ))]
+    pub fn as_view(&self) -> RetainedCleanup<'_> {
+        RetainedCleanup {
+            request: self.request.as_slice(),
+            recorded: match self.recorded.as_ref() {
+                Some(fields) => Some(fields.as_slice()),
+                None => None,
+            },
+            members: self.members,
+        }
+    }
+}
+
 /// Rule — Match the whole cleanup checkpoint, including every ordered member and PVC identity.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures retained_cleanup_identity(left, right, result),

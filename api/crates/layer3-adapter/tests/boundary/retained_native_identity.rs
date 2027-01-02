@@ -1,9 +1,9 @@
-use cma_sandbox_contract::native_authority::same_claim_fields;
 use layer3_adapter::agent_sandbox::{
     retained_native_claim_fields, retained_native_claim_matches, retained_native_cleanup_matches,
-    retained_native_request_fields, retained_native_request_matches, NativePoolBinding,
-    NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolMember,
-    NativePoolPodPolicy, NativePoolSpec, NativeTemplateNetworkPolicy,
+    retained_native_cleanup_observation, retained_native_cleanup_views_match,
+    retained_native_request_fields, retained_native_request_matches, same_claim_fields, ClaimField,
+    NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup,
+    NativePoolMember, NativePoolPodPolicy, NativePoolSpec, NativeTemplateNetworkPolicy,
 };
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
 use serde_json::json;
@@ -257,6 +257,19 @@ fn native_provider_identity_matches_exact_typed_records() {
         assert!(!retained_native_cleanup_matches(&cleanup, &changed));
     }
     assert!(retained_native_cleanup_matches(&cleanup, &cleanup));
+    let observed = retained_native_cleanup_observation(&cleanup);
+    let request_fields: Vec<ClaimField<'_>> = retained_native_request_fields(&cleanup.request);
+    assert!(same_claim_fields(&observed.request, &request_fields));
+    assert!(std::ptr::eq(observed.members, cleanup.members.as_slice()));
+    assert!(same_claim_fields(
+        observed.recorded.as_deref().unwrap(),
+        &retained_native_claim_fields(cleanup.claim.as_ref().unwrap()),
+    ));
+    assert!(retained_native_cleanup_views_match(
+        observed.as_view(),
+        observed.as_view()
+    ));
+
     let mut changed = cleanup.clone();
     changed.claim = None;
     assert!(!retained_native_cleanup_matches(&cleanup, &changed));

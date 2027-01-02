@@ -1,5 +1,5 @@
 use cma_sandbox_adapter::retained_native_identity::{
-    append_claim_metadata, same_retained_cleanup, RetainedCleanup,
+    append_claim_metadata, same_retained_cleanup, RetainedCleanup, RetainedCleanupObservation,
 };
 use cma_sandbox_contract::native_authority::{same_claim_fields, ClaimField::*};
 use cma_sandbox_contract::native_pool::NativePoolMember;
@@ -35,6 +35,33 @@ fn complete_claim_and_cleanup_coordinates() {
         members: &members,
     };
     assert!(same_retained_cleanup(prior, prior));
+    let observation = RetainedCleanupObservation {
+        request: vec![Number(3)],
+        recorded: Some(vec![
+            Number(3),
+            Text("claim"),
+            Text("uid"),
+            Text("7"),
+            Present,
+            Text("member"),
+        ]),
+        members: &members,
+    };
+    let view = observation.as_view();
+    assert!(std::ptr::eq(view.members, members.as_slice()));
+    assert!(same_claim_fields(view.request, &[Number(3)]));
+    assert!(same_claim_fields(
+        view.recorded.unwrap(),
+        &[
+            Number(3),
+            Text("claim"),
+            Text("uid"),
+            Text("7"),
+            Present,
+            Text("member")
+        ],
+    ));
+
     assert!(!same_retained_cleanup(
         prior,
         RetainedCleanup {

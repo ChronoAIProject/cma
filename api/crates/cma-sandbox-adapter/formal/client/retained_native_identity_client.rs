@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::retained_native_identity::{
-    append_claim_metadata, same_retained_cleanup, RetainedCleanup,
+    append_claim_metadata, retained_cleanup_observation_equal, same_retained_cleanup,
+    RetainedCleanup, RetainedCleanupObservation,
 };
 use cma_sandbox_contract::native_authority::ClaimField::{self, Absent, Number, Present, Text};
 use cma_sandbox_contract::native_pool::NativePoolMember;
@@ -51,6 +52,22 @@ pub fn check_same_retained_cleanup(left: RetainedCleanup<'_>, right: RetainedCle
         && forall|i: int| 0 <= i < a.members@.len() ==>
             member_coordinates(#[trigger] a.members@[i]) == member_coordinates(b.members@[i]);
     assert(same == exact); // checks retained_cleanup_identity with retained_native_identity_client::check_same_retained_cleanup in boundary::retained_native_identity::complete_claim_and_cleanup_coordinates
+}
+
+pub fn check_retained_cleanup_view(observation: &RetainedCleanupObservation<'_>) {
+    let view = observation.as_view();
+    assert(view.members@ == observation.members@); // checks retained_cleanup_view with retained_native_identity_client::check_retained_cleanup_view in boundary::retained_native_identity::complete_claim_and_cleanup_coordinates
+    assert(view.request@ == observation.request@);
+    assert((view.recorded is Some) == (observation.recorded is Some));
+    assert(view.recorded is Some && observation.recorded is Some
+        ==> view.recorded->0@ == observation.recorded->0@);
+}
+
+pub fn check_retained_cleanup_observation_equality(
+    left: &RetainedCleanupObservation<'_>, right: &RetainedCleanupObservation<'_>,
+) {
+    let same = same_retained_cleanup(left.as_view(), right.as_view());
+    assert(same == retained_cleanup_observation_equal(left, right));
 }
 
 }
