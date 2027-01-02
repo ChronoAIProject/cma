@@ -869,6 +869,7 @@ mod restart_rollback_rules_client;
 mod startup_claim_rules_client;
 mod startup_custody_rules_client;
 mod startup_failure_rules_client;
+mod startup_purge_client;
 mod startup_notice_rules_client;
 mod startup_readback_rules_client;
 mod startup_ready_record_client;
