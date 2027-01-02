@@ -162,7 +162,9 @@ fn only_a_live_successor_survives_the_submission_recheck() {
         verification_step(VerificationPoint::Failure {
             publication: true,
             rejected: true,
-            retryable: false
+            transient: false,
+            limited: false,
+            incomplete: false
         }),
         VerificationStep::PublicationChanged
     );
@@ -170,9 +172,51 @@ fn only_a_live_successor_survives_the_submission_recheck() {
         verification_step(VerificationPoint::Failure {
             publication: false,
             rejected: true,
-            retryable: false
+            transient: false,
+            limited: false,
+            incomplete: false
         }),
         VerificationStep::Rejected
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Failure {
+            publication: false,
+            rejected: false,
+            transient: true,
+            limited: false,
+            incomplete: false
+        }),
+        VerificationStep::Retry
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Failure {
+            publication: false,
+            rejected: false,
+            transient: false,
+            limited: true,
+            incomplete: false
+        }),
+        VerificationStep::Retry
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Failure {
+            publication: false,
+            rejected: false,
+            transient: false,
+            limited: false,
+            incomplete: true
+        }),
+        VerificationStep::Retry
+    );
+    assert_eq!(
+        verification_step(VerificationPoint::Failure {
+            publication: false,
+            rejected: false,
+            transient: false,
+            limited: false,
+            incomplete: false
+        }),
+        VerificationStep::Refuse
     );
     assert_eq!(
         verification_step(VerificationPoint::Evidence {
@@ -236,66 +280,80 @@ fn provider_errors_precede_the_grant_and_token_defaults() {
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 429,
-            handle: true,
-            multipart: false
+            handle: true
         }),
         ExchangeStep::Limited
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 502,
-            handle: true,
-            multipart: true
+            handle: true
         }),
         ExchangeStep::Transient
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 503,
-            handle: false,
-            multipart: false
+            handle: false
         }),
         ExchangeStep::Transient
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 400,
-            handle: true,
-            multipart: false
+            handle: true
         }),
         ExchangeStep::Handle
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 400,
-            handle: false,
-            multipart: false
+            handle: false
         }),
         ExchangeStep::ReadError
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 200,
-            handle: false,
-            multipart: true
+            handle: false
         }),
-        ExchangeStep::Invalid
+        ExchangeStep::CheckHeader
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 299,
-            handle: false,
-            multipart: false
+            handle: false
         }),
-        ExchangeStep::ReadToken
+        ExchangeStep::CheckHeader
     );
     assert_eq!(
         exchange_step(ExchangePoint::Response {
             status: 300,
-            handle: false,
-            multipart: false
+            handle: false
         }),
         ExchangeStep::Unavailable
+    );
+    assert_eq!(
+        exchange_step(ExchangePoint::ContentType { multipart: None }),
+        ExchangeStep::ReadToken
+    );
+    assert_eq!(
+        exchange_step(ExchangePoint::ContentType {
+            multipart: Some(None)
+        }),
+        ExchangeStep::Invalid
+    );
+    assert_eq!(
+        exchange_step(ExchangePoint::ContentType {
+            multipart: Some(Some(false))
+        }),
+        ExchangeStep::ReadToken
+    );
+    assert_eq!(
+        exchange_step(ExchangePoint::ContentType {
+            multipart: Some(Some(true))
+        }),
+        ExchangeStep::Invalid
     );
     assert_eq!(
         exchange_step(ExchangePoint::Refusal {

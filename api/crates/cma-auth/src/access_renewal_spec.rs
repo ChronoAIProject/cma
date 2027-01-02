@@ -46,8 +46,9 @@ pub open spec fn renewal_step_rule(point: RenewalPoint, result: RenewalStep) -> 
             &&& result is Ordinary <==> attempts < 32
             &&& result is Propagate <==> attempts >= 32
         }
-        RenewalPoint::Clock { present, expired, near, renewable } => {
-            let due = present && ((renewable && near) || (!renewable && expired));
+        RenewalPoint::Clock { present, remaining_nanos, renewable } => {
+            let margin: nat = if renewable { 60 * 1000000000 } else { 0 };
+            let due = present && (remaining_nanos.is_none() || remaining_nanos.unwrap() <= margin);
             &&& result is Ordinary <==> due
             &&& result is Skip <==> !due
         }
@@ -145,7 +146,8 @@ pub open spec fn verification_step_rule(point: VerificationPoint, result: Verifi
             &&& result is Read <==> ordinary && read && !poll
             &&& result is Profile <==> !ordinary || (!read && !poll)
         }
-        VerificationPoint::Failure { publication, rejected, retryable } => {
+        VerificationPoint::Failure { publication, rejected, transient, limited, incomplete } => {
+            let retryable = transient || limited || incomplete;
             &&& result is PublicationChanged <==> publication
             &&& result is Rejected <==> !publication && rejected
             &&& result is Retry <==> !publication && !rejected && retryable
@@ -167,7 +169,7 @@ pub open spec fn verification_step_rule(point: VerificationPoint, result: Verifi
 
 pub open spec fn exchange_step_rule(point: ExchangePoint, result: ExchangeStep) -> bool {
     match point {
-        ExchangePoint::Response { status, handle, multipart } => {
+        ExchangePoint::Response { status, handle } => {
             let server_fault = status == 502 || status == 503;
             let normal = status != 429 && !server_fault;
             let success = 200 <= status < 300;
@@ -176,8 +178,12 @@ pub open spec fn exchange_step_rule(point: ExchangePoint, result: ExchangeStep) 
             &&& result is Handle <==> normal && handle
             &&& result is ReadError <==> !handle && status == 400
             &&& result is Unavailable <==> normal && !handle && !success && status != 400
-            &&& result is Invalid <==> !handle && success && multipart
-            &&& result is ReadToken <==> !handle && success && !multipart
+            &&& result is CheckHeader <==> !handle && success
+        }
+        ExchangePoint::ContentType { multipart } => {
+            let invalid = multipart.is_some() && (multipart.unwrap().is_none() || multipart.unwrap().unwrap());
+            &&& result is Invalid <==> invalid
+            &&& result is ReadToken <==> !invalid
         }
         ExchangePoint::Refusal { invalid_grant } => {
             &&& result is End <==> invalid_grant

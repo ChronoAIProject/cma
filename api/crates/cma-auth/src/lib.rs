@@ -10,6 +10,8 @@ extern crate self as cma_auth;
 mod http_projection_fixture;
 
 #[doc(hidden)]
+pub mod access_browser;
+#[doc(hidden)]
 pub mod access_gap;
 #[doc(hidden)]
 pub mod access_renewal;

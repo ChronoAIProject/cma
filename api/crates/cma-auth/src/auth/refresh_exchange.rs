@@ -154,7 +154,6 @@ async fn exchange(
     match exchange_step(ExchangePoint::Response {
         status: status.as_u16(),
         handle: matches!(grant, Grant::Handle(_)),
-        multipart: multipart(response.headers()),
     }) {
         ExchangeStep::Limited => {
             return Err(ExchangeError::Provider(ProviderError::RateLimited(
@@ -177,8 +176,11 @@ async fn exchange(
                 _ => Err(declined()),
             };
         }
-        ExchangeStep::Invalid => return Err(invalid()),
-        ExchangeStep::ReadToken => {}
+        ExchangeStep::CheckHeader => {
+            if multipart(response.headers()) {
+                return Err(invalid());
+            }
+        }
         _ => return Err(declined()),
     }
     let body: TokenResponse =
@@ -325,15 +327,15 @@ fn body_error(error: EvidenceReadError) -> ExchangeError {
         _ => invalid(),
     }
 }
+// formal: core — Keep missing, unreadable and multipart content types distinct. | access_renewal::exchange_step
 fn multipart(headers: &reqwest::header::HeaderMap) -> bool {
-    headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .is_some_and(|value| {
-            value
-                .to_str()
-                .ok()
-                .is_none_or(|value| value.trim().to_ascii_lowercase().starts_with("multipart/"))
-        })
+    let multipart = headers.get(reqwest::header::CONTENT_TYPE).map(|value| {
+        value
+            .to_str()
+            .ok()
+            .map(|value| value.trim().to_ascii_lowercase().starts_with("multipart/"))
+    });
+    exchange_step(ExchangePoint::ContentType { multipart }) == ExchangeStep::Invalid
 }
 async fn bounded_body(
     mut response: reqwest::Response,

@@ -109,7 +109,7 @@ impl Claim {
                 .is_some_and(|lease| lease.holder == self.holder)
     }
 
-    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
+    // formal: blocked — Reread after exchange before conditionally replacing the latest revision, stopping on a read error. | async, MongoDB | Decided by access_renewal::lease_update and person_access::ended_source and fencing::next_auth_counter and access_renewal::renewal_step with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_failed_reread_cannot_install_the_providers_answer
     pub(super) async fn finish(
         &self,
         auth: &AuthState,

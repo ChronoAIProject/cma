@@ -1,6 +1,6 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -489,3 +489,3 @@
+@@ -490,3 +490,3 @@
          Token { refresh, .. } => {
 -            if refresh {
 +            if !refresh {

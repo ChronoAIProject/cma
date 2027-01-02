@@ -1,6 +1,6 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -85,3 +85,3 @@
+@@ -86,3 +86,3 @@
              &&& result is CheckOffer <==> unchanged && failed && handle && off.is_none()
 -            &&& result is Adopt <==> !unchanged || suppressed
 +            &&& result is Adopt ==> !unchanged || suppressed

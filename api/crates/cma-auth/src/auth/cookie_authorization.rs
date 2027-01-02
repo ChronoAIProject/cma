@@ -143,7 +143,7 @@ pub async fn verify_with_timeout(
         .map_err(CustodyError::into_store)
 }
 
-// formal: blocked — Verify once, reread the successor on changed custody and check expiry again before adopting it. | async, HTTP | Decided by access_renewal::verification_step and access_gap::recheck_handle. | auth::person_access::tests::renewal_tests::a_submission_cannot_adopt_a_successor_after_the_assertion_expires
+// formal: blocked — Verify once, reread the successor on changed custody and check expiry again before adopting it. | async, HTTP | Decided by access_renewal::verification_step and access_gap::recheck_handle with access_renewal::renewal_source, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_submission_cannot_adopt_a_successor_after_the_assertion_expires
 pub(super) async fn verify_submission(
     auth: &AuthState,
     owner: &SubjectId,
@@ -163,6 +163,7 @@ pub(super) async fn verify_submission(
     let next = auth.store.subject(owner).await?.ok_or_else(unavailable)?;
     next.validate()?;
     let now = SystemTime::now();
+    // access_gap::recheck_handle compares continuity without exposing the handle or its key.
     let successor = crate::access_gap::recheck_handle(
         next.subject == *owner,
         next.incarnation == state.incarnation,
@@ -243,7 +244,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     verify_cookie(auth, owner, state, budget, usage, receipt, &mut None).await
 }
 
-// formal: blocked — Check the owner and live credential before provider verification and delegation. | async, HTTP | Decided by access_renewal::verification_step. | auth::person_access::tests::press_tests::only_a_signed_submission_repairs_its_refused_sign_in_during_admission
+// formal: blocked — Check the owner and live credential before provider verification and delegation. | async, HTTP | Decided by access_renewal::verification_step and access_browser::browser_step. | auth::person_access::tests::press_tests::only_a_signed_submission_repairs_its_refused_sign_in_during_admission
 async fn verify_cookie(
     auth: &AuthState,
     owner: &SubjectId,
@@ -332,7 +333,9 @@ async fn verify_cookie(
             match verification_step(VerificationPoint::Failure {
                 publication: failure.cause == VerificationCause::PublicationEpochChanged,
                 rejected: refusal.is_some(),
-                retryable: failure.error.http_retryable(),
+                transient: matches!(failure.error, ProviderVerificationError::Transient(_)),
+                limited: matches!(failure.error, ProviderVerificationError::RateLimited(_)),
+                incomplete: matches!(failure.error, ProviderVerificationError::Incomplete { .. }),
             }) {
                 VerificationStep::PublicationChanged => {
                     return Err(CustodyError::PublicationChanged)

@@ -1,7 +1,7 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -369,3 +369,3 @@
-         }
+@@ -368,3 +368,3 @@
+         Successor { .. } => Refuse,
 -        Verified { live: true } => Return,
 +        Verified { live: false } => Return,
          Verified { .. } => Refuse,

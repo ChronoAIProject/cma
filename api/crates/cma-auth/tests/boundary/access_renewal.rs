@@ -13,8 +13,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Clock {
             present: true,
-            expired: false,
-            near: true,
+            remaining_nanos: Some(60_000_000_000),
             renewable: true
         }),
         RenewalStep::Ordinary
@@ -22,17 +21,47 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Clock {
             present: true,
-            expired: false,
-            near: true,
+            remaining_nanos: Some(60_000_000_000),
             renewable: false
         }),
         RenewalStep::Skip
     );
     assert_eq!(
         renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(60_000_000_001),
+            renewable: true
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(0),
+            renewable: false
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(1),
+            renewable: false
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: None,
+            renewable: false
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
             present: false,
-            expired: true,
-            near: true,
+            remaining_nanos: None,
             renewable: true
         }),
         RenewalStep::Skip

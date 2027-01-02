@@ -79,8 +79,7 @@ pub enum RenewalPoint {
     },
     Clock {
         present: bool,
-        expired: bool,
-        near: bool,
+        remaining_nanos: Option<u128>,
         renewable: bool,
     },
     Start {
@@ -138,13 +137,16 @@ pub fn renewal_step(point: RenewalPoint) -> RenewalStep {
     match point {
         Conflict { attempts: 0..=31 } => Ordinary,
         Conflict { .. } => Propagate,
+        Clock { present: false, .. } => Skip,
         Clock {
-            present,
-            expired,
-            near,
+            remaining_nanos,
             renewable,
-        } if present && ((renewable && near) || (!renewable && expired)) => Ordinary,
-        Clock { .. } => Skip,
+            ..
+        } => match remaining_nanos {
+            None | Some(0) => Ordinary,
+            Some(left) if renewable && left <= 60_000_000_000 => Ordinary,
+            _ => Skip,
+        },
         Start {
             forced,
             renewable,
@@ -280,7 +282,9 @@ pub enum VerificationPoint {
     Failure {
         publication: bool,
         rejected: bool,
-        retryable: bool,
+        transient: bool,
+        limited: bool,
+        incomplete: bool,
     },
     Evidence {
         owner: bool,
@@ -360,13 +364,8 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
             live,
             usable,
             budget,
-        } => {
-            if owner && handle && successor && live && usable && budget {
-                Verify
-            } else {
-                Refuse
-            }
-        }
+        } if owner && handle && successor && live && usable && budget => Verify,
+        Successor { .. } => Refuse,
         Verified { live: true } => Return,
         Verified { .. } => Refuse,
         Open { owner: false, .. } => Refuse,
@@ -386,8 +385,11 @@ pub fn verification_step(point: VerificationPoint) -> VerificationStep {
         } => PublicationChanged,
         Failure { rejected: true, .. } => Rejected,
         Failure {
-            retryable: true, ..
-        } => Retry,
+            transient,
+            limited,
+            incomplete,
+            ..
+        } if transient || limited || incomplete => Retry,
         Failure { .. } => Refuse,
         Evidence { owner: false, .. } => Invalidate,
         Evidence {
@@ -417,7 +419,9 @@ pub enum ExchangePoint {
     Response {
         status: u16,
         handle: bool,
-        multipart: bool,
+    },
+    ContentType {
+        multipart: Option<Option<bool>>,
     },
     Refusal {
         invalid_grant: bool,
@@ -437,6 +441,7 @@ pub enum ExchangeStep {
     Limited,
     Transient,
     ReadError,
+    CheckHeader,
     ReadToken,
     End,
     Unavailable,
@@ -447,7 +452,7 @@ pub enum ExchangeStep {
     Retain,
 }
 
-// Rule — Throttling and temporary failures precede grant handling. A sign-in ends only on invalid_grant and keeps its refresh credential when omitted.
+// Rule — Throttling and temporary failures precede grant handling. Reject unreadable or multipart content before reading a successful sign-in.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exchange_step_rule(point, result)))]
 pub fn exchange_step(point: ExchangePoint) -> ExchangeStep {
     use ExchangePoint::*;
@@ -460,17 +465,13 @@ pub fn exchange_step(point: ExchangePoint) -> ExchangeStep {
         Response { handle: true, .. } => Handle,
         Response { status: 400, .. } => ReadError,
         Response {
-            status: 200..=299,
-            multipart,
-            ..
-        } => {
-            if multipart {
-                Invalid
-            } else {
-                ReadToken
-            }
-        }
+            status: 200..=299, ..
+        } => CheckHeader,
         Response { .. } => Unavailable,
+        ContentType {
+            multipart: None | Some(Some(false)),
+        } => ReadToken,
+        ContentType { .. } => Invalid,
         Refusal {
             invalid_grant: true,
         } => End,

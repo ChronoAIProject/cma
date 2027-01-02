@@ -119,7 +119,7 @@ impl StartupSource {
         )
     }
 
-    // formal: core — Follow a retained handle across expiry and pin any other live credential to its generation. | access_renewal::verification_step
+    // formal: core — Use person_access::complete_row and fencing::SubjectFencing::validate before choosing a handle or live token from access_renewal::renewal_source. | access_renewal::verification_step
     fn capture(row: &SubjectAuthState, now: SystemTime) -> Option<Self> {
         use crate::access_renewal::{verification_step, VerificationPoint, VerificationStep};
         let tokens = row.usable_tokens(now);

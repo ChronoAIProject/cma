@@ -83,7 +83,7 @@ fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String>
 }
 
 impl AuthState {
-    // formal: blocked — Reread the owner before forcing a renewal, then return only a live credential. | async, MongoDB | Decided by access_renewal::renewal_step and access_renewal::renewal_source. | auth::person_access::tests::renewal_tests::a_new_generation_with_the_same_refused_credential_can_be_renewed_once
+    // formal: blocked — Reread the owner before forcing a renewal, then return only a live credential. | async, MongoDB | Decided by access_renewal::renewal_step, access_renewal::renewal_source, access_renewal::verification_step, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_new_generation_with_the_same_refused_credential_can_be_renewed_once
     pub async fn renew_refused_credential(
         &self,
         owner: &SubjectId,
