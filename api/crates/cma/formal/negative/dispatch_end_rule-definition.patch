@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules_spec.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules_spec.rs
+@@ -65,3 +65,3 @@
+     &&& (dispatch is Pending) == (end is None)
+-    &&& (dispatch is Published) == (end is Some && end->Some_0 is Succeeded)
++    &&& (dispatch is Published) == (end is Some && !(end->Some_0 is RolledBack))
+     &&& (dispatch is RolledBack) == (end is Some && end->Some_0 is RolledBack)

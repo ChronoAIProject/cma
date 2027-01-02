@@ -39,7 +39,8 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
       },
     }),
   );
-  await page.route('**/api/v1/agents/provenance?*', async (route) => {
+  const inventoryRoute = '**/api/v1/agents/provenance?*';
+  await page.route(inventoryRoute, async (route) => {
     const current = reduced;
     if (current) {
       newReadStarted?.();
@@ -66,6 +67,7 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
 
   try {
     const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
+    const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
     const retiring = inventory.getByRole('link', { name: 'Retiring resource' });
     await test.step('Read the initial Agent inventory', async () => {
       // The lazy inventory route loads after navigation. Wait for its first read
@@ -75,11 +77,12 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
           new URL(response.url()).pathname === '/api/v1/agents/provenance' && response.ok(),
       );
       await Promise.all([initial, page.goto('/agents')]);
+      await refresh.waitFor({ state: 'visible' });
       await expect(retiring).toBeVisible();
     });
     await test.step('Hold a refresh from the original session', async () => {
       holdOld = true;
-      await inventory.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await refresh.click();
       await oldStarted;
     });
     await test.step('Withdraw the old row while the new inventory is pending', async () => {

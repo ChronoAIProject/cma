@@ -15,7 +15,7 @@ fn check_scoped_session_id(id: SessionIdCheck) {
 
 fn check_refusal_labels() {
     let missing = session_id_refusal(SessionIdCheck::Missing);
-    assert(missing is Some && missing->Some_0@ == "missing"@);
+    assert(missing is Some && missing->Some_0@ == "missing"@); // checks session_id_refusal_rule with check_refusal_labels in absent_and_wrong_type_identity_preserve_fixed_missing_identity_error
     let non_string = session_id_refusal(SessionIdCheck::NonString);
     assert(non_string is Some && non_string->Some_0@ == "not_string"@);
     let different = session_id_refusal(SessionIdCheck::String { matches_session: false });
