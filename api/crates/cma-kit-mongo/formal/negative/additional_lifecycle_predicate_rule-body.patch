@@ -1,0 +1,7 @@
+--- a/src/guarded/rules.rs
++++ b/src/guarded/rules.rs
+@@ -210,3 +210,3 @@
+ pub fn additional_lifecycle_predicate<T>(predicate: T, empty: bool) -> Option<T> {
+-    if empty {
++    if !empty {
+         None

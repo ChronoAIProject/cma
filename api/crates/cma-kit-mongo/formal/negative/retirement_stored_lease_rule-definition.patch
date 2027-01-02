@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -38,3 +38,3 @@
+         LeaseCell::Record(FenceCell::Int32(value)) => stored == StoredLease::Fence(value as i64),
+-        LeaseCell::Record(FenceCell::Int64(value)) => stored == StoredLease::Fence(value),
++        LeaseCell::Record(FenceCell::Int64(_)) => stored is Fence,
+         LeaseCell::Record(FenceCell::Missing | FenceCell::Null | FenceCell::Other) =>

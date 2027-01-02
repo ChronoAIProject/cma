@@ -1,6 +1,6 @@
 //! MongoDB driver conventions shared by Agent Manager persistence adapters.
 
-pub mod guarded;
+pub use cma_kit_mongo::{guarded, guarded_update};
 
 pub use cma_kit_mongo::{majority_collection, record_bson, signed, unsigned};
 

@@ -70,11 +70,7 @@ pub fn palette_store_write(owner: &str, revision: u64) -> PaletteStoreWrite<'_> 
     }
 }
 
-/// Rule — Confirm a palette update exactly when the driver reports a row match.
-#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures palette_update_rule(matched, confirmed)))]
-pub fn palette_update_confirmed(matched: u64) -> bool {
-    matched != 0
-}
+pub use cma_kit_mongo::guarded::rules::update_matched as palette_update_confirmed;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PaletteHeaderError {

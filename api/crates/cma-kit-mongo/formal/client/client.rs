@@ -12,6 +12,7 @@ use cma_kit_mongo::transactions::{
 use vstd::prelude::*;
 
 include!("driver_boundaries_client.rs");
+mod guarded_client;
 include!("index_inventory_client.rs");
 include!("record_version_client.rs");
 include!("retry_session_client.rs");
@@ -252,3 +253,5 @@ verus! {
         assert(!transaction_server_supported(true, None, None, Ok(())));
     }
 }
+
+mod guarded_write_rules_client;

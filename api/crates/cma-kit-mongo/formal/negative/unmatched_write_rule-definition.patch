@@ -1,0 +1,7 @@
+--- a/src/guarded/rules_spec.rs
++++ b/src/guarded/rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn unmatched_write_rule(readback: FenceCheck, outcome: UnmatchedWrite) -> bool {
+-    (outcome is StaleFence) <==> (readback is StaleFence)
++    (outcome is StaleFence) ==> (readback is StaleFence)
+ }
