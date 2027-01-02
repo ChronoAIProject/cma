@@ -124,6 +124,91 @@ async fn refuse(store: &InMemorySandboxStore, command: &AdmittedAgentCommand) {
 }
 
 #[tokio::test]
+async fn memory_binding_refuses_missing_or_foreign_continuation_parents_before_writes() {
+    use crate::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStoreError};
+
+    for missing in [true, false] {
+        let (store, agent) = fixture(None).await;
+        let mut parent = insert(&store, &agent, AgentCommand::message("parent"), false);
+        let original = &mut parent.receipt.envelope;
+        original.authorization.authority_id = "binding:fixture".into();
+        original.authorization.grant_revision = Some(1);
+        original.source.kind = AgentSourceKind::Api;
+        let AgentCommand::Message { input, .. } = &mut original.command else {
+            unreachable!()
+        };
+        input.content.push(AgentContent::ExternalEvent {
+            context: ExternalEventContext {
+                provider_conversation_id: None,
+                source_id: "source".into(),
+                conversation_id: "conversation".into(),
+                event_id: "event".into(),
+                reference: "reference".into(),
+                payload: serde_json::json!({"value": "fixture"}),
+            },
+        });
+        original.request_fingerprint = original.command.fingerprint().unwrap();
+        parent.validate().unwrap();
+        let mut current = insert(&store, &agent, AgentCommand::message("child"), false);
+        let id = current.receipt.envelope.command_id.clone();
+        let parent_id = parent.receipt.envelope.command_id.clone();
+        let envelope = &mut current.receipt.envelope;
+        envelope.authorization.authority_id = "binding:fixture".into();
+        envelope.authorization.grant_revision = Some(1);
+        envelope.source.kind = AgentSourceKind::Api;
+        envelope.continuation = Some(ExternalEventContinuation {
+            parent_command_id: parent_id.clone(),
+            parent_response_id: parent.receipt.response_id.clone().unwrap(),
+            parent_fingerprint: parent.receipt.envelope.request_fingerprint.clone(),
+            binding_generation: 1,
+            source_generation: None,
+            source_expires_at: crate::seconds_from_rfc3339(DEADLINE).unwrap() as i64,
+            artifact_id: "artifact".into(),
+            source_proof: serde_json::json!({"source": "fixture"}),
+        });
+        envelope.continuation.as_ref().unwrap().require_parent(envelope, &parent.receipt).unwrap();
+        let mut state = store.lock();
+        if missing {
+            state.agent_commands.remove(&parent_id);
+        } else {
+            parent.receipt.response_id = Some(AgentResponseId::generate());
+            parent.validate().unwrap();
+            state.agent_commands.insert(parent_id, parent);
+        }
+        let request = CommandClaimRequest {
+            agent_id: agent.id.clone(),
+            holder: "worker".into(),
+            now: NOW.into(),
+            expires_at: "2026-09-05T00:00:30Z".into(),
+        };
+        let lane = state.agent_command_orders.get_mut(&agent.id).unwrap();
+        assert!(lane.claim(&mut current, &request).unwrap());
+        current.validate().unwrap();
+        state.agent_commands.insert(id.clone(), current.clone());
+        let mutation = AgentConversationMutation {
+            settings_fence: None,
+            command_claim: Some(current.work.lease.as_ref().unwrap().claim.clone()),
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: Some(SandboxMutationGuard::capture(&state.sandboxes[&agent.sandbox_id])),
+            expected_agent_revision: agent.revision,
+            expected_last_seq: agent.conversation.last_seq,
+            runtime_generation: agent.conversation.runtime_generation.unwrap_or(1),
+            agent: agent.clone(),
+            appended_at: NOW.into(),
+            agent_logs: Vec::new(),
+        };
+        let audits = state.command_authorization_audits.clone();
+        let lane = state.agent_command_orders[&agent.id].clone();
+        assert_eq!(super::bind_dispatch(&mut state, &mutation), Err(SandboxStoreError::Conflict));
+        assert_eq!(state.agents[&agent.id], agent);
+        assert_eq!(state.agent_commands[&id], current);
+        assert_eq!(state.agent_command_orders[&agent.id], lane);
+        assert_eq!(state.command_authorization_audits, audits);
+    }
+}
+
+#[tokio::test]
 async fn channel_hold_retains_its_position_between_ui_messages_until_released() {
     let (store, agent) = fixture(None).await;
     let before = insert(&store, &agent, AgentCommand::message("before"), false);
