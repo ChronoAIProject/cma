@@ -457,7 +457,8 @@ fn claim_next(
                 selected = Some(command.clone());
                 break;
             }
-            MemoryScan::Skip => held |= holds,
+            MemoryScan::Skip => {}
+            MemoryScan::SkipWithHold => held = true,
             MemoryScan::Hold | MemoryScan::Readiness => return Err(CommandLedgerError::Corrupt),
         }
     }
