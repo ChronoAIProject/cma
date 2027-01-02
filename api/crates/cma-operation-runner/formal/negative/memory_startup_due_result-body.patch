@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1141,1 +1141,1 @@
+-        && matches!(row.lease_until_ms, Some(until) if until <= now_ms)
++        && matches!(row.lease_until_ms, Some(until) if until < now_ms)

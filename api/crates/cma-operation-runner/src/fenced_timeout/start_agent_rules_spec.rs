@@ -534,4 +534,53 @@ pub open spec fn startup_owner_write_confirmation_result<E>(
     }
 }
 
+pub open spec fn memory_startup_due_result<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>, row: MemoryStartupDue<'_, Stop>,
+    now: &str, now_ms: i64, due: bool,
+) -> bool {
+    let addressed = match candidate {
+        None => candidate is None,
+        Some(candidate) => candidate.sandbox@ == row.sandbox@
+            && (candidate.retry_revision is None || candidate.retry_revision == Some(row.revision)),
+    };
+    let time_due = !crate::writer::lexically_before(now.spec_bytes(), row.ready_at.spec_bytes());
+    let expired = row.lease_until_ms matches Some(until) && until <= now_ms;
+    let ready = addressed && row.status is Starting && row.stop is None && time_due;
+    &&& (ready && expired ==> due)
+    &&& (due ==> ready && expired)
+}
+
+pub open spec fn memory_startup_lease_result(
+    stored: Option<&ActiveOpLease>, recorded: Option<u64>, requested: Option<u64>,
+    member: &str, unclaimed: &str, worktree_base: &str, action: MemoryStartupLease<'_>,
+) -> bool {
+    let current = match recorded {
+        None => recorded is None,
+        Some(recorded) => requested matches Some(requested) && recorded <= requested,
+    };
+    let lease = cma_sandbox_domain::lease::lease_facts(stored->Some_0);
+    let assign = current && stored is Some && lease.4 == unclaimed@;
+    let existing = current && stored is Some && lease.4 != unclaimed@;
+    &&& (action is Refuse <==> !current || stored is None)
+    &&& (action is Assign <==> assign)
+    &&& (action is Reacquire <==> existing && lease.4 == member@)
+    &&& (action is TakeOver <==> existing && lease.4 != member@)
+    &&& (action matches MemoryStartupLease::Reacquire(previous) ==> stored == Some(previous))
+    &&& (action matches MemoryStartupLease::TakeOver(previous) ==> stored == Some(previous))
+    &&& (action matches MemoryStartupLease::Assign { previous, retained_deadline } ==>
+        stored == Some(previous) && (retained_deadline is None <==> worktree_base@.len() == 0)
+        && (retained_deadline is Some ==> retained_deadline == Some(lease.6)))
+}
+
+pub open spec fn memory_startup_checkout_result(
+    worktree_base: &str, revision: u64, resolved_commit: &str, action: MemoryStartupCheckout<'_>,
+) -> bool {
+    let bind = worktree_base@.len() == 0;
+    &&& (action is Retained <==> !bind)
+    &&& (action is Exhausted <==> bind && revision == u64::MAX)
+    &&& (action is Materialize <==> bind && revision < u64::MAX)
+    &&& (action matches MemoryStartupCheckout::Materialize { base, revision: next } ==>
+        base@ == resolved_commit@ && next as int == revision as int + 1)
+}
+
 }
