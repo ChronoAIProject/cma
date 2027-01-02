@@ -1,0 +1,7 @@
+--- a/src/consent_guidance.rs
++++ b/src/consent_guidance.rs
+@@ -113,3 +113,3 @@
+         if !matches!(pairs[i], Ordering::Less) {
+-            return false;
++            return matches!(pairs[i], Ordering::Equal);
+         }

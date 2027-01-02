@@ -12,6 +12,29 @@ fn pending_guidance_consumes_one_read() {
 }
 
 #[test]
+fn stored_names_must_increase_at_every_pair() {
+    let alphabet = ["", "a", "aa", "é", "中"];
+    for len in 0..=5 {
+        for mut index in 0..alphabet.len().pow(len) {
+            let names: Vec<_> = (0..len)
+                .map(|_| {
+                    let name = alphabet[index % alphabet.len()];
+                    index /= alphabet.len();
+                    name
+                })
+                .collect();
+            let comparisons: Vec<_> = names.windows(2).map(|pair| pair[0].cmp(pair[1])).collect();
+            let increasing = stored_name_order(&comparisons);
+            assert_eq!(
+                increasing,
+                names.windows(2).all(|p| p[0] < p[1]),
+                "{names:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn links_are_bounded_and_stored_links_must_match_the_receipt() {
     use LinkAction::*;
     use LinkRequest::*;

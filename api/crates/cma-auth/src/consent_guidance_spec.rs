@@ -7,6 +7,10 @@ pub open spec fn refusal_step_rule(guidance: bool, count: Option<usize>, result:
     &&& result is Named <==> guidance && count is Some && count.unwrap() > 0
 }
 
+pub open spec fn stored_name_order_rule(pairs: &[Ordering], result: bool) -> bool {
+    result <==> forall |i: int| 0 <= i < pairs@.len() ==> #[trigger] pairs@[i] is Less
+}
+
 pub open spec fn consent_destination_rule(
     url: Option<Destination>, request: LinkRequest<'_>, result: LinkAction,
 ) -> bool {

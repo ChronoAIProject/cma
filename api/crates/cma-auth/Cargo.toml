@@ -1011,6 +1011,7 @@ items = [
     "consent_guidance::consent_instructions",
     "consent_guidance::consent_parameter",
     "consent_guidance::refusal_step",
+    "consent_guidance::stored_name_order",
     "consent_targets",
     "consent_targets::InlineStep",
     "consent_targets::InlineStep::Credentials",

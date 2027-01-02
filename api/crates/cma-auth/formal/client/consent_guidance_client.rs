@@ -2,6 +2,7 @@ use cma_auth::{
     consent_guidance::*,
     person_access::{AfterFetch, Operation},
 };
+use std::cmp::Ordering::*;
 use vstd::prelude::*;
 
 verus! {
@@ -12,6 +13,15 @@ pub fn check_refusal_step() {
     let named = refusal_step(true, Some(1));
     assert(base is Base && named is Named);
     assert(guidance is ReadNames); // checks refusal_step_rule with consent_guidance_client::check_refusal_step in consent_guidance::pending_guidance_consumes_one_read
+}
+
+pub fn check_stored_name_order() {
+    let empty = stored_name_order(&[]);
+    let sorted = stored_name_order(&[Less, Less]);
+    let reversed = stored_name_order(&[Greater, Less]);
+    let tied = stored_name_order(&[Less, Equal]);
+    assert(empty && sorted && !reversed);
+    assert(!tied); // checks stored_name_order_rule with consent_guidance_client::check_stored_name_order in consent_guidance::stored_names_must_increase_at_every_pair
 }
 
 pub fn check_consent_destination() {
