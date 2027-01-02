@@ -1,8 +1,4 @@
 verus! {
-
-pub open spec fn worktree_retained_identity_rule(field: &str) -> bool {
-    field@ == "_id"@
-}
     pub open spec fn worktree_initial_revision(revision: u64, allowed: bool) -> bool {
         allowed <==> revision as int == 1
     }
@@ -76,4 +72,8 @@ pub open spec fn worktree_retained_identity_rule(field: &str) -> bool {
     pub open spec fn worktree_lookup_rule(id: &str, lookup: WorktreeLookup<'_>) -> bool {
         lookup.field@ == "_id"@ && lookup.id@ == id@
     }
+
+pub open spec fn worktree_retained_identity_rule(field: &str) -> bool {
+    field@ == "_id"@
+}
 }

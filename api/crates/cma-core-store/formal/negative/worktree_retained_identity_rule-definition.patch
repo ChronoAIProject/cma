@@ -1,5 +1,5 @@
 --- a/src/worktrees/rules_spec.rs
 +++ b/src/worktrees/rules_spec.rs
-@@ -4,1 +4,1 @@
+@@ -77,1 +77,1 @@
 -    field@ == "_id"@
 +    field@.len() <= 3
