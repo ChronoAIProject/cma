@@ -11,6 +11,7 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod permit_readback_rules;
 pub mod revive_forward_replay;
 pub mod revive_readback_rules;
 pub mod rules;

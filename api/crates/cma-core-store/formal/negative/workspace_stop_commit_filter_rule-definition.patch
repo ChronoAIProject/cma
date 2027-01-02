@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/permit_readback_rules_spec.rs
++++ b/src/retained_provider_readback/permit_readback_rules_spec.rs
+@@ -28,3 +28,3 @@
+             && stored_stop.0@ == "op_workspace_runtime_stop_v1"@
+-            && stored_stop.1 == expected_stop,
++            && stop is Some,
+     }
