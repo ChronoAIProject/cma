@@ -1618,6 +1618,19 @@ pub fn check_turn_worker(code: u8) {
     assert(exact); // checks turn_worker_result with turn_client::check_turn_worker in fenced_timeout::turn::worker_rechecks_pickup_custody_and_preserves_readiness_order
 }
 
+/// The same inputs have one answer.
+proof fn turn_readback_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F, one: bool, other: bool,
+)
+    requires
+        turn_readback_single_answer(pair, equal),
+        turn_readback_result(pair, equal, one),
+        turn_readback_result(pair, equal, other),
+    ensures
+        one == other,
+{
+}
+
 pub fn check_turn_readback<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     pair: ReadbackPair<'a, T>, equal: F,
 )
@@ -1636,5 +1649,59 @@ pub fn check_turn_readback<'a, T, F: Fn(&'a T, &'a T) -> bool>(
             && equal.ensures((original, observed), true),
     };
     assert(exact); // checks turn_readback_result with turn_client::check_turn_readback in fenced_timeout::turn::readback_requires_the_original_receipt_and_entire_command
+}
+
+pub fn check_turn_verification(facts: Verification<'_>) {
+    use Verification::*;
+    use VerificationStep::*;
+    let action = turn_verification(facts);
+    let ordinary = turn_verification(Prefix { message: true, first: false, sequence: 3, turn: 4 });
+    let trigger = turn_verification(Prefix { message: true, first: true, sequence: 3, turn: 4 });
+    let overflow = turn_verification(Prefix { message: true, first: false, sequence: u64::MAX, turn: 0 });
+    let underflow = turn_verification(Prefix { message: true, first: false, sequence: 0, turn: 1 });
+    let key = EvidenceKey {
+        claim: TurnClaim { agent: "a", command: "c", holder: "w", fence: 2 },
+        dispatch: Some(DispatchStamp {
+            sequence: 3, turn: 4, generation: 1, fenced_at: "at", delivery: LedgerDelivery::DispatchFenced,
+        }),
+    };
+    let complete = turn_verification(Status {
+        agent: "a", last: 6, cursor: 6, fence_seen: true, turn_seen: true,
+        expected: key, observed: Some(key), previous: Some(6), deferred: false,
+    });
+    let deferred = turn_verification(Status {
+        agent: "a", last: 6, cursor: 6, fence_seen: true, turn_seen: true,
+        expected: key, observed: Some(key), previous: Some(6), deferred: true,
+    });
+    let later = turn_verification(Status {
+        agent: "a", last: 6, cursor: 6, fence_seen: true, turn_seen: true,
+        expected: key, observed: Some(key), previous: Some(7), deferred: false,
+    });
+    let terminal = turn_verification(Terminal {
+        status: FinishStatus::Failed, stored: FinishStatus::Failed,
+        failure: Some((1, "at")), recorded: Some((1, "at")),
+        delivery: LedgerDelivery::RuntimeLost, observation: Some(LedgerDelivery::RuntimeLost),
+    });
+    let wrong = turn_verification(Terminal {
+        status: FinishStatus::Failed, stored: FinishStatus::Failed,
+        failure: Some((1, "at")), recorded: Some((2, "at")),
+        delivery: LedgerDelivery::RuntimeLost, observation: Some(LedgerDelivery::RuntimeLost),
+    });
+    let missing = turn_verification(Terminal {
+        status: FinishStatus::Completed, stored: FinishStatus::Completed,
+        failure: None, recorded: None, delivery: LedgerDelivery::WriteConfirmed, observation: None,
+    });
+    let retained = turn_verification(Pending { status: FinishStatus::Completed });
+    let apply = turn_verification(Pending { status: FinishStatus::InProgress });
+    let ghost valid = facts matches Status {
+        agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
+    } && agent@ == expected.claim.agent@ && last == cursor && fence_seen && turn_seen && !deferred
+        && (previous is None || previous.unwrap() <= cursor)
+        && turn_evidence_key_result(expected, observed, true);
+    let ghost exact = (action is Verified <==> valid)
+        && ordinary == Start(2) && trigger is Invalid && overflow is Invalid && underflow is Corrupt
+        && complete is Verified && deferred is Corrupt && later is Corrupt
+        && terminal is Match && wrong is Mismatch && missing is Mismatch && retained is Retain && apply is Apply;
+    assert(exact); // checks turn_verification_result with turn_client::check_turn_verification in fenced_timeout::turn::verified_observations_preserve_exact_failure_and_stream_custody
 }
 }

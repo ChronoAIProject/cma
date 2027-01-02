@@ -1062,4 +1062,32 @@ pub open spec fn turn_readback_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
         }
     }
 }
+
+pub open spec fn turn_verification_result(facts: Verification<'_>, step: VerificationStep) -> bool {
+    match facts {
+        Verification::Prefix { message, first, sequence, turn } => {
+            let ordinary = message && !first && sequence as int + 1 == turn as int;
+            (step is Invalid && !ordinary) || (step is Corrupt && ordinary && sequence == 0)
+                || (step matches VerificationStep::Start(cursor) && ordinary && cursor as int + 1 == sequence as int)
+        }
+        Verification::Status {
+            agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
+        } => {
+            let complete = agent@ == expected.claim.agent@ && last == cursor && fence_seen && turn_seen
+                && turn_evidence_key_result(expected, observed, true)
+                && (previous is None || previous.unwrap() <= cursor) && !deferred;
+            (step is Verified && complete) || (step is Corrupt && !complete)
+        }
+        Verification::Terminal { status, stored, failure, recorded, delivery, observation } => {
+            let terminal = status is Completed || status is Failed || status is Cancelled;
+            let same = (failure is None && recorded is None)
+                || (failure matches Some((code, at)) && recorded matches Some((other, time))
+                    && code == other && at@ == time@);
+            let exact = terminal && status == stored && same && observation == Some(delivery);
+            (step is Match && exact) || (step is Mismatch && !exact)
+        }
+        Verification::Pending { status } =>
+            (step is Retain && status is Completed) || (step is Apply && !(status is Completed)),
+    }
+}
 }

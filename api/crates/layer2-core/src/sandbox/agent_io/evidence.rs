@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_interrupt_evidence,
+    turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_interrupt_evidence, turn_verification,
     turn_log_matches, turn_log_observation,
     turn_resolution, BindLog, DeliveryStep, DispatchStamp, EvidenceKey, FinishFailure, FinishStatus,
     FinishStep, FoldEvidence, FoldStep, InterruptEvidence, LedgerDelivery, LogObservation, LogStep, ResolutionObservation,
-    ResolutionStep,
+    ResolutionStep, Verification, VerificationStep,
 };
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
@@ -48,22 +48,22 @@ impl CommandEvidence {
     /// metadata. Before this fence, message evidence observes no delivery,
     /// approvals or outcome; its own TurnStarted follows the fence. Controls
     /// need the preceding active turn and must use the complete fold.
+    // formal: blocked — Resume an ordinary message at its exact dispatch predecessor. | Independently certified prefix and validated row | turn_verification checks the two sequence boundaries. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
     pub fn from_trusted_message_prefix(
         command: &AdmittedAgentCommand,
     ) -> Result<Self, CommandLedgerError> {
         let mut evidence = Self::new(command)?;
-        if !evidence.message
-            || evidence.trigger_first
-            || evidence.dispatch.operation_sequence.checked_add(1)
-                != Some(evidence.dispatch.turn_sequence)
-        {
-            return Err(CommandLedgerError::Invalid);
-        }
-        evidence.cursor = evidence
-            .dispatch
-            .operation_sequence
-            .checked_sub(1)
-            .ok_or(CommandLedgerError::Corrupt)?;
+        let facts = Verification::Prefix {
+            message: evidence.message,
+            first: evidence.trigger_first,
+            sequence: evidence.dispatch.operation_sequence,
+            turn: evidence.dispatch.turn_sequence,
+        };
+        evidence.cursor = match turn_verification(facts) {
+            VerificationStep::Start(cursor) => cursor,
+            VerificationStep::Invalid => return Err(CommandLedgerError::Invalid),
+            _ => return Err(CommandLedgerError::Corrupt),
+        };
         Ok(evidence)
     }
 
@@ -347,47 +347,47 @@ impl CommandEvidence {
     /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
     /// and never changes the command or lane. A deferred source attempt is not
     /// the logical message's terminal and requires separate retry assessment.
+    // formal: blocked — Authenticate the complete command history through this Agent snapshot. | Retained ledger validation and original event stream | turn_verification checks the cursor and full dispatch before the status can be used. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
     pub fn verified_status(
         &self,
         command: &AdmittedAgentCommand,
         agent: &Agent,
     ) -> Result<AgentResponseStatus, CommandLedgerError> {
         command.validate()?;
-        if agent.id != self.dispatch.claim.agent_id
-            || agent.conversation.last_seq != self.cursor
-            || !self.fence_seen
-            || !self.turn_seen
-            || !turn_evidence_key(
-                dispatch_key(&self.dispatch),
-                command.work.dispatch.as_ref().map(dispatch_key),
-            )
-            || command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.event_cursor > self.cursor)
-            || self.has_source_deferred()
-        {
+        let facts = Verification::Status {
+            agent: agent.id.as_str(),
+            last: agent.conversation.last_seq,
+            cursor: self.cursor,
+            fence_seen: self.fence_seen,
+            turn_seen: self.turn_seen,
+            expected: dispatch_key(&self.dispatch),
+            observed: command.work.dispatch.as_ref().map(dispatch_key),
+            previous: command.work.observation.as_ref().map(|observation| observation.event_cursor),
+            deferred: self.has_source_deferred(),
+        };
+        if turn_verification(facts) != VerificationStep::Verified {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(self.status)
     }
 
     /// Verify a persisted terminal receipt against the dispatch's durable events.
+    // formal: blocked — Require the exact terminal status, failure and delivery after validation. | Typed command and durable event evidence | turn_verification matches the original raw code and timestamp, with all delivery variants. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
     pub fn matches_terminal_observation(
         &self,
         command: &AdmittedAgentCommand,
         agent: &Agent,
     ) -> Result<bool, CommandLedgerError> {
         let status = self.verified_status(command, agent)?;
-        Ok(status.is_terminal()
-            && status == command.status
-            && command.work.failure == self.failure
-            && command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.delivery == self.delivery))
+        let facts = Verification::Terminal {
+            status: finish_status(status),
+            stored: finish_status(command.status),
+            failure: self.failure.as_ref().map(failure_pair),
+            recorded: command.work.failure.as_ref().map(failure_pair),
+            delivery: ledger_delivery(self.delivery),
+            observation: command.work.observation.as_ref().map(|row| ledger_delivery(row.delivery)),
+        };
+        Ok(turn_verification(facts) == VerificationStep::Match)
     }
 
     /// Apply only after the snapshot's entire log was validated. Clear exactly
@@ -474,13 +474,16 @@ impl CommandEvidence {
 
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
     /// Transport success alone cannot advance the receipt or release the lane.
+    // formal: blocked — Hold confirmed input until the original cutoff is settled. | Complete stream and durable snapshot | turn_verification keeps a completed write pending before the ordinary fold. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end
     pub fn apply_pending_interrupt(
         self,
         command: &mut AdmittedAgentCommand,
         lane: &mut CommandLane,
         agent: &Agent,
     ) -> Result<bool, CommandLedgerError> {
-        if self.verified_status(command, agent)? == AgentResponseStatus::Completed {
+        let status = self.verified_status(command, agent)?;
+        let pending = Verification::Pending { status: finish_status(status) };
+        if turn_verification(pending) == VerificationStep::Retain {
             return Ok(false);
         }
         self.apply(command, lane, agent)
@@ -606,6 +609,11 @@ pub(super) fn finish_status(status: AgentResponseStatus) -> FinishStatus {
         AgentResponseStatus::Failed => FinishStatus::Failed,
         AgentResponseStatus::Cancelled => FinishStatus::Cancelled,
     }
+}
+
+// formal: no decision — Project the exact fieldless error discriminant and retained timestamp.
+fn failure_pair(failure: &CommandFailure) -> (u8, &str) {
+    (failure.code as u8, &failure.at)
 }
 
 fn finish_failure(failure: &CommandFailure) -> FinishFailure {

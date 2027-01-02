@@ -3178,3 +3178,95 @@ pub fn turn_readback<'a, T, F: Fn(&'a T, &'a T) -> bool>(
             && equal(original, observed),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum Verification<'a> {
+    Prefix { message: bool, first: bool, sequence: u64, turn: u64 },
+    Status {
+        agent: &'a str,
+        last: u64,
+        cursor: u64,
+        fence_seen: bool,
+        turn_seen: bool,
+        expected: EvidenceKey<'a>,
+        observed: Option<EvidenceKey<'a>>,
+        previous: Option<u64>,
+        deferred: bool,
+    },
+    Terminal {
+        status: FinishStatus,
+        stored: FinishStatus,
+        failure: Option<(u8, &'a str)>,
+        recorded: Option<(u8, &'a str)>,
+        delivery: LedgerDelivery,
+        observation: Option<LedgerDelivery>,
+    },
+    Pending { status: FinishStatus },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerificationStep {
+    Invalid,
+    Corrupt,
+    Start(u64),
+    Verified,
+    Match,
+    Mismatch,
+    Retain,
+    Apply,
+}
+
+// Rule — Authenticate a complete event stream and its terminal observation before using it.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_verification_result(facts, step),
+))]
+pub fn turn_verification(facts: Verification<'_>) -> VerificationStep {
+    use VerificationStep::*;
+    match facts {
+        Verification::Prefix { message, first, sequence, turn } => {
+            if !message || first || sequence.checked_add(1) != Some(turn) {
+                return Invalid;
+            }
+            match sequence.checked_sub(1) {
+                Some(cursor) => Start(cursor),
+                None => Corrupt,
+            }
+        }
+        Verification::Status {
+            agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
+        } => {
+            if agent != expected.claim.agent || last != cursor || !fence_seen || !turn_seen
+                || !turn_evidence_key(expected, observed)
+                || matches!(previous, Some(prior) if prior > cursor) || deferred
+            {
+                Corrupt
+            } else {
+                Verified
+            }
+        }
+        Verification::Terminal { status, stored, failure, recorded, delivery, observation } => {
+            let terminal = matches!((status, stored),
+                (FinishStatus::Completed, FinishStatus::Completed)
+                    | (FinishStatus::Failed, FinishStatus::Failed)
+                    | (FinishStatus::Cancelled, FinishStatus::Cancelled));
+            let same_failure = match (failure, recorded) {
+                (None, None) => true,
+                (Some((code, at)), Some((other, time))) => code == other && at == time,
+                _ => false,
+            };
+            let exact = matches!((delivery, observation),
+                (LedgerDelivery::DispatchFenced, Some(LedgerDelivery::DispatchFenced))
+                    | (LedgerDelivery::WriteConfirmed, Some(LedgerDelivery::WriteConfirmed))
+                    | (LedgerDelivery::ExecutionObserved, Some(LedgerDelivery::ExecutionObserved))
+                    | (LedgerDelivery::PreWriteFailed, Some(LedgerDelivery::PreWriteFailed))
+                    | (LedgerDelivery::RecoveryRequired, Some(LedgerDelivery::RecoveryRequired))
+                    | (LedgerDelivery::RuntimeLost, Some(LedgerDelivery::RuntimeLost)));
+            if terminal && same_failure && exact { Match } else { Mismatch }
+        }
+        Verification::Pending { status } => {
+            if matches!(status, FinishStatus::Completed) { Retain } else { Apply }
+        }
+    }
+}

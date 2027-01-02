@@ -1942,3 +1942,42 @@ fn readback_requires_the_original_receipt_and_entire_command() {
     assert!(!row(&original, "key", 9, Some(4)));
     assert!(!row(&(7, "envelope", None), "key", 9, Some(3)));
 }
+
+#[test]
+fn verified_observations_preserve_exact_failure_and_stream_custody() {
+    use Verification::*;
+    use VerificationStep::*;
+    let key = EvidenceKey {
+        claim: TurnClaim { agent: "a", command: "c", holder: "w", fence: 2 },
+        dispatch: Some(DispatchStamp {
+            sequence: 3, turn: 4, generation: 1, fenced_at: "at", delivery: LedgerDelivery::DispatchFenced,
+        }),
+    };
+    let status = |agent, last, fence_seen, turn_seen, observed, previous, deferred| turn_verification(Status {
+        agent, last, cursor: 6, fence_seen, turn_seen, expected: key, observed, previous, deferred,
+    });
+    assert_eq!(status("a", 6, true, true, Some(key), Some(6), false), Verified);
+    assert_eq!(status("b", 6, true, true, Some(key), Some(6), false), Corrupt);
+    assert_eq!(status("a", 5, true, true, Some(key), None, false), Corrupt);
+    assert_eq!(status("a", 6, false, true, Some(key), None, false), Corrupt);
+    assert_eq!(status("a", 6, true, false, Some(key), None, false), Corrupt);
+    assert_eq!(status("a", 6, true, true, None, None, false), Corrupt);
+    assert_eq!(status("a", 6, true, true, Some(key), Some(7), false), Corrupt);
+    assert_eq!(status("a", 6, true, true, Some(key), None, true), Corrupt);
+    let terminal = |stored, recorded, observation| turn_verification(Terminal {
+        status: FinishStatus::Failed, stored, failure: Some((1, "at")), recorded,
+        delivery: LedgerDelivery::RuntimeLost, observation,
+    });
+    let failed = FinishStatus::Failed;
+    let lost = Some(LedgerDelivery::RuntimeLost);
+    assert_eq!(terminal(failed, Some((1, "at")), lost), Match);
+    assert_eq!(terminal(failed, Some((1, "later")), lost), Mismatch);
+    assert_eq!(terminal(failed, Some((2, "at")), lost), Mismatch);
+    assert_eq!(terminal(failed, None, lost), Mismatch);
+    assert_eq!(terminal(failed, Some((1, "at")), None), Mismatch);
+    assert_eq!(terminal(FinishStatus::Cancelled, Some((1, "at")), lost), Mismatch);
+    assert_eq!(turn_verification(Prefix { message: true, first: false, sequence: 0, turn: 1 }), Corrupt);
+    assert_eq!(turn_verification(Prefix { message: true, first: false, sequence: 3, turn: 4 }), Start(2));
+    assert_eq!(turn_verification(Pending { status: FinishStatus::Completed }), Retain);
+    assert_eq!(turn_verification(Pending { status: FinishStatus::InProgress }), Apply);
+}

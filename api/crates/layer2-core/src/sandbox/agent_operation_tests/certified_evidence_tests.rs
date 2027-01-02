@@ -163,6 +163,38 @@ impl Case {
 }
 
 #[tokio::test]
+async fn terminal_readback_requires_the_exact_original_history_and_record() {
+    let mut case = Case::new().await;
+    case.push(delivery(AgentOperationDelivery::WriteConfirmed));
+    case.push(AgentLogKind::TurnFailed {
+        turn_sequence: 4,
+        failure: TypedFailure { class: "execution_failed".into(), detail: "refused".into() },
+    });
+    case.agent.conversation.active_turn = None;
+    let mut proof = CommandEvidence::from_trusted_message_prefix(&case.command).unwrap();
+    for row in &case.log[2..] {
+        proof.observe(row).unwrap();
+    }
+    let settled = case.parity();
+    assert!(proof.matches_terminal_observation(&settled, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.failure.as_mut().unwrap().code = CommandFailureCode::RuntimeLost;
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.failure.as_mut().unwrap().at = NOW.to_owned();
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::RecoveryRequired;
+    assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
+    let mut wrong = settled.clone();
+    wrong.work.observation.as_mut().unwrap().event_cursor += 1;
+    assert_eq!(proof.verified_status(&wrong, &case.agent), Err(CommandLedgerError::Corrupt));
+    let mut wrong = case.agent.clone();
+    wrong.conversation.last_seq += 1;
+    assert_eq!(proof.verified_status(&settled, &wrong), Err(CommandLedgerError::Corrupt));
+}
+
+#[tokio::test]
 async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end() {
     let mut case = Case::new().await;
     case.command.work.dispatch.as_mut().unwrap().operation_sequence = 6;
@@ -193,6 +225,16 @@ async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_
         proof.verified_missed_interrupt(&case.command, &case.agent),
         case.log.last()
     );
+    let mut pending = case.command.clone();
+    let mut lane = CommandLane {
+        last_order: 1,
+        lease: pending.work.lease.clone(),
+        ..Default::default()
+    };
+    let before = lane.clone();
+    assert!(!fold(&case.log).apply_pending_interrupt(&mut pending, &mut lane, &case.agent).unwrap());
+    assert_eq!(pending, case.command);
+    assert_eq!(lane, before);
     let mut active = case.agent.clone();
     active.conversation.active_turn = Some(4);
     assert!(proof.verified_missed_interrupt(&case.command, &active).is_none());
