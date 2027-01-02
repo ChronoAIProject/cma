@@ -731,6 +731,16 @@ items = [
     "profiles::references::verify_workspace_revision",
     "profiles::references::workspace_evidence_matches",
     "profiles::require_trust_confirmation",
+    "profiles::service_selection",
+    "profiles::service_selection::ServiceRefusal",
+    "profiles::service_selection::ServiceRefusal::InvalidName",
+    "profiles::service_selection::ServiceRefusal::TooMany",
+    "profiles::service_selection::ServiceSource",
+    "profiles::service_selection::ServiceSource::Baseline",
+    "profiles::service_selection::ServiceSource::Provider",
+    "profiles::service_selection::ServiceSource::Selected",
+    "profiles::service_selection::credential_service",
+    "profiles::service_selection::inline_services",
     "profiles::store",
     "profiles::store::AgentProfileStore",
     "profiles::store::AgentProfileStore::agent_profile",
@@ -985,6 +995,7 @@ text = "Use the provided platform contract when reading settings, resolving prof
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
 text = "Use the resource and adapter services to decide ownership, lifecycle, runtime authority or transaction boundaries."
+instead = ["layer2-core", "layer3-adapter"]
 
 [[package.metadata.cma.does]]
 check = "exports"

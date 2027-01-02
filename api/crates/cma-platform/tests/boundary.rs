@@ -447,6 +447,8 @@ fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
 mod catalogue_http;
 #[path = "boundary/operator.rs"]
 mod operator;
+#[path = "boundary/service_selection.rs"]
+mod service_selection;
 
 #[test]
 fn budget_levels_preserve_order_rounding_and_reserve() {

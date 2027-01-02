@@ -1,0 +1,9 @@
+--- a/src/profiles/service_selection_spec.rs
++++ b/src/profiles/service_selection_spec.rs
+@@ -59,3 +59,5 @@
+         Ok(names) => count <= 64 && valid
+-            && names@.map_values(|s: &str| s@) == service_prefix(requested@, baseline@, legacy, count),
++            && (names@.map_values(|s: &str| s@) == service_prefix(requested@, baseline@, legacy, count)
++                || (!legacy && count == 2 && requested@[0]@ == requested@[1]@
++                    && names@.map_values(|s: &str| s@) == seq![requested@[0]@, requested@[1]@])),
+     }

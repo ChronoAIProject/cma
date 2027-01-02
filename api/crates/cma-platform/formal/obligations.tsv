@@ -1,0 +1,3 @@
+function	kind	status	decision	reason	category	link
+profiles::service_selection::credential_service	deciding	statement	Grant selected and baseline integrations except provider services. Grant the managed service exactly for managed access.	Contract: credential_service_rule	proof	credential_service_rule
+profiles::service_selection::inline_services	deciding	statement	Allow at most 64 submitted names before checking for blank text, controls or more than 256 bytes. Keep legacy entries verbatim. Otherwise start with the baseline and append first occurrences in order.	Contract: inline_services_rule	proof	inline_services_rule
