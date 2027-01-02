@@ -41,6 +41,9 @@ async fn completed_record_has_ttl_and_no_subject() {
     let (_, db, store) = fixture().await;
     let at = layer2_core::now_rfc3339();
     let retention = Duration::from_secs(37 * 86400);
+    let subjects = db.collection::<Document>(crate::store::auth::SUBJECTS);
+    let owner_row = doc! {"_id": "owner"};
+    subjects.insert_one(owner_row.clone()).await.unwrap();
     let original = store
         .request(&SubjectId::new("owner"), "first", &at)
         .await
@@ -140,6 +143,11 @@ async fn completed_record_has_ttl_and_no_subject() {
             .unwrap()
             .is_none());
     }
+    assert!(subjects
+        .find_one(owner_row.clone())
+        .await
+        .unwrap()
+        .is_some());
     payload.receipt_id = original.id.as_str().to_owned();
     let evidence = ErasureCheckpoint(serde_json::to_string(&payload).unwrap());
     store
@@ -157,6 +165,7 @@ async fn completed_record_has_ttl_and_no_subject() {
         .await
         .unwrap()
         .is_none());
+    assert!(subjects.find_one(owner_row).await.unwrap().is_none());
     let evidence_row = db
         .collection::<Document>(DRAIN_EVIDENCE)
         .find_one(doc! {"_id": original.id.as_str()})

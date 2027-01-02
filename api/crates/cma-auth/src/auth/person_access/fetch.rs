@@ -294,8 +294,11 @@ pub(super) fn consent_link(link: &str) -> bool {
 impl AuthState {
     /// Retry local failures before erasing the signing key. A malformed row cannot be recovered.
     // formal: no decision — Retry a failed read or request preparation until the one transport attempt, except for permanent decoding errors.
-    pub async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), StoreError> {
-        let result = match self.store.erasure_binding(owner).await {
+    pub async fn return_access_for_erasure(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), StoreError> {
+        let result = match self.store.erasure_binding(deletion).await {
             Ok(Some(handle)) => give_back(self, &handle).await,
             Ok(None) => return Ok(()),
             Err(error) => Err(error),

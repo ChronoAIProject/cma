@@ -1168,6 +1168,16 @@ async fn after_a_late_insert_and_restart_an_ended_unused_handle_can_be_replaced(
     f.check_returns(0);
 }
 
+fn erasing(owner: &SubjectId) -> layer2_core::account_deletion::AccountDeletion {
+    use layer2_core::account_deletion::{AccountDeletion, AccountDeletionId};
+    AccountDeletion::request(
+        AccountDeletionId::generate(),
+        owner.clone(),
+        &layer2_core::now_rfc3339(),
+    )
+    .unwrap()
+}
+
 #[tokio::test]
 async fn erasure_returns_only_the_selected_owners_binding_even_beside_a_sign_in() {
     let f = Fixture::new(vec![]).await;
@@ -1178,12 +1188,12 @@ async fn erasure_returns_only_the_selected_owners_binding_even_beside_a_sign_in(
         .unwrap();
     f.sign_in().await;
     f.auth
-        .return_access_for_erasure(&SubjectId::new("different-owner"))
+        .return_access_for_erasure(&erasing(&SubjectId::new("different-owner")))
         .await
         .unwrap();
     f.check_returns(0);
     f.auth
-        .return_access_for_erasure(&request().subject)
+        .return_access_for_erasure(&erasing(&request().subject))
         .await
         .unwrap();
     f.check_returns(1);
@@ -1198,11 +1208,11 @@ async fn erasure_retries_a_local_read_but_finishes_after_a_failed_delete() {
         .await
         .unwrap();
     f.observed.fail_subject_read.store(true, Ordering::SeqCst);
-    assert!(f.auth.return_access_for_erasure(&owner).await.is_err());
+    assert!(f.auth.return_access_for_erasure(&erasing(&owner)).await.is_err());
     f.check_returns(0);
     f.observed.fail_subject_read.store(false, Ordering::SeqCst);
     f.calls.lock().unwrap().fail_return = true;
-    f.auth.return_access_for_erasure(&owner).await.unwrap();
+    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
     f.check_returns(1);
 }
 
@@ -1211,12 +1221,12 @@ async fn erasure_can_finish_without_a_handle_or_with_an_undecodable_signing_key(
     let f = Fixture::new(vec![]).await;
     let owner = request().subject;
     f.sign_in().await;
-    f.auth.return_access_for_erasure(&owner).await.unwrap();
+    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
     let mut row = f.store.subject(&owner).await.unwrap().unwrap();
     row.access_handle = Some(f.fetch().await.handle);
     row.access_handle.as_mut().unwrap().signing_key = SecretValue::new("invalid".into());
     f.store.put_subject(row).await.unwrap();
-    f.auth.return_access_for_erasure(&owner).await.unwrap();
+    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
     f.check_returns(0);
 }
 

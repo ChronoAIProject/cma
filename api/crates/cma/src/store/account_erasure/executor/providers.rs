@@ -33,7 +33,7 @@ pub(crate) struct IssuedKey {
 
 #[async_trait::async_trait]
 pub(crate) trait ManagedKeyAuthority: Send + Sync {
-    async fn return_access_for_erasure(&self, _owner: &SubjectId) -> Result<(), String> {
+    async fn return_access_for_erasure(&self, _deletion: &AccountDeletion) -> Result<(), String> {
         Err("access return unavailable".into())
     }
     /// Every key this deployment issued for the owner, as the issuer lists
@@ -83,8 +83,8 @@ impl IssuerKeyAuthority {
 
 #[async_trait::async_trait]
 impl ManagedKeyAuthority for IssuerKeyAuthority {
-    async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
-        self.grants.return_access_for_erasure(owner).await
+    async fn return_access_for_erasure(&self, deletion: &AccountDeletion) -> Result<(), String> {
+        self.grants.return_access_for_erasure(deletion).await
     }
 
     async fn issued_keys(

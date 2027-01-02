@@ -34,7 +34,8 @@ struct Provider {
 
 #[async_trait::async_trait]
 impl ManagedKeyAuthority for Provider {
-    async fn return_access_for_erasure(&self, _: &SubjectId) -> Result<(), String> {
+    async fn return_access_for_erasure(&self, deletion: &AccountDeletion) -> Result<(), String> {
+        assert_eq!(deletion.subject.as_ref().unwrap().as_str(), OWNER);
         self.return_attempts.fetch_add(1, Ordering::SeqCst);
         if self.retry_return.swap(false, Ordering::SeqCst) {
             return Err("local read failed".into());
@@ -334,14 +335,6 @@ pub(super) async fn present(db: &Database, collection: &str, id: &str) -> bool {
         .is_some()
 }
 
-pub(super) async fn receipt(store: &MongoAccountDeletionStore, key: &str) -> AccountDeletionId {
-    store
-        .request(&SubjectId::new(OWNER), key, &layer2_core::now_rfc3339())
-        .await
-        .unwrap()
-        .id
-}
-
 /// One request to the public account deletion route as the verified owner.
 async fn http(
     router: &axum::Router,
@@ -490,43 +483,6 @@ async fn an_unobserved_migrated_mint_holds_credential_erasure() {
     ));
     assert!(present(&db, OUTBOX_DEBTS, debt.get_str("_id").unwrap()).await);
     assert!(provider.revoked.lock().unwrap().is_empty());
-    db.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn a_local_read_failure_keeps_the_selected_subject_for_the_next_erasure_page() {
-    use crate::store::{account_erasure::{records::erase_with_provider, Cursor, TransactionDrainQualification}, auth::SUBJECTS};
-    let db = database().await;
-    put(&db, SUBJECTS, doc! { "_id": OWNER }).await;
-    let owner = SubjectId::new(OWNER);
-    let inventory = ErasureInventory::default();
-    let provider = Provider::default();
-    provider.retry_return.store(true, Ordering::SeqCst);
-    let mut cursor = Cursor::default();
-    cursor.test_drain_seconds = Some(0);
-    let mut options = options();
-    options.drain_qualification = Some(TransactionDrainQualification::fixture());
-    let mut retried = false;
-    for _ in 0..1000 {
-        let result = erase_with_provider(Some(&provider), &db, &[target(&owner, &inventory)], &mut cursor,
-            &layer2_core::now_rfc3339(), options).await;
-        match result {
-            Err(Error::Store(reason)) if reason == "local read failed" => {
-                assert!(present(&db, SUBJECTS, OWNER).await);
-                assert!(!retried);
-                retried = true;
-            }
-            other => {
-                if !other.unwrap().has_more {
-                    break;
-                }
-            }
-        }
-    }
-    assert!(retried);
-    assert_eq!(provider.return_attempts.load(Ordering::SeqCst), 2);
-    assert!(!present(&db, SUBJECTS, OWNER).await);
     db.drop().await.unwrap();
 }
 

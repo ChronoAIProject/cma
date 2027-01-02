@@ -5,17 +5,49 @@ impl MongoAuthStore {
     // formal: no decision — Read only the owner and the two sealed fields needed for the provider request.
     pub(super) async fn read_erasure_binding(
         &self,
-        owner: &SubjectId,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
-        let Some(row) = self
-            .subjects
-            .clone_with_type::<Document>()
-            .find_one(doc! { "_id": owner.as_str() })
-            .projection(doc! { "_id":1, "access_binding_id":1, "access_signing_key":1 })
+        use crate::store::account_deletions::RECORDS;
+        use futures_util::TryStreamExt;
+        use mongodb::{bson::Bson, options::ReadConcern};
+
+        let unavailable = || StoreError::Unavailable("cannot confirm erasure binding".into());
+        let owner = deletion.subject.as_ref().ok_or_else(unavailable)?;
+        let lease = deletion.work.lease.as_ref().ok_or_else(unavailable)?;
+        // One snapshot prevents an old worker from reading a new sign-in after
+        // another worker completed its receipt and reopened this account.
+        let db = self.client.database(&self.subjects.namespace().db);
+        let pipeline = [
+            doc! {"$match": {
+                "_id":deletion.id.as_str(), "subject":owner.as_str(), "status":"running",
+                "step":"verify_no_residue", "work.lease.token": &lease.token,
+                "$expr": {"$gt":[{"$dateFromString":{"dateString":"$work.lease.expires_at"}}, "$$NOW"]}
+            }},
+            doc! {"$lookup": {
+                "from":SUBJECTS, "localField":"subject", "foreignField":"_id",
+                "pipeline":[{"$project":{"_id":1, "access_binding_id":1, "access_signing_key":1}}],
+                "as":"subjects"
+            }},
+            doc! {"$project":{"_id":0,"subjects":1}}
+        ];
+        let selected = db
+            .collection::<Document>(RECORDS)
+            .aggregate(pipeline)
+            .read_concern(ReadConcern::snapshot())
             .await
-            .map_err(|_| StoreError::Unavailable("cannot read subject binding".into()))?
-        else {
-            return Ok(None);
+            .map_err(|_| unavailable())?
+            .try_next()
+            .await
+            .map_err(|_| unavailable())?
+            .ok_or_else(unavailable)?;
+        let row = match selected
+            .get_array("subjects")
+            .map_err(|_| unavailable())?
+            .as_slice()
+        {
+            [] => return Ok(None),
+            [Bson::Document(row)] => row,
+            _ => return Err(unavailable()),
         };
         let id = owner.as_str();
         if row.get_str("_id").ok() != Some(id) {

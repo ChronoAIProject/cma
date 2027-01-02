@@ -196,9 +196,14 @@ async fn the_worker_holds_pages_and_completion_until_the_native_census_resolves(
     let clean = database().await;
     qualify(&clean, DEPLOYMENT).await;
     let store = MongoAccountDeletionStore::open(&clean).await.unwrap();
+    use crate::store::auth::SUBJECTS;
+    put(&clean, SUBJECTS, doc! {"_id":OWNER}).await;
+    put(&clean, SUBJECTS, doc! {"_id":OTHER}).await;
+    let provider = Arc::new(Provider::default());
+    provider.retry_return.store(true, Ordering::SeqCst);
     let erasure = worker(
         &store,
-        executor(&clean, Arc::default(), runtime.clone())
+        executor(&clean, provider.clone(), runtime.clone())
             .await
             .with_blobs(Some(Arc::new(Objects::default())))
             .with_gateway(Some(Arc::new(Gateway::default()))),
@@ -234,7 +239,16 @@ async fn the_worker_holds_pages_and_completion_until_the_native_census_resolves(
     assert_eq!(open.status, AccountDeletionStatus::Running);
     assert!(open.completed_at.is_none());
     assert!(!present(&clean, DRAIN_EVIDENCE, verifying.id.as_str()).await);
+    assert_eq!(provider.return_attempts.load(Ordering::SeqCst), 0);
     runtime.native_down.store(false, Ordering::SeqCst);
+    // A clean census now reaches the binding read. A transient failure keeps
+    // both the selected subject and the receipt for the next worker.
+    let waiting = tick_once(&erasure, &store, &verifying.id).await;
+    assert_eq!(waiting.status, AccountDeletionStatus::Running);
+    assert_eq!(waiting.step, ErasureStep::VerifyNoResidue);
+    assert_eq!(provider.return_attempts.load(Ordering::SeqCst), 1);
+    assert!(present(&clean, SUBJECTS, OWNER).await);
+    assert!(!present(&clean, DRAIN_EVIDENCE, verifying.id.as_str()).await);
     let completed = drive(
         &erasure,
         &store,
@@ -250,6 +264,9 @@ async fn the_worker_holds_pages_and_completion_until_the_native_census_resolves(
         completed.block
     );
     assert!(present(&clean, DRAIN_EVIDENCE, verifying.id.as_str()).await);
+    assert_eq!(provider.return_attempts.load(Ordering::SeqCst), 2);
+    assert!(!present(&clean, SUBJECTS, OWNER).await);
+    assert!(present(&clean, SUBJECTS, OTHER).await);
     db.drop().await.unwrap();
     clean.drop().await.unwrap();
 }

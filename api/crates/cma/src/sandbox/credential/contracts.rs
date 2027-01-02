@@ -225,7 +225,10 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
         None
     }
 
-    async fn return_access_for_erasure(&self, _owner: &SubjectId) -> Result<(), String> {
+    async fn return_access_for_erasure(
+        &self,
+        _deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
         Err("access return unavailable".into())
     }
     async fn retirement_baseline(
@@ -284,8 +287,11 @@ impl OwnerTokenSource for AuthState {
         AuthState::retirement_access(self, owner).await
     }
 
-    async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
-        AuthState::return_access_for_erasure(self, owner)
+    async fn return_access_for_erasure(
+        &self,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
+    ) -> Result<(), String> {
+        AuthState::return_access_for_erasure(self, deletion)
             .await
             .map_err(|_| "cannot prepare access return".to_owned())
     }

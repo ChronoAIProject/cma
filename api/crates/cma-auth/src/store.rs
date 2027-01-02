@@ -234,8 +234,12 @@ pub trait AuthStore: Send + Sync {
     // formal: no decision — Stores with decoded subjects project the binding directly.
     async fn erasure_binding(
         &self,
-        owner: &SubjectId,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<Option<crate::AccessHandle>, StoreError> {
+        let owner = deletion
+            .subject
+            .as_ref()
+            .ok_or_else(|| StoreError::Unavailable("missing erasure owner".into()))?;
         match self.subject(owner).await? {
             Some(row) if row.subject != *owner => Err(StoreError::Unavailable(
                 "cannot confirm binding owner".into(),

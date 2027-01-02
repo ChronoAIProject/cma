@@ -390,9 +390,9 @@ impl AuthStore for MongoAuthStore {
 
     async fn erasure_binding(
         &self,
-        owner: &SubjectId,
+        deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
-        self.read_erasure_binding(owner).await
+        self.read_erasure_binding(deletion).await
     }
 
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {

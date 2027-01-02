@@ -98,8 +98,35 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
         .await
         .unwrap();
     assert!(first.subject(&original.subject).await.is_err());
+    use crate::store::account_deletions::{MongoAccountDeletionStore, RECORDS};
+    use layer2_core::account_deletion::AccountDeletionStore;
+    let db = client.database(&name);
+    let store = MongoAccountDeletionStore::open(&db).await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let requested = store
+        .request(&original.subject, "erase", &at)
+        .await
+        .unwrap();
+    db.collection::<Document>(RECORDS)
+        .update_one(
+            doc! {"_id":requested.id.as_str()},
+            doc! {"$set":{"step":"verify_no_residue"}},
+        )
+        .await
+        .unwrap();
+    let deletion = store
+        .claim_due("worker", &at, Duration::from_secs(90))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut stale = deletion.clone();
+    stale.work.lease.as_mut().unwrap().token = "expired".into();
+    assert!(matches!(
+        first.erasure_binding(&stale).await,
+        Err(StoreError::Unavailable(_))
+    ));
     assert_eq!(
-        first.erasure_binding(&original.subject).await.unwrap(),
+        first.erasure_binding(&deletion).await.unwrap(),
         original.access_handle
     );
     let other = MongoAuthStore::handles(
@@ -109,19 +136,17 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_
     )
     .unwrap();
     assert!(matches!(
-        other.erasure_binding(&original.subject).await,
+        other.erasure_binding(&deletion).await,
         Err(StoreError::Unavailable(_))
     ));
     rows.update_one(filter, doc! { "$unset": { "access_signing_key": 1 } })
         .await
         .unwrap();
     assert!(matches!(
-        second.erasure_binding(&original.subject).await,
+        second.erasure_binding(&deletion).await,
         Err(StoreError::Malformed(_))
     ));
-    auth.return_access_for_erasure(&original.subject)
-        .await
-        .unwrap();
+    auth.return_access_for_erasure(&deletion).await.unwrap();
     client.database(&name).drop().await.unwrap();
 }
 
