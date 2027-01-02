@@ -1,0 +1,8 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -101,4 +101,4 @@
+         && (workspace.commit matches Some(commit) && commit@ == pin.base@)
+         && lease_matches && proof_matches;
+-    if exact { selected == Some(pin.key) } else { selected is None }
++    if exact { selected == Some(pin.key) || selected is None } else { selected is None }
+ }

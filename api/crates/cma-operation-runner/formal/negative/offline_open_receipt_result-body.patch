@@ -1,0 +1,9 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -338,5 +338,5 @@
+     conversation: Option<&'a str>,
+ ) -> Option<&'a str> {
+-    if key == received_key && digest == received_digest {
++    if key == received_key {
+         conversation
+     } else {

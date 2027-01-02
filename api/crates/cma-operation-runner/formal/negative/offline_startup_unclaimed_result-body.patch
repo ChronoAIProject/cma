@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -140,5 +140,4 @@
+     matches!(lease.kind, MajorOpKind::StartAgent)
+         && !lease.id.is_empty()
+-        && lease.owner == expected_owner
+         && lease.fence == 1
+         && lease.origin == 1

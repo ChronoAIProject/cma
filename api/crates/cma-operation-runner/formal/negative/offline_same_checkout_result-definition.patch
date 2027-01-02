@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -141,5 +141,5 @@
+     original: OfflineTree<'_>, current: OfflineTree<'_>, matches: bool,
+ ) -> bool {
+-    matches <==> original.id@ == current.id@ && offline_optional_text_result(original.agent, current.agent, true)
++    matches ==> original.id@ == current.id@ && offline_optional_text_result(original.agent, current.agent, true)
+         && original.workspace@ == current.workspace@ && original.sandbox@ == current.sandbox@
+         && original.owner@ == current.owner@ && original.name@ == current.name@

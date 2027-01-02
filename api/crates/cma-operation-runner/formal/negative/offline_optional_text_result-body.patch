@@ -1,0 +1,9 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -100,5 +100,5 @@
+     match (a, b) {
+         (None, None) => true,
+-        (Some(a), Some(b)) => a == b,
++        (Some(_), Some(_)) => true,
+         _ => false,
+     }

@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -407,5 +407,4 @@
+         && original.workspace == current.workspace
+         && original.sandbox == current.sandbox
+-        && original.owner == current.owner
+         && original.name == current.name
+         && original.path == current.path

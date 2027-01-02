@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -116,5 +116,5 @@
+ ) -> bool {
+     match pin {
+-        Err(_) => route is Conflict,
++        Err(_) => route is Conflict || route is ReadPublication,
+         Ok(key) => if published {
+             route is ReadPublication

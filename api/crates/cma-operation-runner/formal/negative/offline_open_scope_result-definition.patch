@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -16,5 +16,5 @@
+     path: bool, allowed: bool,
+ ) -> bool {
+-    allowed <==> exact_agent && exact_tree && path
++    allowed ==> exact_agent && exact_tree && path
+         && sandbox.id@ == agent.sandbox@ && sandbox.owner@ == agent.owner@
+         && sandbox.status is Paused && !sandbox.runtime

@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -526,5 +526,4 @@
+                 && row.admitted_operation_nonblank
+                 && row.conversation_nonblank
+-                && row.conversation == conversation
+                 && row.expected_effect == key
+         }

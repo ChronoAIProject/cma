@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -481,5 +481,4 @@
+         && (tree.base.is_empty() || matches!(workspace.commit, Some(commit) if commit == tree.base))
+         && !journal.receiver
+-        && !journal.first_release
+         && !journal.first_interruption
+         && unclaimed

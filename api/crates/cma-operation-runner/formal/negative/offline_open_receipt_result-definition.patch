@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -108,5 +108,5 @@
+     conversation: Option<&str>, selected: Option<&str>,
+ ) -> bool {
+-    if key@ == received_key@ && digest@ == received_digest@ { selected == conversation }
++    if key@ == received_key@ && digest@ == received_digest@ { selected == conversation || selected is None }
+     else { selected is None }
+ }

@@ -1,0 +1,9 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -41,5 +41,5 @@
+     lease: StartupLease<'_>, expected_owner: &str, unclaimed: bool,
+ ) -> bool {
+-    unclaimed <==> offline_valid_startup_lease(lease) && lease.owner@ == expected_owner@
++    unclaimed ==> offline_valid_startup_lease(lease) && lease.owner@ == expected_owner@
+         && lease.fence == 1 && lease.origin == 1 && lease.phase is Executing
+ }

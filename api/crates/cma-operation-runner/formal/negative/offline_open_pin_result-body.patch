@@ -1,0 +1,9 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -320,5 +320,5 @@
+     }
+     if let Some(proof) = proof {
+-        if pin.key != proof.key || pin.digest != proof.digest {
++        if pin.key != proof.key {
+             return None;
+         }

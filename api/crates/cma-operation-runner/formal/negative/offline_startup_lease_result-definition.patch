@@ -1,0 +1,8 @@
+--- a/src/original_open_spec.rs
++++ b/src/original_open_spec.rs
+@@ -35,4 +35,4 @@
+     let selected = if published is Some { published } else { current };
+     let valid = selected is None || offline_valid_startup_lease(selected.unwrap());
+-    (valid && result == Ok(selected)) || (!valid && result is Err)
++    (valid && (result == Ok(selected) || result == Ok(current))) || (!valid && result is Err)
+ }

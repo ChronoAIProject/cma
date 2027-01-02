@@ -1,0 +1,8 @@
+--- a/src/original_open.rs
++++ b/src/original_open.rs
+@@ -83,5 +83,4 @@
+         && current.sandbox == workspace.sandbox
+         && current.owner == workspace.owner
+-        && current.created_at == workspace.created_at
+         && current.name == workspace.name
+         && current.path == workspace.path
