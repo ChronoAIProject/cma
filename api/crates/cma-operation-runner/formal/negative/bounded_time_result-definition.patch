@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -83,5 +83,5 @@
+ 
+ pub open spec fn bounded_time_result(value: i128, bounded: i64) -> bool {
+-    bounded as int == clamped(value as int)
++    value <= i64::MAX ==> bounded as int == clamped(value as int)
+ }
+ 

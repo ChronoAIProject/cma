@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -98,5 +98,5 @@
+ pub open spec fn carried_remaining_result(remaining_ms: u128, remaining: u64) -> bool {
+     &&& (remaining_ms <= u64::MAX ==> remaining as int == remaining_ms as int)
+-    &&& (remaining_ms > u64::MAX ==> remaining == u64::MAX)
++    &&& (remaining_ms > u64::MAX ==> remaining > 0)
+ }
+ 

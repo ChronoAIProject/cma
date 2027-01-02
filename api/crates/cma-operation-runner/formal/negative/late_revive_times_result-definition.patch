@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -90,5 +90,5 @@
+     times: LateReviveTimes,
+ ) -> bool {
+-    let clock = clamped(server_ms + clamped(elapsed_ms as int));
++    let clock = clamped(server_ms as int);
+     &&& times.hard == clamped(deadline_at_ms - clock)
+     &&& times.operation == clamped(lease_until_ms - clock)

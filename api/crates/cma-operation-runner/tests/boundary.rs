@@ -294,6 +294,8 @@ mod agent_create_end;
 mod workspace_attempt;
 #[path = "boundary/receiver_claim_rules.rs"]
 mod receiver_claim_rules;
+#[path = "boundary/receiver_custody_rules.rs"]
+mod receiver_custody_rules;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
 

@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -23,5 +23,5 @@
+ ) -> bool {
+     matches <==> (exists |owned: bool| #[trigger] crate::receiver::receiver_grant_matches_result(sandbox, custody, grant, owned) && owned)
+-        && (exists |named: bool| #[trigger] grant_subject_result(grant.generation, subject, named) && named)
++        && (exists |named: bool| #[trigger] grant_subject_result(grant.generation, subject, named))
+ }
+ 

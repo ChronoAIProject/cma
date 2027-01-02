@@ -1,0 +1,9 @@
+--- a/src/receiver_custody_rules_spec.rs
++++ b/src/receiver_custody_rules_spec.rs
+@@ -102,5 +102,5 @@
+ 
+ pub open spec fn renewal_due_result<T>(planned: Option<T>, now: T, due: T) -> bool {
+-    &&& (planned is None ==> due == now)
++    &&& (planned is None ==> planned == None::<T>)
+     &&& (planned is Some ==> planned == Some(due))
+ }
