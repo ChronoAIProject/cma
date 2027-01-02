@@ -9,6 +9,7 @@ pub mod startup_rollback_rules;
 pub use driver_rules::{RollbackObservation, TimeoutCustodyRefresh};
 pub mod pause;
 pub mod pause_rules;
+pub mod create_credential_dispatch;
 pub mod create_prepared;
 pub mod create_prepared_rules;
 pub mod prepared_create_store_rules;
