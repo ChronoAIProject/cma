@@ -5,9 +5,6 @@ use super::support::WorkerFailure;
 use super::SandboxWorker;
 #[cfg(test)]
 use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
-use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_native_home_retry, ProvisionNativeHomeRetry, ProvisionNativeHomeRetryAction,
-};
 #[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
 use layer2_core::sandbox::{
@@ -105,7 +102,6 @@ impl SandboxWorker {
             })
     }
 
-    // formal: blocked — Schedule native Home retries from the original start or the qualifying observation. | provider classification, native Home model and monotonic clock | provision_native_home_retry preserves the original error and decides the clock anchor and capped delay. | sandbox::worker_tests::native_pool_tests::assignment::native_create_retry_tests::provenance::native_create_retry_home_observation_outcomes_publish_due_time_without_changing_authority
     pub(super) fn cold_home_failure(
         &self,
         sandbox: &Sandbox,
@@ -119,44 +115,22 @@ impl SandboxWorker {
             layer3_adapter::AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)
         );
         let failure = super::native_create::provider_failure(ctx, observed);
-        use ProvisionNativeHomeRetry as Observation;
-        use ProvisionNativeHomeRetryAction as Action;
-        let retryable = matches!(failure, PhaseBError::RetryAfter(_));
-        let mut observed = Observation::Classified {
-            failure,
-            retryable,
-            claim_pending: pending,
-        };
-        loop {
-            observed = match provision_native_home_retry(observed) {
-                Action::Return(failure) => return failure,
-                Action::ReadHome(failure, claim_pending) => Observation::Home {
-                    failure,
-                    unresolved_native: initial_native_home(sandbox)
-                        .is_some_and(|home| home.receipt.is_none()),
-                    claim_pending,
-                    configured: self.config.retry_delay,
-                },
-                Action::ReadClass => Observation::Class {
-                    class: self.initial_native_retry_class(sandbox, ctx.attempt),
-                    configured: self.config.retry_delay,
-                    one_second: Duration::from_secs(1),
-                    configured_below_cap: self.config.retry_delay <= Duration::from_secs(1),
-                },
-                Action::FromStart(delay) => {
-                    return PhaseBError::RetryNativeHomeAt {
-                        ready_at: started + delay,
-                        class: None,
-                    }
-                }
-                Action::FromObservation(delay, class) => {
-                    return PhaseBError::RetryNativeHomeAt {
-                        ready_at: tokio::time::Instant::now() + delay,
-                        class: Some(class),
-                    }
-                }
-            };
+        if !matches!(failure, PhaseBError::RetryAfter(_))
+            || initial_native_home(sandbox).is_none_or(|home| home.receipt.is_some())
+        {
+            return failure;
         }
+        // Mint can still be in flight after the observation. Carry the due
+        // instant across the join so mint latency cannot extend the delay.
+        let class = pending
+            .then(|| self.initial_native_retry_class(sandbox, ctx.attempt))
+            .flatten();
+        let ready_at = if class.is_some() {
+            tokio::time::Instant::now() + self.config.retry_delay.min(Duration::from_secs(1))
+        } else {
+            started + self.config.retry_delay
+        };
+        PhaseBError::RetryNativeHomeAt { ready_at, class }
     }
 
     pub(super) fn initial_native_retry_class(

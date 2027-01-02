@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_missing_funding_rules.rs
-+++ b/src/fenced_timeout/provision_missing_funding_rules.rs
-@@ -213,1 +213,1 @@
--            Action::RecordLookup(due, attempts.saturating_add(1))
-+            Action::RecordLookup(due, attempts)

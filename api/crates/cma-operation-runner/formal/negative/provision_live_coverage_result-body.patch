@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_live_funding_rules.rs
-+++ b/src/fenced_timeout/provision_live_funding_rules.rs
-@@ -119,1 +119,1 @@
--        Observation::Funded(Err(error)) => Action::RecordFailure(error),
-+        Observation::Funded(Err(_)) => Action::ReadWindow,

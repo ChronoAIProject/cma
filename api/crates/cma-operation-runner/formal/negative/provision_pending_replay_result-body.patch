@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_live_receipt_rules.rs
-+++ b/src/fenced_timeout/provision_live_receipt_rules.rs
-@@ -68,1 +68,1 @@
--    ReplayAction::Reserve(pending)
-+    ReplayAction::Reserve(PendingReplay { request_id: "", quote_id: "", owner_id: "", sandbox_id: "", runtime_generation: 0, operation_id: "", previous_window_id: None, seconds: 0, running: false, cpu_millis: 0, memory_mib: 0, disk_gib: 0 })

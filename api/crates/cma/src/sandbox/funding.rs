@@ -1,14 +1,6 @@
 //! Finite, recoverable funding. Lifecycle callers only see provider-neutral ports.
 use crate::{config::SandboxBillingConfig, store::MongoSandboxStore};
 use async_trait::async_trait;
-use cma_operation_runner::fenced_timeout::provision_coverage_quote_rules::{
-    provision_coverage_clock, ClockAction, ClockInput,
-};
-use cma_operation_runner::fenced_timeout::provision_live_funding_rules::{
-    provision_funding_jitter, provision_live_coverage, provision_live_funding,
-    provision_live_funding_failure, LiveCoverageAction, LiveCoverageObservation, LiveFundingAction,
-    LiveFundingEntry, LiveFundingFailure, LiveFundingFailureAction, LiveFundingObservation,
-};
 use layer2_core::{
     sandbox::Sandbox,
     sandbox_usage::{Allocation, UsageEvent},
@@ -36,6 +28,7 @@ use nyxid::NyxIdFundingProvider;
 pub(crate) use tests::pilot::excluded_funding;
 
 const WINDOW_SECONDS: u64 = 300;
+const RENEWAL_MARGIN_SECONDS: u64 = 30;
 const MAX_PROVIDER_RESPONSE_BYTES: usize = 512 * 1024;
 
 #[async_trait]
@@ -118,7 +111,6 @@ impl ProviderFundingAdapter {
         })
     }
 
-    // formal: blocked — Persist the selected live funding failure and pause the qualified runtime. | Billing Store, error text and runtime control | provision_live_funding_failure keeps conflicts out of the retry writer and carries original attempts, delay and error. provision_funding_jitter computes the offset from the persisted operation bytes. | sandbox::funding::tests::no_receipt_no_deadline_and_retry_after_is_durable, sandbox::funding::tests::live_funding_conflict_does_not_write_retry_or_pause
     async fn failure(
         &self,
         sandbox: &Sandbox,
@@ -126,27 +118,17 @@ impl ProviderFundingAdapter {
         error: &FundingError,
         now: SystemTime,
     ) -> Result<(), FundingError> {
-        // Bound retries and stagger replicas using a persisted random operation identity.
-        let failure = match error {
-            FundingError::Conflict => LiveFundingFailure::Conflict,
-            FundingError::RateLimited(delay) => LiveFundingFailure::RateLimited(error, *delay),
-            _ => LiveFundingFailure::Other(error),
-        };
-        let jitter = if matches!(failure, LiveFundingFailure::Other(_)) {
-            provision_funding_jitter(state.operation_id.as_bytes())
-        } else {
-            0
-        };
-        let LiveFundingFailureAction::Save {
-            error,
-            attempts,
-            retry_at,
-        } = provision_live_funding_failure(failure, state.attempts, jitter, seconds(now))
-        else {
+        if matches!(error, FundingError::Conflict) {
             return Ok(());
+        }
+        state.attempts = state.attempts.saturating_add(1);
+        // Bound retries and stagger replicas using a persisted random operation identity.
+        let jitter = state.operation_id.bytes().map(u64::from).sum::<u64>() % 3;
+        let delay = match error {
+            FundingError::RateLimited(delay) => *delay,
+            _ => (1_u64 << state.attempts.min(6)).min(60) + jitter,
         };
-        state.attempts = attempts;
-        state.retry_at = retry_at;
+        state.retry_at = seconds(now).saturating_add(delay);
         state.last_error = Some(error.to_string());
         self.state.save(state).await?;
         if let Some(runtime) = FundingRuntime::for_state(state, sandbox)? {
@@ -235,7 +217,6 @@ impl ProviderFundingAdapter {
 
 #[async_trait]
 impl SandboxFundingAdapter for ProviderFundingAdapter {
-    // formal: blocked — Obtain live coverage before releasing the configured funding cutoff. | Billing Store, original model, runtime control and elapsed clock | provision_live_funding qualifies the exact billing load and entry. provision_live_coverage and provision_coverage_clock order the real fund result and elapsed sample before authorizing runtime. | sandbox::funding::tests::reserve_is_durable_idempotent_and_renews_only_at_boundary, sandbox::funding::tests::successful_fund_with_future_coverage_never_sets_the_runtime_deadline
     async fn ensure_coverage(
         &self,
         sandbox: &Sandbox,
@@ -243,113 +224,62 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
     ) -> Result<Option<u64>, FundingError> {
         let started = std::time::Instant::now();
         let generation = generation(sandbox);
-        use LiveFundingAction as Action;
-        use LiveFundingObservation as Observation;
-        let mut state = match provision_live_funding::<_, (), _>(Observation::Load(
-            self.state.load(&sandbox.id).await,
-        )) {
-            Action::UseState(state) => state,
-            Action::CreateState => {
+        let mut state = match self.state.load(&sandbox.id).await? {
+            Some(state) => state,
+            None => {
                 let mut state = SandboxBillingState::new(sandbox, generation);
                 self.state.save(&mut state).await?;
                 state
             }
-            Action::Refuse(error) => return Err(error),
-            _ => unreachable!("billing load can only find, create or refuse state"),
         };
-        let observed = Observation::Entry(LiveFundingEntry {
-            owner: (&state.owner_id, sandbox.owner.as_str()),
-            sandbox: (&state.sandbox_id, sandbox.id.as_str()),
-            generation,
-            current_generation: state.runtime_generation,
-            unbilled_generation: state.unbilled_generation,
-            stopped: state.stopped,
-            retry_at: state.retry_at,
-            has_last_error: state.last_error.is_some(),
-            now: seconds(now),
-        });
-        match provision_live_funding::<(), (), ()>(observed) {
-            Action::Fund => {}
-            Action::ReturnUnbilled => return Ok(None),
-            Action::RefuseIdentity => {
-                return Err(FundingError::Invalid("funding owner changed".into()))
-            }
-            Action::RefuseStopped => {
-                return Err(FundingError::Unfunded(
-                    "stopped compute requires a new runtime generation".into(),
-                ))
-            }
-            Action::RetryScheduled => {
-                return Err(FundingError::Retryable("funding retry is scheduled".into()))
-            }
-            _ => unreachable!("billing entry can only fund, refuse or finish unbilled"),
+        if state.owner_id != sandbox.owner.as_str() || state.sandbox_id != sandbox.id.as_str() {
+            return Err(FundingError::Invalid("funding owner changed".into()));
         }
-        use LiveCoverageAction as Coverage;
-        use LiveCoverageObservation as CoverageObservation;
-        let funded = self
+        if state.unbilled_generation == Some(generation) {
+            return Ok(None);
+        }
+        if state.stopped && state.runtime_generation == generation {
+            return Err(FundingError::Unfunded(
+                "stopped compute requires a new runtime generation".into(),
+            ));
+        }
+        if state.retry_at > seconds(now) && state.last_error.is_some() {
+            return Err(FundingError::Retryable("funding retry is scheduled".into()));
+        }
+        if let Err(error) = self
             .fund(
                 sandbox,
                 &mut state,
                 maximum_allocation(sandbox),
                 seconds(now),
             )
-            .await;
-        match provision_live_coverage::<(), (), _>(CoverageObservation::Funded(funded)) {
-            Coverage::ReadWindow => {}
-            Coverage::RecordFailure(error) => {
-                self.failure(sandbox, &mut state, &error, now).await?;
-                return Err(error);
-            }
-            _ => unreachable!("the fund result can only record failure or read its window"),
+            .await
+        {
+            self.failure(sandbox, &mut state, &error, now).await?;
+            return Err(error);
         }
-        let mut observed = CoverageObservation::AfterFund {
-            unbilled_generation: state.unbilled_generation,
-            requested_generation: generation,
-            current: state.current.as_ref(),
-        };
-        loop {
-            observed = match provision_live_coverage(observed) {
-                Coverage::ReturnUnbilled => return Ok(None),
-                Coverage::MissingWindow => {
-                    return Err(FundingError::Invalid("funding receipt missing".into()));
-                }
-                Coverage::SampleClock(receipt) => {
-                    let observed_now = seconds(now).saturating_add(started.elapsed().as_secs());
-                    match provision_coverage_clock(ClockInput::Sampled {
-                        coverage_start: state.coverage_start,
-                        covered_until: receipt.covered_until,
-                        observed_now,
-                    }) {
-                        ClockAction::Live { until } => CoverageObservation::Live {
-                            until,
-                            bound: sandbox.runtime.is_some(),
-                            window: receipt,
-                        },
-                        ClockAction::NotLive(detail) => {
-                            return Err(FundingError::Retryable(detail.into()))
-                        }
-                        _ => unreachable!("a sampled receipt can only cover or refuse"),
-                    }
-                }
-                Coverage::QualifyRuntime(until, receipt) => {
-                    let runtime = FundingRuntime::for_state(&state, sandbox).and_then(|runtime| {
-                        runtime
-                            .map(|runtime| runtime.confirmed(receipt))
-                            .transpose()
-                    });
-                    CoverageObservation::Runtime(until, runtime)
-                }
-                Coverage::SetDeadline(until, runtime) => {
-                    CoverageObservation::Deadline(until, self.control.deadline(runtime).await)
-                }
-                Coverage::Conflict => return Err(FundingError::Conflict),
-                Coverage::Refuse(error) => return Err(error),
-                Coverage::ReturnCutoff(until) => return Ok(Some(until)),
-                Coverage::ReadWindow | Coverage::RecordFailure(_) => {
-                    unreachable!("window qualification follows the successful fund")
-                }
-            };
+        if state.unbilled_generation == Some(generation) {
+            return Ok(None);
         }
+        let receipt = state
+            .current
+            .as_ref()
+            .ok_or_else(|| FundingError::Invalid("funding receipt missing".into()))?;
+        let observed_now = seconds(now).saturating_add(started.elapsed().as_secs());
+        if state.coverage_start > observed_now
+            || receipt.covered_until <= observed_now.saturating_add(2)
+        {
+            return Err(FundingError::Retryable(
+                "confirmed coverage is not live".into(),
+            ));
+        }
+        if sandbox.runtime.is_some() {
+            let runtime = FundingRuntime::for_state(&state, sandbox)?
+                .ok_or(FundingError::Conflict)?
+                .confirmed(receipt)?;
+            self.control.deadline(runtime).await?;
+        }
+        Ok(Some(receipt.covered_until))
     }
 
     async fn settle(&self, sandbox: &Sandbox, now: SystemTime) -> Result<(), FundingError> {

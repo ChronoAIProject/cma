@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
-+++ b/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
-@@ -194,1 +194,1 @@
--        <==> adopted(view, coverage_start, receipt)))
-+        ==> adopted(view, coverage_start, receipt)))

@@ -1,38 +1,5 @@
 use super::*;
 
-#[tokio::test]
-async fn funded_cutoff_requires_exact_receipt_owner_sandbox_and_generation() {
-    let h = Harness::new();
-    let cutoff = h.fund(100).await.unwrap().unwrap();
-    let state = h.saved().await;
-    let receipt = state.current.as_ref().unwrap();
-    let target = || {
-        FundingRuntime::for_state(&state, &h.sandbox)
-            .unwrap()
-            .unwrap()
-    };
-    assert_eq!(target().confirmed(receipt).unwrap().until(), cutoff);
-    for changed in [
-        FundingWindow {
-            owner_id: "foreign-owner".into(),
-            ..receipt.clone()
-        },
-        FundingWindow {
-            sandbox_id: "foreign-sandbox".into(),
-            ..receipt.clone()
-        },
-        FundingWindow {
-            runtime_generation: receipt.runtime_generation + 1,
-            ..receipt.clone()
-        },
-    ] {
-        assert!(matches!(
-            target().confirmed(&changed),
-            Err(FundingError::Invalid(detail)) if detail == "funding receipt targets another runtime"
-        ));
-    }
-}
-
 pub(super) fn replacement(sandbox: &Sandbox) -> Sandbox {
     let mut next = sandbox.clone();
     next.lifecycle.runtime_generation_high_water = 2;

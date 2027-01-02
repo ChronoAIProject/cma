@@ -36,8 +36,6 @@ pub(crate) mod execution;
 #[path = "fenced_timeout.rs"]
 pub(crate) mod fenced_timeout;
 mod home;
-#[cfg(test)]
-pub(super) use home::cold_home_recheck_deadline;
 mod initial_runtime;
 #[cfg(test)]
 mod install_failure;

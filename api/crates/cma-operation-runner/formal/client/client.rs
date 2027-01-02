@@ -177,7 +177,6 @@ pub fn check_workspace_claim(observation: WorkspaceClaim<'_>) {
     assert((result is Decline) == !(result is Reacquire || result is Transfer || result is Resume));
 }
 
-
 pub fn check_parent(parent: ParentSnapshot<'_>) {
     proof { reveal_strlit("owner"); reveal_strlit("different-owner"); }
     let denied = parent_allows_claim(ParentSnapshot {
@@ -721,7 +720,6 @@ pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {
     });
 }
 
-
 pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimRequest, id: String)
     requires preparation.work_lease_present,
 {
@@ -901,20 +899,6 @@ mod create_workspace_terminal_frame_client;
 mod create_workspace_write_frame_client;
 #[path = "workspace_memory_renewal_client.rs"]
 mod workspace_memory_renewal_client;
-
-mod provision_coverage_quote_client;
-mod provision_missing_funding_client;
-
-mod provision_live_funding_client;
-mod provision_pending_recovery_client;
-
-#[path = "provision_cold_entry_client.rs"]
-mod provision_cold_entry_client;
-
-#[path = "provision_pre_post_client.rs"]
-mod provision_pre_post_client;
-
-mod provision_provider_handover_client;
 
 #[path = "create_workspace_memory_target_client.rs"]
 mod create_workspace_memory_target_client;

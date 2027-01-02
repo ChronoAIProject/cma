@@ -3,9 +3,6 @@ use crate::sandbox::native_prepared::{complete_step, prepare_step_with_proof};
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 
-#[path = "native_prepared_provider_handover.rs"]
-mod provider_handover;
-
 async fn completed(
     harness: &Harness,
     pools: &Arc<Pools>,
@@ -554,22 +551,22 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_create_worker_waits_for_finality_then_commits_rollback() {
-    Box::pin(prepared_phase_r(false, false, false)).await;
+    Box::pin(prepared_phase_r(false, false)).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_rollback_takes_over_from_legacy_to_engine() {
-    Box::pin(prepared_phase_r(false, true, false)).await;
+    Box::pin(prepared_phase_r(false, true)).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_rollback_takes_over_from_engine_to_legacy() {
-    Box::pin(prepared_phase_r(true, true, false)).await;
+    Box::pin(prepared_phase_r(true, true)).await;
 }
 
-async fn prepared_phase_r(original_engine: bool, takeover: bool, verify_handover: bool) {
+async fn prepared_phase_r(original_engine: bool, takeover: bool) {
     use super::super::prepared_finality::{PreparedFinality, PreparedRequest};
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
@@ -795,16 +792,6 @@ async fn prepared_phase_r(original_engine: bool, takeover: bool, verify_handover
         worker
     };
     let successor_routing = DispatchRouting::fixture_for(successor);
-    if verify_handover {
-        provider_handover::assert_after_takeover(
-            &fixture, &worker, &pools, &database, &rollback, &expired, &member,
-        )
-        .await;
-        assert_eq!(child_rows().await, staged);
-        assert_eq!(debts().await, admission_debts);
-        database.drop().await.unwrap();
-        return;
-    }
     pools.prepared.set(PreparedFinality::ReplacedCheckpoint);
     let requested = pools.prepared.requests().len();
     let proof = Box::pin(retained_fixture_scope(

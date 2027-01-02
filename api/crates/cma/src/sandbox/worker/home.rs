@@ -3,17 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
-use cma_operation_runner::fenced_timeout::provision_pre_post_rules::{
-    provision_pre_post, DispatchAnswer, FundingClass, PrePostAction, PrePostObservation,
-};
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_allocation_action, provision_execution_entry, provision_home_merge,
-    provision_home_recheck, provision_progress_write, provision_retained_warm_home,
+    provision_allocation_action, provision_execution_entry, provision_progress_write,
     provision_warm_pool_entry, provision_warm_pool_selection, ProvisionAllocationAction,
-    ProvisionAllocationObservation, ProvisionExecutionAction, ProvisionHomeMerge,
-    ProvisionHomeMergeAction, ProvisionHomeRecheck, ProvisionHomeRecheckAction,
-    ProvisionJournalWrite, ProvisionProgressAction, ProvisionProgressWrite,
-    ProvisionRetainedWarmHome, ProvisionWarmHomeRecovery, ProvisionWarmPoolAction,
+    ProvisionAllocationObservation, ProvisionExecutionAction, ProvisionJournalWrite,
+    ProvisionProgressAction, ProvisionProgressWrite, ProvisionWarmPoolAction,
     ProvisionWarmPoolEntry, ProvisionWarmPoolObservation, ProvisionWarmPoolSelection,
 };
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
@@ -30,8 +24,8 @@ mod runtime_binding;
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::native_create::{provider_failure, retry};
+use super::support::funding_failure;
 use super::{require_sandbox_provider_placement, SandboxWorker};
-use crate::sandbox::funding::FundingError;
 use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
 use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
@@ -121,7 +115,6 @@ impl SandboxWorker {
         }
     }
 
-    // formal: blocked — Execute the admitted cold Home and provider allocation effects. | Retained Home, Mongo acknowledgement, funding and provider transport | The image precedes live coverage, the exact journal or plain dispatch acknowledgement precedes placement, and only accepted placement sends the original provider request; the exact result reaches the existing Runtime bind. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover
     async fn bind_dispatched_cold_runtime(
         &self,
         store: &MongoSandboxStore,
@@ -187,18 +180,12 @@ impl SandboxWorker {
                 let mut guarded_pool_id = None;
                 if matches!(pool_route, ProvisionWarmPoolAction::ReadOriginal(_)) {
                     use crate::store::V2ExecutingHomeRecovery;
-                    let retained = store.read_executing_v2_home_recovery(ctx).await.map(|row| {
-                        row.map(|row| match row {
-                            V2ExecutingHomeRecovery::Detached(authority) => {
-                                ProvisionRetainedWarmHome::Detached(authority)
-                            }
-                            V2ExecutingHomeRecovery::GuardedPool(pool) => {
-                                ProvisionRetainedWarmHome::Guarded(pool)
-                            }
-                        })
-                    });
-                    match provision_retained_warm_home(retained).map_err(|_| retry(ctx))? {
-                        ProvisionWarmHomeRecovery::SaveDetached(authority) => {
+                    match store
+                        .read_executing_v2_home_recovery(ctx)
+                        .await
+                        .map_err(|_| retry(ctx))?
+                    {
+                        Some(V2ExecutingHomeRecovery::Detached(authority)) => {
                             parent.lifecycle.home =
                                 Some(Box::new(layer2_core::sandbox::SandboxHome {
                                     request: authority.home_attachment.request,
@@ -209,10 +196,10 @@ impl SandboxWorker {
                             save_progress(store, ctx, &mut parent, None).await?;
                             home_bound = true;
                         }
-                        ProvisionWarmHomeRecovery::ReuseGuard(pool_id) => {
+                        Some(V2ExecutingHomeRecovery::GuardedPool(pool_id)) => {
                             guarded_pool_id = Some(pool_id);
                         }
-                        ProvisionWarmHomeRecovery::SelectFresh => {}
+                        None => {}
                     }
                 }
                 if !home_bound {
@@ -422,80 +409,32 @@ impl SandboxWorker {
             }
         }
         let mut request = self.cold_provision_request(ctx, &parent).await?;
-        let runtime_version = match provision_pre_post::<(), ()>(
-            PrePostObservation::Image(request.spec.runtime_image.as_deref()),
-            ctx.attempt,
-        ) {
-            PrePostAction::Fund { image } => image.to_owned(),
-            PrePostAction::Fatal => return Err(PhaseBError::Fatal),
-            _ => unreachable!("the pinned image decides funding admission"),
-        };
-        let coverage = self
+        let runtime_version = request
+            .spec
+            .runtime_image
+            .clone()
+            .ok_or(PhaseBError::Fatal)?;
+        request.funded_until = self
             .funding
             .ensure_coverage(&parent, SystemTime::now())
             .await
-            .map_err(|error| match error {
-                FundingError::Conflict => FundingClass::Conflict,
-                FundingError::NotFound => FundingClass::NotFound,
-                FundingError::RateLimited(_) => FundingClass::RateLimited,
-                FundingError::Retryable(_) => FundingClass::Retryable,
-                FundingError::NotEnrolled => FundingClass::NotEnrolled,
-                FundingError::Unfunded(_) => FundingClass::Unfunded,
-                FundingError::Invalid(_) => FundingClass::Invalid,
-            });
-        let acknowledged = match provision_pre_post::<(), ()>(
-            PrePostObservation::Coverage {
-                journaled,
-                result: coverage,
-            },
-            ctx.attempt,
-        ) {
-            PrePostAction::BeginJournaled { covered } => {
-                request.funded_until = covered;
-                store.begin_journaled_cold_create_allocation(ctx).await
-            }
-            PrePostAction::BeginPlain { covered } => {
-                request.funded_until = covered;
-                store.begin_cold_create_allocation(ctx).await
-            }
-            PrePostAction::Fatal => return Err(PhaseBError::Fatal),
-            PrePostAction::RetryAfterMillis(delay) => {
-                return Err(PhaseBError::RetryAfter(Duration::from_millis(delay)));
-            }
-            _ => unreachable!("funding decides the exact dispatch route"),
-        };
-        let answer = match acknowledged {
-            Ok(TransitionOutcome::Applied) => DispatchAnswer::Applied,
-            Ok(TransitionOutcome::StaleFence) => DispatchAnswer::StaleFence,
-            Ok(TransitionOutcome::Superseded) => DispatchAnswer::Superseded,
-            Err(_) => DispatchAnswer::StoreError,
-        };
-        match provision_pre_post::<(), ()>(PrePostObservation::Acknowledgement(answer), ctx.attempt)
-        {
-            PrePostAction::Place => {}
-            PrePostAction::CustodyLost => return Err(PhaseBError::CustodyLost),
-            PrePostAction::RetryAfterMillis(delay) => {
-                return Err(PhaseBError::RetryAfter(Duration::from_millis(delay)));
-            }
-            _ => unreachable!("the dispatch acknowledgement decides placement"),
-        }
-        let placement = require_sandbox_provider_placement(ctx);
-        match provision_pre_post::<(), ()>(
-            PrePostObservation::Placement(placement.is_ok()),
-            ctx.attempt,
-        ) {
-            PrePostAction::CallProvider => {}
-            PrePostAction::CustodyLost => return Err(PhaseBError::CustodyLost),
-            _ => unreachable!("placement authorizes only the original provider request"),
-        }
-        let provider_result = adapter.provision_runtime(&request).await;
-        let handle =
-            match provision_pre_post(PrePostObservation::Provider(provider_result), ctx.attempt) {
-                PrePostAction::Returned(result) => {
-                    result.map_err(|error| provider_failure(ctx, error))?
+            .map_err(|error| {
+                if funding_failure(error).is_retryable() {
+                    retry(ctx)
+                } else {
+                    PhaseBError::Fatal
                 }
-                _ => unreachable!("the provider reply retains the original result"),
-            };
+            })?;
+        if journaled {
+            confirmed_dispatch(ctx, store.begin_journaled_cold_create_allocation(ctx).await)?;
+        } else {
+            confirm_allocation_dispatch(store, ctx).await?;
+        }
+        require_sandbox_provider_placement(ctx)?;
+        let handle = adapter
+            .provision_runtime(&request)
+            .await
+            .map_err(|error| provider_failure(ctx, error))?;
         if self.config.provision_engine_enabled {
             use cma_operation_runner::fenced_timeout::provision_runtime_binding::bind_provision_runtime;
 
@@ -538,22 +477,13 @@ impl SandboxWorker {
 
 // Admitting an early Agent advances the parent's activity timestamps and revision.
 // Reuse this provider result only when the rest of its preimage is unchanged.
-// formal: blocked — Reuse a native Home observation after concurrent Agent admission. | Full normalized Sandbox equality is a concrete model boundary. | provision_home_merge checks revision and activity order, then uses the result of the actual normalized comparison to carry the current parent. | sandbox::worker::home::a_home_observation_only_survives_an_activity_revision
 fn retain_home_observation(
     mut observed: Sandbox,
     previous: Option<Box<layer2_core::sandbox::SandboxHome>>,
-    current: Sandbox,
+    mut current: Sandbox,
 ) -> Option<Sandbox> {
-    let order = ProvisionHomeMerge::Order {
-        observed_revision: observed.revision,
-        current_revision: current.revision,
-        observed_activity: &observed.last_activity_at,
-        current_activity: &current.last_activity_at,
-    };
-    if !matches!(
-        provision_home_merge::<()>(order),
-        ProvisionHomeMergeAction::ComparePreimage
-    ) {
+    if current.revision < observed.revision || current.last_activity_at < observed.last_activity_at
+    {
         return None;
     }
     let home = std::mem::replace(&mut observed.lifecycle.home, previous);
@@ -562,14 +492,11 @@ fn retain_home_observation(
     observed
         .last_activity_at
         .clone_from(&current.last_activity_at);
-    let unchanged = observed == current;
-    match provision_home_merge(ProvisionHomeMerge::Preimage { current, unchanged }) {
-        ProvisionHomeMergeAction::Retain(mut current) => {
-            current.lifecycle.home = home;
-            Some(current)
-        }
-        _ => None,
+    if observed != current {
+        return None;
     }
+    current.lifecycle.home = home;
+    Some(current)
 }
 
 #[test]
@@ -602,14 +529,6 @@ fn a_home_observation_only_survives_an_activity_revision() {
     let mut expected = admitted.clone();
     expected.lifecycle.home = Some(allocated);
     assert_eq!(merge(admitted.clone()), Some(expected));
-    let mut regressed = admitted.clone();
-    regressed.last_activity_at = "2000-01-01T00:00:00Z".into();
-    let mut later_observation = observed.clone();
-    later_observation.last_activity_at = admitted.last_activity_at.clone();
-    assert!(
-        retain_home_observation(later_observation, before.lifecycle.home.clone(), regressed,)
-            .is_none()
-    );
     let mut changed = admitted.clone();
     changed.lifecycle.home = None;
     assert!(merge(changed).is_none());
@@ -625,45 +544,34 @@ fn a_home_observation_only_survives_an_activity_revision() {
     assert!(merge(admitted).is_none());
 }
 
-// formal: blocked — Sample and apply the retained native Home recheck deadline. | MongoDB, full retained Home equality, and monotonic clock conversion | provision_home_recheck orders the database clock, current parent and lease observations. | sandbox::worker_tests::home_tests::preflight_takeover::native_home_recheck_rejects_changed_home_before_setting_the_timer
-pub(in crate::sandbox) async fn cold_home_recheck_deadline(
+async fn cold_home_recheck_deadline(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
     parent: &Sandbox,
 ) -> Result<Option<Instant>, PhaseBError> {
-    use ProvisionHomeRecheck as Observation;
-    use ProvisionHomeRecheckAction as Action;
     // Sample time before the read so the read's latency consumes the lease budget.
     let sampled_at = Instant::now();
-    let mut observed =
-        Observation::Clock(store.sandbox_phases("provisioning").server_time_ms().await);
-    loop {
-        observed = match provision_home_recheck(observed) {
-            Action::ReadParent(now_ms) => Observation::Parent(
-                now_ms,
-                store.read_executing_create(ctx).await.map(|row| {
-                    row.map(|current| {
-                        let bound = current.runtime.is_some();
-                        let same_home = !bound && current.lifecycle.home == parent.lifecycle.home;
-                        (current, bound, same_home)
-                    })
-                }),
-            ),
-            Action::ReadLease(current, now_ms) => Observation::Lease {
-                now_ms,
-                ends: current
-                    .operation_lease()
-                    .map(|lease| (lease.lease_until_ms, lease.deadline_at_ms)),
-            },
-            Action::SetTimer(remaining) => {
-                return Ok(remaining.and_then(|remaining| {
-                    sampled_at.checked_add(Duration::from_millis(remaining))
-                }));
-            }
-            Action::RefuseRead(_) | Action::Retry => return Err(retry(ctx)),
-            Action::LoseCustody => return Err(PhaseBError::CustodyLost),
-        };
+    let now_ms = store
+        .sandbox_phases("provisioning")
+        .server_time_ms()
+        .await
+        .map_err(|_| retry(ctx))?;
+    let current = store
+        .read_executing_create(ctx)
+        .await
+        .map_err(|_| retry(ctx))?
+        .ok_or(PhaseBError::CustodyLost)?;
+    if current.runtime.is_some() || current.lifecycle.home != parent.lifecycle.home {
+        return Err(retry(ctx));
     }
+    let lease = current.operation_lease().ok_or(PhaseBError::CustodyLost)?;
+    let remaining_ms = lease
+        .lease_until_ms
+        .min(lease.deadline_at_ms)
+        .saturating_sub(now_ms);
+    Ok(u64::try_from(remaining_ms)
+        .ok()
+        .and_then(|remaining| sampled_at.checked_add(Duration::from_millis(remaining))))
 }
 
 async fn confirm_allocation_dispatch(

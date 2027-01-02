@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_coverage_quote_rules.rs
-+++ b/src/fenced_timeout/provision_coverage_quote_rules.rs
-@@ -156,1 +156,1 @@
--        return ClockAction::SampleElapsed;
-+        return ClockAction::Renew;

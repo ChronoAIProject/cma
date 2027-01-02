@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/provision_pending_recovery_rules.rs
-+++ b/src/fenced_timeout/provision_pending_recovery_rules.rs
-@@ -281,4 +281,4 @@
-         PendingLookup::Recovered { pending, found } => match found {
-             Err(error) => LookupAction::Failed(error),
-             Ok(None) => LookupAction::Reserve(pending),
--            Ok(Some(window)) => LookupAction::Admit { pending, window },
-+            Ok(Some(window)) => LookupAction::Reserve(pending),

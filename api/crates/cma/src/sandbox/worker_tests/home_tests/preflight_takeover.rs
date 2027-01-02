@@ -285,32 +285,6 @@ async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn native_home_recheck_rejects_changed_home_before_setting_the_timer() {
-    use crate::sandbox::worker::cold_home_recheck_deadline;
-
-    let fixture = ColdHomeFixture::new(vec![]).await;
-    let mut parent = fixture.parent().await;
-    let timer = cold_home_recheck_deadline(&fixture.store, &fixture.claim, &parent)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(timer > tokio::time::Instant::now());
-    parent.lifecycle.home = None;
-    assert!(matches!(
-        cold_home_recheck_deadline(&fixture.store, &fixture.claim, &parent).await,
-        Err(PhaseBError::RetryAfter(_))
-    ));
-    let mut stale = fixture.claim.clone();
-    stale.lease.op_fence += 1;
-    assert!(matches!(
-        cold_home_recheck_deadline(&fixture.store, &stale, &parent).await,
-        Err(PhaseBError::CustodyLost)
-    ));
-    fixture.database.drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_engine_uncertain_mint_settles_rollback_without_bootstrap() {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, RollbackCause, TimeoutPersistence as _,

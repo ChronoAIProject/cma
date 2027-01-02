@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use cma_core_store::create_rollback::detached_checkpoint::{
-    detached_capture_matches, detached_checkpoint_matches,
+    cold_checkpoint_matches, detached_capture_matches, detached_checkpoint_matches,
 };
 
 use cma_operation_runner::fenced_timeout::provision_sandbox::{
@@ -20,9 +20,6 @@ use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use layer3_adapter::create_allocation::{
     AllocationResource, AllocationRollbackJournal, CreateAllocationClaim, CreateAllocationRollback,
 };
-
-#[path = "provisioning_handover.rs"]
-mod handover;
 
 #[path = "provisioning_prepared.rs"]
 mod prepared;
@@ -502,21 +499,65 @@ impl SandboxWorker {
             }
             None => None,
         };
-        handover::capture_provider_handover(
-            self,
-            store,
-            ctx,
-            handover::RollbackHandover {
-                proof,
+        let claim_cleanup = if let Some(confirmed) = detached_cleanup {
+            Some(confirmed)
+        } else if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox
+            && parent
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.native_pool.is_some())
+            && store.has_journaled_cold_allocation(ctx).await?
+        {
+            let (rollback, journal) = provider_rollback(store, ctx, &parent)?;
+            journal
+                .fenced_post(&rollback, AllocationResource::Claim)
+                .await
+                .map_err(|_| {
+                    SandboxStoreError::Unavailable(
+                        "Create Claim cleanup journal is unavailable".into(),
+                    )
+                })?
+                .and_then(|record| record.claim_cleanup)
+        } else if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+            // Exactly the checkpoint the provider proved; the terminal
+            // requalifies the same value in its transaction.
+            let confirmed = confirmed.ok_or(SandboxStoreError::Conflict)?;
+            let recorded = store.prepared_claim_cleanup(ctx).await?.flatten();
+            let exact = if self.prepared_create_engine_enabled() {
+                recorded.as_ref().is_some_and(|recorded| {
+                    layer3_adapter::agent_sandbox::retained_native_cleanup_matches(&confirmed, recorded)
+                })
+            } else {
+                recorded.as_ref() == Some(&confirmed)
+            };
+            if !exact {
+                return Ok(None);
+            }
+            Some(confirmed)
+        } else {
+            None
+        };
+        if let Some(ProvisionCheckpoint::Journal(proved)) = &provider {
+            if !cold_checkpoint_matches(proved.as_ref(), claim_cleanup.as_ref()) {
+                return Ok(None);
+            }
+        }
+        let startup = if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+            Some(store.read_rollback_startup(&parent).await?)
+        } else {
+            None
+        };
+        Ok(Some((
+            proof,
+            CreateRollbackReceipt {
                 parent,
+                startup,
                 observed_home,
                 detached_home,
-                detached_cleanup,
-                confirmed,
-                provider,
+                claim_cleanup,
             },
-        )
-        .await
+        )))
     }
 
     // formal: blocked — Read the original dispatched Home inventory and retain its receipt or an outstanding obligation. | provider and MongoDB effects | provision_home_capture authorizes each read in order and retains typed errors. provision_home_readback selects the unique exact request before receipt validation. | sandbox::worker_tests::home_tests::preflight_takeover::rollback_inventory::cold_home_rollback_inventory_keeps_the_exact_original_row

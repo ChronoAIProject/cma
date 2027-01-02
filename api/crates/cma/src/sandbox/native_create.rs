@@ -2,9 +2,6 @@
 
 use std::time::Duration;
 
-use cma_operation_runner::fenced_timeout::provision_cold_entry_rules::{
-    provision_cold_entry, ColdEntryAction, ColdEntryObservation,
-};
 use cma_operation_runner::fenced_timeout::provision_sandbox::{
     execute_provision_sandbox, ProvisionSandboxPort,
 };
@@ -445,23 +442,14 @@ impl ProvisionSandboxPort for ColdCreateEffects<'_> {
         PhaseBError::CustodyLost
     }
 
-    // formal: blocked — Read the exact admitted parent and cold Workspace. | Mongo majority read and admitted Workspace BSON decode | The Runner preserves absent parent as custody loss, every read error as the original bounded retry, and the exact admitted seed on success. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     async fn admitted(&self) -> Result<(Sandbox, ColdWorkspaceSeed), PhaseBError> {
-        let observed = self
+        let (parent, id, profile) = self
             .store
             .read_cold_create_workspace(self.ctx)
             .await
-            .map(|read| {
-                read.map(|(parent, id, profile)| (parent, ColdWorkspaceSeed { id, profile }))
-            });
-        match provision_cold_entry(ColdEntryObservation::ParentRead(observed), self.ctx.attempt) {
-            ColdEntryAction::Continue(parent, workspace) => Ok((parent, workspace)),
-            ColdEntryAction::LoseCustody => Err(PhaseBError::CustodyLost),
-            ColdEntryAction::RetryAfterMillis(delay) => {
-                Err(PhaseBError::RetryAfter(Duration::from_millis(delay)))
-            }
-            _ => unreachable!("a parent read cannot request another entry gate"),
-        }
+            .map_err(|_| retry(self.ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
+        Ok((parent, ColdWorkspaceSeed { id, profile }))
     }
 
     async fn pinned_roster(

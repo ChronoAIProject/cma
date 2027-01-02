@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_missing_funding_rules.rs
-+++ b/src/fenced_timeout/provision_missing_funding_rules.rs
-@@ -138,1 +138,1 @@
--                && current.generation <= authority.generation
-+                && current.generation >= authority.generation

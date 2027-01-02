@@ -3,13 +3,12 @@ use std::time::SystemTime;
 
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
     provision_bootstrap_parent, provision_bootstrap_receipt, provision_bootstrap_request_action,
-    provision_bootstrap_send, provision_credential, provision_release_selection,
-    provision_runtime_boot, ProvisionBootstrapAuthority, ProvisionBootstrapParentAction,
+    provision_bootstrap_send, provision_credential, provision_runtime_boot,
+    ProvisionBootstrapAuthority, ProvisionBootstrapParentAction,
     ProvisionBootstrapParentObservation, ProvisionBootstrapPlan, ProvisionBootstrapReadback,
     ProvisionBootstrapRefusal, ProvisionBootstrapRequestAction,
     ProvisionBootstrapRequestObservation, ProvisionBootstrapSendAction,
     ProvisionBootstrapSendObservation, ProvisionCredentialAction, ProvisionCredentialObservation,
-    ProvisionReleaseAction, ProvisionReleaseSelection,
 };
 #[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -410,9 +409,9 @@ impl SandboxWorker {
         let mut observed = Observation::Binding(freshly_bound, sandbox.runtime.as_ref());
         loop {
             observed = match provision_bootstrap_send(observed) {
-                Action::Fresh(binding) => Observation::Handle(Ok(layer3_adapter::RuntimeHandle(
-                    binding.runtime_id.clone(),
-                ))),
+                Action::Fresh(handle) => {
+                    Observation::Handle(Ok(layer3_adapter::RuntimeHandle(handle.to_owned())))
+                }
                 Action::Adopt => {
                     progress.stage = "adopt_runtime";
                     Observation::Handle(
@@ -467,7 +466,6 @@ impl SandboxWorker {
         }
     }
 
-    // formal: blocked — Preserve the initially admitted runtime release or reserve the original compatibility image. | Store release authority and admitted image projection | Release membership is checked by cma-sandbox-adapter release_uri_admitted. provision_release_selection reads the raw explicit image and original admitted agent before choosing the exact release or legacy reservation. | sandbox::worker::initial_runtime::tests::initial_runtime_release_preserves_admitted_agent_digest_after_release_advances
     pub(super) async fn initial_runtime_release(
         &self,
         sandbox: &Sandbox,
@@ -485,52 +483,49 @@ impl SandboxWorker {
                     .await?
             }
         };
-        let explicit_image = spec.runtime_image.as_deref();
-        let admitted = admitted.as_ref().map(|release| {
-            let matched = explicit_image
+        if let Some(admitted) = admitted {
+            if let Some(image) = spec
+                .runtime_image
+                .as_deref()
                 .filter(|image| !image.is_empty())
-                .is_some_and(|image| release.image(image).is_some());
-            (release, release.agent.as_str(), matched)
-        });
-        let selection = ProvisionReleaseSelection {
-            admitted,
-            has_lane_revisions: released
-                .as_ref()
-                .is_some_and(|release| release.lane_revisions.is_some()),
-            configured: released.as_ref(),
-            configured_version: &version,
-            explicit_image,
-            home_reservation: purpose == InitialRuntimePurpose::HomeReservation,
-        };
-        Ok(match provision_release_selection(selection) {
-            ProvisionReleaseAction::Use(released, version) => {
-                InitialRuntimeSelection::pinned(released.cloned(), version.to_owned())
+            {
+                if admitted.image(image).is_some() {
+                    return Ok(InitialRuntimeSelection::pinned(Some(admitted), version));
+                }
+            } else if !admitted.agent.is_empty() {
+                let version = admitted.agent.clone();
+                return Ok(InitialRuntimeSelection::pinned(Some(admitted), version));
             }
-            ProvisionReleaseAction::CheckCurrent(released, version) => InitialRuntimeSelection {
-                requires_current_release: true,
-                released: Some(released.clone()),
-                version: version.to_owned(),
-            },
-            ProvisionReleaseAction::ReserveLegacy => {
-                // A legacy dispatch keeps its bootstrap image across restarts.
-                let version = self
-                    .dependencies
-                    .store
-                    .reserve_initial_runtime_image(
-                        sandbox,
-                        generation,
-                        &self.config.runtime_version,
-                    )
-                    .await?;
-                let release = layer3_adapter::ReleasedRuntime {
-                    revision: 0,
-                    agent: version.clone(),
-                    machine: None,
-                    lane_revisions: None,
-                };
-                InitialRuntimeSelection::pinned(Some(release), version)
-            }
-        })
+        }
+        if spec.runtime_image.is_some() {
+            return Ok(InitialRuntimeSelection::pinned(released, version));
+        }
+        if purpose == InitialRuntimePurpose::HomeReservation {
+            return Ok(InitialRuntimeSelection {
+                requires_current_release: released.is_some(),
+                released,
+                version,
+            });
+        }
+        if released
+            .as_ref()
+            .is_some_and(|release| release.lane_revisions.is_some())
+        {
+            // A legacy dispatch keeps its bootstrap image across restarts.
+            let version = self
+                .dependencies
+                .store
+                .reserve_initial_runtime_image(sandbox, generation, &self.config.runtime_version)
+                .await?;
+            let release = layer3_adapter::ReleasedRuntime {
+                revision: 0,
+                agent: version.clone(),
+                machine: None,
+                lane_revisions: None,
+            };
+            return Ok(InitialRuntimeSelection::pinned(Some(release), version));
+        }
+        Ok(InitialRuntimeSelection::pinned(released, version))
     }
 }
 

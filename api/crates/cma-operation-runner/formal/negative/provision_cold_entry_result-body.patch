@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_cold_entry_rules.rs
-+++ b/src/fenced_timeout/provision_cold_entry_rules.rs
-@@ -40,1 +40,1 @@
--        ColdEntryObservation::ParentRead(Ok(None)) => ColdEntryAction::LoseCustody,
-+        ColdEntryObservation::ParentRead(Ok(None)) => ColdEntryAction::RetryAfterMillis(250),

@@ -1032,17 +1032,16 @@ pub fn provision_home_prepare<Home, Storage, Plan, Error>(
 
     match observed {
         Observation::Home(Some(home)) => Action::CheckPlacement(home),
-        Observation::Home(None) => return Action::MissingHomeOrStorage,
-        Observation::Storage(_, None) => return Action::MissingHomeOrStorage,
+        Observation::Home(None) | Observation::Storage(_, None) => Action::MissingHomeOrStorage,
         Observation::BeforePlan(home, Ok(())) => Action::ReadStorage(home),
         Observation::Storage(home, Some(storage)) => Action::Plan(home, storage),
         Observation::Plan(home, storage, Ok(plan)) => Action::RecheckPlacement(home, storage, plan),
         Observation::BeforeGrant(home, storage, plan, Ok(())) => {
             Action::RequestGrant(home, storage, plan)
         }
-        Observation::BeforePlan(_, Err(error)) => return Action::Refuse(error),
-        Observation::Plan(_, _, Err(error)) => return Action::Refuse(error),
-        Observation::BeforeGrant(_, _, _, Err(error)) => return Action::Refuse(error),
+        Observation::BeforePlan(_, Err(error))
+        | Observation::Plan(_, _, Err(error))
+        | Observation::BeforeGrant(_, _, _, Err(error)) => Action::Refuse(error),
     }
 }
 
@@ -1143,7 +1142,7 @@ pub enum ProvisionBootstrapSendObservation<'a, Handle, Response, StoreError, Pro
 /// The permitted next effect, exact refusal, or proved response.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ProvisionBootstrapSendAction<'a, Handle, Response, StoreError, ProviderError> {
-    Fresh(&'a RuntimeBinding),
+    Fresh(&'a str),
     Adopt,
     ConfirmReceiver(Handle),
     ReceiverMissing,
@@ -1163,7 +1162,7 @@ pub fn provision_bootstrap_send<Handle, Response, StoreError, ProviderError>(
     use ProvisionBootstrapSendAction as Action;
     use ProvisionBootstrapSendObservation as Observation;
     match observed {
-        Observation::Binding(true, Some(binding)) => Action::Fresh(binding),
+        Observation::Binding(true, Some(binding)) => Action::Fresh(binding.runtime_id.as_str()),
         Observation::Binding(true, None) => Action::BindingMissing,
         Observation::Binding(false, _) => Action::Adopt,
         Observation::Handle(Ok(handle)) => Action::ConfirmReceiver(handle),
@@ -1171,8 +1170,9 @@ pub fn provision_bootstrap_send<Handle, Response, StoreError, ProviderError>(
         Observation::Reply(Ok(None)) => Action::ReceiverMissing,
         Observation::Reply(Ok(Some(Ok(response)))) => Action::ValidateReceipt(response),
         Observation::Receipt(response, Ok(())) => Action::Complete(response),
-        Observation::Handle(Err(error)) => return Action::Refuse(error),
-        Observation::Receipt(_, Err(error)) => return Action::Refuse(error),
+        Observation::Handle(Err(error)) | Observation::Receipt(_, Err(error)) => {
+            Action::Refuse(error)
+        }
         Observation::Reply(Ok(Some(Err(error)))) => Action::SendRefused(error),
     }
 }
@@ -1278,241 +1278,5 @@ pub fn provision_retained_warm_home<Detached, Guard, Error>(
         Ok(Some(ProvisionRetainedWarmHome::Guarded(pool))) => {
             Ok(ProvisionWarmHomeRecovery::ReuseGuard(pool))
         }
-    }
-}
-
-/// The two observations needed to retry saving an observed native Home.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ProvisionHomeMerge<'a, Parent> {
-    Order {
-        observed_revision: u64,
-        current_revision: u64,
-        observed_activity: &'a str,
-        current_activity: &'a str,
-    },
-    Preimage {
-        current: Parent,
-        unchanged: bool,
-    },
-}
-
-/// Compare the normalized preimage before carrying the current parent forward.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProvisionHomeMergeAction<Parent> {
-    ComparePreimage,
-    Retain(Parent),
-    Refuse,
-}
-
-/// Rule — Only a nonregressing activity revision with an unchanged normalized parent can retain an observed Home.
-#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_merge_result(observed, action)))]
-pub fn provision_home_merge<Parent>(
-    observed: ProvisionHomeMerge<'_, Parent>,
-) -> ProvisionHomeMergeAction<Parent> {
-    match observed {
-        ProvisionHomeMerge::Order {
-            observed_revision,
-            current_revision,
-            observed_activity,
-            current_activity,
-        } if current_revision >= observed_revision
-            && !numbered_expiry_first(
-                observed_activity.as_bytes(),
-                current_activity.as_bytes(),
-            ) =>
-        {
-            ProvisionHomeMergeAction::ComparePreimage
-        }
-        ProvisionHomeMerge::Preimage { current, unchanged } if unchanged => {
-            ProvisionHomeMergeAction::Retain(current)
-        }
-        _ => ProvisionHomeMergeAction::Refuse,
-    }
-}
-
-/// Observations before setting the optional native Home readiness timer.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ProvisionHomeRecheck<Parent, Error> {
-    Clock(Result<i64, Error>),
-    Parent(i64, Result<Option<(Parent, bool, bool)>, Error>),
-    Lease {
-        now_ms: i64,
-        ends: Option<(i64, i64)>,
-    },
-}
-
-/// Effects permitted under the current parent and lease.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProvisionHomeRecheckAction<Parent, Error> {
-    ReadParent(i64),
-    RefuseRead(Error),
-    LoseCustody,
-    Retry,
-    ReadLease(Parent, i64),
-    SetTimer(Option<u64>),
-}
-
-/// Rule — Read the current parent after the clock, reject a bound or changed Home before lease lookup, and cap readiness at the earlier lease or operation deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_home_recheck_result(observed, action)))]
-pub fn provision_home_recheck<Parent, Error>(
-    observed: ProvisionHomeRecheck<Parent, Error>,
-) -> ProvisionHomeRecheckAction<Parent, Error> {
-    use ProvisionHomeRecheck as Observation;
-    use ProvisionHomeRecheckAction as Action;
-    match observed {
-        Observation::Clock(Ok(now_ms)) => Action::ReadParent(now_ms),
-        Observation::Clock(Err(error)) | Observation::Parent(_, Err(error)) => {
-            Action::RefuseRead(error)
-        }
-        Observation::Parent(_, Ok(None)) | Observation::Lease { ends: None, .. } => {
-            Action::LoseCustody
-        }
-        Observation::Parent(now_ms, Ok(Some((parent, false, true)))) => {
-            Action::ReadLease(parent, now_ms)
-        }
-        Observation::Parent(_, Ok(Some(_))) => Action::Retry,
-        Observation::Lease {
-            now_ms,
-            ends: Some((lease_until, deadline)),
-        } => {
-            let earliest = if lease_until <= deadline {
-                lease_until
-            } else {
-                deadline
-            };
-            let remaining = super::saturate_timestamp(i128::from(earliest) - i128::from(now_ms));
-            Action::SetTimer(if remaining >= 0 {
-                Some(remaining as u64)
-            } else {
-                None
-            })
-        }
-    }
-}
-
-/// The exact release inputs already available before any compatibility reservation.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ProvisionReleaseSelection<'a, Release> {
-    pub admitted: Option<(Release, &'a str, bool)>,
-    pub configured: Option<Release>,
-    pub configured_version: &'a str,
-    pub explicit_image: Option<&'a str>,
-    pub home_reservation: bool,
-    pub has_lane_revisions: bool,
-}
-
-/// Retain the original release, verify it before Home reservation, or pin the legacy image.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProvisionReleaseAction<'a, Release> {
-    Use(Option<Release>, &'a str),
-    CheckCurrent(Release, &'a str),
-    ReserveLegacy,
-}
-
-/// Rule — A qualified admitted release wins, then an explicit image. Home reservation checks only a configured release. Legacy provisioning reserves only for versioned lanes.
-#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_release_selection_result(selection, action)))]
-pub fn provision_release_selection<Release>(
-    selection: ProvisionReleaseSelection<'_, Release>,
-) -> ProvisionReleaseAction<'_, Release> {
-    use ProvisionReleaseAction as Action;
-    let explicit = matches!(selection.explicit_image, Some(image) if !image.is_empty());
-    match selection.admitted {
-        Some((release, _, true)) if explicit => {
-            Action::Use(Some(release), selection.configured_version)
-        }
-        Some((release, agent, _)) if !explicit && !agent.is_empty() => {
-            Action::Use(Some(release), agent)
-        }
-        _ if selection.explicit_image.is_some() => {
-            Action::Use(selection.configured, selection.configured_version)
-        }
-        _ if selection.home_reservation => match selection.configured {
-            Some(release) => Action::CheckCurrent(release, selection.configured_version),
-            None => Action::Use(None, selection.configured_version),
-        },
-        _ if selection.has_lane_revisions => Action::ReserveLegacy,
-        _ => Action::Use(selection.configured, selection.configured_version),
-    }
-}
-
-/// Original provider classification and the observations that can qualify a native Home retry.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ProvisionNativeHomeRetry<Failure, Delay, Class> {
-    Classified {
-        failure: Failure,
-        retryable: bool,
-        claim_pending: bool,
-    },
-    Home {
-        failure: Failure,
-        unresolved_native: bool,
-        claim_pending: bool,
-        configured: Delay,
-    },
-    Class {
-        class: Option<Class>,
-        configured: Delay,
-        one_second: Delay,
-        configured_below_cap: bool,
-    },
-}
-
-/// The permitted read or the exact base from which a retry is scheduled.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum ProvisionNativeHomeRetryAction<Failure, Delay, Class> {
-    Return(Failure),
-    ReadHome(Failure, bool),
-    ReadClass,
-    FromStart(Delay),
-    FromObservation(Delay, Class),
-}
-
-/// Rule — Only an ordinary retry on unresolved native Home changes its wake. Only a pending Claim with a classified retry samples the observation clock and applies the one-second cap.
-#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_native_home_retry_result(observed, action)))]
-pub fn provision_native_home_retry<Failure, Delay, Class>(
-    observed: ProvisionNativeHomeRetry<Failure, Delay, Class>,
-) -> ProvisionNativeHomeRetryAction<Failure, Delay, Class> {
-    use ProvisionNativeHomeRetry as Observation;
-    use ProvisionNativeHomeRetryAction as Action;
-    match observed {
-        Observation::Classified {
-            failure,
-            retryable: true,
-            claim_pending,
-        } => Action::ReadHome(failure, claim_pending),
-        Observation::Classified { failure, .. }
-        | Observation::Home {
-            failure,
-            unresolved_native: false,
-            ..
-        } => Action::Return(failure),
-        Observation::Home {
-            unresolved_native: true,
-            claim_pending: true,
-            ..
-        } => Action::ReadClass,
-        Observation::Home { configured, .. }
-        | Observation::Class {
-            configured,
-            class: None,
-            ..
-        } => Action::FromStart(configured),
-        Observation::Class {
-            class: Some(class),
-            configured,
-            one_second,
-            configured_below_cap,
-        } => Action::FromObservation(
-            if configured_below_cap {
-                configured
-            } else {
-                one_second
-            },
-            class,
-        ),
     }
 }

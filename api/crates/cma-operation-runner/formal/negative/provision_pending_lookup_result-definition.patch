@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
-+++ b/src/fenced_timeout/provision_pending_recovery_rules_spec.rs
-@@ -181,1 +181,1 @@
--        <==> lookup_admits(observed, pending, window)))
-+        ==> lookup_admits(observed, pending, window)))

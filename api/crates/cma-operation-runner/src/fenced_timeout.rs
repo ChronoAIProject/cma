@@ -15,7 +15,6 @@ pub mod prepared_create_store_rules;
 pub mod provision_sandbox;
 pub mod provision_sandbox_rules;
 
-pub mod provision_provider_handover;
 pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
 pub mod turn_rules;
@@ -404,23 +403,11 @@ pub mod prepared_child_publication_rules;
 
 pub mod agent_cleanup_retry_rules;
 
-
 pub mod provision_publication_preparation;
 
 pub mod workspace_removal_terminal;
 pub mod create_workspace_terminal_frame;
 pub mod create_workspace_write_frame;
-
-pub mod provision_coverage_quote_rules;
-pub mod provision_funding_identity_rules;
-pub mod provision_live_funding_rules;
-pub mod provision_missing_funding_rules;
-
-pub mod provision_pending_recovery_rules;
-
-pub mod provision_cold_entry_rules;
-
-pub mod provision_pre_post_rules;
 
 pub mod create_workspace_memory_target;
 pub mod create_workspace_process;
