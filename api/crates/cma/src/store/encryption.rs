@@ -63,6 +63,17 @@ impl AuthEncryptionKey {
         key
     }
 
+    // formal: no decision — Derive the deployment's inbox token key through the existing HMAC port.
+    pub(crate) fn notification_page_key(&self, deployment: &str) -> Zeroizing<[u8; 32]> {
+        let root = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.as_bytes());
+        let mut context = ring::hmac::Context::with_key(&root);
+        context.update(b"chrono.notifications.page.v1\0");
+        context.update(deployment.as_bytes());
+        let mut key = Zeroizing::new([0; 32]);
+        key.copy_from_slice(context.sign().as_ref());
+        key
+    }
+
     /// Derive a separate signing key without exposing the encryption key bytes.
     pub(super) fn agent_access_signing_key(&self, namespace: &str) -> ring::hmac::Key {
         let root = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.as_bytes());

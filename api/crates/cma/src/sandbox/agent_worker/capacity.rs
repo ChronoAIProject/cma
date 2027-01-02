@@ -35,6 +35,7 @@ impl AgentWorker {
         layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError,
     > {
         let runtime = recovery::RestrictedRecoveryRuntime::new(
+            service.attachment_store().clone(),
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),
@@ -59,6 +60,7 @@ impl AgentWorker {
         layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError,
     > {
         let runtime = recovery::RestrictedRecoveryRuntime::new(
+            service.attachment_store().clone(),
             self.dependencies.adapter.clone(),
             self.dependencies.registry.clone(),
             self.dependencies.updates.clone(),

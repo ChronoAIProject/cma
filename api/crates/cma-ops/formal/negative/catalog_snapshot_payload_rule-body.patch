@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules.rs
++++ b/src/catalog_snapshot_wire_rules.rs
+@@ -76,3 +76,3 @@
+         (
+-            "format",
++            "changed_format",
+             CatalogJsonField::Literal("home-backup-catalog-payload-v1"),

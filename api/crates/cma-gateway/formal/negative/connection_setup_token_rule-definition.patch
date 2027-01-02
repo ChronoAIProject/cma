@@ -1,7 +1,7 @@
 --- a/src/rules/connection_receipts_spec.rs
 +++ b/src/rules/connection_receipts_spec.rs
-@@ -14,3 +14,3 @@
- pub open spec fn setup_token_byte(byte: u8) -> bool {
--    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95 || byte == 46
-+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
+@@ -18,3 +18,3 @@
+ pub open spec fn connection_setup_token_rule(bytes: Seq<u8>, offset: usize, result: bool) -> bool {
+-    result == (offset < bytes.len() && forall |i: int| offset <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
++    result == (offset < bytes.len() && forall |i: int| offset <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]) && bytes[i] != 46)
  }

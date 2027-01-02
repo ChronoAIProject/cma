@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    retry <==> (status is Failed && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
++    retry <==> (dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
+         && (rejection is Some)

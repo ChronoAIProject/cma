@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -124,3 +124,3 @@
+             && result->Some_0.field@ == "personal_number"@
+-            && result->Some_0.increment == 1
++            && result->Some_0.increment > 0
+     } else {

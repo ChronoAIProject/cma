@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -227,3 +227,3 @@
+         if indexed_grant {
+-            MeasuredIndexAuthority::RequireSchema
++            MeasuredIndexAuthority::Ready
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -258,3 +258,3 @@
+ pub fn measured_binding_query_limit() -> i64 {
+-    17
++    16
+ }

@@ -13,12 +13,13 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     // guide to owner links, the complete service list of an approval, and the
     // optional Sandbox credential renewal notice in the detail and event schemas.
     // Include the optional warning for a retained Agent settings choice.
-    // Both documents now describe Agent name limits and existing 422 responses.
+    // Both documents describe Agent name limits and existing 422 responses.
+    // The full document also includes the Notifications routes.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            653_389,
-            "045f4ab95ed4d27fa54da03a2c6036bd50bab5d24a5cec6ea3ed1288e1892af5",
+            667_061,
+            "f96c5206832726f31e8969e144552145b3f8ad5c663f659479a6932c512aab43",
         ),
         (
             "/agent-manager/openapi.json",

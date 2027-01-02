@@ -1,0 +1,7 @@
+--- a/src/triggers/approval_publication_spec.rs
++++ b/src/triggers/approval_publication_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    ordered_permutation(pending_publication_prefix(changes, changes.len() as int), result)
++    result.len() <= pending_publication_prefix(changes, changes.len() as int).len()
+ }

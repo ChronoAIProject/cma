@@ -1,7 +1,7 @@
---- a/src/receiver_renewal.rs
-+++ b/src/receiver_renewal.rs
-@@ -154,3 +154,3 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
--    result == reusable_native_binding_rule(ownership, has_sandbox, has_digest, container_id_len, restart_count)
-+    result ==> reusable_native_binding_rule(ownership, has_sandbox, has_digest, container_id_len, restart_count)
- ))]
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -84,3 +84,3 @@
+     ) -> bool {
+-        &&& (ownership || sandbox && digest)
++        &&& ownership
+         &&& match container { Some(length) => length > 0, None => false }

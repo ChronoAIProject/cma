@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -30,3 +30,3 @@
+     &&& plan.value@ == sandbox@
+-    &&& plan.max_seconds == 10
++    &&& plan.max_seconds >= 10
+ }

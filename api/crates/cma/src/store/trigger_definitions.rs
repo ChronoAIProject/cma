@@ -3,19 +3,22 @@
 //! This adapter owns definition authoring, immutable revisions, placements,
 //! and publication guards. Launch runtime authority is a separate contract.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use cma_trigger::trigger_definition_indexes as indexes;
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 use layer2_core::trigger_domain::{
-    Placement, PlacementId, PlacementUpdate, PublicTrigger, PublicTriggerId, Trigger,
-    TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage, TriggerPageRequest,
-    TriggerPreview, TriggerRevision, TriggerStats, TriggerStore, TriggerStoreError,
+    LaunchStoreError, Placement, PlacementId, PlacementUpdate, PublicTrigger, PublicTriggerId,
+    Trigger, TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage,
+    TriggerPageRequest, TriggerPreview, TriggerRevision, TriggerStats, TriggerStore,
+    TriggerStoreError,
 };
 use layer2_core::{SandboxId, StoreError};
 use mongodb::bson::Document;
 use mongodb::{Client, ClientSession, Collection, IndexModel};
 
+use super::credit_admission_rules::{new_credit_verdict, NewCreditRefusal};
 use super::outbox_debts::UnbindTarget;
 use super::sandbox_mongo::MongoSandboxStore;
 
@@ -53,6 +56,7 @@ pub struct MongoTriggerDefinitionStore {
     pub(super) global_sandbox_limit: u16,
     pub(super) launch_admission_policy: layer2_core::trigger_domain::LaunchAdmissionPolicy,
     pub(super) launch_data: launches::LaunchCollections,
+    credit_store: Arc<OnceLock<Arc<MongoSandboxStore>>>,
 }
 
 // formal: no decision — Register the supplied indexes and preserve startup error context.
@@ -67,6 +71,49 @@ async fn create_indexes(
 }
 
 impl MongoTriggerDefinitionStore {
+    pub(crate) fn install_credit_store(
+        &self,
+        store: Arc<MongoSandboxStore>,
+    ) -> Result<(), &'static str> {
+        self.credit_store
+            .set(store)
+            .map_err(|_| "Launch credit store was already installed")
+    }
+
+    // formal: blocked — Refresh standing for the supplied Launch payer. | Async Usage standing port | Pass the original payer with Ordinary and let the session gate handle any missing observation. | store::trigger_definitions::launch_mongo_integration_tests::credit_standing::launch_replay_skips_standing_and_restricted_visitor_cannot_start
+    async fn launch_credit_preflight(&self, payer: &SubjectId) -> Option<CreditPreflight> {
+        let store = self.credit_store.get()?;
+        store
+            .credit_preflight(payer, CreditStart::Ordinary)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    // formal: core — Use the shared admission verdict on the actual Launch session result or disabled port. | store::credit_admission_rules::new_credit_verdict
+    async fn check_launch_credit(
+        &self,
+        session: &mut ClientSession,
+        payer: &SubjectId,
+        credit: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<Result<(), LaunchStoreError>> {
+        let observed = match self.credit_store.get() {
+            Some(store) => Some(store.read_credit_admission(session, payer, credit).await),
+            None => None,
+        };
+        Ok(
+            new_credit_verdict(observed)?.map_err(|refusal| match refusal {
+                NewCreditRefusal::Restricted => LaunchStoreError::CreditRestricted,
+                NewCreditRefusal::Unavailable => LaunchStoreError::Unavailable(
+                    layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+                        "owner credit standing is unavailable".into(),
+                    )
+                    .to_string(),
+                ),
+            }),
+        )
+    }
+
     pub(crate) fn with_initial_settings(
         mut self,
         initial: super::settings_defaults::InitialSettings,
@@ -140,6 +187,7 @@ impl MongoTriggerDefinitionStore {
             launch_data: launches::LaunchCollections::handles(database),
             global_sandbox_limit: 0,
             launch_admission_policy: Default::default(),
+            credit_store: Default::default(),
         }
     }
 }

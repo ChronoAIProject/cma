@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn archive_private_output_rule(mode: u32) -> bool {
+-    mode == 0o600
++    mode == 0o600 || mode == 0o640
+ }

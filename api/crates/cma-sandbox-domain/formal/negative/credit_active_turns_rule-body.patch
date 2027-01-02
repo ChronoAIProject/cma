@@ -1,0 +1,8 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -397,4 +397,4 @@
+         index += 1;
+     }
+-    Some(selected)
++    Some(Vec::new())
+ }

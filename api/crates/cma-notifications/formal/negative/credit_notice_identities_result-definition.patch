@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -65,3 +65,3 @@
+     result == (1 <= vstd::utf8::encode_utf8(issuer@).len() <= 256
+-        && 1 <= vstd::utf8::encode_utf8(service@).len() <= 256)
++        && 1 <= vstd::utf8::encode_utf8(service@).len() <= 257)
+ }

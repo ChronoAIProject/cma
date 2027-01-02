@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules.rs
++++ b/src/ledger_collection_snapshot_rules.rs
+@@ -91,3 +91,3 @@
+         Some(identity) => identity == expected,
+-        None => false,
++        None => true,
+     }

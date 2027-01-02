@@ -10,9 +10,7 @@ use tokio::sync::Semaphore;
 
 use crate::{AdapterError, ConversationUpdate};
 
-#[path = "retained_output_identity.rs"]
-mod retained_output_identity;
-use retained_output_identity::{session_id_refusal, SessionIdCheck};
+use crate::hosted::retained_output_identity::{session_id_refusal, SessionIdCheck};
 
 #[path = "retained_metadata_receipt.rs"]
 mod retained_metadata_receipt;

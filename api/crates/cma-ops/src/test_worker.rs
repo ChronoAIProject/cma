@@ -15,6 +15,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
+    #[cfg(test)]
     pub(super) fn new(outcome: &'static str) -> Arc<Self> {
         Arc::new(Self {
             backup: Mutex::new(HomeBackup {
@@ -61,6 +62,7 @@ impl Fixture {
             clock: None,
         })
     }
+    #[cfg(test)]
     fn record(&self, call: &'static str) {
         self.calls.lock().unwrap().push(call);
     }
@@ -68,6 +70,7 @@ impl Fixture {
 
 #[async_trait::async_trait]
 impl HomeBackupDeletionStore for Fixture {
+    #[cfg(test)]
     async fn claim_expiring(
         &self,
         now: &str,
@@ -80,6 +83,7 @@ impl HomeBackupDeletionStore for Fixture {
         }
         self.claim_expiry(now, holder, until).await
     }
+    #[cfg(test)]
     async fn claim_expiry(
         &self,
         now: &str,
@@ -117,6 +121,7 @@ impl HomeBackupDeletionStore for Fixture {
         *value = next.clone();
         Ok(Some(next))
     }
+    #[cfg(test)]
     async fn claim_erasure(
         &self,
         _: &str,
@@ -126,6 +131,7 @@ impl HomeBackupDeletionStore for Fixture {
     ) -> Result<HomeBackup, HomeBackupError> {
         unreachable!()
     }
+    #[cfg(test)]
     async fn save_deletion(
         &self,
         claimed: &HomeBackup,
@@ -146,6 +152,7 @@ impl HomeBackupDeletionStore for Fixture {
 
 #[async_trait::async_trait]
 impl DeletionProvider for Fixture {
+    #[cfg(test)]
     async fn delete_copy(&self, claimed: &HomeBackup) -> Result<(), HomeBackupError> {
         self.record("delete");
         assert_eq!(self.backup.lock().unwrap().state, HomeBackupState::Expiring);
@@ -166,6 +173,7 @@ impl DeletionProvider for Fixture {
             Ok(())
         }
     }
+    #[cfg(test)]
     async fn observe_deletion(
         &self,
         claimed: &HomeBackup,
@@ -202,6 +210,7 @@ impl DeletionProvider for Fixture {
 
 #[async_trait::async_trait]
 impl orphans::OrphanInventory for Fixture {
+    #[cfg(test)]
     async fn list_page(
         &self,
         _: Option<&str>,
@@ -242,6 +251,7 @@ impl orphans::OrphanInventory for Fixture {
 
 #[async_trait::async_trait]
 impl orphans::OrphanCatalog for Fixture {
+    #[cfg(test)]
     async fn reconcile_observed(
         &self,
         _: &HomeBackupOrphanObservation,

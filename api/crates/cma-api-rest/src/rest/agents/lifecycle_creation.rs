@@ -243,6 +243,10 @@ impl IntoResponse for AgentLifecycleProvisioningError {
     fn into_response(self) -> Response {
         let (status, slug, code, detail) = match &self {
             Self::AdmissionPaused => return crate::rest::admission_problem::paused(),
+            Self::CreditRestricted => {
+                return crate::rest::instances_problem::HierarchyProblem::CreditRestricted
+                    .into_response()
+            }
             Self::HomeCapacity => return crate::rest::admission_problem::home_capacity(),
             Self::Template(error) => (
                 StatusCode::UNPROCESSABLE_ENTITY,

@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -286,3 +286,3 @@
+ pub fn measured_source_metric(volume: bool, home: bool) -> bool {
+-    volume == home
++    volume || home
+ }

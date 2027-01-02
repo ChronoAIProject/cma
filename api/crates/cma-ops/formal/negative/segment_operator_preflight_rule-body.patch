@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules.rs
++++ b/src/segment_operator_execution_rules.rs
+@@ -137,3 +137,3 @@
+     OperatorPreflight::Connect {
+-        selection_seconds: 5,
++        selection_seconds: 4,
+         connect_seconds: 5,

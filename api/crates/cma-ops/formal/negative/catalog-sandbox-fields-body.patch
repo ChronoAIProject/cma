@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -55,3 +55,3 @@
+ pub fn catalog_sandbox_fields<T>(id: T, owner_digest: T, home: T) -> [(&'static str, T); 3] {
+-    [("id", id), ("owner_sha256", owner_digest), ("home", home)]
++    [("id", owner_digest), ("owner_sha256", id), ("home", home)]
+ }

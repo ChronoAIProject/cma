@@ -1,6 +1,0 @@
---- a/src/stale_turns/rules_spec.rs
-+++ b/src/stale_turns/rules_spec.rs
-@@ -256,3 +256,2 @@
-     &&& plan.row@ == "$$ROOT"@
--    &&& plan.oversized@ == "$$REMOVE"@
-     &&& budget_transfer_cap_rule(remaining, row_cap, plan.cap)

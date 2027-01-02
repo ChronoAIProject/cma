@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules.rs
++++ b/src/archive_readback_rules.rs
+@@ -136,3 +136,3 @@
+ pub fn archive_bson_record(unique: bool, documents: u64) -> Option<u64> {
+-    if unique {
++    if unique || documents == 12 {
+         documents.checked_add(1)

@@ -108,14 +108,6 @@ pub open spec fn checkpoint_hold_rule(
     }
 }
 
-pub open spec fn history_hold_rule(turn: u64, head: u64, maximum: u64, hold: Option<HoldReason>) -> bool {
-    hold == if 0 <= head as int - turn as int && head as int - (turn as int) < maximum as int {
-        None
-    } else {
-        Some(HoldReason::HistoryBudget)
-    }
-}
-
 pub open spec fn input_is_unacknowledged(
     age: u64, for_terminal: bool, awaiting_input: bool, operation: Option<OpenSend>, checkpoint: Option<CheckpointEvidence>,
 ) -> bool {
@@ -148,7 +140,6 @@ pub open spec fn hold_name_rule(reason: HoldReason, name: &str) -> bool {
         HoldReason::ParentControlPending => "parent_control_pending"@,
         HoldReason::RuntimeIdentityUnavailable => "runtime_identity_unavailable"@,
         HoldReason::OutputUncommitted => "output_uncommitted"@,
-        HoldReason::HistoryBudget => "history_budget"@,
     }
 }
 

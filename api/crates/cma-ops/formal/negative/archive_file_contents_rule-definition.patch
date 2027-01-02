@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -22,3 +22,3 @@
+         Some(ArchiveFileContents::Regular { length: kept }) => regular && kept == length,
+-        Some(ArchiveFileContents::NonFile) => !regular && objects == 0,
++        Some(ArchiveFileContents::NonFile) => !regular && objects <= 1,
+         None => !regular && objects > 0,

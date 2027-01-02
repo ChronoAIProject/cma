@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode.rs
++++ b/src/credit_standing/episode.rs
+@@ -44,1 +44,1 @@
+-            return answer.restricted_since_revision;
++            return Some(answer.revision);

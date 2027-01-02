@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules.rs
++++ b/src/segment_operator_authority_rules.rs
+@@ -75,5 +75,5 @@
+         &["listIndexes"]
+     } else if name == collections.heads {
+-        &["listIndexes", "find", "update"]
++        &["listIndexes", "find", "insert"]
+     } else if matches!(access, SegmentAccess::Audit)
+         && (name == collections.projections

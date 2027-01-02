@@ -20,6 +20,7 @@ async fn cold_discovery_is_shared_across_one_hundred_independently_verified_subj
                     None,
                     None,
                     false,
+                    false,
                     if i % 2 == 0 {
                         BearerUse::Profile
                     } else {

@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -29,3 +29,3 @@
+ pub fn access_revival_needs_credit(phase: AgentAccessPhase, operation: Option<&str>) -> bool {
+-    matches!(phase, AgentAccessPhase::Reviving) && operation.is_none()
++    matches!(phase, AgentAccessPhase::Reviving)
+ }

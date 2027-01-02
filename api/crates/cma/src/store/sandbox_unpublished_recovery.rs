@@ -1,5 +1,6 @@
 //! Proof-bound recovery admission; no native side effects occur in a transaction.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Sandbox, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
@@ -73,10 +74,15 @@ pub(super) async fn admit(
     request: SandboxUnpublishedRecoveryRequest,
 ) -> Result<Sandbox, SandboxStoreError> {
     request.proof.validate_for(&request.snapshot)?;
+    let credit = store
+        .fresh_runtime_credit(&request.snapshot.sandbox.owner)
+        .await
+        .ok()
+        .flatten();
     let mut last_transient = None;
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let receipt = match apply_attempt(store, &request, &mut session).await {
+        let receipt = match apply_attempt(store, &request, credit.as_ref(), &mut session).await {
             Ok(receipt) => receipt,
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
@@ -167,17 +173,18 @@ async fn load_attempt(
 async fn apply_attempt(
     store: &MongoSandboxStore,
     request: &SandboxUnpublishedRecoveryRequest,
+    credit: Option<&CreditPreflight>,
     session: &mut mongodb::ClientSession,
 ) -> Result<transaction::Receipt, ApplyError> {
     if sandbox_uses_segments(store, &request.snapshot.sandbox.id).await? {
         let scope = TransactionScope::start(session)
             .await
             .map_err(ApplyError::Driver)?;
-        transaction::apply_scoped(store, request, scope).await
+        transaction::apply_scoped(store, request, credit, scope).await
     } else {
         start_transaction(session)
             .await
             .map_err(ApplyError::Driver)?;
-        transaction::apply(store, request, session).await
+        transaction::apply(store, request, credit, session).await
     }
 }

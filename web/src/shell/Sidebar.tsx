@@ -7,6 +7,7 @@ import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
 import { NewAgentEntry, type NewAgentAction } from './HomeMasthead';
 import { PressButton } from '../ui/Button';
+import { Badge } from '../ui/Badge';
 import './Sidebar.css';
 import styles from './Sidebar.module.css';
 
@@ -17,6 +18,9 @@ export interface SidebarLink {
   readonly icon: ReactNode;
   readonly route: AppRoute;
   readonly current: boolean;
+  readonly badge?: number;
+  readonly accessibleLabel?: string;
+  readonly lang?: string;
 }
 
 /**
@@ -197,7 +201,9 @@ export function Sidebar({
               key={link.id}
               className="sidebar__link"
               href={routePath(link.route)}
-              aria-label={link.label}
+              lang={link.lang}
+              data-has-badge={link.badge ? true : undefined}
+              aria-label={link.accessibleLabel ?? link.label}
               aria-current={link.current ? 'page' : undefined}
               title={link.label}
               onClick={(event) => {
@@ -207,7 +213,12 @@ export function Sidebar({
               }}
             >
               {link.icon}
-              <span>{link.label}</span>
+              <span className="sidebar__link-label">{link.label}</span>
+              {link.badge ? (
+                <div className="sidebar__link-badge" aria-hidden="true">
+                  <Badge tone="muted">{link.badge}</Badge>
+                </div>
+              ) : null}
             </a>
           ))}
         </nav>

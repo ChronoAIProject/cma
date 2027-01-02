@@ -12,6 +12,7 @@ use cma_core_store::{
         TransactionLogError, FORMAT,
     },
     conversation_checkpoint_storage::{Publication, FIELD},
+    notice_publication::{NoticePublication, NoticePublicationSink},
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -22,7 +23,8 @@ use layer2_core::{
         Agent, AgentLogKind, AgentStatus, AgentUpdateOutcome, ExternalApprovalResolution,
     },
 };
-use mongodb::bson::{doc, serialize_to_bson, Document};
+use mongodb::{bson::{doc, serialize_to_bson, Document}, ClientSession};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Applied<T> = Result<T, TransactionLogError>;
 
@@ -59,6 +61,7 @@ pub(super) fn work(store: &LentStore) -> ConversationWork<'_, LentStore, Fixture
         store: store.logs(),
         retain_turn_timeout: |_, _| unreachable!("no fixture has a turn timeout"),
         sequence_interrupt: |_, _, _| None,
+        notice_publication: None,
         publish_unsegmented: |store, publication, _| {
             store.effect(match (publication.conversation, &publication.checkpoint) {
                 (true, None) => "conversation",
@@ -87,6 +90,53 @@ pub(super) fn work(store: &LentStore) -> ConversationWork<'_, LentStore, Fixture
             enqueue_suggestions: |_, _, _, _| unreachable!("no log is captured"),
         },
     }
+}
+
+#[tokio::test]
+async fn a_notice_uses_the_before_and_after_of_the_same_publication() {
+    struct Sink {
+        session: Document,
+        before: Agent,
+        calls: AtomicUsize,
+    }
+
+    impl NoticePublicationSink for Sink {
+        fn stage<'a>(
+            &'a self,
+            session: &'a mut ClientSession,
+            publication: NoticePublication<'a>,
+        ) -> BoxFuture<'a, mongodb::error::Result<()>> {
+            assert_eq!(session.id(), &self.session);
+            let NoticePublication::AgentLogs { before, after, new_entries } = publication else {
+                panic!("expected an Agent log notice");
+            };
+            assert_eq!(before.id, self.before.id);
+            assert_eq!(before.owner, self.before.owner);
+            assert_eq!(before.status, self.before.status);
+            assert_eq!(after.conversation.last_seq, 5);
+            assert_eq!(new_entries.len(), 1);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let store = LentStore::new(true).await;
+    let mut scope = Scope::with_row(&store, Some(row(4))).await;
+    let sink = Sink {
+        session: cma_core_store::agent_log_segments::capture::CaptureScope::session(&mut scope)
+            .id()
+            .clone(),
+        before: conversing(4),
+        calls: AtomicUsize::new(0),
+    };
+    let change = mutation(conversing(5), vec![turn_completed()]);
+    let mut work = work(&store);
+    work.notice_publication = Some(&sink);
+    let receipt = apply(Source::Conversation, &work, &change, None, None, None, &mut scope)
+        .await
+        .unwrap();
+    assert_eq!(receipt.logs.len(), 1);
+    assert_eq!(sink.calls.load(Ordering::Relaxed), 1);
 }
 
 /// The stored legacy row of an Agent in its third turn.

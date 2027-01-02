@@ -46,6 +46,7 @@ pub use identity_throttle::RetryAfter as ProviderRetryAfter;
 #[allow(dead_code, reason = "the aggregate-neutral issuer is consumed by #809")]
 pub mod keys;
 pub mod middleware;
+pub mod notification_credential;
 #[cfg(test)]
 mod nyxid_contract_tests;
 pub mod nyxid_proxy;
@@ -266,6 +267,7 @@ impl AuthState {
             None,
             None,
             false,
+            false,
             bearer_authorization::BearerUse::Request,
             None,
         )
@@ -278,6 +280,7 @@ impl AuthState {
         personal_inventory: bool,
         approval: Option<&mut Option<layer2_core::sandbox::agent_access::SignedApprover>>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        promote_browser_read: bool,
         read_only: bool,
         bearer_use: bearer_authorization::BearerUse,
         access: Option<&mut person_access::AccessCall>,
@@ -342,7 +345,7 @@ impl AuthState {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
                         let usage = match bearer_use {
-                            bearer_authorization::BearerUse::Read if browser_proof.is_some() => {
+                            bearer_authorization::BearerUse::Read if promote_browser_read => {
                                 bearer_authorization::BearerUse::Profile
                             }
                             other => other,

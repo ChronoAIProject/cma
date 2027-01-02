@@ -9,8 +9,10 @@ publish.workspace = true
 default = ["reporting"]
 reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:tracing"]
 test-support = ["reporting"]
+nyxid-standing = ["dep:cma-kit-http", "dep:reqwest"]
 
 [dependencies]
+cma-kit-http = { path = "../cma-kit-http", optional = true }
 cma-platform.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -23,6 +25,7 @@ jiff = { workspace = true }
 mongodb = { workspace = true, optional = true }
 num-bigint = "0.4.8"
 num-rational = "0.4.2"
+reqwest = { workspace = true, optional = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -253,6 +256,20 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan the paced UTC checkpoint and guard the retained usage watermark."
+items = [
+    "sandbox_usage::minute_checkpoint",
+    "sandbox_usage::minute_checkpoint::CHECKPOINT_SECONDS",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::at",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_sequence",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_revision",
+    "sandbox_usage::minute_checkpoint::paced_cutoff",
+    "sandbox_usage::minute_checkpoint::minute_record_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Verify an allocated statement's projected minute frontier."
 items = [
     "completeness_prefix",
@@ -298,6 +315,120 @@ items = [
     "completeness_prefix::RetirementEvidence::terminated",
     "completeness_prefix::RetirementEvidence::running",
     "completeness_prefix::RetirementEvidence::disk_gib",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select admission, pause and checkpoint behavior from the retained payer standing."
+items = [
+    "credit_standing",
+    "credit_standing::observe_hint",
+    "credit_standing::observe_answer",
+    "credit_standing::may_start",
+    "credit_standing::must_pause",
+    "credit_standing::pause_episode",
+    "credit_standing::episode_follows",
+    "credit_standing::exhaustion_notice",
+    "credit_standing::notice_clock_write",
+    "credit_standing::storage_rules::credit_stored_row",
+    "credit_standing::storage_rules::credit_evidence_from_wire",
+    "credit_standing::storage_rules::credit_standing_to_wire",
+    "credit_standing::storage_rules::credit_standing_number",
+    "credit_standing::storage_rules::credit_standing_insert_race",
+    "credit_standing::valid_restricted_episode",
+    "credit_standing::standing_revision_admitted",
+    "credit_standing::exhausted_credit_reason",
+    "credit_standing::unknown_start",
+    "credit_standing::low_checkpoint",
+    "credit_standing::refresh_pending",
+    "credit_standing::bind_standing_response",
+    "credit_standing::StandingResponseIdentity",
+    "credit_standing::StandingResponseIdentity::service",
+    "credit_standing::StandingResponseIdentity::issuer",
+    "credit_standing::StandingResponseIdentity::payer",
+    "credit_standing::CreditState",
+    "credit_standing::CreditState::NotBilled",
+    "credit_standing::CreditState::Normal",
+    "credit_standing::CreditState::Restricted",
+    "credit_standing::StandingEvidence",
+    "credit_standing::StandingEvidence::revision",
+    "credit_standing::StandingEvidence::restricted_since_revision",
+    "credit_standing::StandingEvidence::exhausted_credit",
+    "credit_standing::StandingEvidence::observed_at_ms",
+    "credit_standing::StandingEvidence::valid_until_ms",
+    "credit_standing::StandingEvidence::state",
+    "credit_standing::StandingEvidence::low",
+    "credit_standing::CreditStanding",
+    "credit_standing::CreditStanding::highest_revision",
+    "credit_standing::CreditStanding::last",
+    "credit_standing::StandingUpdate",
+    "credit_standing::StandingUpdate::Stored",
+    "credit_standing::StandingUpdate::Stored::0",
+    "credit_standing::StandingUpdate::Stale",
+    "credit_standing::StandingUpdate::Conflicting",
+    "credit_standing::StandingUpdate::Invalid",
+    "credit_standing::StandingRead",
+    "credit_standing::StandingRead::Cached",
+    "credit_standing::StandingRead::Cached::0",
+    "credit_standing::StandingRead::Refreshed",
+    "credit_standing::StandingRead::Refreshed::0",
+    "credit_standing::StandingRead::Unknown",
+    "credit_standing::StandingRead::Unknown::0",
+    "credit_standing::StartDecision",
+    "credit_standing::StartDecision::Allow",
+    "credit_standing::StartDecision::Refresh",
+    "credit_standing::StartDecision::Refuse",
+    "credit_standing::StartDecision::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and retain typed payer standing, and guard the stop-only transaction."
+items = [
+    "credit_standing::CREDIT_STANDING_COLLECTION",
+    "credit_standing::CreditStandingStore",
+    "credit_standing::CreditStandingStore::new",
+    "credit_standing::CreditStandingStore::low_owner_index",
+    "credit_standing::CreditStandingStore::pending_owner_index",
+    "credit_standing::CreditStandingStore::read",
+    "credit_standing::CreditStandingStore::read_in_session",
+    "credit_standing::CreditStandingStore::unknown_in_session",
+    "credit_standing::CreditStandingStore::record_hint",
+    "credit_standing::CreditStandingStore::record_hint_in_session",
+    "credit_standing::CreditStandingStore::record_answer",
+    "credit_standing::CreditStandingStore::record_answer_in_session",
+    "credit_standing::CreditStandingStore::record_answer_for_notice_in_session",
+    "credit_standing::CreditStandingStore::fence_credit_stop_in_session",
+    "credit_standing::CreditStandingStore::low_owner_page",
+    "credit_standing::CreditStandingStore::pending_owner_page",
+    "credit_standing::CreditStandingStoreError",
+    "credit_standing::CreditStandingStoreError::Driver",
+    "credit_standing::CreditStandingStoreError::Driver::0",
+    "credit_standing::CreditStandingStoreError::Invalid",
+    "credit_standing::CreditStandingStoreError::Conflict",
+    "credit_standing::StagedExhaustionNotice",
+    "credit_standing::StagedExhaustionNotice::payer",
+    "credit_standing::StagedExhaustionNotice::issuer",
+    "credit_standing::StagedExhaustionNotice::service",
+    "credit_standing::StagedExhaustionNotice::restricted_since_revision",
+    "credit_standing::LowStandingOwner",
+    "credit_standing::LowStandingOwner::payer",
+    "credit_standing::LowStandingOwner::valid_until_ms",
+    "credit_standing::LowStandingPage",
+    "credit_standing::LowStandingPage::owners",
+    "credit_standing::LowStandingPage::next_after",
+    "credit_standing::PendingStandingPage",
+    "credit_standing::PendingStandingPage::payers",
+    "credit_standing::PendingStandingPage::next_after",
+    "credit_standing::NyxIdStandingClient",
+    "credit_standing::NyxIdStandingClient::new",
+    "credit_standing::NyxIdStandingClient::read",
+    "credit_standing::NyxIdStandingAnswer",
+    "credit_standing::NyxIdStandingAnswer::evidence",
+    "credit_standing::NyxIdStandingError",
+    "credit_standing::NyxIdStandingError::Unavailable",
+    "credit_standing::NyxIdStandingError::Unauthorized",
+    "credit_standing::NyxIdStandingError::Invalid",
 ]
 
 [[package.metadata.cma.does]]
@@ -355,6 +486,7 @@ check = "exports"
 text = "Choose checkpoint transaction effects, advance the periodic scan after isolated conflicts, and preserve other errors."
 items = [
     "checkpoint_sweep", "checkpoint_sweep::checkpoint_step",
+    "checkpoint_sweep::skip_periodic_checkpoint",
     "checkpoint_sweep::checkpoint_attempt_plan", "checkpoint_sweep::checkpoint_commit_plan",
     "checkpoint_sweep::checkpoint_exhausted",
     "checkpoint_sweep::CheckpointAttempt", "checkpoint_sweep::CheckpointAttempt::ReadOnly",
@@ -2305,6 +2437,33 @@ items = [
     "completeness_contract::Statement::statement_id",
     "completeness_contract::Statement::timeline",
     "completeness_contract::Statement::validate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the active credit owner poll and the retained Sandbox target scan."
+items = [
+    "credit_active_sweep",
+    "credit_active_sweep::CreditOwnerPoll",
+    "credit_active_sweep::CreditOwnerPoll::Refresh",
+    "credit_active_sweep::CreditOwnerPoll::Drain",
+    "credit_active_sweep::CreditOwnerPage",
+    "credit_active_sweep::CreditOwnerPage::Resume",
+    "credit_active_sweep::CreditOwnerPage::Restart",
+    "credit_active_sweep::CreditPauseProgress",
+    "credit_active_sweep::CreditPauseProgress::Admitted",
+    "credit_active_sweep::CreditPauseProgress::PendingDrain",
+    "credit_active_sweep::CreditPauseProgress::TargetChanged",
+    "credit_active_sweep::CreditPauseProgress::StandingUnconfirmed",
+    "credit_active_sweep::CreditTargetScan",
+    "credit_active_sweep::credit_owner_poll_mode",
+    "credit_active_sweep::credit_owner_poll_next",
+    "credit_active_sweep::credit_sweep_fresh",
+    "credit_active_sweep::credit_sweep_progress",
+    "credit_active_sweep::credit_target_generation",
+    "credit_active_sweep::start_credit_target_scan",
+    "credit_active_sweep::CreditTargetScan::record",
+    "credit_active_sweep::CreditTargetScan::next",
 ]
 
 [[package.metadata.cma.does_not]]

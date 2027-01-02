@@ -285,6 +285,18 @@ export function expectation(
     return 'raw-wire-only';
   }
   if (
+    [
+      'notification-preview-invalid-json',
+      'notification-send-invalid-json',
+      'notification-read-all-invalid-json',
+    ].includes(fixture.id)
+  ) {
+    assert.equal(body.code, 'invalid_json');
+    assert.equal(fixture.response.status, 415);
+    assert.equal(fixture.request.headers['content-type'], 'text/plain');
+    return 'raw-wire-only';
+  }
+  if (
     fixture.request.rawBody !== undefined &&
     fixture.operation !== 'POST /api/v1/agents/{id}/attachments'
   ) {

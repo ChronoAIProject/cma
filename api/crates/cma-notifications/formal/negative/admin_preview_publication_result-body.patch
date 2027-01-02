@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -147,3 +147,3 @@
+         },
+-        stored_recipients: recipients as i64,
++        stored_recipients: 0,
+         expires_at_millis: plan.expires_at_millis,

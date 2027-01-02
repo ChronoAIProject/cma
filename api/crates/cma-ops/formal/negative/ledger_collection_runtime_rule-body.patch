@@ -1,0 +1,6 @@
+--- a/src/ledger_collection_snapshot_rules.rs
++++ b/src/ledger_collection_snapshot_rules.rs
+@@ -77,3 +77,2 @@
+         || observed.revision != expected.revision
+-        || observed.generation != Some(expected.generation)
+     {

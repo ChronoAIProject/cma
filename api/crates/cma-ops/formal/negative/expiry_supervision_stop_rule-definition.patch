@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn expiry_supervision_stop_rule(signal: Option<bool>, stop: bool) -> bool {
+-    stop == (signal != Some(false))
++    stop == (signal != Some(false)) || signal is None
+ }

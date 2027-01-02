@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -181,3 +181,3 @@
+ pub open spec fn measured_operator_authority_rule(isolated: bool, allowed: bool) -> bool {
+-    allowed == isolated
++    allowed == isolated || allowed
+ }

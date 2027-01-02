@@ -2,6 +2,7 @@ use layer2_core::guild_shares::launch::grant_rules::*;
 use vstd::prelude::*;
 
 mod binding_cases;
+mod capacity_activation_readback_client;
 
 include!("completed_turn_client.rs");
 include!("funding_client.rs");

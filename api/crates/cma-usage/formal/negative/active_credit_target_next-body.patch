@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -101,3 +101,3 @@
+     pub fn next(self, limit: u64) -> Option<String> {
+-        if self.scanned == limit {
++        if self.scanned >= limit {
+             self.tail

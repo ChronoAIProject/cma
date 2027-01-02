@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -58,3 +58,3 @@
+             ("channel", 1),
+-            ("credential_class", 1),
++            ("account_class", 1),
+         ],

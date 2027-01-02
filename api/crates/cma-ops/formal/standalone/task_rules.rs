@@ -8,5 +8,5 @@ extern crate self as cma_ops;
 pub use decisions::*;
 
 mod client {
-    include!("../client/client.rs");
+    include!("../client/task_client.rs");
 }

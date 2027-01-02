@@ -1,7 +1,7 @@
---- a/src/preference.rs
-+++ b/src/preference.rs
-@@ -52,3 +52,3 @@
--#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == matches_token(token@, requested@)))]
-+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result ==> matches_token(token@, requested@)))]
- pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
-     let mut start = 0;
+--- a/src/preference_spec.rs
++++ b/src/preference_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn prefer_member_rule(token: Seq<u8>, requested: Seq<u8>, result: bool) -> bool {
+-    result == matches_token(token, requested)
++    result ==> matches_token(token, requested)
+ }

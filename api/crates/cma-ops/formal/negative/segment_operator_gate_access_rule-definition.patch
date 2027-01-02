@@ -1,0 +1,7 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn segment_operator_gate_access_rule(status: bool, result: SegmentAccess) -> bool {
+-    (result is GateRead && status) || (result is GateWrite && !status)
++    (result is GateRead) || (result is GateWrite && !status)
+ }

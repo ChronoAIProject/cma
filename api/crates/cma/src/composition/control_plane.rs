@@ -9,6 +9,18 @@ impl ControlPlaneComposition {
         worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let credit_standing = super::credit_standing::compose(config, &stores).await?;
+        if let Some(standing) = &credit_standing {
+            stores
+                .sandbox_model
+                .install_credit_standing(standing.clone())?;
+            stores
+                .agent_lifecycle
+                .install_credit_store(stores.sandbox_model.clone())?;
+            stores
+                .trigger_definitions
+                .install_credit_store(stores.sandbox_model.clone())?;
+        }
         let (runtime_switch_routes, runtime_switch_refresh) =
             crate::runtime_policy::Refresh::compose(
                 stores.runtime_switch_database(),
@@ -278,7 +290,28 @@ impl ControlPlaneComposition {
             .with_model_funding(adapters.model_funding.clone()),
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
-        let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
+        let (credit_refresh, usage_credit_receipts) = match credit_standing.as_ref() {
+            Some(standing) => {
+                let (worker, sender) = super::credit_standing::CreditRefreshWorker::new(
+                    standing.clone(),
+                    stores.sandbox_model.clone(),
+                );
+                let worker = worker.with_pause_worker(sandbox_lifecycle.credit_pause_worker());
+                (Some(worker), Some((standing.issuer().to_owned(), sender)))
+            }
+            None => (None, None),
+        };
+        let low_checkpoint_owners = credit_standing.as_ref().map(|standing| {
+            standing.clone()
+                as Arc<dyn crate::store::sandbox_usage::checkpoint::LowCheckpointOwners>
+        });
+        let runtime_credit = credit_standing.as_ref().map(|standing| {
+            standing.clone() as Arc<dyn layer2_core::sandbox::runtime_credit::RuntimeCreditGate>
+        });
+        let credit_hints = credit_standing
+            .map(|standing| standing as Arc<dyn cma_auth::auth::account_notices::CreditHintSink>);
+        let account_notices =
+            account_notices::compose(config, &stores, guild_launches.clone(), credit_hints);
         let guild_work = super::guild_work::compose(config, &stores, &auth, &guild_launches)?;
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
@@ -374,6 +407,7 @@ impl ControlPlaneComposition {
                 resource_access.clone(),
                 adapter.clone(),
                 config,
+                runtime_credit.clone(),
             ))
             .merge(rest::sandbox_commands_router(sandbox_control_service))
             .merge(metadata)
@@ -392,6 +426,7 @@ impl ControlPlaneComposition {
                 adapter.clone(),
                 config,
                 stores.sandbox_model.clone(),
+                runtime_credit,
             ))
             .merge(projections.conversation_router(
                 context,
@@ -402,6 +437,15 @@ impl ControlPlaneComposition {
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
             .merge(layer1_public::rest::admin::router(admin))
+            .merge(super::notifications::routes::router(
+                config.features.notifications_enabled,
+                &stores.runtime_switch_database(),
+                stores.users.clone(),
+                Some(stores.sandbox_model.clone()),
+                &config
+                    .auth_encryption_key
+                    .notification_page_key(&config.deployment_id),
+            ))
             .merge(runtime_switch_routes);
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
@@ -436,6 +480,14 @@ impl ControlPlaneComposition {
             usage,
             usage_metrics,
         } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        let usage = match low_checkpoint_owners {
+            Some(owners) => usage.with_low_checkpoint_owners(owners),
+            None => usage,
+        };
+        let usage = match usage_credit_receipts {
+            Some((issuer, sender)) => usage.with_credit_receipts(issuer, sender),
+            None => usage,
+        };
         let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
@@ -461,6 +513,12 @@ impl ControlPlaneComposition {
         let router =
             personal_services::routes(router, config, &stores, &auth, &credential_authority);
         let router = binding_diagnostics::router(binding_diagnostics, router);
+        let notification_order =
+            crate::config::notifications_storage_required(&config.features).then(|| {
+                cma_notifications::store::NotificationCommitOrder::new(
+                    &stores.runtime_switch_database(),
+                )
+            });
         Ok(Self {
             provider_verification: verification,
             creation_outcomes,
@@ -472,6 +530,8 @@ impl ControlPlaneComposition {
             account_erasure,
             guild_launch_ending,
             account_notices: account_notices.worker,
+            notification_order,
+            credit_refresh,
             guild_work,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),

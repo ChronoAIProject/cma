@@ -1,10 +1,33 @@
 //! Catalogue and snapshot admissions share the current transaction and replay protocol.
 use super::*;
+use crate::store::agent_log_segments::admission::AgentAdmissionCredit;
+use cma_core_store::credit_standing::CreditPreflight;
+
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;
 use tracing::Instrument as _;
 
 impl MongoSandboxStore {
+    async fn agent_credit_preflight(
+        &self,
+        admission: &AgentAdmission,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        if self.credit_standing().is_none() {
+            return Ok(None);
+        }
+        let Some(row) = self
+            .workspaces
+            .find_one(mongodb::bson::doc! { "_id": admission.workspace_id.as_str() })
+            .await?
+        else {
+            return Ok(None);
+        };
+        let workspace = crate::store::workspaces::read_workspace(&row)
+            .map_err(mongodb::error::Error::custom)?;
+        self.credit_preflight_for_sandbox(&workspace.sandbox_id)
+            .await
+    }
+
     pub(super) fn admit_agent_with_reuse(
         &self,
         admission: AgentAdmission,
@@ -93,6 +116,7 @@ impl MongoSandboxStore {
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
         lifecycle_token: Option<String>,
     ) -> Result<AgentAdmissionResult, SandboxStoreError> {
+        let credit = self.agent_credit_preflight(&admission).await.ok().flatten();
         let mut last_transient = None;
         let mut retries = retry::AdmissionRetries::new();
         while retries.next().await {
@@ -121,6 +145,7 @@ impl MongoSandboxStore {
                 catalogue,
                 initiation.as_ref(),
                 lifecycle_token.as_deref(),
+                AgentAdmissionCredit::Check(credit.as_ref()),
                 &mut scope,
             ))
             .await;

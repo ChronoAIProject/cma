@@ -21,6 +21,8 @@ pub mod auth;
 #[doc(hidden)]
 pub mod credential_claims;
 #[doc(hidden)]
+pub mod credit_hint_rules;
+#[doc(hidden)]
 pub mod custody_rules;
 pub mod diagnostic_format;
 pub mod diagnostic_request;

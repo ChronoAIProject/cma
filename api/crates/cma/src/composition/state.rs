@@ -63,6 +63,8 @@ pub(crate) struct ControlPlaneComposition {
     pub account_erasure: Option<super::account_erasure::AccountErasure>,
     pub guild_launch_ending: Option<super::guild_shares::GuildLaunchEndingWorker>,
     pub account_notices: Option<super::account_notices::AccountNoticeWorker>,
+    pub notification_order: Option<cma_notifications::store::NotificationCommitOrder>,
+    pub credit_refresh: Option<super::credit_standing::CreditRefreshWorker>,
     pub guild_work: super::guild_work::GuildWorkers,
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,

@@ -53,6 +53,7 @@ allow = [
     "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
+    "cma-notifications",
     "cma-operation-runner",
     "cma-ops",
     "cma-platform",
@@ -114,7 +115,7 @@ name = "cma-ops"
 manifest = "api/crates/cma-ops/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-sandbox-domain", "cma-service-auth", "cma-types"]
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-service-auth", "cma-types"]
 
 [[packages]]
 id = "cma-usage"
@@ -122,7 +123,7 @@ name = "cma-usage"
 manifest = "api/crates/cma-usage/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-kit-http", "cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-codex-acp"
@@ -634,12 +635,20 @@ layer = "api-protocol"
 allow = ["cma-api-rest"]
 
 [[packages]]
+id = "cma-notifications"
+name = "cma-notifications"
+manifest = "api/crates/cma-notifications/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-types"]
+
+[[packages]]
 id = "cma-api-rest"
 name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "api-rest"
-allow = ["cma-trigger", "cma-runtime-policy", "cma-types"]
+allow = ["cma-notifications", "cma-trigger", "cma-runtime-policy", "cma-types"]
 
 [[packages]]
 id = "cma-api-tools"

@@ -108,3 +108,24 @@ async fn current_activation_changes_when_authority_advances_during_native_io() {
     );
     assert_eq!(before.completed(), after.completed());
 }
+
+#[tokio::test]
+async fn completed_activation_allows_only_verified_output_progress() {
+    let (mut fixture, work) = completed().await;
+    fixture.agent.revision += 1;
+    fixture.agent.conversation.last_seq += 1;
+    fixture.agent.conversation.active_turn = Some(fixture.agent.conversation.last_seq);
+    fixture.agent.status = AgentStatus::Working;
+    let original = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    assert!(original.accepts_readback(&original, false));
+
+    fixture.agent.conversation.last_seq += 1;
+    let progressed = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&progressed, false));
+    assert!(original.accepts_readback(&progressed, true));
+    assert!(!progressed.accepts_readback(&original, true));
+
+    fixture.agent.work.next_fence += 1;
+    let later_writer = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&later_writer, true));
+}
