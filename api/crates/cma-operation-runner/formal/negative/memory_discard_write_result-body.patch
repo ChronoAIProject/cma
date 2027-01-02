@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -163,3 +163,3 @@
+     match published {
+-        Ok(workspace) => Ok((workspace, effect, operation, fence)),
++        Ok(workspace) => Ok((workspace, effect, operation, 0)),
+         Err(error) => Err(error),

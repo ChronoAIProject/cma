@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -148,3 +148,3 @@
+     match (normalized, stored) {
+-        (Err(error), _) => Err(MemoryReadyCommitError::Invalid(error)),
++        (Err(_), _) => Err(MemoryReadyCommitError::Missing),
+         (Ok(()), Some(commit)) => Ok(commit),

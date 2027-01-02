@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -69,3 +69,3 @@
+     match published {
+-        Ok(workspace) => result == Ok((workspace, effect, operation, fence)),
++        Ok(workspace) => result matches Ok((actual, output, key, _)) && actual == workspace && output == effect && key@ == operation@,
+         Err(error) => result == Err(error),

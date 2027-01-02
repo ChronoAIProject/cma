@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -62,3 +62,3 @@
+         (Err(error), _) => commit == Err(MemoryReadyCommitError::Invalid(error)),
+-        (Ok(()), Some(stored)) => commit == Ok(stored),
++        (Ok(()), Some(_)) => commit is Ok,
+         (Ok(()), None) => commit == Err(MemoryReadyCommitError::Missing),

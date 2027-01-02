@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn lifecycle_workspace_deferral_result(lifecycle: bool, child: bool, status: WorkspaceStatus, recovery: bool, credential: bool, runtime: bool, deferred: bool) -> bool {
+-    deferred <==> lifecycle && child && status is Preparing && !recovery && (!credential || !runtime)
++    deferred ==> lifecycle && child && status is Preparing && !recovery && (!credential || !runtime)
+ }
