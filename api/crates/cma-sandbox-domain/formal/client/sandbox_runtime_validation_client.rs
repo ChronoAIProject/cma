@@ -44,4 +44,19 @@ pub fn check_sandbox_capture(status: SandboxStatus, runtime: Option<&RuntimeBind
     assert(!has_capture ==> valid);
 }
 
+pub fn check_sandbox_runtime_generation(runtime: Option<&RuntimeBinding>, high_water: u64) {
+    let absent = || -> (answer: Option<u8>)
+        ensures answer is None
+    { None };
+    assert(absent.requires(()));
+    assert(absent.ensures((), None::<u8>));
+    assert forall |one: Option<u8>, other: Option<u8>|
+        #[trigger] absent.ensures((), one) && #[trigger] absent.ensures((), other)
+        implies one == other by {}
+    assert(generation_home_one_answer(runtime, absent));
+    let valid = sandbox_runtime_generation(runtime, high_water, None, None, absent);
+    assert((runtime matches Some(binding) && binding.boot_id is Some) ==> !valid); // checks sandbox_runtime_generation_result with check_sandbox_runtime_generation in sandbox_runtime_validation::sandbox_generation_checks_boot_before_the_exact_home
+    assert(runtime is None ==> valid);
+}
+
 }

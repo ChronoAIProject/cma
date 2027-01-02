@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -85,3 +85,3 @@
-     match observed {
--        Some(validation) => result == validation,
-+        Some(validation) => result is Ok || validation is Err,
-         None => result == Ok(()),

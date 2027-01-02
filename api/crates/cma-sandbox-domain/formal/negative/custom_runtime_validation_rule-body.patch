@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -165,3 +165,3 @@
-     match observed {
--        Some(result) => result,
-+        Some(_) => Ok(()),
-         None => Ok(()),

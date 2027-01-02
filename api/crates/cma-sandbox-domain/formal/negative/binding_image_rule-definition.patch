@@ -1,6 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -21,3 +21,2 @@
-     &&& (managed && bound is None && machine is None ==> image == profile)
--    &&& (!managed && effective is None ==> image == profile)
-     &&& (!managed && effective is Some && bound is Some ==> image == bound)

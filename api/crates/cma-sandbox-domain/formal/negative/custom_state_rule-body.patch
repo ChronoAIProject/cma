@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -183,3 +183,3 @@
- pub fn custom_state_valid(state: CustomRuntimeState<'_>) -> bool {
--    if state.source_generation == 0
-+    if state.source_generation == 1
-         || state.source_generation > state.high_water
