@@ -1874,3 +1874,39 @@ fn deferred_source_keeps_first_refusal_and_bounded_retry_delay() {
         assert_eq!(turn_deferred(Remaining { retry, now }), Wait(expected));
     }
 }
+
+#[test]
+fn worker_rechecks_pickup_custody_and_preserves_readiness_order() {
+    use WorkerCheck::*;
+    use WorkerStep::*;
+    let pickup = |interrupt, status, dispatch, lease, now, deadline| turn_worker::<u8>(Pickup {
+        interrupt, status, dispatch, lease, clock: TurnClock { now, deadline },
+    });
+    let live = Some(10);
+    assert_eq!(pickup(true, FinishStatus::Queued, false, live, live, Some(11)), UsePickup);
+    assert_eq!(pickup(true, FinishStatus::Queued, false, Some(11), live, Some(11)), Read);
+    assert_eq!(pickup(true, FinishStatus::Queued, false, None, live, live), Read);
+    assert_eq!(pickup(true, FinishStatus::Queued, true, None, live, Some(11)), Read);
+    assert_eq!(pickup(false, FinishStatus::Queued, false, None, live, Some(11)), Read);
+    assert_eq!(pickup(true, FinishStatus::Failed, false, None, live, Some(11)), Read);
+    assert_eq!(pickup(true, FinishStatus::Queued, false, live, None, live), UsePickup);
+    assert_eq!(turn_worker::<u8>(Identity { expected: "a", observed: "b" }), Corrupt);
+    assert_eq!(turn_worker::<u8>(Missing { funding: true }), RecheckFunding);
+    assert_eq!(turn_worker::<u8>(Missing { funding: false }), Stop);
+    assert_eq!(turn_worker::<u8>(Retained { status: FinishStatus::Failed, dispatch: true }), Terminal);
+    assert_eq!(turn_worker::<u8>(Retained { status: FinishStatus::InProgress, dispatch: true }), Reconcile);
+    assert_eq!(turn_worker::<u8>(Deferred { delay: 2, expired: true }), CheckClaim);
+    assert_eq!(turn_worker::<u8>(Deferred { delay: 2, expired: false }), Wait(2));
+    assert_eq!(turn_worker::<u8>(Awaiting { status: FinishStatus::Queued, dispatch: false, lease: live, now: live }), CheckOwner);
+    assert_eq!(turn_worker::<u8>(Owner { followup: true, interrupt: false, expired: true, configured: true }), CheckReadiness);
+    assert_eq!(turn_worker::<u8>(Adoption { ready: false, deferred: false }), Cooldown);
+    assert_eq!(turn_worker::<u8>(Readiness { expired: true }), Timeout);
+    assert_eq!(turn_worker::<u8>(Checked { reply: WorkerReadiness::WaitingForAttachment }), WaitForTurn);
+    assert_eq!(turn_worker::<u8>(Checked { reply: WorkerReadiness::WaitingForActiveTurn }), WaitForTurn);
+    assert_eq!(turn_worker::<u8>(Checked { reply: WorkerReadiness::NeedsPreparation }), Prepare);
+    assert_eq!(turn_worker::<u8>(Checked { reply: WorkerReadiness::Retry }), Retry);
+    assert_eq!(turn_worker(Checked { reply: WorkerReadiness::Reject(7) }), Reject(7));
+    assert_eq!(turn_worker::<u8>(Authority { revival: true }), Corrupt);
+    assert_eq!(turn_worker::<u8>(Scope { available: false }), Cooldown);
+    assert_eq!(turn_worker::<u8>(Scope { available: true }), Drive);
+}

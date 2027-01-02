@@ -10,6 +10,7 @@ use cma_operation_runner::fenced_timeout::turn_rules::{
     AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
     InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
     PreparationCheck, PreparationStep, TurnReadback, TurnSettlement,
+    turn_worker, WorkerCheck, WorkerReadiness, WorkerStep,
 };
 use std::{
     sync::Arc,
@@ -220,79 +221,112 @@ impl AgentCommandWorker {
 
     /// A control scan already read the durable row. Only use it for the
     /// immediate attempt, whose claim still checks its revision and owner.
+    // formal: blocked — Drive the observed command through ownership and readiness under live custody. | Ledger, funding, wall clock and runtime checks | turn_worker selects the original pickup, refusal, recheck and execution routes. blocked_adoption_skips_new_authorization_but_keeps_the_local_owner_runnable covers the local owner exception. | sandbox::agent_io::worker::renew::renew_tests::settlement::interrupt_pickup_reauthorizes_without_rereading_and_cannot_dispatch_twice
     pub async fn run_with_pickup(
         &self,
         id: &AgentCommandId,
         pending: Option<Box<InterruptPickup>>,
     ) -> Result<Duration, CommandLedgerError> {
         let now = now_rfc3339();
-        let (candidate, lane) = match pending {
-            Some(pickup)
-                if pickup.command.receipt.envelope.command == AgentCommand::Interrupt
-                    && pickup.command.awaiting_claim(&now)
-                    && !pickup.command.queue_expired(&now) =>
-            {
-                (Some(pickup.command), Some(pickup.lane))
-            }
-            _ => (bounded(self.store.get_command(id)).await?, None),
+        let pickup = pending.filter(|pickup| {
+            let command = &pickup.command;
+            let check = WorkerCheck::Pickup {
+                interrupt: matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+                status: super::evidence::finish_status(command.status),
+                dispatch: command.work.dispatch.is_some(),
+                lease: command.work.lease.as_ref()
+                    .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+                clock: TurnClock {
+                    now: crate::seconds_from_rfc3339(&now),
+                    deadline: crate::seconds_from_rfc3339(&command.queue_deadline),
+                },
+            };
+            turn_worker::<CommandFailureCode>(check) == WorkerStep::UsePickup
+        });
+        let (candidate, lane) = match pickup {
+            Some(pickup) => (Some(pickup.command), Some(pickup.lane)),
+            None => (bounded(self.store.get_command(id)).await?, None),
         };
         let Some(candidate) = candidate else {
             // An unconfirmed admission may still be visible in funding discovery.
-            let delay = self
-                .model_funding
-                .as_ref()
-                .map_or(Duration::ZERO, |_| UNCLAIMED_RECHECK_DELAY);
-            return Ok(delay);
+            let missing = WorkerCheck::Missing { funding: self.model_funding.is_some() };
+            return Ok(match turn_worker::<CommandFailureCode>(missing) {
+                WorkerStep::RecheckFunding => UNCLAIMED_RECHECK_DELAY,
+                _ => Duration::ZERO,
+            });
         };
         candidate.validate()?;
-        if &candidate.receipt.envelope.command_id != id {
+        let identity = WorkerCheck::Identity {
+            expected: id.as_str(),
+            observed: candidate.receipt.envelope.command_id.as_str(),
+        };
+        if turn_worker::<CommandFailureCode>(identity) != WorkerStep::Funding {
             return Err(CommandLedgerError::Corrupt);
         }
         let funding_delay = self.reconcile_funding(&candidate).await;
-        if candidate.status.is_terminal() {
-            return Ok(funding_delay);
-        }
-        if candidate.work.dispatch.is_some() {
-            return self
-                .reconcile_dispatched(id, &candidate)
-                .await
-                .map(|delay| delay.max(funding_delay));
+        let retained = WorkerCheck::Retained {
+            status: super::evidence::finish_status(candidate.status),
+            dispatch: candidate.work.dispatch.is_some(),
+        };
+        match turn_worker::<CommandFailureCode>(retained) {
+            WorkerStep::Terminal => return Ok(funding_delay),
+            WorkerStep::Reconcile => {
+                return self.reconcile_dispatched(id, &candidate).await
+                    .map(|delay| delay.max(funding_delay));
+            }
+            WorkerStep::CheckDelay => {}
+            _ => return Err(CommandLedgerError::Corrupt),
         }
         let delay = candidate.continuation_retry_delay(&now_rfc3339());
-        if !delay.is_zero() && !candidate.queue_expired(&now_rfc3339()) {
-            return Ok(delay);
+        let deferred = WorkerCheck::Deferred {
+            delay: delay.as_secs(),
+            expired: !delay.is_zero() && candidate.queue_expired(&now_rfc3339()),
+        };
+        if let WorkerStep::Wait(seconds) = turn_worker::<CommandFailureCode>(deferred) {
+            return Ok(Duration::from_secs(seconds));
         }
-        if !candidate.awaiting_claim(&now_rfc3339()) {
+        let check = WorkerCheck::Awaiting {
+            status: super::evidence::finish_status(candidate.status),
+            dispatch: candidate.work.dispatch.is_some(),
+            lease: candidate.work.lease.as_ref()
+                .and_then(|lease| crate::seconds_from_rfc3339(&lease.expires_at)),
+            now: crate::seconds_from_rfc3339(&now_rfc3339()),
+        };
+        if turn_worker::<CommandFailureCode>(check) != WorkerStep::CheckOwner {
             return Ok(Duration::ZERO);
         }
         let envelope = &candidate.receipt.envelope;
-        if (envelope.is_interactive_followup()
-            || matches!(envelope.command, AgentCommand::Interrupt))
-            && !candidate.queue_expired(&now_rfc3339())
-        {
-            if let Some(owner) = &self.ownership {
-                if !owner.is_ready() || owner.new_acquisition_deferred(&envelope.agent_id) {
-                    self.record_wait(&candidate, "acquisition_deferred");
-                    return Ok(unclaimed_cooldown(
-                        &candidate,
-                        scope_recheck_delay(&candidate),
-                    ));
-                }
-                // Defer only. Acquiring ownership or reviving a paused home still
-                // requires fresh authorization, and the lease may change during it.
-                if let Some(held) = owner.local(&envelope.agent_id).await {
-                    if let Some(delay) =
-                        ownership::WriteScope::Owned(held).prompt_cooldown(&candidate)
-                    {
-                        self.record_wait(&candidate, "local_heartbeat_due");
-                        return Ok(delay);
-                    }
+        let followup = envelope.is_interactive_followup();
+        let interrupt = matches!(envelope.command, AgentCommand::Interrupt);
+        let owner = WorkerCheck::Owner {
+            followup,
+            interrupt,
+            expired: (followup || interrupt) && candidate.queue_expired(&now_rfc3339()),
+            configured: self.ownership.is_some(),
+        };
+        if turn_worker::<CommandFailureCode>(owner) == WorkerStep::InspectOwner {
+            let owner = self.ownership.as_ref().ok_or(CommandLedgerError::Corrupt)?;
+            let ready = owner.is_ready();
+            let adoption = WorkerCheck::Adoption {
+                ready,
+                deferred: ready && owner.new_acquisition_deferred(&envelope.agent_id),
+            };
+            if turn_worker::<CommandFailureCode>(adoption) == WorkerStep::Cooldown {
+                self.record_wait(&candidate, "acquisition_deferred");
+                return Ok(unclaimed_cooldown(&candidate, scope_recheck_delay(&candidate)));
+            }
+            // A lease may change before fresh authorization or revival.
+            if let Some(held) = owner.local(&envelope.agent_id).await {
+                if let Some(delay) = ownership::WriteScope::Owned(held).prompt_cooldown(&candidate) {
+                    self.record_wait(&candidate, "local_heartbeat_due");
+                    return Ok(delay);
                 }
             }
         }
         let checked_at = tokio::time::Instant::now();
         let mut readiness_timed_out = false;
-        let (readiness, authority) = if candidate.queue_expired(&now_rfc3339()) {
+        let check = WorkerCheck::Readiness { expired: candidate.queue_expired(&now_rfc3339()) };
+        let (readiness, authority) = if turn_worker::<CommandFailureCode>(check) == WorkerStep::Timeout {
             (
                 CommandReadiness::Reject(CommandFailureCode::QueueTimeout),
                 None,
@@ -340,19 +374,27 @@ impl AgentCommandWorker {
                 "Queued command is not ready"
             );
         }
-        match readiness {
-            CommandReadiness::Ready => {}
+        let reply = match readiness {
+            CommandReadiness::Ready => WorkerReadiness::Ready,
+            CommandReadiness::NeedsPreparation => WorkerReadiness::NeedsPreparation,
+            CommandReadiness::WaitingForActiveTurn => WorkerReadiness::WaitingForActiveTurn,
+            CommandReadiness::WaitingForAttachment => WorkerReadiness::WaitingForAttachment,
+            CommandReadiness::Retry => WorkerReadiness::Retry,
+            CommandReadiness::Reject(code) => WorkerReadiness::Reject(code),
+        };
+        match turn_worker(WorkerCheck::Checked { reply }) {
+            WorkerStep::Acquire => {}
             // A paused parent is revived by a fenced Sandbox transaction. It
             // parks this exact command without dispatching input to the Agent.
-            CommandReadiness::NeedsPreparation => {
+            WorkerStep::Prepare => {
                 return self.prepare_unclaimed(id, candidate, authority).await;
             }
-            CommandReadiness::WaitingForActiveTurn | CommandReadiness::WaitingForAttachment => {
+            WorkerStep::WaitForTurn => {
                 self.record_wait(&candidate, "active_turn_or_attachment");
                 let delay = prepare_recheck_delay(&candidate);
                 return Ok(unclaimed_cooldown(&candidate, delay));
             }
-            CommandReadiness::Retry => {
+            WorkerStep::Retry => {
                 let delay = unclaimed_recheck_delay(&candidate);
                 if is_channel_message(&candidate) {
                     tracing::info!(
@@ -368,21 +410,30 @@ impl AgentCommandWorker {
                 }
                 return Ok(unclaimed_cooldown(&candidate, delay));
             }
-            CommandReadiness::Reject(code) => {
+            WorkerStep::Reject(code) => {
                 return self.reject_without_dispatch(id, &candidate, code).await;
             }
+            _ => return Err(CommandLedgerError::Corrupt),
+        }
+        let authorization = WorkerCheck::Authority {
+            revival: matches!(&authority, Some(QueuedCommandAuthorization::Revive(_))),
+        };
+        if turn_worker::<CommandFailureCode>(authorization) != WorkerStep::Acquire {
+            return Err(CommandLedgerError::Corrupt);
         }
         let authority = match authority {
             Some(QueuedCommandAuthorization::Execute(proof)) => Some(proof),
             Some(QueuedCommandAuthorization::Revive(_)) => return Err(CommandLedgerError::Corrupt),
             None => None,
         };
-        let Some(scope) = self.scope(&candidate, true).await else {
+        let scope = self.scope(&candidate, true).await;
+        if turn_worker::<CommandFailureCode>(WorkerCheck::Scope { available: scope.is_some() }) == WorkerStep::Cooldown {
             return Ok(unclaimed_cooldown(
                 &candidate,
                 scope_recheck_delay(&candidate),
             ));
-        };
+        }
+        let scope = scope.ok_or(CommandLedgerError::Corrupt)?;
         if let Some(delay) = scope.prompt_cooldown(&candidate) {
             self.record_wait(&candidate, "acquired_heartbeat_due");
             return Ok(delay);

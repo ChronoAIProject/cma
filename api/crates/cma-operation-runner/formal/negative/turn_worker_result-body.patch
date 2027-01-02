@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3093,3 +3093,3 @@
+             let expired = matches!((clock.now, clock.deadline), (Some(at), Some(end)) if at >= end);
+-            if interrupt && matches!(status, FinishStatus::Queued) && !dispatch && !busy && !expired {
++            if interrupt && matches!(status, FinishStatus::Queued) && !dispatch && !busy {
+                 UsePickup

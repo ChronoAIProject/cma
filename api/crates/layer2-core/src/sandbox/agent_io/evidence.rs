@@ -597,7 +597,7 @@ impl CommandEvidence {
 }
 
 // formal: no decision — Carry the original response status into the terminal fold.
-fn finish_status(status: AgentResponseStatus) -> FinishStatus {
+pub(super) fn finish_status(status: AgentResponseStatus) -> FinishStatus {
     match status {
         AgentResponseStatus::Queued => FinishStatus::Queued,
         AgentResponseStatus::InProgress => FinishStatus::InProgress,

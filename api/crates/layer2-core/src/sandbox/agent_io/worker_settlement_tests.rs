@@ -61,6 +61,24 @@ async fn interrupt_pickup_reauthorizes_without_rereading_and_cannot_dispatch_twi
         },
         command: candidate,
     };
+    let mut expired = candidate.clone();
+    expired.command.queue_deadline = expired.command.receipt.admitted_at.clone();
+    let mut held = candidate.clone();
+    let now = SystemTime::now();
+    let request = CommandClaimRequest {
+        agent_id: held.command.receipt.envelope.agent_id.clone(),
+        holder: "other".into(),
+        now: rfc3339_at(now),
+        expires_at: rfc3339_at(now + secs(30)),
+    };
+    held.command.claim(&request, 1).unwrap();
+    for ineligible in [expired, held] {
+        assert_eq!(
+            worker.run_with_pickup(&id, Some(Box::new(ineligible))).await,
+            Err(CommandLedgerError::Unavailable)
+        );
+        assert_eq!(store.state.lock().unwrap().checked, 0);
+    }
     // Settlement must still read the authoritative result after execution.
     assert_eq!(
         worker

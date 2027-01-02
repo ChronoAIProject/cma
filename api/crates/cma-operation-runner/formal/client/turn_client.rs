@@ -1542,4 +1542,55 @@ pub fn check_turn_deferred(attempts: usize) {
         && (7 <= attempts < 256 ==> next == Requeue(256)) && (attempts >= 256 ==> next is AuthorityUnavailable);
     assert(exact); // checks turn_deferred_result with turn_client::check_turn_deferred in fenced_timeout::turn::deferred_source_keeps_first_refusal_and_bounded_retry_delay
 }
+
+pub fn check_turn_worker(code: u8) {
+    use WorkerCheck::*;
+    use WorkerStep::*;
+    let clock = TurnClock { now: Some(10), deadline: Some(11) };
+    let pickup = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: false, lease: Some(10), clock });
+    let stale = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: false, lease: Some(11), clock });
+    let expired = turn_worker::<u8>(Pickup { interrupt: true, status: FinishStatus::Queued,
+        dispatch: false, lease: None, clock: TurnClock { now: Some(10), deadline: Some(10) } });
+    let ordinary = turn_worker::<u8>(Pickup { interrupt: false, status: FinishStatus::Queued,
+        dispatch: false, lease: None, clock });
+    let missing = turn_worker::<u8>(Missing { funding: true });
+    let absent = turn_worker::<u8>(Missing { funding: false });
+    let same = turn_worker::<u8>(Identity { expected: "a", observed: "a" });
+    let terminal = turn_worker::<u8>(Retained { status: FinishStatus::Completed, dispatch: true });
+    let dispatched = turn_worker::<u8>(Retained { status: FinishStatus::InProgress, dispatch: true });
+    let queued = turn_worker::<u8>(Retained { status: FinishStatus::Queued, dispatch: false });
+    let delay = turn_worker::<u8>(Deferred { delay: 2, expired: false });
+    let due = turn_worker::<u8>(Deferred { delay: 2, expired: true });
+    let eligible = turn_worker::<u8>(Awaiting { status: FinishStatus::Queued, dispatch: false,
+        lease: Some(10), now: Some(10) });
+    let held = turn_worker::<u8>(Awaiting { status: FinishStatus::Queued, dispatch: false,
+        lease: Some(11), now: Some(10) });
+    let owner = turn_worker::<u8>(Owner { followup: false, interrupt: true, expired: false, configured: true });
+    let unowned = turn_worker::<u8>(Owner { followup: true, interrupt: false, expired: false, configured: false });
+    let deferred = turn_worker::<u8>(Adoption { ready: true, deferred: true });
+    let available = turn_worker::<u8>(Adoption { ready: true, deferred: false });
+    let timeout = turn_worker::<u8>(Readiness { expired: true });
+    let authorize = turn_worker::<u8>(Readiness { expired: false });
+    let ready = turn_worker::<u8>(Checked { reply: WorkerReadiness::Ready });
+    let prepare = turn_worker::<u8>(Checked { reply: WorkerReadiness::NeedsPreparation });
+    let wait = turn_worker::<u8>(Checked { reply: WorkerReadiness::WaitingForActiveTurn });
+    let attach = turn_worker::<u8>(Checked { reply: WorkerReadiness::WaitingForAttachment });
+    let retry = turn_worker::<u8>(Checked { reply: WorkerReadiness::Retry });
+    let reject = turn_worker(Checked { reply: WorkerReadiness::Reject(code) });
+    let revival = turn_worker::<u8>(Authority { revival: true });
+    let execute = turn_worker::<u8>(Authority { revival: false });
+    let scope = turn_worker::<u8>(Scope { available: true });
+    let blocked = turn_worker::<u8>(Scope { available: false });
+    let ghost exact = pickup is UsePickup && stale is Read && expired is Read && ordinary is Read
+        && missing is RecheckFunding && absent is Stop && same is Funding
+        && terminal is Terminal && dispatched is Reconcile && queued is CheckDelay
+        && delay == Wait(2) && due is CheckClaim && eligible is CheckOwner && held is Stop
+        && owner is InspectOwner && unowned is CheckReadiness && deferred is Cooldown && available is CheckLocal
+        && timeout is Timeout && authorize is Authorize && ready is Acquire && prepare is Prepare
+        && wait is WaitForTurn && attach is WaitForTurn && retry is Retry && reject == Reject(code)
+        && revival is Corrupt && execute is Acquire && scope is Drive && blocked is Cooldown;
+    assert(exact); // checks turn_worker_result with turn_client::check_turn_worker in fenced_timeout::turn::worker_rechecks_pickup_custody_and_preserves_readiness_order
+}
 }

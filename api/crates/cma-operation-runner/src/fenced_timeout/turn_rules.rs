@@ -3018,3 +3018,118 @@ pub fn turn_deferred(source: DeferredSource) -> DeferredAction {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum WorkerReadiness<C> {
+    Ready,
+    NeedsPreparation,
+    WaitingForActiveTurn,
+    WaitingForAttachment,
+    Retry,
+    Reject(C),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkerCheck<'a, C> {
+    Pickup {
+        interrupt: bool,
+        status: FinishStatus,
+        dispatch: bool,
+        lease: Option<u64>,
+        clock: TurnClock,
+    },
+    Missing { funding: bool },
+    Identity { expected: &'a str, observed: &'a str },
+    Retained { status: FinishStatus, dispatch: bool },
+    Deferred { delay: u64, expired: bool },
+    Awaiting { status: FinishStatus, dispatch: bool, lease: Option<u64>, now: Option<u64> },
+    Owner { followup: bool, interrupt: bool, expired: bool, configured: bool },
+    Adoption { ready: bool, deferred: bool },
+    Readiness { expired: bool },
+    Checked { reply: WorkerReadiness<C> },
+    Authority { revival: bool },
+    Scope { available: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerStep<C> {
+    UsePickup,
+    Read,
+    Stop,
+    RecheckFunding,
+    Corrupt,
+    Funding,
+    Terminal,
+    Reconcile,
+    CheckDelay,
+    Wait(u64),
+    CheckClaim,
+    CheckOwner,
+    InspectOwner,
+    CheckLocal,
+    Cooldown,
+    CheckReadiness,
+    Timeout,
+    Authorize,
+    Prepare,
+    WaitForTurn,
+    Retry,
+    Reject(C),
+    Acquire,
+    Drive,
+}
+
+// Rule — Route the exact observed command through funding, ownership and readiness before a claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_worker_result(check, step),
+))]
+pub fn turn_worker<C: Copy>(check: WorkerCheck<'_, C>) -> WorkerStep<C> {
+    use WorkerStep::*;
+    match check {
+        WorkerCheck::Pickup { interrupt, status, dispatch, lease, clock } => {
+            let busy = matches!((clock.now, lease), (Some(at), Some(end)) if at < end);
+            let expired = matches!((clock.now, clock.deadline), (Some(at), Some(end)) if at >= end);
+            if interrupt && matches!(status, FinishStatus::Queued) && !dispatch && !busy && !expired {
+                UsePickup
+            } else {
+                Read
+            }
+        }
+        WorkerCheck::Missing { funding } => if funding { RecheckFunding } else { Stop },
+        WorkerCheck::Identity { expected, observed } => if expected == observed { Funding } else { Corrupt },
+        WorkerCheck::Retained { status, dispatch } => {
+            if matches!(status, FinishStatus::Completed | FinishStatus::Failed | FinishStatus::Cancelled) {
+                Terminal
+            } else if dispatch {
+                Reconcile
+            } else {
+                CheckDelay
+            }
+        }
+        WorkerCheck::Deferred { delay, expired } => {
+            if delay > 0 && !expired { Wait(delay) } else { CheckClaim }
+        }
+        WorkerCheck::Awaiting { status, dispatch, lease, now } => {
+            let held = matches!((now, lease), (Some(at), Some(end)) if at < end);
+            if matches!(status, FinishStatus::Queued) && !dispatch && !held { CheckOwner } else { Stop }
+        }
+        WorkerCheck::Owner { followup, interrupt, expired, configured } => {
+            if (followup || interrupt) && !expired && configured { InspectOwner } else { CheckReadiness }
+        }
+        WorkerCheck::Adoption { ready, deferred } => {
+            if !ready || deferred { Cooldown } else { CheckLocal }
+        }
+        WorkerCheck::Readiness { expired } => if expired { Timeout } else { Authorize },
+        WorkerCheck::Checked { reply } => match reply {
+            WorkerReadiness::Ready => Acquire,
+            WorkerReadiness::NeedsPreparation => Prepare,
+            WorkerReadiness::WaitingForActiveTurn | WorkerReadiness::WaitingForAttachment => WaitForTurn,
+            WorkerReadiness::Retry => Retry,
+            WorkerReadiness::Reject(code) => Reject(code),
+        },
+        WorkerCheck::Authority { revival } => if revival { Corrupt } else { Acquire },
+        WorkerCheck::Scope { available } => if available { Drive } else { Cooldown },
+    }
+}

@@ -990,4 +990,45 @@ pub open spec fn turn_deferred_result(source: DeferredSource, action: DeferredAc
         }
     }
 }
+
+pub open spec fn turn_worker_result<C>(check: WorkerCheck<'_, C>, step: WorkerStep<C>) -> bool {
+    match check {
+        WorkerCheck::Pickup { interrupt, status, dispatch, lease, clock } => {
+            let free = clock.now is None || lease is None || lease.unwrap() <= clock.now.unwrap();
+            let live = clock.now is None || clock.deadline is None || clock.now.unwrap() < clock.deadline.unwrap();
+            let usable = interrupt && status is Queued && !dispatch && free && live;
+            (step is UsePickup && usable) || (step is Read && !usable)
+        }
+        WorkerCheck::Missing { funding } => (step is RecheckFunding && funding) || (step is Stop && !funding),
+        WorkerCheck::Identity { expected, observed } =>
+            (step is Funding && expected@ == observed@) || (step is Corrupt && expected@ != observed@),
+        WorkerCheck::Retained { status, dispatch } => {
+            let terminal = status is Completed || status is Failed || status is Cancelled;
+            (step is Terminal && terminal) || (step is Reconcile && !terminal && dispatch)
+                || (step is CheckDelay && !terminal && !dispatch)
+        }
+        WorkerCheck::Deferred { delay, expired } =>
+            (step == WorkerStep::Wait(delay) && !expired && delay > 0)
+                || (step is CheckClaim && (expired || delay == 0)),
+        WorkerCheck::Awaiting { status, dispatch, lease, now } => {
+            let free = now is None || lease is None || lease.unwrap() <= now.unwrap();
+            let eligible = status is Queued && !dispatch && free;
+            (step is CheckOwner && eligible) || (step is Stop && !eligible)
+        }
+        WorkerCheck::Owner { followup, interrupt, expired, configured } => {
+            let needs = configured && !expired && (followup || interrupt);
+            (step is InspectOwner && needs) || (step is CheckReadiness && !needs)
+        }
+        WorkerCheck::Adoption { ready, deferred } =>
+            (step is CheckLocal && ready && !deferred) || (step is Cooldown && (!ready || deferred)),
+        WorkerCheck::Readiness { expired } => (step is Timeout && expired) || (step is Authorize && !expired),
+        WorkerCheck::Checked { reply } =>
+            (step is Prepare && reply is NeedsPreparation)
+                || (step is WaitForTurn && (reply is WaitingForActiveTurn || reply is WaitingForAttachment))
+                || (step is Retry && reply is Retry) || (step is Acquire && reply is Ready)
+                || (step matches WorkerStep::Reject(code) && reply == WorkerReadiness::Reject(code)),
+        WorkerCheck::Authority { revival } => (step is Corrupt && revival) || (step is Acquire && !revival),
+        WorkerCheck::Scope { available } => (step is Drive && available) || (step is Cooldown && !available),
+    }
+}
 }
