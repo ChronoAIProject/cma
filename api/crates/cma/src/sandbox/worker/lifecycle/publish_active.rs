@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cma_operation_runner::fenced_timeout::revive_rules::{
-    revive_participant_roster_matches, revive_reopened_roster, ReviveParticipant,
+    revive_participant_roster_matches, revive_reopened_roster,
 };
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer2_core::AgentId;
@@ -12,7 +12,7 @@ use layer3_adapter::wire::v4::{AgentReopenOutcome, Reopened, RetainedDirectoryTo
 use layer3_adapter::{AdapterError, Result, RuntimeHandle};
 
 use super::conversations::DispatchedRetainedReopen;
-use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition};
+use super::reopen_owned::{agent_publication_position, ReopenAuthority, RetainedAgentPosition};
 
 pub(crate) struct VerifiedRetainedReopen {
     outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
@@ -114,32 +114,10 @@ impl DispatchedRetainedReopen {
         let positions = outcomes
             .iter()
             .map(|(position, _)| {
-                let planned = ReviveParticipant {
-                    id: position.id.as_str(),
-                    owner: position.owner.as_str(),
-                    workspace: position.workspace_id.as_str(),
-                    worktree: position.worktree_id.as_str(),
-                    revision: position.revision,
-                    conversation: Some(position.conversation_id.as_str()),
-                    sequence: position.last_seq,
-                    generation: position.runtime_generation,
-                };
                 let current = paused.get(&position.id).map(|current| {
-                    (
-                        current.sandbox_id.as_str(),
-                        ReviveParticipant {
-                            id: current.id.as_str(),
-                            owner: current.owner.as_str(),
-                            workspace: current.workspace_id.as_str(),
-                            worktree: current.worktree_id.as_str(),
-                            revision: current.revision,
-                            conversation: current.conversation.conversation_id.as_deref(),
-                            sequence: current.conversation.last_seq,
-                            generation: current.conversation.runtime_generation,
-                        },
-                    )
+                    (current.sandbox_id.as_str(), agent_publication_position(current))
                 });
-                (planned, current)
+                (position.publication_position(), current)
             })
             .collect::<Vec<_>>();
         if !revive_participant_roster_matches(&authority.runtime.sandbox_id, paused.len(), &positions) {

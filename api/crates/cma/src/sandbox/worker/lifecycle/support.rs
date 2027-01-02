@@ -65,7 +65,7 @@ pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> San
 
 /// Prepare every slot outcome before the parent, Agent logs, command
 /// settlement, and exact tombstone acknowledgement commit together.
-// formal: open — The exact Agent plan covers parked-state and cursor decisions; full roster selection and model postimage validation still need their contracts.
+// formal: open — The exact first Agent position and receipt plan are checked; model postimage validation and the whole mutation roster still need their contracts.
 pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     verified: &super::publish_active::VerifiedRetainedReopen,
     current_agents: &[layer2_core::sandbox::Agent],
@@ -76,20 +76,22 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     layer2_core::sandbox::store::SandboxStoreError,
 > {
     use cma_operation_runner::fenced_timeout::revive_rules::{
-        revive_agent_publication, ReviveAgentPublication, ReviveAgentPublicationState,
+        revive_agent_publication, select_revive_publication_agent, ReviveAgentPublication,
+        ReviveAgentPublicationState,
     };
     use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
     use layer2_core::sandbox::{AgentLogKind, AgentStatus, TypedFailure};
     use layer3_adapter::wire::v4::AgentReopenOutcome;
 
+    let positions = current_agents
+        .iter()
+        .map(|agent| (super::reopen_owned::agent_publication_position(agent), agent))
+        .collect::<Vec<_>>();
     verified
         .outcomes()
         .iter()
         .map(|(position, outcome)| {
-            let current = current_agents
-                .iter()
-                .find(|agent| agent.id == position.id)
-                .filter(|agent| position.matches(agent))
+            let current = select_revive_publication_agent(position.publication_position(), &positions)
                 .ok_or(SandboxStoreError::Conflict)?;
             let outcome = match outcome {
                 AgentReopenOutcome::Reopened(opened) => Ok(opened),

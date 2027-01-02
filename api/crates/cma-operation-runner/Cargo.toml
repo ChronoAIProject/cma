@@ -1668,6 +1668,8 @@ items = [
     "fenced_timeout::revive_rules::ReviveParticipant::workspace",
     "fenced_timeout::revive_rules::ReviveParticipant::worktree",
     "fenced_timeout::revive_rules::revive_participant_matches",
+    "fenced_timeout::revive_rules::same_revive_participant_position",
+    "fenced_timeout::revive_rules::select_revive_publication_agent",
     "fenced_timeout::revive_rules::revive_participant_roster_matches",
     "fenced_timeout::revive_rules::revive_attachment_presence_matches",
     "fenced_timeout::revive_rules::ReviveAttachment",

@@ -118,7 +118,31 @@ pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, cur
     let actual = revive_participant_matches(
         "sandbox", planned, Some(("sandbox", ReviveParticipant { sequence: current, ..planned })),
     );
-    assert(actual <==> sequence == current); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+    proof! { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
+    let wrong_parent = revive_participant_matches("sandbox", planned, Some(("foreign", planned)));
+    assert((actual <==> sequence == current) && !wrong_parent); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
+pub fn revive_publication_selects_the_first_actual_agent(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        same_revive_participant_position, select_revive_publication_agent, ReviveParticipant,
+    };
+
+    proof! { reveal_strlit("one"); reveal_strlit("other"); }
+    let planned = ReviveParticipant {
+        id: "one", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence: 3, generation: Some(8),
+    };
+    let stale = ReviveParticipant { sequence: 2, ..planned };
+    let foreign = ReviveParticipant { id: "other", ..planned };
+    let same = same_revive_participant_position(planned, planned);
+    let changed = same_revive_participant_position(planned, stale);
+    assert(same && !changed); // checks revive_participant_position_rule with revive_client::revive_publication_selects_the_first_actual_agent in fenced_timeout::retained_revive::revive_publication_checks_first_matching_agent_without_fallthrough
+
+    let refused = select_revive_publication_agent(planned, &[(stale, first), (planned, second)]);
+    let accepted = select_revive_publication_agent(planned, &[(foreign, first), (planned, second)]);
+    let duplicate = select_revive_publication_agent(planned, &[(planned, first), (planned, second)]);
+    assert(refused is None && accepted == Some(second) && duplicate == Some(first)); // checks revive_publication_agent_rule with revive_client::revive_publication_selects_the_first_actual_agent in fenced_timeout::retained_revive::revive_publication_checks_first_matching_agent_without_fallthrough
 }
 
 pub fn revive_publication_checks_the_final_participant_and_count() {

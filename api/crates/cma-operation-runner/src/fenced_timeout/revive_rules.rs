@@ -191,8 +191,18 @@ pub fn revive_participant_matches(
     let Some((parent, current)) = current else {
         return false;
     };
-    parent == sandbox
-        && current.id == planned.id
+    parent == sandbox && same_revive_participant_position(planned, current)
+}
+
+/// Rule — Compare every recorded Agent position field using the original conversation cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_participant_position_rule(planned, current, accepted),
+))]
+pub fn same_revive_participant_position(
+    planned: ReviveParticipant<'_>,
+    current: ReviveParticipant<'_>,
+) -> bool {
+    current.id == planned.id
         && current.owner == planned.owner
         && current.workspace == planned.workspace
         && current.worktree == planned.worktree
@@ -203,6 +213,30 @@ pub fn revive_participant_matches(
         }
         && current.sequence == planned.sequence
         && current.generation == planned.generation
+}
+
+/// Rule — Select the first row with the admitted Agent ID only when its full position matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures revive_publication_agent_rule(planned, rows@, selected),
+))]
+pub fn select_revive_publication_agent<'a, A>(
+    planned: ReviveParticipant<'_>,
+    rows: &[(ReviveParticipant<'_>, &'a A)],
+) -> Option<&'a A> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= rows@.len(),
+        forall|i: int| 0 <= i < index ==> (#[trigger] rows@[i]).0.id@ != planned.id@,
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        let (current, agent) = rows[index];
+        if current.id == planned.id {
+            return if same_revive_participant_position(planned, current) { Some(agent) } else { None };
+        }
+        index += 1;
+    }
+    None
 }
 
 // Rule — Qualify the full retained receipt roster against the paused Agent map and its exact cardinality.

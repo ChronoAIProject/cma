@@ -430,12 +430,36 @@ pub open spec fn revive_participant_relation(
 ) -> bool {
     current matches Some((parent, row))
         && parent@ == sandbox@
-        && (row.id@, row.owner@, row.workspace@, row.worktree@)
+        && revive_participant_position_relation(planned, row)
+}
+
+pub open spec fn revive_participant_position_relation(
+    planned: ReviveParticipant, row: ReviveParticipant,
+) -> bool {
+    (row.id@, row.owner@, row.workspace@, row.worktree@)
             == (planned.id@, planned.owner@, planned.workspace@, planned.worktree@)
         && (row.revision, row.sequence, row.generation)
             == (planned.revision, planned.sequence, planned.generation)
         && (row.conversation matches Some(actual)
             && planned.conversation matches Some(expected) && actual@ == expected@)
+}
+
+pub open spec fn revive_participant_position_rule(
+    planned: ReviveParticipant, row: ReviveParticipant, accepted: bool,
+) -> bool {
+    accepted <==> revive_participant_position_relation(planned, row)
+}
+
+pub open spec fn revive_publication_agent_rule<A>(
+    planned: ReviveParticipant, rows: Seq<(ReviveParticipant, &A)>, selected: Option<&A>,
+) -> bool {
+    ||| selected is None && (forall|index: int| 0 <= index < rows.len()
+        ==> (#[trigger] rows[index]).0.id@ != planned.id@)
+    ||| exists|index: int| 0 <= index < rows.len() && (#[trigger] rows[index]).0.id@ == planned.id@
+        && (forall|earlier: int| 0 <= earlier < index ==> (#[trigger] rows[earlier]).0.id@ != planned.id@)
+        && (if revive_participant_position_relation(planned, rows[index].0) {
+            selected == Some(rows[index].1)
+        } else { selected is None })
 }
 
 pub open spec fn revive_participant_matches_rule(

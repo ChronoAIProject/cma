@@ -57,6 +57,32 @@ fn revive_agent_publication_preserves_receipt_generation_and_log_tail() {
 }
 
 #[test]
+fn revive_publication_checks_first_matching_agent_without_fallthrough() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        same_revive_participant_position, select_revive_publication_agent, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "worktree",
+        revision: 9,
+        conversation: Some("retained"),
+        sequence: 33,
+        generation: Some(4),
+    };
+    let stale = ReviveParticipant { sequence: 32, ..planned };
+    let unrelated = ReviveParticipant { id: "unrelated", ..planned };
+    assert!(same_revive_participant_position(planned, planned));
+    assert!(!same_revive_participant_position(planned, stale));
+    assert_eq!(select_revive_publication_agent(planned, &[(stale, &1), (planned, &2)]), None);
+    assert_eq!(select_revive_publication_agent(planned, &[(unrelated, &1), (planned, &2)]), Some(&2));
+    assert_eq!(select_revive_publication_agent(planned, &[(planned, &1), (planned, &2)]), Some(&1));
+    assert_eq!(select_revive_publication_agent(planned, &[(unrelated, &1)]), None);
+}
+
+#[test]
 fn revive_dispatch_refuses_missing_or_changed_payload_receiver() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_payload_receiver_matches, ReviveReceiverIdentity,

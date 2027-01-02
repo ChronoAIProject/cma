@@ -10,6 +10,7 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, Result};
 use serde::Serialize;
+use cma_operation_runner::fenced_timeout::revive_rules::ReviveParticipant;
 
 use super::reopen_rules::{self, native_reopen_choices};
 use super::tombstones::bind_tombstones;
@@ -102,16 +103,32 @@ pub(crate) struct RetainedAgentPosition {
 }
 
 impl RetainedAgentPosition {
-    pub(super) fn matches(&self, current: &Agent) -> bool {
-        current.id == self.id
-            && current.owner == self.owner
-            && current.workspace_id == self.workspace_id
-            && current.worktree_id == self.worktree_id
-            && current.revision == self.revision
-            && current.conversation.conversation_id.as_deref()
-                == Some(self.conversation_id.as_str())
-            && current.conversation.last_seq == self.last_seq
-            && current.conversation.runtime_generation == self.runtime_generation
+    // formal: no decision — Borrow the exact position recorded with the original reopen batch.
+    pub(super) fn publication_position(&self) -> ReviveParticipant<'_> {
+        ReviveParticipant {
+            id: self.id.as_str(),
+            owner: self.owner.as_str(),
+            workspace: self.workspace_id.as_str(),
+            worktree: self.worktree_id.as_str(),
+            revision: self.revision,
+            conversation: Some(self.conversation_id.as_str()),
+            sequence: self.last_seq,
+            generation: self.runtime_generation,
+        }
+    }
+}
+
+// formal: no decision — Borrow the persisted Agent position before publication.
+pub(super) fn agent_publication_position(agent: &Agent) -> ReviveParticipant<'_> {
+    ReviveParticipant {
+        id: agent.id.as_str(),
+        owner: agent.owner.as_str(),
+        workspace: agent.workspace_id.as_str(),
+        worktree: agent.worktree_id.as_str(),
+        revision: agent.revision,
+        conversation: agent.conversation.conversation_id.as_deref(),
+        sequence: agent.conversation.last_seq,
+        generation: agent.conversation.runtime_generation,
     }
 }
 

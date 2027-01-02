@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -455,4 +455,3 @@
+ ) -> bool {
+-    ||| selected is None && (forall|index: int| 0 <= index < rows.len()
+-        ==> (#[trigger] rows[index]).0.id@ != planned.id@)
++    ||| selected is None
+     ||| exists|index: int| 0 <= index < rows.len() && (#[trigger] rows[index]).0.id@ == planned.id@
