@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "imports": [
+    {
+      "caller": "layer2_core",
+      "caller_kind": "lib",
+      "alias": "layer3_adapter",
+      "package": "layer3-adapter",
+      "version": "0.1.0",
+      "library": "layer3_adapter",
+      "crate_types": ["lib"],
+      "features": []
+    }
+  ]
+}

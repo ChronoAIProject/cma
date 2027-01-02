@@ -4,6 +4,16 @@
     {
       "caller": "layer3_adapter",
       "caller_kind": "lib",
+      "alias": "cma_runtime_wire",
+      "package": "cma-runtime-wire",
+      "version": "0.1.0",
+      "library": "cma_runtime_wire",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "layer3_adapter",
+      "caller_kind": "lib",
       "alias": "cma_sandbox_adapter",
       "package": "cma-sandbox-adapter",
       "version": "0.1.0",
