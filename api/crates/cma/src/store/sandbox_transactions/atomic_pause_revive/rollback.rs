@@ -3,6 +3,10 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_terminal, SettledCommit, StagedTerminal,
+};
+use cma_operation_runner::fenced_timeout::revive_rules::revive_restore_pin;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
@@ -33,7 +37,7 @@ impl MongoSandboxStore {
         use crate::store::outbox_debts::{
             CredentialTarget, DebtResource, DebtWriter, Origin, PendingIntent, WriterError,
         };
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
         use crate::store::sandbox_transactions::ReviveIssuanceDisposition;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -92,6 +96,16 @@ impl MongoSandboxStore {
                 };
             };
             let previous = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            if revive_restore_pin(
+                previous
+                    .lifecycle
+                    .home_restore
+                    .as_deref()
+                    .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+                &ctx.lease.op_id,
+            ) {
+                return Ok(Confirmed::Superseded);
+            }
             let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
             let mut credential_target = None;
             if let Some(generation) =
@@ -232,21 +246,21 @@ impl MongoSandboxStore {
             Ok(Confirmed::Applied(()))
         }
         .await;
-        let result = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(write)) => {
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Confirmed::Applied(()),
-                    CommitOutcome::Unknown(error) => {
+        let result = match staged_terminal(staged, terminal) {
+            StagedTerminal::Commit(write) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Confirmed::Applied(()),
+                    SettledCommit::ReadBack(error) => {
                         phases
                             .confirm_terminal_commit(&session, &write, error)
                             .await?
                     }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    SettledCommit::Unavailable(error) => {
                         return Err(db_unavailable(error));
                     }
                 }
             }
-            (outcome, _) => {
+            StagedTerminal::Abort(outcome) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }

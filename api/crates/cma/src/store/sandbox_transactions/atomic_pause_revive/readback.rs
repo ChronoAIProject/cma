@@ -7,6 +7,7 @@ use cma_core_store::retained_provider_readback::{
     provider_row_matches_target, read_provider_row, verified_revive_source,
     revive_readback_rules::{
         compared_lease, retained_custody, retained_read_guard, retained_target,
+        revive_input_generation_matches, revive_input_start_allowed, revive_worktree_assignment_matches,
         RetainedCustody, RetainedReadGuard, RetainedTarget,
     },
 };
@@ -79,7 +80,6 @@ impl MongoSandboxStore {
         status: SandboxStatus,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
         use crate::store::work_schema::sandbox_phase_filter;
 
         let guard = retained_read_guard(
@@ -102,25 +102,9 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let target = row
-            .get("op_quiescence_target")
-            .cloned()
-            .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !provider_row_matches_target(
-            &row,
-            (ctx.attempt, ctx.runtime_generation),
-            target.as_ref(),
-            &ctx.quiescence_target,
-            |recorded, requested| recorded == requested,
-        ) {
+        let Some(sandbox) = decode_retained_provider_row(&row, ctx)? else {
             return Ok(None);
-        }
-        let sandbox = read_sandbox(&row)?;
-        match retained_custody(sandbox.in_flight_operation(), &ctx.lease) {
-            RetainedCustody::Held(_) => {}
-            RetainedCustody::Missing => return Err(SandboxStoreError::Conflict),
-            RetainedCustody::Superseded => return Ok(None),
-        }
+        };
         Ok(Some((sandbox, row)))
     }
 
@@ -148,17 +132,12 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use crate::store::worktrees::read_worktree;
-        use layer2_core::sandbox::WorktreeStatus;
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !revive_input_start_allowed(&ctx.resource, ctx.lease.op_kind, ctx.lease.phase) {
             return Ok(None);
         }
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
@@ -186,7 +165,10 @@ impl MongoSandboxStore {
             };
             let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
             verified_revive_source(&sandbox, &row).map_err(ApplyError::Domain)?;
-            if sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation {
+            if !revive_input_generation_matches(
+                sandbox.lifecycle.runtime_generation_high_water,
+                ctx.runtime_generation,
+            ) {
                 return Err(corrupt(
                     "Op 7 pins disagree with the retained runtime".into(),
                 ));
@@ -226,9 +208,11 @@ impl MongoSandboxStore {
                     .map_err(ApplyError::Driver)?
                     .ok_or_else(conflict)?;
                 let worktree = read_worktree(&row).map_err(ApplyError::Domain)?;
-                if worktree.status != WorktreeStatus::Ready
-                    || worktree.agent_id.as_ref() != Some(&agent.id)
-                {
+                if !revive_worktree_assignment_matches(
+                    worktree.status,
+                    worktree.agent_id.as_ref().map(|assigned| assigned.as_str()),
+                    agent.id.as_str(),
+                ) {
                     return Err(conflict());
                 }
                 slots.push((agent, worktree));
@@ -287,6 +271,35 @@ pub(super) fn read_revive_authority(
     check_revive_publication(row, &sandbox, &dispatch, generation, payload_sha256)
         .map_err(ApplyError::Domain)?;
     Ok((sandbox, dispatch))
+}
+
+// formal: core — Qualify the counters, decoded target and exact renewable lease shared by both read paths. | retained_provider_readback::revive_readback_rules::retained_custody
+pub(super) fn decode_retained_provider_row(
+    row: &Document,
+    ctx: &OperationContext,
+) -> Result<Option<Sandbox>, SandboxStoreError> {
+    use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+
+    let target = row
+        .get("op_quiescence_target")
+        .cloned()
+        .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
+    if !provider_row_matches_target(
+        row,
+        (ctx.attempt, ctx.runtime_generation),
+        target.as_ref(),
+        &ctx.quiescence_target,
+        |recorded, requested| recorded == requested,
+    ) {
+        return Ok(None);
+    }
+    let sandbox = read_sandbox(row)?;
+    match retained_custody(sandbox.in_flight_operation(), &ctx.lease) {
+        RetainedCustody::Held(_) => {}
+        RetainedCustody::Missing => return Err(SandboxStoreError::Conflict),
+        RetainedCustody::Superseded => return Ok(None),
+    }
+    Ok(Some(sandbox))
 }
 
 // formal: blocked — Compare the aggregate with only an exact renewed lease substituted. | BSON decoding and aggregate equality | cma_core_store::retained_provider_readback::revive_readback_rules::compared_lease selects the lease to substitute before comparing the full decoded Sandbox. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit

@@ -7,12 +7,13 @@ use cma_am_mongo_primitives::guarded::{
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
     retained_target, RetainedTarget,
 };
+use cma_core_store::retained_provider_readback::rules::expected_forward_permit as forward_identity;
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
     dispatch_open, qualified_permit_route, stored_permit_use,
     PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
 };
 use cma_core_store::retained_provider_readback::{
-    check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
+    check_pause_provider_source, check_provider_permit, provider_image_matches,
     read_forward_provider_permit, ExpectedProviderPermit,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
@@ -55,7 +56,7 @@ impl MongoSandboxStore {
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
-    // formal: blocked — Route the pinned runtime and validate its Home before reading the retained permit. | MongoDB driver | cma_core_store::retained_provider_readback::revive_readback_rules::retained_target selects the original Pause runtime before the guarded read and typed permit check. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
+    // formal: core — Route the pinned runtime and validate its Home before reading the retained permit. | retained_provider_readback::revive_readback_rules::retained_target
     pub(crate) async fn read_pause_suspend_replay(
         &self,
         ctx: &OperationContext,
@@ -102,6 +103,95 @@ impl MongoSandboxStore {
             .await
     }
 
+    /// Recheck current credit for the exact permit just before sending Resume.
+    // formal: core — Require executing custody and the original Resume permit before reading the stored payer's credit on that snapshot. | retained_provider_readback::revive_readback_rules::retained_read_guard
+    pub(crate) async fn check_retained_revive_start(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        outgoing: &RuntimeTransitionPermit,
+    ) -> Result<(), SandboxStoreError> {
+        use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+        use crate::store::work_schema::sandbox_phase_filter;
+        use cma_core_store::retained_provider_readback::revive_readback_rules::{
+            retained_read_guard, RetainedReadGuard,
+        };
+        use cma_core_store::retained_provider_readback::{
+            check_revive_provider_source, check_revive_resume_slot,
+        };
+        use layer2_core::sandbox::lifecycle::OpExecPhase;
+
+        let Some(preflight) = self
+            .fresh_runtime_credit(&expected.owner)
+            .await
+            .map_err(db_unavailable)?
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            retained_read_guard(
+                &ctx.resource,
+                ctx.lease.op_kind,
+                MajorOpKind::ReviveSandbox,
+                ctx.lease.phase,
+            ),
+            RetainedReadGuard::BeforeDeadline
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let Some(RetainedTarget::Revive(allocation)) =
+            retained_target(ctx.lease.op_kind, &ctx.quiescence_target, ctx.runtime_generation)
+        else {
+            return Err(SandboxStoreError::Conflict);
+        };
+        let phase = sandbox_phase_filter(
+            SandboxStatus::Reviving.as_str(),
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )?;
+        let mut session = GuardedSession::new(
+            self.client.start_session().await.map_err(db_unavailable)?,
+            true,
+        );
+        cma_kit_mongo::session::start_snapshot_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let checked = async {
+            let row = self
+                .sandboxes
+                .find_one(doc! {"$and": [phase, executing_before_deadline()]})
+                .session(&mut *session)
+                .await
+                .map_err(db_unavailable)?
+                .ok_or(SandboxStoreError::Conflict)?;
+            let parent = super::readback::decode_retained_provider_row(&row, ctx)?
+                .ok_or(SandboxStoreError::Conflict)?;
+            if !retained_snapshot_matches(&row, expected).map_err(super::domain_error)? {
+                return Err(SandboxStoreError::Conflict);
+            }
+            check_revive_provider_source(&parent, &row, &allocation)?;
+            let source = parent
+                .retained_runtime_binding()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let key = ctx.keys().supervisor_operation_key("revive.resume");
+            let permit = expected_forward_permit(
+                &parent,
+                source,
+                key.as_str(),
+                RuntimeTransitionAction::Resume,
+            )?;
+            check_revive_resume_slot(&row, &permit, outgoing)?;
+            self.check_fresh_runtime_credit(&mut session, &parent, Some(&preflight))
+                .await
+                .map_err(db_unavailable)?
+        }
+        .await;
+        let mut session = session.disarm();
+        let ended = session.abort_guarded().await.map_err(db_unavailable);
+        checked.and(ended)
+    }
+
     pub(crate) async fn retained_revive_rollback_permit(
         &self,
         ctx: &OperationContext,
@@ -112,7 +202,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: blocked — Qualify the request and route before reading or settling the exact retained permit. | MongoDB transaction | cma_core_store::retained_provider_readback::transition_permit_rules::qualified_permit_route selects the route and cma_core_store::retained_provider_readback::transition_permit_rules::stored_permit_use selects how to use the locked permit. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
+    // formal: core — Qualify the request and route before reading or settling the exact retained permit. | retained_provider_readback::transition_permit_rules::qualified_permit_route
     async fn retained_permit(
         &self,
         ctx: &OperationContext,
@@ -252,18 +342,21 @@ impl MongoSandboxStore {
             if dispatch_open(ctx.lease.phase) {
                 replay.insert("$and", [executing_before_deadline()]);
             }
-            replay.insert(
-                field,
-                bson::serialize_to_bson(permit)
-                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-            );
-            Ok(replay)
+            let encoded = bson::serialize_to_bson(permit)
+                .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?;
+            replay.insert(field, encoded.clone());
+            let evidence = (ctx.lease.op_kind == MajorOpKind::ReviveSandbox)
+                .then_some(super::settlement::PermitCommitEvidence {
+                    field,
+                    permit: encoded,
+                });
+            Ok((replay, evidence))
         })
         .await
     }
 }
 
-// formal: blocked — Decode the original permit and check its actual provider coordinates before returning it. | BSON decoding | Pass the operation key, action, runtime generation and stored controller UID to the readback that calls cma_core_store::retained_provider_readback::rules::provider_permit_matches. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
+// formal: core — Decode the original permit and check its actual provider coordinates before returning it. | retained_provider_readback::rules::provider_permit_matches
 fn read_forward_permit(
     ctx: &OperationContext,
     sandbox: &Sandbox,
@@ -272,6 +365,18 @@ fn read_forward_permit(
     action: RuntimeTransitionAction,
     effect: &str,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
+    let key = ctx.keys().supervisor_operation_key(effect);
+    let expected = expected_forward_permit(sandbox, source, key.as_str(), action)?;
+    read_forward_provider_permit(row, &expected)
+}
+
+// formal: core — Project the original effect key and admitted provider identity into the permit check. | retained_provider_readback::rules::expected_forward_permit
+fn expected_forward_permit<'a>(
+    sandbox: &'a Sandbox,
+    source: &'a layer2_core::sandbox::RuntimeBinding,
+    operation_id: &'a str,
+    action: RuntimeTransitionAction,
+) -> Result<ExpectedProviderPermit<'a>, SandboxStoreError> {
     let native = sandbox
         .lifecycle
         .home
@@ -279,15 +384,11 @@ fn read_forward_permit(
         .and_then(|home| home.receipt.as_ref())
         .and_then(|receipt| receipt.native_authority.as_ref())
         .ok_or(SandboxStoreError::Conflict)?;
-    let key = ctx.keys().supervisor_operation_key(effect);
-    read_forward_provider_permit(
-        row,
-        &ExpectedProviderPermit {
-            operation_id: key.as_str(),
-            action: permit_action(action),
-            runtime_id: &source.runtime_id,
-            generation: source.provision_generation,
-            controller_uid: &native.sandbox_uid,
-        },
-    )
+    Ok(forward_identity(
+        operation_id,
+        action,
+        &source.runtime_id,
+        source.provision_generation,
+        &native.sandbox_uid,
+    ))
 }

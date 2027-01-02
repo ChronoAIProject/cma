@@ -1,7 +1,17 @@
+use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
+use cma_operation_runner::fenced_timeout::{
+    revive::{resume_retained, RetainedRevivePort},
+    revive_rules::{
+        resume_needs_stopped_predecessor, retained_home_resume_permit_matches,
+        revive_boot_allowed, revive_inspection_route, revive_payload_receiver_matches, ReviveBoot,
+        ReviveInspection, ReviveInspectionRoute, ReviveReceiverIdentity,
+    },
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
 use super::super::fenced_timeout::{OperationContext, PhaseBError};
@@ -10,28 +20,204 @@ use super::support::RetainedEffectError;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
 
 /// The durable dispatch and the outbound payload must name the same receiver.
+// formal: core — Compare the actual observation and batch provenance; materialize the accepted receiver. | fenced_timeout::revive_rules::revive_payload_receiver_matches
 pub(super) fn revive_receiver_identity(
     batch: &super::reopen_owned::RetainedReopenBatch,
     observed: &RuntimeStatus,
 ) -> Result<layer3_adapter::wire::v4::RuntimeIdentity, RetainedEffectError> {
-    let identity = layer3_adapter::wire::v4::RuntimeIdentity {
-        sandbox_id: observed.sandbox_id.clone(),
-        generation: observed.generation,
-        home_identity: observed.home_identity.clone(),
-        boot_id: observed.boot_id.clone(),
-    };
-    if batch
+    let planned = batch
         .request()
         .provenance
         .as_ref()
-        .is_none_or(|provenance| provenance.runtime != identity)
-    {
+        .map(|provenance| ReviveReceiverIdentity {
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            home: &provenance.runtime.home_identity,
+            boot: &provenance.runtime.boot_id,
+        });
+    let observed = ReviveReceiverIdentity {
+        sandbox: &observed.sandbox_id,
+        generation: observed.generation,
+        home: &observed.home_identity,
+        boot: &observed.boot_id,
+    };
+    if !revive_payload_receiver_matches(observed, planned) {
         return Err(AdapterError::Rejected(
             "Revive payload receiver differs from verified boot".into(),
         )
         .into());
     }
-    Ok(identity)
+    Ok(layer3_adapter::wire::v4::RuntimeIdentity {
+        sandbox_id: observed.sandbox.to_owned(),
+        generation: observed.generation,
+        home_identity: observed.home.to_owned(),
+        boot_id: observed.boot.to_owned(),
+    })
+}
+
+struct RetainedReviveEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a crate::store::MongoSandboxStore,
+    ctx: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    previous: &'a RuntimeAdoptionRequest,
+    previous_boot: Option<&'a str>,
+    home_identity: &'a str,
+    funded_until: Option<u64>,
+}
+
+impl RetainedRevivePort for RetainedReviveEffects<'_> {
+    type Target = RuntimeAdoptionRequest;
+    type Dispatch = ReviveBatchDispatch;
+    type Launch = RuntimeProvisionRequest;
+    type Permit = RuntimeTransitionPermit;
+    type Receipt = (RuntimeHandle, RuntimeStatus);
+    type Error = RetainedEffectError;
+
+    // formal: no decision — Project scoped Resume permit presence.
+    fn has_resume_permit(&self) -> Result<bool, Self::Error> {
+        crate::sandbox::worker::revive_resume_replay_permit(self.ctx)
+            .map(|permit| permit.is_some())
+            .map_err(super::support::retained_scope_error)
+    }
+
+    // formal: no decision — Project the authoritative stopped predecessor observation.
+    fn has_stopped_predecessor(&self) -> Result<bool, Self::Error> {
+        crate::sandbox::worker::stopped_sandbox_provider(self.ctx)
+            .map(|stopped| stopped.is_some())
+            .map_err(super::support::retained_scope_error)
+    }
+
+    // formal: core — Supply the original retained dispatch including its exact runtime and boot. | MongoSandboxStore::read_revive_receiver_dispatch
+    async fn dispatch(&self) -> Result<Option<Self::Dispatch>, Self::Error> {
+        self.store
+            .read_revive_receiver_dispatch(self.ctx)
+            .await
+            .map_err(super::support::retained_store_error)
+    }
+
+    // formal: core — Qualify the actual provider inspection and use the embedded status or read status as ordered. | fenced_timeout::revive_rules::revive_inspection_route
+    async fn inspect_dispatched(
+        &self,
+        target: &Self::Target,
+        dispatch: &Self::Dispatch,
+    ) -> Result<Self::Receipt, Self::Error> {
+        let adapter = &self.worker.dependencies.adapter;
+        let inspected = adapter
+            .inspect_runtime(target)
+            .await?
+            .ok_or_else(|| AdapterError::Unavailable("retained runtime not observed".into()))?;
+        let observed = inspected.observation;
+        let handle = observed.handle;
+        let route = revive_inspection_route(
+            self.previous.handle.as_str(),
+            &dispatch.runtime_id,
+            self.sandbox.id.as_str(),
+            self.ctx.runtime_generation,
+            ReviveInspection {
+                handle: handle.as_str(),
+                sandbox: &observed.sandbox_id,
+                generation: observed.generation,
+                running: observed.lifecycle.is_running(),
+            },
+            inspected.status,
+        );
+        let status = match route {
+            ReviveInspectionRoute::Refuse => {
+                return Err(AdapterError::Rejected("retained runtime identity changed".into()).into());
+            }
+            ReviveInspectionRoute::UseObserved(status) => status,
+            ReviveInspectionRoute::ReadStatus => adapter.runtime_status(&handle).await?,
+        };
+        Ok((handle, status))
+    }
+
+    // formal: no decision — Preserve the admitted spec, runtime generation and funding.
+    fn prepare_resume(&self, target: Self::Target) -> Self::Launch {
+        let mut request = RuntimeProvisionRequest::new(self.ctx.runtime_generation, target.spec);
+        request.funded_until = self.funded_until;
+        request
+    }
+
+    // formal: core — Reserve or read the original exact Resume permit. | SandboxWorker::retained_transition_permit
+    async fn reserve_resume(&self) -> Result<Self::Permit, Self::Error> {
+        self.worker
+            .retained_transition_permit(
+                self.store,
+                self.ctx,
+                self.sandbox,
+                self.previous,
+                RuntimeTransitionAction::Resume,
+                "revive.resume",
+            )
+            .await
+    }
+
+    // formal: core — Check the current payer against the stored Resume permit. | MongoSandboxStore::check_retained_revive_start
+    async fn check_start(&self, permit: &Self::Permit) -> Result<(), Self::Error> {
+        self.store
+            .check_retained_revive_start(self.ctx, self.sandbox, permit)
+            .await
+            .map_err(super::support::retained_store_error)
+    }
+
+    // formal: core — Check the same operation's current local placement. | require_provider_placement
+    fn check_placement(&self) -> Result<(), Self::Error> {
+        require_provider_placement(self.ctx)
+    }
+
+    // formal: core — Read status only for the exact resumed handle. | cma_core_store::rules::retained_text
+    async fn resume(
+        &self,
+        launch: Self::Launch,
+        permit: Self::Permit,
+    ) -> Result<Self::Receipt, Self::Error> {
+        let adapter = &self.worker.dependencies.adapter;
+        let handle = adapter
+            .resume_runtime_with_permit(self.previous, &launch, &permit)
+            .await?;
+        if cma_core_store::rules::retained_text(
+            Some(handle.as_str()),
+            self.previous.handle.as_str(),
+        )
+        .is_err()
+        {
+            return Err(
+                AdapterError::Rejected("Op 7 changed the retained runtime handle".into()).into()
+            );
+        }
+        let status = adapter.runtime_status(&handle).await?;
+        Ok((handle, status))
+    }
+
+    // formal: core — Validate the provider status then compare its actual boot and readiness. | fenced_timeout::revive_rules::revive_boot_allowed
+    fn verify_successor(
+        &self,
+        dispatch: Option<&Self::Dispatch>,
+        (handle, status): Self::Receipt,
+    ) -> Result<Self::Receipt, Self::Error> {
+        status
+            .validate_for(&layer3_adapter::RuntimeStatusRequest {
+                sandbox_id: self.sandbox.id.to_string(),
+                generation: self.ctx.runtime_generation,
+                home_identity: self.home_identity.to_owned(),
+            })
+            .map_err(AdapterError::from)?;
+        if !revive_boot_allowed(
+            self.previous_boot,
+            dispatch.map(|record| record.boot_id.as_str()),
+            ReviveBoot {
+                id: &status.boot_id,
+                installation_ready: status.installation_ready,
+                restore_pending: status.restore_pending,
+            },
+        ) {
+            return Err(AdapterError::Rejected(
+                "Op 7 successor boot did not confirm the retained home".into(),
+            ).into());
+        }
+        Ok((handle, status))
+    }
 }
 
 #[path = "revive_predecessor.rs"]
@@ -138,92 +324,17 @@ impl SandboxWorker {
             Some(binding.runtime_version.as_str()),
             "Op 7 must launch the recorded image",
         );
-        let adapter = &self.dependencies.adapter;
-        // Fresh unlaunched claims already proved both permit and dispatch absent
-        // in Mongo during `prove_stopped_without_revive_launch`.
-        let unlaunched_fresh = crate::sandbox::worker::revive_resume_replay_permit(ctx)
-            .map_err(super::support::retained_scope_error)?
-            .is_none()
-            && crate::sandbox::worker::stopped_sandbox_provider(ctx)
-                .map_err(super::support::retained_scope_error)?
-                .is_some();
-        let dispatched = if unlaunched_fresh {
-            None
-        } else {
-            store
-                .read_revive_receiver_dispatch(ctx)
-                .await
-                .map_err(super::support::retained_store_error)?
+        let effects = RetainedReviveEffects {
+            worker: self,
+            store,
+            ctx,
+            sandbox,
+            previous: &previous,
+            previous_boot: binding.boot_id.as_deref(),
+            home_identity: &home.home_identity,
+            funded_until,
         };
-        let (handle, status) = if let Some(dispatch) = &dispatched {
-            // A replay may land on a worker still caching the suspended generation
-            // under this same handle. Prove the successor before reading status.
-            let Some(inspected) = adapter.inspect_runtime(&successor).await? else {
-                return Err(
-                    AdapterError::Unavailable("retained runtime not observed".into()).into(),
-                );
-            };
-            let handle = inspected.observation.handle;
-            if handle != previous.handle
-                || handle.0 != dispatch.runtime_id
-                || inspected.observation.generation != generation
-                || inspected.observation.sandbox_id != sandbox.id.as_str()
-                || !inspected.observation.lifecycle.is_running()
-            {
-                return Err(
-                    AdapterError::Rejected("retained runtime identity changed".into()).into(),
-                );
-            }
-            let status = match inspected.status {
-                Some(status) => status,
-                None => adapter.runtime_status(&handle).await?,
-            };
-            (handle, status)
-        } else {
-            let mut successor = RuntimeProvisionRequest::new(generation, successor.spec);
-            successor.funded_until = funded_until;
-            let permit = self
-                .retained_transition_permit(
-                    store,
-                    ctx,
-                    sandbox,
-                    &previous,
-                    layer3_adapter::RuntimeTransitionAction::Resume,
-                    "revive.resume",
-                )
-                .await?;
-            require_provider_placement(ctx)?;
-            let handle = adapter
-                .resume_runtime_with_permit(&previous, &successor, &permit)
-                .await?;
-            if handle != previous.handle {
-                return Err(AdapterError::Rejected(
-                    "Op 7 changed the retained runtime handle".into(),
-                )
-                .into());
-            }
-            let status = adapter.runtime_status(&handle).await?;
-            (handle, status)
-        };
-        status
-            .validate_for(&layer3_adapter::RuntimeStatusRequest {
-                sandbox_id: sandbox.id.to_string(),
-                generation,
-                home_identity: home.home_identity.clone(),
-            })
-            .map_err(AdapterError::from)?;
-        if !status.installation_ready
-            || status.restore_pending
-            || binding.boot_id.as_ref() == Some(&status.boot_id)
-            || dispatched
-                .as_ref()
-                .is_some_and(|dispatch| dispatch.boot_id != status.boot_id)
-        {
-            return Err(AdapterError::Rejected(
-                "Op 7 successor boot did not confirm the retained home".into(),
-            )
-            .into());
-        }
+        let (handle, status) = resume_retained(&effects, successor).await?;
         tracing::info!(
             sandbox_id = %sandbox.id,
             operation_id = %ctx.lease.op_id,
@@ -238,6 +349,7 @@ impl SandboxWorker {
         Ok((handle, status))
     }
 
+    // formal: blocked — Read the stopped predecessor only for a fresh Resume and verify its exact provider version before reserving. | Provider effects and MongoDB session | resume_needs_stopped_predecessor and retained_home_resume_permit_matches guard the observation and permit. | sandbox::worker_tests::lifecycle_queue_tests::provider_replay_tests::fresh_resume_requires_stopped_provider_before_reserving_a_permit
     pub(super) async fn retained_transition_permit(
         &self,
         store: &crate::store::MongoSandboxStore,
@@ -251,15 +363,13 @@ impl SandboxWorker {
             fenced_timeout::Confirmed, pause_suspend_replay_permit, revive_resume_replay_permit,
             stopped_sandbox_provider,
         };
-        use layer3_adapter::RuntimeTransitionAction;
-
         require_provider_placement(ctx)?;
         let scoped_replay = match action {
             RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
             RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
         }
         .map_err(super::support::retained_scope_error)?;
-        let stopped = if action == RuntimeTransitionAction::Resume && scoped_replay.is_none() {
+        let stopped = if resume_needs_stopped_predecessor(action, scoped_replay.as_ref()) {
             Some(
                 stopped_sandbox_provider(ctx)
                     .map_err(super::support::retained_scope_error)?
@@ -292,9 +402,10 @@ impl SandboxWorker {
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
         if let Some(stopped) = &stopped {
-            if proposed.controller_uid != stopped.uid
-                || proposed.resource_version != stopped.resource_version
-            {
+            if !retained_home_resume_permit_matches(
+                (&stopped.uid, &stopped.resource_version),
+                (&proposed.controller_uid, &proposed.resource_version),
+            ) {
                 return Err(AdapterError::Rejected(
                     "Op 7 retained provider revision changed before Resume admission".into(),
                 )

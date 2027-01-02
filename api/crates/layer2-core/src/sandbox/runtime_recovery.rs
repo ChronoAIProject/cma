@@ -12,14 +12,14 @@ impl Sandbox {
         format!("runtime-loss:{}:{revision}", self.id)
     }
 
+    // formal: core — Match the exact Sandbox, lease operation and admitted revision. | lease::runtime_loss::runtime_loss_revive
     pub fn is_runtime_loss_revive(&self, lease: &ActiveOpLease) -> bool {
-        lease.op_kind == MajorOpKind::ReviveSandbox
-            && lease.op_id.rsplit_once(':').is_some_and(|(_, revision)| {
-                revision.parse::<u64>().is_ok_and(|revision| {
-                    revision <= self.revision
-                        && lease.op_id == self.runtime_loss_operation_id(revision)
-                })
-            })
+        cma_sandbox_domain::lease::runtime_loss::runtime_loss_revive(
+            lease.op_kind,
+            self.id.as_str().as_bytes(),
+            lease.op_id.as_bytes(),
+            self.revision,
+        )
     }
 
     pub(super) fn runtime_loss_retains_home(&self) -> bool {

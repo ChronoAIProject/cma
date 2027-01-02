@@ -4,9 +4,12 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::revive_dispatch_rules::{
+    revive_dispatch_authorized, revive_dispatch_readback, ReviveDispatchFacts,
+};
+use cma_core_store::retained_provider_readback::rules::expected_forward_permit;
 use cma_core_store::retained_provider_readback::{
-    check_provider_permit, decode_revive_dispatch, encode_revive_dispatch, permit_action,
-    provider_image_matches, ExpectedProviderPermit,
+    check_provider_permit, decode_revive_dispatch, encode_revive_dispatch,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -109,21 +112,23 @@ impl MongoSandboxStore {
             .and_then(|home| home.receipt.as_ref())
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
-        if !valid_revive_dispatch(ctx, &sandbox, &dispatch)
-            || !provider_image_matches(row, &source.runtime_version)
-        {
+        if !revive_dispatch_readback(
+            &revive_dispatch_facts(ctx, &sandbox, &dispatch),
+            row.get_str("runtime_image").ok(),
+            &source.runtime_version,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let key = ctx.keys().supervisor_operation_key("revive.resume");
         check_provider_permit(
             &permit,
-            &ExpectedProviderPermit {
-                operation_id: key.as_str(),
-                action: permit_action(RuntimeTransitionAction::Resume),
-                runtime_id: &source.runtime_id,
-                generation: source.provision_generation,
-                controller_uid: &native.sandbox_uid,
-            },
+            &expected_forward_permit(
+                key.as_str(),
+                RuntimeTransitionAction::Resume,
+                &source.runtime_id,
+                source.provision_generation,
+                &native.sandbox_uid,
+            ),
         )?;
         Ok(Some(dispatch))
     }
@@ -178,7 +183,7 @@ impl MongoSandboxStore {
                 encode_revive_dispatch(&dispatch)
                     .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
             );
-            Ok(replay)
+            Ok((replay, None))
         })
         .await
     }
@@ -262,34 +267,39 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Bind the original Sandbox, retained source, Home and raw boot and payload to this dispatch. | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized
 fn valid_revive_dispatch(
     ctx: &OperationContext,
     sandbox: &Sandbox,
     dispatch: &ReviveBatchDispatch,
 ) -> bool {
-    let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
-        return false;
-    };
-    let valid_digest = |value: &str, length| {
-        value.len() == length
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    };
-    ctx.lease.op_kind == MajorOpKind::ReviveSandbox
-        && ctx.lease.phase == OpExecPhase::Executing
-        && sandbox.status == SandboxStatus::Reviving
-        && ctx.sandbox_id == sandbox.id
-        && ctx.runtime_generation == sandbox.lifecycle.runtime_generation_high_water
-        && ctx.owner_epoch != 0
-        && ctx.runtime_generation != 0
-        && valid_digest(&dispatch.boot_id, 32)
-        && valid_digest(&dispatch.payload_sha256, 64)
-        && source.runtime_id == dispatch.runtime_id
-        && source.boot_id.as_ref() != Some(&dispatch.boot_id)
-        && sandbox
-            .retained_home_recovery()
-            .is_some_and(|home| home.home_identity == dispatch.home_identity)
+    revive_dispatch_authorized(&revive_dispatch_facts(ctx, sandbox, dispatch))
+}
+
+// formal: data — Borrow the original operation, admitted Sandbox and dispatched fields.
+fn revive_dispatch_facts<'a>(
+    ctx: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    dispatch: &'a ReviveBatchDispatch,
+) -> ReviveDispatchFacts<'a> {
+    let source = sandbox.lifecycle.suspended_runtime.as_deref();
+    ReviveDispatchFacts {
+        kind: ctx.lease.op_kind,
+        phase: ctx.lease.phase,
+        status: sandbox.status,
+        sandbox: sandbox.id.as_str(),
+        requested_sandbox: ctx.sandbox_id.as_str(),
+        owner_epoch: ctx.owner_epoch,
+        generation: ctx.runtime_generation,
+        newest_generation: sandbox.lifecycle.runtime_generation_high_water,
+        payload: &dispatch.payload_sha256,
+        runtime: &dispatch.runtime_id,
+        retained_runtime: source.map(|source| source.runtime_id.as_str()),
+        boot: &dispatch.boot_id,
+        stopped_boot: source.and_then(|source| source.boot_id.as_deref()),
+        home: &dispatch.home_identity,
+        retained_home: sandbox.retained_home_recovery().map(|home| home.home_identity.as_str()),
+    }
 }
 
 #[cfg(test)]
