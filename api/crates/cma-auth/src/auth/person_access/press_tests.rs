@@ -392,7 +392,7 @@ async fn a_job_rechecks_a_concurrently_renewed_handle_once_but_cannot_adopt_a_ne
 
 #[tokio::test]
 async fn revive_keeps_the_live_successor_when_the_offer_turns_off_during_consent_renewal() {
-    use crate::access_gap::BindingOffer;
+    use crate::access_gap::{key_access, BindingOffer, KeyAction, KeyObservation};
     use crate::auth::{keys::KeyIssuerError, persistence::test_observer::ReadGate};
 
     let f = Fixture::new(vec![]).await;
@@ -433,23 +433,15 @@ async fn revive_keeps_the_live_successor_when_the_offer_turns_off_during_consent
     let (next, ()) = tokio::join!(renew, update);
     let next = next.unwrap();
     assert!(f.auth.key_access_off());
-    assert!(next.is_some());
-    // The Manager package is outside this test run. Execute the exact guard
-    // from prepare_credential after the live auth renewal, with no original
-    // issuer refusal on the provisional MissingConsent path.
-    let auth = Some(f.auth.as_ref());
-    let original: Option<&str> = None;
-    let missing = || "MissingAuthority";
-    let decision = {
-        let before_retry = || {
-            if auth.is_some_and(|auth| auth.key_access_off()) {
-                return Err(original.unwrap_or_else(missing));
-            }
-            Ok("RetryPreparation")
-        };
-        before_retry()
-    };
-    assert_eq!(decision, Ok("RetryPreparation"));
+    assert_eq!(
+        key_access(KeyObservation::Renewed {
+            off: f.auth.key_access_off(),
+            original: false,
+            live: next.is_some(),
+            confirmed: false,
+        }),
+        KeyAction::RetryPreparation
+    );
     let live = next.unwrap();
     assert_ne!(live, token);
     assert!(f

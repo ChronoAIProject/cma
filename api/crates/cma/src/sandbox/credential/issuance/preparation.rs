@@ -1,6 +1,8 @@
 //! Only read-only preparation can be repeated. The caller owns the one dispatch.
 use super::*;
-use cma_auth::access_gap::{key_step, BindingOffer, KeyStep};
+use cma_auth::access_gap::{
+    key_access, key_step, BindingOffer, KeyAction, KeyObservation, KeyStep,
+};
 use cma_auth::auth::keys::PreparedMint;
 
 #[derive(thiserror::Error, Debug)]
@@ -62,7 +64,7 @@ async fn confirmed_offer(
 }
 
 impl ManagedSandboxCredentials {
-    // formal: core — Only a refused read can renew the selected owner's credential before reservation. | access_gap::key_step
+    // formal: blocked — Read authority before preparation and renew once before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
     pub(super) async fn prepare_credential(
         &self,
         sandbox: &Sandbox,
@@ -200,19 +202,31 @@ impl ManagedSandboxCredentials {
                 .renew_refused_credential(&sandbox.owner, &token)
                 .await
                 .map_err(|_| CredentialError::Unavailable("owner renewal unavailable".into()))?;
-            if auth.is_some_and(|auth| auth.key_access_off()) {
-                return Err(original.unwrap_or_else(missing));
+            let action = key_access(KeyObservation::Renewed {
+                off: auth.is_some_and(|auth| auth.key_access_off()),
+                original: original.is_some(),
+                live: next.is_some(),
+                confirmed: offered,
+            });
+            match (action, original, next) {
+                (KeyAction::KeepFailure, Some(failure), _) => return Err(failure),
+                (KeyAction::MissingAuthority, None, None) => return Err(missing()),
+                (KeyAction::RetryPreparation, _, Some(live)) => token = live,
+                (KeyAction::Wait, _, None) => return Err(CredentialError::WaitingForAccess),
+                (KeyAction::ConfirmOffer, _, None) => {
+                    let enabled = Box::pin(confirmed_offer(grant, auth)).await?;
+                    return Err(if key_step(enabled, None, true) == KeyStep::Wait {
+                        CredentialError::WaitingForAccess
+                    } else {
+                        missing()
+                    });
+                }
+                _ => {
+                    return Err(CredentialError::Unavailable(
+                        "owner renewal unavailable".into(),
+                    ))
+                }
             }
-            let Some(next) = next else {
-                // A recheck of narrowed consent can also lose its token.
-                let enabled = offered || Box::pin(confirmed_offer(grant, auth)).await?;
-                return Err(if key_step(enabled, None, true) == KeyStep::Wait {
-                    CredentialError::WaitingForAccess
-                } else {
-                    missing()
-                });
-            };
-            token = next;
         };
         let owner_authority = self.issuance_owner_authority(sandbox, &token).await;
         if let Some(approval) = expired_api_approval {

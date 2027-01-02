@@ -118,3 +118,46 @@ pub fn binding_offer(status: Option<u16>, code: Option<&str>) -> BindingOffer {
         _ => BindingOffer::Off,
     }
 }
+
+#[derive(Clone, Copy)]
+pub enum KeyObservation {
+    Renewed {
+        off: bool,
+        original: bool,
+        live: bool,
+        confirmed: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    KeepFailure,
+    MissingAuthority,
+    RetryPreparation,
+    Wait,
+    ConfirmOffer,
+}
+
+pub fn key_access(observation: KeyObservation) -> KeyAction {
+    use KeyAction::*;
+    match observation {
+        KeyObservation::Renewed {
+            off,
+            original,
+            live,
+            confirmed,
+        } => {
+            if off && original {
+                KeepFailure
+            } else if live {
+                RetryPreparation
+            } else if off {
+                MissingAuthority
+            } else if confirmed {
+                Wait
+            } else {
+                ConfirmOffer
+            }
+        }
+    }
+}

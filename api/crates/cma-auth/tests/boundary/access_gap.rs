@@ -116,3 +116,21 @@ fn only_the_exact_missing_input_answer_confirms_an_offer() {
         }
     }
 }
+
+#[test]
+fn a_live_successor_saves_only_provisional_consent() {
+    use KeyAction::*;
+    let off_after_renewal = |original, live| {
+        key_access(KeyObservation::Renewed {
+            off: true,
+            original,
+            live,
+            confirmed: false,
+        })
+    };
+    assert_eq!(off_after_renewal(true, true), KeepFailure);
+    assert_eq!(off_after_renewal(true, false), KeepFailure);
+    assert_eq!(off_after_renewal(false, false), MissingAuthority);
+    // MissingConsent was provisional. There is no issuer failure to restore.
+    assert_eq!(off_after_renewal(false, true), RetryPreparation);
+}
