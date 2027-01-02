@@ -439,7 +439,7 @@ async fn elapsed_read_before_wall_deadline_leaves_the_operation_open() {
     let outcome = guard
         .run(
             &context,
-            std::future::pending::<Result<(), PhaseBError>>(),
+            std::future::pending::<Result<(), PhaseBError<Duration, Instant>>>(),
             async |_: &OperationContext| panic!("an elapsed read cannot begin rollback"),
             async |(): ()| panic!("an elapsed read cannot publish"),
             async |_: QuiescenceProof, _| panic!("an elapsed read cannot publish rollback"),
