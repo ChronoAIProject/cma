@@ -30,6 +30,7 @@ mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
+mod sign_in;
 mod startup;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
