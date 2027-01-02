@@ -1,6 +1,8 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
 mod context;
+pub mod delete_agent_rules;
+pub mod delete_settlement_rules;
 mod driver;
 pub mod pause;
 pub mod pause_rules;

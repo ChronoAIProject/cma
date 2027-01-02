@@ -1,0 +1,11 @@
+--- a/src/operation_rules/delete_settlement_rules_spec.rs
++++ b/src/operation_rules/delete_settlement_rules_spec.rs
+@@ -50,7 +50,5 @@
+     write: Result<(DeleteLocalWrite, Option<T>), E>, action: DeleteLocalPublication<T, E>,
+ ) -> bool {
+-    let applied = write matches Ok((DeleteLocalWrite::Applied, Some(_)));
+-    &&& (action is Commit <==> applied)
+-    &&& (action is Abort <==> write is Ok && !applied)
++    &&& (action is Commit || action is Abort <==> write is Ok)
+     &&& (action is AbortError <==> write is Err)
+     &&& (action matches DeleteLocalPublication::Commit(history) ==>

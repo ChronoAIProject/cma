@@ -1,0 +1,9 @@
+--- a/src/operation_rules/delete_settlement_rules.rs
++++ b/src/operation_rules/delete_settlement_rules.rs
+@@ -63,5 +63,5 @@
+                 && owner.protocol == protocol && owner.epoch > 0)
+         }
+-        DeleteClaimGate::Written(matched) => matched == 1,
++        DeleteClaimGate::Written(matched) => matched >= 1,
+     }
+ }

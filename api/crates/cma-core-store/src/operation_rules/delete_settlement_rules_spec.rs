@@ -1,0 +1,121 @@
+verus! {
+use cma_operation_runner::fenced_timeout::delete_agent_rules::delete_claim_path_result;
+
+pub open spec fn agent_delete_claim_gate_rule(
+    check: DeleteClaimGate<'_>,
+    expected_protocol: u32,
+    accepted: bool,
+) -> bool {
+    let exact = match check {
+        DeleteClaimGate::Scan { limit, buckets, protocol } =>
+            limit > 0 && buckets > 0 && protocol == expected_protocol,
+        DeleteClaimGate::Candidate { in_scope, protocol } =>
+            in_scope && protocol == expected_protocol,
+        DeleteClaimGate::Owner { observed, agent, member, protocol } => {
+            observed matches Some(owner)
+                && (owner.agent@, owner.member@, owner.protocol) == (agent@, member@, protocol)
+                && owner.epoch > 0
+        },
+        DeleteClaimGate::Written(count) => count == 1,
+    };
+    accepted == exact
+}
+
+pub open spec fn agent_delete_claim_park_rule<T>(
+    observed: DeleteClaimPark<T>, previous: u64, next: u64, write: DeleteClaimParkWrite<T>,
+) -> bool {
+    &&& (write is Hold <==> observed is Hold)
+    &&& (write is KeepProof <==> observed is Proceed && previous == next)
+    &&& (write is ClearProof <==> observed is Proceed && previous != next)
+    &&& (write is WriteRetry <==> observed is Retry)
+    &&& (write matches DeleteClaimParkWrite::WriteRetry(marker) ==>
+        observed matches DeleteClaimPark::Retry(original) && marker == original)
+}
+
+pub open spec fn agent_delete_local_finality_rule(
+    status: AgentStatus, parent: SandboxStatus, has_runtime: bool, undispatched: bool,
+    local: Option<DeleteLocalFinality>,
+) -> bool {
+    let receiver = delete_claim_path_result(parent, has_runtime, undispatched, DeleteClaimPath::Receiver);
+    &&& (local is None <==> !(status is Deleting) || receiver)
+    &&& (local matches Some(finality) ==> {
+        &&& status is Deleting
+        &&& delete_claim_path_result(parent, has_runtime, undispatched, finality.path)
+        &&& (finality.path is Offline && finality.receipt_kind@ == "offline"@
+            || finality.path is Undispatched && finality.receipt_kind@ == "undispatched"@)
+    })
+}
+
+pub open spec fn agent_delete_local_write_rule<T, E>(
+    write: Result<(DeleteLocalWrite, Option<T>), E>, action: DeleteLocalPublication<T, E>,
+) -> bool {
+    let applied = write matches Ok((DeleteLocalWrite::Applied, Some(_)));
+    &&& (action is Commit <==> applied)
+    &&& (action is Abort <==> write is Ok && !applied)
+    &&& (action is AbortError <==> write is Err)
+    &&& (action matches DeleteLocalPublication::Commit(history) ==>
+        write == Ok((DeleteLocalWrite::Applied, Some(history))))
+    &&& (action matches DeleteLocalPublication::AbortError(error) ==> write == Err(error))
+}
+
+pub open spec fn agent_delete_local_commit_rule<T, C, E>(
+    commit: DeleteClaimCommit<T, C, E>, action: DeleteClaimCommitAction<T, C, E>,
+) -> bool {
+    &&& (action is ReturnClaim <==> (commit matches DeleteClaimCommit::Committed { settled_locally: false }))
+    &&& (action is NoClaim <==> commit is Retry
+        || (commit matches DeleteClaimCommit::Committed { settled_locally: true })
+        || (commit matches DeleteClaimCommit::Readback { exact: true, .. }))
+    &&& (action is Readback <==> (commit matches DeleteClaimCommit::Unknown { local: Some(_), time: Some(_), .. }))
+    &&& (action is Unavailable <==> commit is Failed
+        || (commit matches DeleteClaimCommit::Readback { exact: false, .. })
+        || (commit matches DeleteClaimCommit::Unknown { local, time, .. }
+            && (local is None || time is None)))
+    &&& (action matches DeleteClaimCommitAction::Readback { local, time, error } ==>
+        commit == (DeleteClaimCommit::Unknown { local: Some(local), time: Some(time), error }))
+    &&& (action matches DeleteClaimCommitAction::Unavailable(error) ==>
+        commit == DeleteClaimCommit::Failed(error)
+        || commit == (DeleteClaimCommit::Readback { exact: false, error })
+        || (commit matches DeleteClaimCommit::Unknown { error: original, .. } && error == original))
+}
+
+pub open spec fn delete_paused_label(supplied: Option<&str>, expected: &str) -> bool {
+    supplied matches Some(value) && value@ == expected@
+}
+
+pub open spec fn agent_delete_paused_evidence_rule(
+    observed: DeletePausedEvidence<'_>, action: DeletePausedAction<'_>,
+) -> bool {
+    match observed {
+        DeletePausedEvidence::Fence(value) => {
+            if value matches Some(fence) && fence > 0 {
+                action matches DeletePausedAction::ReadMaterialization(read) && read as int == fence as int
+            } else {
+                action is Conflict
+            }
+        },
+        DeletePausedEvidence::Materialization { ready, pinned, target } => {
+            let ready_matches = delete_paused_label(ready.agent, target.agent)
+                && delete_paused_label(ready.worktree_path, target.worktree_path);
+            let open_matches = delete_paused_label(pinned.agent, target.agent)
+                && delete_paused_label(pinned.workspace, target.workspace)
+                && delete_paused_label(pinned.worktree, target.worktree);
+            if ready.key matches Some(key) && ready_matches {
+                action matches DeletePausedAction::UseKey(selected) && selected@ == key@
+            } else if pinned.key matches Some(key) && open_matches {
+                action matches DeletePausedAction::UseKey(selected) && selected@ == key@
+            } else {
+                action is ReadJournal
+            }
+        },
+        DeletePausedEvidence::Journal { no_open, workspace_control } => {
+            &&& (action is WithoutKey <==> no_open)
+            &&& (action is CheckManualException <==> !no_open && workspace_control)
+            &&& (action is Conflict <==> !no_open && !workspace_control)
+        },
+        DeletePausedEvidence::ManualException(allowed) => {
+            (action is WithoutKey <==> allowed) && (action is Conflict <==> !allowed)
+        },
+    }
+}
+
+} // verus!
