@@ -195,8 +195,7 @@ pub fn retained_pod_capture(
         && before.sandbox_uid == after.sandbox_uid
         && before.pod_name == after.pod_name
         && before.pod_uid == after.pod_uid
-        && before.ipv6 == after.ipv6
-        && before.ip_bits == after.ip_bits
+        && (before.ipv6, before.ip_bits) == (after.ipv6, after.ip_bits)
         && before.runtime_generation == after.runtime_generation
         && match (before.runtime_container_id, after.runtime_container_id) {
             (Some(left), Some(right)) => left == right,

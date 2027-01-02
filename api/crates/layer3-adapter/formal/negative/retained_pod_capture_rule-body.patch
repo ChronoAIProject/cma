@@ -1,6 +1,7 @@
 --- a/src/provider/retained_receiver_rules.rs
 +++ b/src/provider/retained_receiver_rules.rs
-@@ -198,3 +198,2 @@
-         && before.ipv6 == after.ipv6
--        && before.ip_bits == after.ip_bits
+@@ -197,3 +197,3 @@
+         && before.pod_uid == after.pod_uid
+-        && (before.ipv6, before.ip_bits) == (after.ipv6, after.ip_bits)
++        && before.ipv6 == after.ipv6
          && before.runtime_generation == after.runtime_generation
