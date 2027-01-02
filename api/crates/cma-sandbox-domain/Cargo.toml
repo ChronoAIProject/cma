@@ -26,24 +26,6 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Qualify the retained Revive attempt and its confirmed outcome."
-items = [
-    "home_recovery::retained_home_resume_permit_matches",
-    "home_restore_custody",
-    "home_restore_custody::restore_replacement_allowed",
-    "home_restore_custody::revive_restore_pin",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Gone",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Deleting",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unbound",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Present",
-    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unreadable",
-    "lease::runtime_loss",
-    "lease::runtime_loss::runtime_loss_revive",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Own the retained Ready receipt for opening the original Agent and Worktree."
 items = [
     "agent_startup_ready",
@@ -1185,24 +1167,10 @@ items = [
     "owner_pause::CreditPauseSnapshot::generation_high_water",
     "owner_pause::credit_pause_target_matches",
     "owner_pause::credit_interrupt_target_matches",
-    "owner_pause::credit_interrupt_action_target_matches",
     "owner_pause::CreditInterruptRejection",
     "owner_pause::CreditInterruptRejection::AuthorityRevoked",
     "owner_pause::CreditInterruptRejection::QueueTimeout",
-    "owner_pause::CreditInterruptRejection::SandboxReviveTimeout",
-    "owner_pause::CreditInterruptRejection::AuthorityUnavailable",
-    "owner_pause::CreditInterruptRejection::CredentialSetupRequired",
-    "owner_pause::CreditInterruptRejection::ConnectionsRequired",
-    "owner_pause::CreditInterruptRejection::AgentUnavailable",
-    "owner_pause::CreditInterruptRejection::TargetTurnChanged",
-    "owner_pause::CreditInterruptRejection::RuntimeUnavailable",
-    "owner_pause::CreditInterruptRejection::RuntimeLost",
-    "owner_pause::CreditInterruptRejection::ExecutionFailed",
-    "owner_pause::CreditInterruptRejection::OwnerBudgetExhausted",
-    "owner_pause::CreditInterruptRejection::TurnBudgetExhausted",
-    "owner_pause::CreditInterruptRejection::BudgetUnavailable",
-    "owner_pause::CreditInterruptRejection::PlatformBudgetExhausted",
-    "owner_pause::CreditInterruptRejection::SessionCapacityUnavailable",
+    "owner_pause::CreditInterruptRejection::Other",
     "owner_pause::credit_interrupt_retryable",
     "owner_pause::CreditDispatchRoute",
     "owner_pause::CreditDispatchRoute::Ordinary",
@@ -1398,39 +1366,25 @@ items = [
     "owner_pause::source_terminal::credit_source_dispatch_matches",
     "owner_pause::source_terminal::credit_source_custody_matches",
     "owner_pause::credit_pause_agent_ready",
-    "owner_pause::drain_agent",
-    "owner_pause::drain_agent::FirstMessageDelivery",
-    "owner_pause::drain_agent::FirstMessageDelivery::Queued",
-    "owner_pause::drain_agent::FirstMessageDelivery::DispatchFenced",
-    "owner_pause::drain_agent::FirstMessageDelivery::WriteConfirmed",
-    "owner_pause::drain_agent::FirstMessageDelivery::ExecutionObserved",
-    "owner_pause::drain_agent::FirstMessageDelivery::Completed",
-    "owner_pause::drain_agent::FirstMessageDelivery::Failed",
-    "owner_pause::drain_agent::FirstMessageDelivery::RecoveryRequired",
-    "owner_pause::drain_agent::CreditPauseAgentFacts",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::status",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::turn",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::timeout",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::operation_lease",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::cleanup_count",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::cleanup_not_before",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::latest_skill",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::requested_stop",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::operation",
-    "owner_pause::drain_agent::CreditPauseAgentFacts::first_message",
-    "owner_pause::drain_agent::CreditPauseOperationState",
-    "owner_pause::drain_agent::CreditPauseOperationState::DispatchFenced",
-    "owner_pause::drain_agent::CreditPauseOperationState::WriteConfirmed",
-    "owner_pause::drain_agent::CreditPauseOperationState::ExecutionObserved",
-    "owner_pause::drain_agent::CreditPauseOperationState::PreWriteFailed",
-    "owner_pause::drain_agent::CreditPauseOperationState::RecoveryRequired",
-    "owner_pause::drain_agent::CreditPauseOperationState::RuntimeLost",
-    "owner_pause::drain_agent::CreditPauseSkillState",
-    "owner_pause::drain_agent::CreditPauseSkillState::Pending",
-    "owner_pause::drain_agent::CreditPauseSkillState::Installed",
-    "owner_pause::drain_agent::CreditPauseSkillState::Failed",
-    "owner_pause::drain_agent::credit_pause_drain_agent",
     "owner_pause::revive_may_write",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained Revive attempt and its confirmed outcome."
+items = [
+    "home_recovery::retained_home_resume_permit_matches",
+    "home_restore_custody",
+    "home_restore_custody::restore_replacement_allowed",
+    "home_restore_custody::revive_restore_pin",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Gone",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Deleting",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unbound",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Present",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unreadable",
+    "lease::runtime_loss",
+    "lease::runtime_loss::runtime_loss_revive",
 ]
 
 [[package.metadata.cma.does]]
@@ -1453,37 +1407,6 @@ items = [
     "lease::startup_custody::same_start",
     "lease::startup_custody::start_is_live",
     "lease::startup_custody::startup_custody",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Decide whether a member may look for a startup at all."
-items = [
-    "lease::startup_parents",
-    "lease::startup_parents::ready_record_equal",
-    "lease::startup_parents::StartupParentScope",
-    "lease::startup_parents::StartupParentScope::Checkout",
-    "lease::startup_parents::StartupParentScope::Identity",
-    "lease::startup_parents::StartupParents",
-    "lease::startup_parents::StartupParents::commit",
-    "lease::startup_parents::StartupParents::generation_high_water",
-    "lease::startup_parents::StartupParents::home",
-    "lease::startup_parents::StartupParents::runtime",
-    "lease::startup_parents::StartupParents::sandbox",
-    "lease::startup_parents::StartupParents::sandbox_created_at",
-    "lease::startup_parents::StartupParents::sandbox_fence",
-    "lease::startup_parents::StartupParents::workspace",
-    "lease::startup_parents::StartupParents::workspace_created_at",
-    "lease::startup_parents::StartupParents::workspace_fence",
-    "lease::startup_parents::StartupParents::workspace_name",
-    "lease::startup_parents::startup_parents_match",
-    "lease::startup_claim_scope",
-    "lease::startup_claim_scope::ClaimScope",
-    "lease::startup_claim_scope::ClaimScope::local",
-    "lease::startup_claim_scope::ClaimScope::member",
-    "lease::startup_claim_scope::ClaimScope::placed",
-    "lease::startup_claim_scope::ClaimScope::protocol",
-    "lease::startup_claim_scope::claim_scope_admits",
 ]
 
 [[package.metadata.cma.does]]
