@@ -607,4 +607,28 @@ pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<Evide
         && same && !missing && !newer && !stale;
     assert(exact); // checks turn_evidence_key_result with turn_client::check_turn_evidence_key in fenced_timeout::turn::dispatch_evidence_requires_the_original_lease_and_publication
 }
+
+pub fn check_turn_log_observation(event: LogObservation<'_>) {
+    let step = turn_log_observation(event);
+    let skipped = turn_log_observation(LogObservation::Entry {
+        sealed: false, agent: "a", expected: "a", cursor: 9, sequence: 11, valid_clock: true,
+    });
+    let missed = turn_log_observation(LogObservation::End {
+        turn: 3, expected: 3, active: Some(3), message: false, interrupt: true,
+        interrupted: false, failed: false, delivery: LedgerDelivery::RecoveryRequired,
+    });
+    let late = turn_log_observation(LogObservation::Delivery {
+        sequence: 8, expected: 8, kind: "interrupt", expected_kind: "interrupt",
+        state: LedgerDelivery::RecoveryRequired,
+    });
+    let gap = turn_log_observation(LogObservation::Deferred {
+        source: true, prewrite: true, prior: Some((8, "at")), sequence: 10, at: "at",
+        expected: Some("detail"), detail: "detail",
+    });
+    let ghost exact = (step is Advance ==> (event matches LogObservation::Entry {
+        sealed, agent, expected, cursor, sequence, valid_clock,
+    } && !sealed && agent@ == expected@ && valid_clock && sequence as int == cursor as int + 1))
+        && skipped is Corrupt && missed is Missed && late is KeepAmbiguity && gap is Ignore;
+    assert(exact); // checks turn_log_observation_result with turn_client::check_turn_log_observation in fenced_timeout::turn::log_observation_requires_order_and_preserves_ambiguous_interrupts
+}
 }

@@ -575,4 +575,56 @@ pub open spec fn turn_evidence_key_result(
                 && left.delivery == right.delivery));
     equal <==> retained && publication
 }
+
+pub open spec fn turn_log_observation_result(event: LogObservation<'_>, step: LogStep) -> bool {
+    match event {
+        LogObservation::Entry { sealed, agent, expected, cursor, sequence, valid_clock } => {
+            let valid = !sealed && valid_clock && agent@ == expected@ && sequence as int == cursor as int + 1;
+            (step is Advance && valid) || (step is Corrupt && !valid)
+        }
+        LogObservation::Start { sequence, turn, expected, message, origin, expected_origin } => {
+            let identified = !message || (origin matches Some(id) && id@ == expected_origin@);
+            (step is Start && turn == sequence && turn != expected)
+                || (step is StartExpected && turn == sequence && turn == expected && identified)
+                || (step is Corrupt && turn != sequence)
+                || (step is BadOrigin && turn == sequence && turn == expected && !identified)
+        }
+        LogObservation::Fence { sequence, expected, at, fenced_at, exact_log, message, active, turn } => {
+            let matches_fence = exact_log && at@ == fenced_at@ && (message || active == Some(turn));
+            (step is Ignore && sequence != expected)
+                || (step is Corrupt && sequence == expected && !matches_fence)
+                || (step is Fence && sequence == expected && matches_fence)
+        }
+        LogObservation::Delivery { sequence, expected, kind, expected_kind, state } => {
+            let ours = sequence == expected && kind@ == expected_kind@;
+            (step is Ignore && sequence != expected)
+                || (step is Corrupt && sequence == expected && kind@ != expected_kind@)
+                || (step is KeepAmbiguity && ours && state is RecoveryRequired)
+                || (step is PreWrite && ours && state is PreWriteFailed)
+                || (step is ApplyDelivery && ours && !(state is RecoveryRequired) && !(state is PreWriteFailed))
+        }
+        LogObservation::End {
+            turn, expected, active, message, interrupt, interrupted, failed, delivery,
+        } => {
+            let ours = turn == expected;
+            let missed = interrupt && !interrupted && active == Some(turn)
+                && (delivery is WriteConfirmed || delivery is DispatchFenced || delivery is RecoveryRequired);
+            (step is Ignore && (!ours || (!message && !missed)))
+                || (step is Missed && ours && !message && missed)
+                || (step is Cancel && ours && message && interrupted)
+                || (step is Fail && ours && message && !interrupted && failed)
+                || (step is Complete && ours && message && !interrupted && !failed)
+        }
+        LogObservation::Approval { message, terminal, active, turn } => {
+            let applies = message && active == Some(turn) && !terminal;
+            (step is Approval && applies) || (step is Ignore && !applies)
+        }
+        LogObservation::Deferred { source, prewrite, prior, sequence, at, expected, detail } => {
+            let adjacent = prior matches Some((last, stamp)) && last as int + 1 == sequence as int
+                && stamp@ == at@;
+            let deferred = source && prewrite && adjacent && (expected matches Some(value) && value@ == detail@);
+            (step is Deferred && deferred) || (step is Ignore && !deferred)
+        }
+    }
+}
 }

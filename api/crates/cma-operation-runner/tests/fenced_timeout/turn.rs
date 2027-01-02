@@ -1377,3 +1377,45 @@ fn dispatch_evidence_requires_the_original_lease_and_publication() {
         assert!(!turn_evidence_key(key, Some(EvidenceKey { dispatch: Some(changed), ..key })));
     }
 }
+
+#[test]
+fn log_observation_requires_order_and_preserves_ambiguous_interrupts() {
+    use LogStep::*;
+    let entry = |cursor, sequence| LogObservation::Entry {
+        sealed: false,
+        agent: "a",
+        expected: "a",
+        cursor,
+        sequence,
+        valid_clock: true,
+    };
+    assert_eq!(turn_log_observation(entry(9, 10)), Advance);
+    assert_eq!(turn_log_observation(entry(9, 11)), Corrupt);
+    assert_eq!(turn_log_observation(entry(u64::MAX, 0)), Corrupt);
+    let end = |turn, interrupted, delivery| LogObservation::End {
+        turn,
+        expected: 3,
+        active: Some(3),
+        message: false,
+        interrupt: true,
+        interrupted,
+        failed: false,
+        delivery,
+    };
+    assert_eq!(turn_log_observation(end(3, false, LedgerDelivery::RecoveryRequired)), Missed);
+    assert_eq!(turn_log_observation(end(3, true, LedgerDelivery::DispatchFenced)), Ignore);
+    assert_eq!(turn_log_observation(end(4, false, LedgerDelivery::RecoveryRequired)), Ignore);
+    assert_eq!(turn_log_observation(end(3, false, LedgerDelivery::ExecutionObserved)), Ignore);
+    let deferred = |sequence, at| LogObservation::Deferred {
+        source: true,
+        prewrite: true,
+        prior: Some((8, "at")),
+        sequence,
+        at,
+        expected: Some("detail"),
+        detail: "detail",
+    };
+    assert_eq!(turn_log_observation(deferred(9, "at")), Deferred);
+    assert_eq!(turn_log_observation(deferred(10, "at")), Ignore);
+    assert_eq!(turn_log_observation(deferred(9, "ax")), Ignore);
+}

@@ -1713,3 +1713,176 @@ pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum LogObservation<'a> {
+    Entry {
+        sealed: bool,
+        agent: &'a str,
+        expected: &'a str,
+        cursor: u64,
+        sequence: u64,
+        valid_clock: bool,
+    },
+    Start {
+        sequence: u64,
+        turn: u64,
+        expected: u64,
+        message: bool,
+        origin: Option<&'a str>,
+        expected_origin: &'a str,
+    },
+    Fence {
+        sequence: u64,
+        expected: u64,
+        at: &'a str,
+        fenced_at: &'a str,
+        exact_log: bool,
+        message: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Delivery {
+        sequence: u64,
+        expected: u64,
+        kind: &'a str,
+        expected_kind: &'a str,
+        state: LedgerDelivery,
+    },
+    End {
+        turn: u64,
+        expected: u64,
+        active: Option<u64>,
+        message: bool,
+        interrupt: bool,
+        interrupted: bool,
+        failed: bool,
+        delivery: LedgerDelivery,
+    },
+    Approval {
+        message: bool,
+        terminal: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Deferred {
+        source: bool,
+        prewrite: bool,
+        prior: Option<(u64, &'a str)>,
+        sequence: u64,
+        at: &'a str,
+        expected: Option<&'a str>,
+        detail: &'a str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogStep {
+    Corrupt,
+    BadOrigin,
+    Ignore,
+    Advance,
+    Start,
+    StartExpected,
+    Fence,
+    ApplyDelivery,
+    KeepAmbiguity,
+    PreWrite,
+    Complete,
+    Cancel,
+    Fail,
+    Missed,
+    Approval,
+    Deferred,
+}
+
+// Rule — Admit only ordered evidence and preserve the exact terminal and ambiguous write paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_log_observation_result(event, step),
+))]
+pub fn turn_log_observation(event: LogObservation<'_>) -> LogStep {
+    match event {
+        LogObservation::Entry { sealed, agent, expected, cursor, sequence, valid_clock } => {
+            if sealed || agent != expected || cursor.checked_add(1) != Some(sequence) || !valid_clock {
+                return LogStep::Corrupt;
+            }
+            LogStep::Advance
+        }
+        LogObservation::Start { sequence, turn, expected, message, origin, expected_origin } => {
+            if turn != sequence {
+                return LogStep::Corrupt;
+            }
+            if turn != expected {
+                return LogStep::Start;
+            }
+            if message && origin != Some(expected_origin) {
+                return LogStep::BadOrigin;
+            }
+            LogStep::StartExpected
+        }
+        LogObservation::Fence { sequence, expected, at, fenced_at, exact_log, message, active, turn } => {
+            if sequence != expected {
+                return LogStep::Ignore;
+            }
+            if at != fenced_at || !exact_log || (!message && active != Some(turn)) {
+                return LogStep::Corrupt;
+            }
+            LogStep::Fence
+        }
+        LogObservation::Delivery { sequence, expected, kind, expected_kind, state } => {
+            if sequence != expected {
+                return LogStep::Ignore;
+            }
+            if kind != expected_kind {
+                return LogStep::Corrupt;
+            }
+            match state {
+                LedgerDelivery::RecoveryRequired => LogStep::KeepAmbiguity,
+                LedgerDelivery::PreWriteFailed => LogStep::PreWrite,
+                _ => LogStep::ApplyDelivery,
+            }
+        }
+        LogObservation::End {
+            turn, expected, active, message, interrupt, interrupted, failed, delivery,
+        } => {
+            if turn != expected {
+                return LogStep::Ignore;
+            }
+            if message {
+                if interrupted {
+                    return LogStep::Cancel;
+                }
+                if failed {
+                    return LogStep::Fail;
+                }
+                return LogStep::Complete;
+            }
+            if !interrupted && interrupt && active == Some(turn)
+                && matches!(delivery, LedgerDelivery::WriteConfirmed
+                    | LedgerDelivery::DispatchFenced | LedgerDelivery::RecoveryRequired)
+            {
+                return LogStep::Missed;
+            }
+            LogStep::Ignore
+        }
+        LogObservation::Approval { message, terminal, active, turn } => {
+            if message && !terminal && active == Some(turn) {
+                LogStep::Approval
+            } else {
+                LogStep::Ignore
+            }
+        }
+        LogObservation::Deferred { source, prewrite, prior, sequence, at, expected, detail } => {
+            if source && prewrite && expected == Some(detail) {
+                if let Some((last, recorded)) = prior {
+                    if last.checked_add(1) == Some(sequence) && recorded == at {
+                        return LogStep::Deferred;
+                    }
+                }
+            }
+            LogStep::Ignore
+        }
+    }
+}
