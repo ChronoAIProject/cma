@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::{
-    control_helper_rules::control_comparison, restart_receiver_rules::*, stop_agent_rules::StopReply,
+    control_helper_rules::{comparison_equal, control_comparison}, restart_receiver_rules::*, stop_agent_rules::StopReply,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -82,9 +82,17 @@ pub fn check_relay_attachment() {
         |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b) { *a == *b },
         true, Some("tree"), "tree", Some("boot"), Some(5), "boot", 5, Some("id"), "id");
     assert(!changed); // checks relay_attachment_rule with restart_receiver_client::check_relay_attachment in fenced_timeout::restart_receiver::relay_requires_live_writer_attachment_and_original_incarnation
-    let exact = relay_attachment(&7u8, &7u8,
-        |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b) { *a == *b },
-        true, Some("tree"), "tree", Some("boot"), Some(5), "boot", 5, Some("id"), "id");
+    let record = &7u8;
+    let tree = "tree";
+    let boot = "boot";
+    let id = "id";
+    let same = |a: &u8, b: &u8| -> (same: bool)
+        ensures same == (*a == *b)
+    { *a == *b };
+    assert(same.ensures((record, record), true));
+    assert(comparison_equal((record, record), same));
+    let exact = relay_attachment(record, record, same, true, Some(tree), tree, Some(boot),
+        Some(5), boot, 5, Some(id), id);
     assert(exact);
 }
 
@@ -102,9 +110,16 @@ pub fn check_relay_retained() {
         |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b) { *a == *b },
         Some("id"), Some("boot"));
     assert(!unconfirmed); // checks relay_retained_rule with restart_receiver_client::check_relay_retained in fenced_timeout::restart_receiver::relay_requires_live_writer_attachment_and_original_incarnation
-    let exact = relay_retained(Some((true, &7u8, Some("id"), Some("boot"))), &7u8,
-        |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b) { *a == *b },
-        Some("id"), Some("boot"));
+    let record = &7u8;
+    let id = "id";
+    let boot = "boot";
+    let same = |a: &u8, b: &u8| -> (same: bool)
+        ensures same == (*a == *b)
+    { *a == *b };
+    assert(same.ensures((record, record), true));
+    assert(comparison_equal((record, record), same));
+    let exact = relay_retained(Some((true, record, Some(id), Some(boot))), record, same,
+        Some(id), Some(boot));
     assert(exact);
 }
 

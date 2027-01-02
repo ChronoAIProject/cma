@@ -1,21 +1,26 @@
 use cma_operation_runner::fenced_timeout::{
-    control_helper_rules::control_comparison, restart_predecessor_rules::*,
+    control_helper_rules::{comparison_equal, control_comparison}, restart_predecessor_rules::*,
 };
 use vstd::prelude::*;
 
 verus! {
 
 pub fn check_restart_predecessor() {
+    let conversation = "conversation";
+    let agent = "agent";
+    let operation = "stop";
+    let time = "the original time";
+    let evidence = &9u8;
     let accepted = AcceptedStopPredecessor {
-        revision: 20, conversation: "conversation", generation: 5, incarnation: 7,
-        agent: "agent", operation: "stop", evidence_agent: "agent",
-        evidence_operation: "stop", evidence: &9u8,
+        revision: 20, conversation, generation: 5, incarnation: 7,
+        agent, operation, evidence_agent: agent,
+        evidence_operation: operation, evidence,
     };
     let saved = SavedStopPredecessor {
-        revision: 20, conversation: "conversation", generation: 5,
+        revision: 20, conversation, generation: 5,
         closed_incarnation: 6, restart_incarnation: 7, close_operation: None,
-        close_digest: None, evidence: Some(&9u8), command_operation: Some("stop"),
-        stopped_at: Some("the original time"),
+        close_digest: None, evidence: Some(evidence), command_operation: Some(operation),
+        stopped_at: Some(time),
     };
     let same = |evidence: &u8, expected: &u8| -> (same: bool)
         ensures same == (*evidence == *expected) { *evidence == *expected };
@@ -25,11 +30,15 @@ pub fn check_restart_predecessor() {
 
     let same = |evidence: &u8, expected: &u8| -> (same: bool)
         ensures same == (*evidence == *expected) { *evidence == *expected };
+    assert(same.ensures((evidence, evidence), true));
+    assert(comparison_equal((evidence, evidence), same));
     let read = restart_predecessor(&accepted, Some(&saved), None, same);
-    assert(read matches RestartPredecessorStep::ReadTimes(at) && at@ == "the original time"@);
+    assert(read matches RestartPredecessorStep::ReadTimes(at) && at == time);
 
     let same = |evidence: &u8, expected: &u8| -> (same: bool)
         ensures same == (*evidence == *expected) { *evidence == *expected };
+    assert(same.ensures((evidence, evidence), true));
+    assert(comparison_equal((evidence, evidence), same));
     let equal = PredecessorTimes { stopped: Some(7), completed: Some(7), accepted: Some(7) };
     let confirmed = restart_predecessor(&accepted, Some(&saved), Some(equal), same);
     assert(confirmed is Confirmed);
