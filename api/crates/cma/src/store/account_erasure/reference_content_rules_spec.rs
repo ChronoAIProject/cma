@@ -44,4 +44,13 @@ pub open spec fn account_settings_attribution_rule(
     remove <==> !exempt
 }
 
+pub open spec fn account_observed_content_route_rule(
+    route: ContentRoute, matched: bool, selected: ContentRoute,
+) -> bool {
+    match route {
+        ContentRoute::Gate => selected is Gate,
+        _ => selected == if matched { route } else { ContentRoute::Unchanged },
+    }
+}
+
 }

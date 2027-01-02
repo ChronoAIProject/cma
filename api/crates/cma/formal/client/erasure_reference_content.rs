@@ -54,4 +54,12 @@ fn only_the_changed_field_or_erased_actor_loses_attribution() {
     assert(actor && owner && spend && !foreign && !unchanged); // checks account_settings_attribution_rule with only_the_changed_field_or_erased_actor_loses_attribution in store::account_erasure::references::tests::reference_content_keeps_foreign_rows_and_exact_settings_changes
 }
 
+fn only_the_observed_route_can_redact() {
+    let gate = observed_content_route(ContentRoute::Gate, false);
+    let unreferenced = observed_content_route(ContentRoute::Document, false);
+    let foreign = observed_content_route(ContentRoute::Unchanged, true);
+    let share = observed_content_route(ContentRoute::Share, true);
+    assert(gate is Gate && unreferenced is Unchanged && foreign is Unchanged && share is Share); // checks account_observed_content_route_rule with only_the_observed_route_can_redact in store::account_erasure::references::tests::reference_content_uses_exact_retained_fields
+}
+
 }

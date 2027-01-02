@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -51,2 +51,3 @@
+         ContentRoute::Gate => selected is Gate,
++        ContentRoute::Document if !matched => selected is Unchanged || selected is Document,
+         _ => selected == if matched { route } else { ContentRoute::Unchanged },

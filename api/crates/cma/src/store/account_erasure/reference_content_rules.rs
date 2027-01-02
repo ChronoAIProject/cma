@@ -83,3 +83,14 @@ pub fn settings_entry_removed(
         || (field == "owner_overrides" && changed_owners)
         || (field == "spend_controls" && changed_spend)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures account_observed_content_route_rule(route, matched, selected),
+))]
+pub fn observed_content_route(route: ContentRoute, matched: bool) -> ContentRoute {
+    if matches!(route, ContentRoute::Gate) || matched {
+        route
+    } else {
+        ContentRoute::Unchanged
+    }
+}

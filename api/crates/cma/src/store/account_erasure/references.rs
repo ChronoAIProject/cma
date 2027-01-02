@@ -1,7 +1,7 @@
 //! Revision-fenced redaction of references held by other accounts.
 use super::reference_content_rules::{
     budget_enabled_after_redaction, content_route, document_mentions_subject, keep_reference,
-    settings_entry_removed, share_mentions_subject, ContentRoute,
+    observed_content_route, settings_entry_removed, share_mentions_subject, ContentRoute,
 };
 use super::reference_rules::{share_revocation_timestamp, ShareRevocation};
 use super::residue_rules::observed_any;
@@ -83,7 +83,7 @@ fn collection_name(collection: &str) -> &'static str {
         .find(|entry| entry.collection == collection)
         .map_or("reference collection", |entry| entry.collection)
 }
-// formal: core — Use only the real handler for the retained reference collection. | MongoDB and retained content codecs | Open the checked collection route, then run the applicable handler with its own observed subject references. | store::account_erasure::reference_content_rules::content_route
+// formal: core — Use only the eligible retained-reference handler. | MongoDB and retained content codecs | Execute exactly the observed route. | store::account_erasure::reference_content_rules::observed_content_route
 pub(super) async fn redact_content(
     db: &Database,
     collection: &str,
@@ -92,40 +92,37 @@ pub(super) async fn redact_content(
     agents: &BTreeSet<String>,
     now: &str,
 ) -> Result<Redaction, Error> {
-    match content_route(collection) {
+    match route_for_row(collection, row, subjects) {
         ContentRoute::Gate => gates::redact(db, row, subjects, agents, now).await,
-        ContentRoute::Document if document_mentions(row, subjects) => {
-            document(db, row, subjects).await
-        }
-        ContentRoute::Share
-            if share_mentions(row.get_document("record").ok(), subjects)
-                || array_mentions(row.get_array("accepted_subjects").ok(), subjects) =>
-        {
-            share(db, row, subjects, now).await
-        }
-        ContentRoute::ShareReceipt
-            if share_mentions(
-                row.get_document("record")
-                    .ok()
-                    .and_then(|r| r.get_document("share").ok()),
-                subjects,
-            ) =>
-        {
-            receipt(db, row, subjects).await
-        }
-        ContentRoute::TriggerRevision
-            if row
-                .get_str("owner")
-                .ok()
-                .is_some_and(|s| subjects.contains(s)) =>
-        {
-            trigger_revision(db, row).await
-        }
-        ContentRoute::Settings if settings_mentions(row, subjects) => {
-            settings(db, row, subjects).await
-        }
-        _ => Ok(Redaction::Unchanged),
+        ContentRoute::Document => document(db, row, subjects).await,
+        ContentRoute::Share => share(db, row, subjects, now).await,
+        ContentRoute::ShareReceipt => receipt(db, row, subjects).await,
+        ContentRoute::TriggerRevision => trigger_revision(db, row).await,
+        ContentRoute::Settings => settings(db, row, subjects).await,
+        ContentRoute::Unchanged => Ok(Redaction::Unchanged),
     }
+}
+
+// formal: core — Read only the subject evidence for the exact retained collection. | BSON schema fields | Use the checked join of the selected route and its evidence. | store::account_erasure::reference_content_rules::observed_content_route
+fn route_for_row(collection: &str, row: &Document, subjects: &BTreeSet<String>) -> ContentRoute {
+    let route = content_route(collection);
+    let matched = match route {
+        ContentRoute::Gate | ContentRoute::Unchanged => false,
+        ContentRoute::Document => document_mentions(row, subjects),
+        ContentRoute::Share => observed_any(&[
+            share_mentions(row.get_document("record").ok(), subjects),
+            array_mentions(row.get_array("accepted_subjects").ok(), subjects),
+        ]),
+        ContentRoute::ShareReceipt => share_mentions(
+            row.get_document("record")
+                .ok()
+                .and_then(|record| record.get_document("share").ok()),
+            subjects,
+        ),
+        ContentRoute::TriggerRevision => field_mentions(Some(row), "owner", subjects),
+        ContentRoute::Settings => settings_mentions(row, subjects),
+    };
+    observed_content_route(route, matched)
 }
 
 // formal: core — Match exact scalar identities in the actual retained array. | BSON array | Feed each original string membership to the checked complete fold. | store::account_erasure::residue_rules::observed_any
@@ -551,6 +548,27 @@ mod tests {
     #[test]
     fn reference_content_uses_exact_retained_fields() {
         let subjects = BTreeSet::from(["erased".into()]);
+        assert_eq!(
+            route_for_row("agent_log_gates", &doc! {}, &subjects),
+            ContentRoute::Gate
+        );
+        assert_eq!(
+            route_for_row("cma_document_artifacts", &doc! {}, &subjects),
+            ContentRoute::Unchanged
+        );
+        let outer = doc! {"accepted_subjects":["erased"]};
+        assert_eq!(
+            route_for_row("resource_shares", &outer, &subjects),
+            ContentRoute::Share
+        );
+        assert_eq!(
+            route_for_row("resource_share_commands", &outer, &subjects),
+            ContentRoute::Unchanged
+        );
+        assert_eq!(
+            route_for_row("resource_shares_extra", &outer, &subjects),
+            ContentRoute::Unchanged
+        );
         assert_eq!(
             content_route("resource_share_commands"),
             ContentRoute::ShareReceipt

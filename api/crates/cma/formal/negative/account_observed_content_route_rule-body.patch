@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -90,3 +90,3 @@
+ pub fn observed_content_route(route: ContentRoute, matched: bool) -> ContentRoute {
+-    if matches!(route, ContentRoute::Gate) || matched {
++    if matches!(route, ContentRoute::Gate | ContentRoute::Document) || matched {
+         route
