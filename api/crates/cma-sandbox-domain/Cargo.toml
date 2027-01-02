@@ -26,6 +26,28 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check the whole retained Sandbox credential and each original provider debt."
+items = [
+    "sandbox_credential_state",
+    "sandbox_credential_state::InitialCredentialScope",
+    "sandbox_credential_state::InitialCredentialScope::service",
+    "sandbox_credential_state::InitialCredentialScope::connection",
+    "sandbox_credential_state::InitialCredentialScope::reaches",
+    "sandbox_credential_state::CredentialState",
+    "sandbox_credential_state::CredentialState::source",
+    "sandbox_credential_state::CredentialState::initial",
+    "sandbox_credential_state::CredentialState::grants",
+    "sandbox_credential_state::CredentialState::revision",
+    "sandbox_credential_state::CredentialState::reserved_generation",
+    "sandbox_credential_state::CredentialState::current",
+    "sandbox_credential_state::CredentialState::pending",
+    "sandbox_credential_state::CredentialState::delivered",
+    "sandbox_credential_state::CredentialState::debts",
+    "sandbox_credential_state::sandbox_credential_state",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run Sandbox validation stages in their original first-refusal order."
 items = [
     "sandbox_validation_order",

@@ -39,6 +39,7 @@ pub mod readiness;
 pub mod retirement_expiry_evidence;
 pub mod runtime_binding;
 pub mod sandbox_operation;
+pub mod sandbox_credential_state;
 pub mod sandbox_credential_validation;
 pub mod sandbox_entry_validation;
 pub mod sandbox_lifecycle_validation;

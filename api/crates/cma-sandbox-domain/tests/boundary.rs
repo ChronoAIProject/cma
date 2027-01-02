@@ -7,6 +7,8 @@ use serde_json::{from_value, json, to_value};
 
 #[path = "boundary/credential_endpoint_cases.rs"]
 mod credential_endpoint_cases;
+#[path = "boundary/sandbox_credential_state.rs"]
+mod sandbox_credential_state;
 #[path = "boundary/sandbox_credential_validation.rs"]
 mod sandbox_credential_validation;
 #[path = "boundary/sandbox_entry_validation.rs"]

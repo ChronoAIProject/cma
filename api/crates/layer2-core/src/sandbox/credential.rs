@@ -1,7 +1,8 @@
+use cma_sandbox_domain::sandbox_credential_state::{
+    sandbox_credential_state, CredentialState, InitialCredentialScope,
+};
 use cma_sandbox_domain::sandbox_credential_validation::{
-    sandbox_credential_accepts, sandbox_credential_access, sandbox_credential_authority,
-    sandbox_credential_debt, sandbox_credential_delivery, sandbox_credential_source,
-    CredentialSource, RecordedCredential,
+    sandbox_credential_accepts, sandbox_credential_source, CredentialSource, RecordedCredential,
 };
 use serde::{Deserialize, Serialize};
 
@@ -262,36 +263,45 @@ impl SandboxCredentialState {
         self.effective_reaches()
     }
 
+    // formal: open — Bind the original service reach and both recorded authorities to the whole credential check.
     pub fn validate(&self) -> bool {
-        let source = self.source.validation_source();
-        let authority_valid = |authority: &SandboxCredentialAuthority| {
-            sandbox_credential_authority(source, authority.observed(), self.key_generation)
-        };
-        let current_key = self
-            .current
-            .as_ref()
-            .map(|authority| authority.provider_key_id.as_str());
-        let pending_key = self
-            .pending
-            .as_ref()
-            .map(|authority| authority.provider_key_id.as_str());
-        sandbox_credential_source(source)
-            && self
-                .source
-                .initial_connection()
-                .is_none_or(|initial| initial.selection.matches_scope(&self.reaches))
-            && sandbox_credential_access(source, &self.service_grants, self.service_scope.as_ref())
-            && self.current.as_ref().is_none_or(authority_valid)
-            && self.pending.as_ref().is_none_or(authority_valid)
-            && sandbox_credential_delivery(
-                self.delivered,
-                self.current.as_ref(),
-                self.pending.as_ref().map(|pending| pending.generation),
-                self.key_generation,
-            )
-            && self.revoke_debt.iter().all(|debt| {
-                sandbox_credential_debt(&debt.provider_key_id, current_key, pending_key)
-            })
+        let selection = self
+            .source
+            .initial_connection()
+            .map(|initial| &initial.selection);
+        let reaches = selection.map(|_| {
+            self.reaches
+                .iter()
+                .map(ServiceId::as_str)
+                .collect::<Vec<_>>()
+        });
+        let initial = selection
+            .zip(reaches.as_deref())
+            .map(|(selection, reaches)| InitialCredentialScope {
+                service: selection.service.as_str(),
+                connection: &selection.connection_id,
+                reaches,
+            });
+        sandbox_credential_state(
+            CredentialState {
+                source: self.source.validation_source(),
+                initial,
+                grants: &self.service_grants,
+                revision: self.service_scope.as_ref(),
+                reserved_generation: self.key_generation,
+                current: self
+                    .current
+                    .as_ref()
+                    .map(SandboxCredentialAuthority::observed),
+                pending: self
+                    .pending
+                    .as_ref()
+                    .map(SandboxCredentialAuthority::observed),
+                delivered: self.delivered,
+                debts: &self.revoke_debt,
+            },
+            |debt| debt.provider_key_id.as_str(),
+        )
     }
 
     pub fn next_generation(&self) -> Option<u64> {
