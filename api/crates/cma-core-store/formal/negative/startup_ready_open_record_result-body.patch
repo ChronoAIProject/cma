@@ -1,4 +1,8 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -41,1 +40,0 @@
+@@ -39,5 +39,4 @@
+         || observed.agent != expected.agent
+         || observed.workspace != expected.workspace
 -        || observed.worktree != expected.worktree
+         || observed.base != expected.base
+     {

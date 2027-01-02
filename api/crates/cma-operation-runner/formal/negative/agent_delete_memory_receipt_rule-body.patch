@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/delete_settlement_rules.rs
 +++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -158,5 +158,5 @@
+@@ -182,5 +182,5 @@
      receipt.authority_fence == fence
          && receipt.slot == slot
 -        && receipt.operation == operation

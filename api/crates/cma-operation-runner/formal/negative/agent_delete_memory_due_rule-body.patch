@@ -1,7 +1,9 @@
 --- a/src/fenced_timeout/delete_settlement_rules.rs
 +++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -77,3 +77,3 @@
+@@ -76,5 +76,5 @@
+             matches!(lease.phase, OpExecPhase::Executing) && lease.origin == fence
          } else {
 -            lease.until_ms <= now_ms
 +            lease.until_ms < now_ms
          }
+ }

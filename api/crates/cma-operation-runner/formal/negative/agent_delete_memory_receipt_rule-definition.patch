@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/delete_settlement_rules_spec.rs
 +++ b/src/fenced_timeout/delete_settlement_rules_spec.rs
-@@ -69,6 +69,6 @@
+@@ -83,6 +83,6 @@
      receipt: DeleteMemoryReceipt<'_>, fence: u64, slot: &str, operation: &str, allowed: bool,
  ) -> bool {
 -    allowed == (receipt.authority_fence == fence && receipt.slot@ == slot@

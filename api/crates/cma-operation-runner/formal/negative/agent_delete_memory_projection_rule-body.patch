@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/delete_settlement_rules.rs
 +++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -184,5 +184,5 @@
+@@ -208,5 +208,5 @@
      V: Fn(&'a T) -> bool,
  {
 -    equal(observed, expected) && valid(expected)

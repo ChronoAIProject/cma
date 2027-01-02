@@ -1,5 +1,9 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -119,1 +119,1 @@
+@@ -117,5 +117,5 @@
+     match (expected, observed) {
+         (Some(expected), Some(observed)) => compare(expected, observed),
 -        (None, None) => true,
 +        (_, None) => true,
+         _ => false,
+     }
