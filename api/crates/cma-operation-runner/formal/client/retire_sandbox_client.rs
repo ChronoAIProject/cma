@@ -65,8 +65,9 @@ pub fn retirement_counts_only_terminal_and_preserves_first_error<E>(
     assert((prior is Err ==> progress == prior) && first_refusal == Err(7) && second_refusal == Err(7)); // checks retirement_progress_result with retire_sandbox_client::retirement_counts_only_terminal_and_preserves_first_error in fenced_timeout::retire_sandbox::retirement_keeps_the_first_error_and_counts_only_terminal_rows
     assert(pending == Ok(4) && retired == Ok(5));
     assert((progress is Ok) == (prior is Ok && returned is Ok));
-    assert(progress is Ok && returned matches Ok(RetirementPublication::Retired { .. })
-        && prior->0 < usize::MAX ==> progress->0 as int == prior->0 as int + 1);
+    let ghost terminal = returned matches Ok(RetirementPublication::Retired { .. });
+    assert(progress is Ok && terminal && prior->0 < usize::MAX
+        ==> progress->0 as int == prior->0 as int + 1);
 }
 
 pub fn check_retirement_publication_source(

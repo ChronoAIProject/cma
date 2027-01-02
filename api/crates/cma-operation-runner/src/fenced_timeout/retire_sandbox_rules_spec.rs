@@ -76,15 +76,16 @@ pub open spec fn retirement_finality_result(
     let debts_clear = observed.debts_closed matches Some(closed) && closed;
     let pool_clear = observed.pool_cleanup_pending matches Some(pending) && !pending;
     let archive_clear = observed.archive_pending matches Some(pending) && !pending;
+    let debts_blocked = observed.debts_closed matches Some(closed) && !closed;
+    let pool_blocked = observed.pool_cleanup_pending matches Some(pending) && pending;
+    let archive_blocked = observed.archive_pending matches Some(pending) && pending;
     match step {
         RetirementFinalityAction::ReadDebts => observed.debts_closed is None,
         RetirementFinalityAction::ReadPoolCleanup => debts_clear && observed.pool_cleanup_pending is None,
         RetirementFinalityAction::ReadArchive => debts_clear && pool_clear && observed.archive_pending is None,
         RetirementFinalityAction::WriteRetired => debts_clear && pool_clear && archive_clear,
         RetirementFinalityAction::Pending =>
-            (observed.debts_closed matches Some(closed) && !closed)
-            || (debts_clear && observed.pool_cleanup_pending matches Some(pending) && pending)
-            || (debts_clear && pool_clear && observed.archive_pending matches Some(pending) && pending),
+            debts_blocked || (debts_clear && pool_blocked) || (debts_clear && pool_clear && archive_blocked),
     }
 }
 
