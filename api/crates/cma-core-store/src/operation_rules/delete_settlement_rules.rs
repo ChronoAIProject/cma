@@ -1,7 +1,7 @@
 //! Decisions at the stored Agent Delete claim and its local settlement.
 
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
-    DeleteClaimPath, delete_claim_path,
+    delete_claim_path, DeleteClaimPath,
 };
 use cma_sandbox_domain::{
     profiles::WorkspaceProfileRef,
@@ -394,16 +394,25 @@ pub fn delete_paused_evidence(observed: DeletePausedEvidence<'_>) -> DeletePause
             markers,
             arrays,
             workspace_control,
-        } => {
-            if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
-                DeletePausedAction::WithoutKey
-            } else if workspace_control {
-                DeletePausedAction::CheckManualException
-            } else {
-                DeletePausedAction::Conflict
-            }
-        }
+        } => delete_paused_journal(no_runtime_effects, markers, arrays, workspace_control),
         DeletePausedEvidence::ManualException(true) => DeletePausedAction::WithoutKey,
         DeletePausedEvidence::ManualException(false) => DeletePausedAction::Conflict,
+    }
+}
+
+// Rule — A Paused deletion goes on without a key only when the Domain saw no effect and the journal has neither a marker nor an entry; a missing array is not empty. Otherwise only the existing Workspace control may ask for the manual exception.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures agent_delete_paused_journal_rule(no_runtime_effects, markers@, arrays@, workspace_control, action)))]
+pub fn delete_paused_journal<'a>(
+    no_runtime_effects: bool,
+    markers: &[bool],
+    arrays: &[Option<usize>],
+    workspace_control: bool,
+) -> DeletePausedAction<'a> {
+    if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
+        DeletePausedAction::WithoutKey
+    } else if workspace_control {
+        DeletePausedAction::CheckManualException
+    } else {
+        DeletePausedAction::Conflict
     }
 }

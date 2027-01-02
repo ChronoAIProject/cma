@@ -160,16 +160,22 @@ pub open spec fn agent_delete_paused_evidence_rule(
                 None => action is ReadJournal,
             }
         },
-        DeletePausedEvidence::Journal { no_runtime_effects, markers, arrays, workspace_control } => {
-            let no_open = no_runtime_effects && agent_delete_empty_journal(markers@, arrays@);
-            &&& (action is WithoutKey <==> no_open)
-            &&& (action is CheckManualException <==> !no_open && workspace_control)
-            &&& (action is Conflict <==> !no_open && !workspace_control)
-        },
+        DeletePausedEvidence::Journal { no_runtime_effects, markers, arrays, workspace_control } =>
+            agent_delete_paused_journal_rule(no_runtime_effects, markers@, arrays@, workspace_control, action),
         DeletePausedEvidence::ManualException(allowed) => {
             (action is WithoutKey <==> allowed) && (action is Conflict <==> !allowed)
         },
     }
+}
+
+pub open spec fn agent_delete_paused_journal_rule(
+    no_runtime_effects: bool, markers: Seq<bool>, arrays: Seq<Option<usize>>, workspace_control: bool,
+    action: DeletePausedAction<'_>,
+) -> bool {
+    let no_open = no_runtime_effects && agent_delete_empty_journal(markers, arrays);
+    &&& (action is WithoutKey <==> no_open)
+    &&& (action is CheckManualException <==> !no_open && workspace_control)
+    &&& (action is Conflict <==> !no_open && !workspace_control)
 }
 
 } // verus!

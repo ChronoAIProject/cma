@@ -1,9 +1,9 @@
 --- a/src/operation_rules/delete_settlement_rules_spec.rs
 +++ b/src/operation_rules/delete_settlement_rules_spec.rs
-@@ -163,5 +163,5 @@
-         DeletePausedEvidence::Journal { no_runtime_effects, markers, arrays, workspace_control } => {
-             let no_open = no_runtime_effects && agent_delete_empty_journal(markers@, arrays@);
--            &&& (action is WithoutKey <==> no_open)
-+            &&& (action is WithoutKey ==> no_open)
-             &&& (action is CheckManualException <==> !no_open && workspace_control)
-             &&& (action is Conflict <==> !no_open && !workspace_control)
+@@ -174,5 +174,5 @@
+ ) -> bool {
+     let no_open = no_runtime_effects && agent_delete_empty_journal(markers, arrays);
+-    &&& (action is WithoutKey <==> no_open)
++    &&& (action is WithoutKey ==> no_open)
+     &&& (action is CheckManualException <==> !no_open && workspace_control)
+     &&& (action is Conflict <==> !no_open && !workspace_control)

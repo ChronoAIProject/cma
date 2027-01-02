@@ -1,9 +1,9 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -396,5 +396,5 @@
-             workspace_control,
-         } => {
--            if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
-+            if no_runtime_effects || effect_journal_is_empty(markers, arrays) {
-                 DeletePausedAction::WithoutKey
-             } else if workspace_control {
+@@ -409,5 +409,5 @@
+     workspace_control: bool,
+ ) -> DeletePausedAction<'a> {
+-    if no_runtime_effects && effect_journal_is_empty(markers, arrays) {
++    if no_runtime_effects || effect_journal_is_empty(markers, arrays) {
+         DeletePausedAction::WithoutKey
+     } else if workspace_control {

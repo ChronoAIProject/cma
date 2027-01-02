@@ -436,3 +436,26 @@ fn paused_delete_uses_exact_ready_then_pinned_open() {
         DeletePausedAction::Conflict
     ));
 }
+
+#[test]
+fn paused_delete_without_a_key_needs_both_observations() {
+    let empty = [Some(0), Some(0)];
+    assert!(matches!(
+        delete_paused_journal(true, &[false], &empty, true),
+        DeletePausedAction::WithoutKey
+    ));
+    for (no_runtime_effects, markers, arrays) in [
+        (false, [false], empty),
+        (true, [true], empty),
+        (true, [false], [Some(0), None]),
+        (true, [false], [Some(0), Some(1)]),
+    ] {
+        let action =
+            |control| delete_paused_journal(no_runtime_effects, &markers, &arrays, control);
+        assert!(matches!(action(false), DeletePausedAction::Conflict));
+        assert!(matches!(
+            action(true),
+            DeletePausedAction::CheckManualException
+        ));
+    }
+}
