@@ -103,3 +103,34 @@ pub fn removed_checkout_opened(
         && same_checkout_identity(ready.identity, now.identity);
     received && opened && created && published
 }
+
+/// The original startup provenance from the retained Worktree's Open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RemovedCheckoutProvenance<'a> {
+    pub origin_fence: u64,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+    pub workspace: Option<&'a str>,
+}
+
+/// Rule — The retained Open must identify the first startup and the exact
+/// Sandbox, Workspace and Home with a recorded runtime generation and boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    removed_checkout_provenance_result(observed, sandbox, workspace, home, result),
+))]
+pub fn removed_checkout_provenance_matches(
+    observed: RemovedCheckoutProvenance<'_>,
+    sandbox: &str,
+    workspace: &str,
+    home: &str,
+) -> bool {
+    observed.origin_fence == 1
+        && observed.sandbox == sandbox
+        && observed.generation > 0
+        && !observed.boot.is_empty()
+        && observed.home == home
+        && matches!(observed.workspace, Some(retained) if retained == workspace)
+}

@@ -52,4 +52,19 @@ pub open spec fn removed_checkout_opened_rule(
     proved <==> same_agent && same_effect && same_conversation && same_place && stages
 }
 
+pub open spec fn removed_checkout_provenance_result(
+    observed: RemovedCheckoutProvenance,
+    sandbox: &str,
+    workspace: &str,
+    home: &str,
+    result: bool,
+) -> bool {
+    let scope = observed.origin_fence == 1 && observed.generation > 0 && observed.boot@.len() > 0
+        && observed.sandbox@ == sandbox@
+        && (observed.workspace matches Some(retained) && retained@ == workspace@);
+    let same_home = observed.home@ == home@;
+    &&& (scope && same_home ==> result)
+    &&& (result ==> scope && same_home)
+}
+
 }

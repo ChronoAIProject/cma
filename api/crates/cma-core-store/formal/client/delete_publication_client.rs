@@ -3,8 +3,9 @@ use cma_core_store::delete_publication::terminal::{
     DeleteTerminalWrite,
 };
 use cma_core_store::delete_publication::terminal_receipt::{
-    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
-    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+    delete_readback_frame, delete_receipt_marker, delete_receipt_next, delete_receipt_subject,
+    DeleteReadback, DeleteReceiptEvidence, DeleteReceiptIdentity, DeleteReceiptMarker,
+    DeleteReceiptNext,
 };
 use cma_core_store::delete_publication::*;
 use cma_sandbox_domain::{
@@ -145,5 +146,12 @@ verus! {
         let missing_fence = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: None }, agent, 5);
         assert(wrong_slot is Refuse && extra_undispatched is Refuse && extra_offline is Refuse && zero_fence is Refuse && negative_fence is Refuse && missing_fence is Refuse);
         assert((current matches DeleteReceiptNext::VerifyPurgeKey(key) && key@ == operation@) && stale is Refuse && local is Accept && empty is VerifyEmptyJournal); // checks delete_receipt_next_result with delete_publication_client::terminal_finality in delete_publication::delete_receipt_finality_preserves_the_key_and_refuses_stale_or_extra_fields
+    }
+
+    fn terminal_readback(subject: DeleteReceiptIdentity<&str>, lease: &u64) {
+        let read = delete_readback_frame(i64::MAX as u64 - 1, subject, lease, 21u64);
+        let range = delete_readback_frame(i64::MAX as u64, subject, lease, 21u64);
+        let overflow = delete_readback_frame(u64::MAX, subject, lease, 21u64);
+        assert(range is RevisionOutsideBson && overflow is RevisionExhausted && (read matches DeleteReadback::Read(frame) && frame.revision == i64::MAX && frame.status is Deleted && frame.subject == subject && frame.lease == lease && frame.finality == 21)); // checks delete_readback_frame_result with delete_publication_client::terminal_readback in delete_publication::delete_readback_binds_the_successor_before_starting_the_snapshot
     }
 }

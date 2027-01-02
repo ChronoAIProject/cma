@@ -3,8 +3,9 @@ use cma_core_store::delete_publication::terminal::{
     DeleteTerminalTarget, DeleteTerminalWrite,
 };
 use cma_core_store::delete_publication::terminal_receipt::{
-    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
-    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+    delete_readback_frame, delete_receipt_marker, delete_receipt_next, delete_receipt_subject,
+    DeleteReadback, DeleteReceiptEvidence, DeleteReceiptIdentity, DeleteReceiptMarker,
+    DeleteReceiptNext,
 };
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
@@ -120,6 +121,40 @@ fn delete_receipt_requires_exact_subject_and_valid_time() {
             workspace: Some("workspace-b"),
             ..row
         },
+    ));
+}
+
+#[test]
+fn delete_readback_binds_the_successor_before_starting_the_snapshot() {
+    let subject = DeleteReceiptIdentity {
+        agent: "agent-a",
+        owner: "owner-a",
+        sandbox: "sandbox-a",
+        workspace: "workspace-a",
+        worktree: "worktree-a",
+    };
+    let lease = ("delete-a", 46000, 12);
+    let receipt = (12, "purge-a", "agent-a");
+    let below_limit = delete_readback_frame(i64::MAX as u64 - 1, subject, &lease, receipt);
+    let DeleteReadback::Read(frame) = below_limit else {
+        panic!("last representable successor must be selected")
+    };
+    assert_eq!(frame.subject.agent, subject.agent);
+    assert_eq!(frame.subject.owner, subject.owner);
+    assert_eq!(frame.subject.sandbox, subject.sandbox);
+    assert_eq!(frame.subject.workspace, subject.workspace);
+    assert_eq!(frame.subject.worktree, subject.worktree);
+    assert_eq!(frame.status, AgentStatus::Deleted);
+    assert_eq!(frame.revision, i64::MAX);
+    assert!(std::ptr::eq(frame.lease, &lease));
+    assert_eq!(frame.finality, receipt);
+    assert!(matches!(
+        delete_readback_frame(i64::MAX as u64, subject, &lease, receipt),
+        DeleteReadback::RevisionOutsideBson,
+    ));
+    assert!(matches!(
+        delete_readback_frame(u64::MAX, subject, &lease, receipt),
+        DeleteReadback::RevisionExhausted,
     ));
 }
 

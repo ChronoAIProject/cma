@@ -53,4 +53,20 @@ pub open spec fn delete_receipt_next_result(
             && key@ == operation@)
 }
 
+pub open spec fn delete_readback_frame_result<L, F>(
+    previous_revision: u64,
+    subject: DeleteReceiptIdentity<&str>,
+    lease: &L,
+    finality: F,
+    result: DeleteReadback<L, F>,
+) -> bool {
+    &&& (result is RevisionExhausted <==> previous_revision == u64::MAX)
+    &&& (result is RevisionOutsideBson <==>
+        i64::MAX as u64 <= previous_revision < u64::MAX)
+    &&& (result matches DeleteReadback::Read(frame) ==>
+        frame.revision as int == previous_revision as int + 1
+        && frame.subject == subject && frame.status is Deleted
+        && frame.lease == lease && frame.finality == finality)
+}
+
 }

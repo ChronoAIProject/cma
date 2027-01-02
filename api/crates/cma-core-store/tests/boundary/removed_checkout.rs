@@ -1,8 +1,8 @@
 use cma_core_store::delete_publication::{
     checkout::CheckoutIdentity,
     removed_checkout::{
-        removed_checkout_opened, CheckoutStage, OpenedProcess, OpeningEntry, RemovedCheckout,
-        StartupReceipt,
+        removed_checkout_opened, removed_checkout_provenance_matches, CheckoutStage, OpenedProcess,
+        OpeningEntry, RemovedCheckout, RemovedCheckoutProvenance, StartupReceipt,
     },
 };
 use cma_sandbox_domain::status::WorktreeStatus;
@@ -16,6 +16,53 @@ const IDENTITY: CheckoutIdentity<'static> = CheckoutIdentity {
     path: "/work/.worktrees/wt-1",
     agent: Some("agent"),
 };
+
+#[test]
+fn offline_checkout_preserves_the_first_startup_home_and_scope() {
+    let observed = RemovedCheckoutProvenance {
+        origin_fence: 1,
+        sandbox: "sandbox-a",
+        generation: 2,
+        boot: "boot-a",
+        home: "home-a",
+        workspace: Some("workspace-a"),
+    };
+    let qualified =
+        |row| removed_checkout_provenance_matches(row, "sandbox-a", "workspace-a", "home-a");
+    assert!(qualified(observed));
+    for invalid in [
+        RemovedCheckoutProvenance {
+            origin_fence: 2,
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            sandbox: "sandbox-b",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            generation: 0,
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            boot: "",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            home: "home-b",
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            workspace: Some("workspace-b"),
+            ..observed
+        },
+        RemovedCheckoutProvenance {
+            workspace: None,
+            ..observed
+        },
+    ] {
+        assert!(!qualified(invalid));
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Case {

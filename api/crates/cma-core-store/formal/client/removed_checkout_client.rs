@@ -36,4 +36,22 @@ verus! {
         let last = removed_checkout_opened(&now, &receipt, &process, &entry, &creating, &CheckoutStage { identity: unbound, ..ready });
         assert(proved && !swapped && !fenced && !reopened && !foreign && !another && !first && !last); // checks removed_checkout_opened_rule with removed_checkout_client::removed in removed_checkout::a_removed_checkout_needs_every_part_of_its_own_startup
     }
+
+    fn provenance() {
+        proof {
+            reveal_strlit(""); reveal_strlit("boot"); reveal_strlit("sandbox");
+            reveal_strlit("workspace"); reveal_strlit("home"); reveal_strlit("other");
+        }
+        let observed = RemovedCheckoutProvenance {
+            origin_fence: 1, sandbox: "sandbox", generation: 2, boot: "boot", home: "home", workspace: Some("workspace"),
+        };
+        let exact = removed_checkout_provenance_matches(observed, "sandbox", "workspace", "home");
+        let new_fence = removed_checkout_provenance_matches(RemovedCheckoutProvenance { origin_fence: 2, ..observed }, "sandbox", "workspace", "home");
+        let no_boot = removed_checkout_provenance_matches(RemovedCheckoutProvenance { boot: "", ..observed }, "sandbox", "workspace", "home");
+        let no_generation = removed_checkout_provenance_matches(RemovedCheckoutProvenance { generation: 0, ..observed }, "sandbox", "workspace", "home");
+        let wrong_sandbox = removed_checkout_provenance_matches(observed, "other", "workspace", "home");
+        let wrong_workspace = removed_checkout_provenance_matches(observed, "sandbox", "other", "home");
+        let wrong_home = removed_checkout_provenance_matches(observed, "sandbox", "workspace", "other");
+        assert(exact && !new_fence && !no_boot && !no_generation && !wrong_sandbox && !wrong_workspace && !wrong_home); // checks removed_checkout_provenance_result with removed_checkout_client::provenance in removed_checkout::offline_checkout_preserves_the_first_startup_home_and_scope
+    }
 }
