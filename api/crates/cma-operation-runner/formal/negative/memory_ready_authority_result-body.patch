@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/memory_startup_ready_rules.rs
++++ b/src/fenced_timeout/memory_startup_ready_rules.rs
+@@ -33,1 +33,1 @@
+-    if lease.op_fence > claim.op_fence {
++    if lease.op_fence >= claim.op_fence {

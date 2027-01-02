@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/memory_startup_ready_rules.rs
++++ b/src/fenced_timeout/memory_startup_ready_rules.rs
+@@ -239,1 +239,1 @@
+-    matches!(binding, Some(None))
++    matches!(binding, Some(_))

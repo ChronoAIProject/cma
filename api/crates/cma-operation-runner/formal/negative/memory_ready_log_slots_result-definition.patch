@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/memory_startup_ready_rules_spec.rs
++++ b/src/fenced_timeout/memory_startup_ready_rules_spec.rs
+@@ -114,1 +114,1 @@
+-        Some(slots) => slots@[0] as int == prior as int + 1 && slots@[1] as int == prior as int + 2,
++        Some(slots) => slots@[1] as int == prior as int + 2,
