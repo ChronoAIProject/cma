@@ -213,8 +213,6 @@ impl AgentOperationClaim {
                 agent_slot: slot,
                 workspace: &self.worktree.workspace,
                 worktree: &self.worktree.name,
-                worktree_operation_id: &self.worktree.operation_id,
-                worktree_request_sha256: &self.worktree.request_sha256,
                 base_commit: &expected.base_commit,
             },
             StartupOpenIdentity {
@@ -222,8 +220,6 @@ impl AgentOperationClaim {
                 agent_slot: payload.resources.agent_id.as_str(),
                 workspace: &payload.resources.worktree.workspace,
                 worktree: &payload.resources.worktree.name,
-                worktree_operation_id: &payload.resources.worktree.operation_id,
-                worktree_request_sha256: &payload.resources.worktree.request_sha256,
                 base_commit: &payload.resources.base,
             },
         ) {
