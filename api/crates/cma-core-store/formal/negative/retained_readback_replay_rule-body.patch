@@ -1,7 +1,7 @@
 --- a/src/retained_provider_readback/settlement_rules.rs
 +++ b/src/retained_provider_readback/settlement_rules.rs
-@@ -85,3 +85,3 @@
- ) -> Result<Confirmed<T>, E> {
--    if retained_permit_commit_matches(compared) {
-+    if !retained_permit_commit_matches(compared) {
-         Ok(Confirmed::Replayed(value))
+@@ -86,3 +86,3 @@
+     match compared {
+-        None | Some((true, None | Some(true))) => Ok(Confirmed::Replayed(value)),
++        None | Some((true, _)) => Ok(Confirmed::Replayed(value)),
+         _ => Err(original_error),
