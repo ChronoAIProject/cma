@@ -1,9 +1,7 @@
 --- a/src/retained_provider_readback/rules_spec.rs
 +++ b/src/retained_provider_readback/rules_spec.rs
-@@ -137,5 +137,5 @@
-                 LossRollbackPath::Refused => true,
-                 LossRollbackPath::Unlaunched => !retained,
--                LossRollbackPath::Dispatched => !retained || !sent,
-+                LossRollbackPath::Dispatched => true,
-             },
+@@ -236,3 +236,3 @@
+                 || (path is Unlaunched && !retained)
+-                || (path is Dispatched && (!retained || !sent)),
++                || path is Dispatched,
          }

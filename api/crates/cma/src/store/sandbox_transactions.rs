@@ -87,19 +87,7 @@ impl MongoSandboxStore {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ReviveIssuanceDisposition {
-    NoDispatch,
-    Accepted {
-        provider_identity: String,
-        provider_key_id: String,
-    },
-    Unknown {
-        mint_op_id: String,
-        provider_identity: String,
-        request_digest: String,
-    },
-}
+pub(crate) use cma_core_store::retained_provider_readback::revive_rollback_terminal::ReviveIssuanceDisposition;
 
 mod operation_renewal {
     use super::atomic_retire::guard_error;

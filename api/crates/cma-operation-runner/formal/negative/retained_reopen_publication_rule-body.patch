@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1773,2 +1773,3 @@
+             if revive_participant_roster_matches(sandbox, paused_count, positions) {
+-                Publish(material)
++                let _ = material;
++                ChangedRoster

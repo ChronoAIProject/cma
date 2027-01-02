@@ -1,0 +1,10 @@
+--- a/src/retained_provider_readback/rejected_mint_rules_spec.rs
++++ b/src/retained_provider_readback/rejected_mint_rules_spec.rs
+@@ -4,3 +4,4 @@
+-    bound == (mint.prepared && mint.state is Unknown
+-        && mint.sandboxes.0@ == mint.sandboxes.1@ && mint.owners.0@ == mint.owners.1@
+-        && mint.generations.0 == mint.generations.1 && (mint.source is Managed || mint.source is ManagedConnection) && mint.key_valid)
++    let eligible = mint.prepared && mint.state is Unknown
++        && mint.sandboxes.0@ == mint.sandboxes.1@
++        && mint.generations.0 == mint.generations.1 && (mint.source is Managed || mint.source is ManagedConnection) && mint.key_valid;
++    (eligible && mint.owners.0@ == mint.owners.1@ ==> bound) && (bound ==> eligible)

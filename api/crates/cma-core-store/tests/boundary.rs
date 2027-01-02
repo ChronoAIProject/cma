@@ -718,6 +718,19 @@ mod pause_store_intake;
 
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
+#[path = "boundary/revive_forward_companions.rs"]
+mod revive_forward_companions;
+#[path = "boundary/revive_forward_replay.rs"]
+mod revive_forward_replay;
+#[path = "boundary/revive_rollback_terminal.rs"]
+mod revive_rollback_terminal;
+
+#[path = "boundary/revive_issuance.rs"]
+mod revive_issuance;
+
+#[path = "boundary/rejected_mint.rs"]
+mod rejected_mint;
+
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 
@@ -1386,6 +1399,8 @@ mod snapshot_sandbox_read;
 mod stale_turn_evidence;
 #[path = "boundary/stale_turn_settlement.rs"]
 mod stale_turn_settlement;
+#[path = "boundary/stale_turn_terminal.rs"]
+mod stale_turn_terminal;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
 #[path = "boundary/work_envelope.rs"]
@@ -1476,6 +1491,8 @@ mod home_backup_retention;
 
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
+#[path = "boundary/permit_readback.rs"]
+mod permit_readback;
 
 #[path = "boundary/retained_revive_agents.rs"]
 mod retained_revive_agents;

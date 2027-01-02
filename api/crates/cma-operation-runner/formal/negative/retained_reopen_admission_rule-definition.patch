@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -920,2 +920,2 @@
+     match observation {
+-        ReopenAdmission::Receiver(Ok(receiver)) => step == ReopenAdmissionStep::Encode(receiver),
++        ReopenAdmission::Receiver(Ok(_)) => step is Encode,

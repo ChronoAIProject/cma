@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_execution_credentials_spec.rs
++++ b/src/fenced_timeout/revive_execution_credentials_spec.rs
+@@ -71,3 +71,3 @@
+                 None => *result == Err(RevivePreparationFailure::Fatal),
+-                Some(home) => *result == Ok((*funding, home)),
++                Some(_) => result matches Ok((actual, _)) && actual == funding,
+             },

@@ -1,0 +1,8 @@
+--- a/src/runtime_bootstrap.rs
++++ b/src/runtime_bootstrap.rs
+@@ -308,4 +308,4 @@
+         index += 1;
+     }
+-    true
++    false
+ }

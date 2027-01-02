@@ -35,6 +35,7 @@ pub mod sign_in_wake;
 pub mod suggestion_response_rules;
 pub mod suggestions;
 pub mod titles;
+pub mod tombstone_rules;
 pub mod worker {
     pub mod lifecycle {
         pub mod tombstones;

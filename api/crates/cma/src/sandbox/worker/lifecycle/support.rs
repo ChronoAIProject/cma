@@ -65,6 +65,7 @@ pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> San
 
 /// Prepare every slot outcome before the parent, Agent logs, command
 /// settlement, and exact tombstone acknowledgement commit together.
+// formal: open — cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_agent_postimage and select_revive_publication_agent retain the exact Agent, outcome, sequence and error order. The Agent model transition and conversation validation decisions remain open. | sandbox::worker::lifecycle::reopen_owned::tests::retained_publication_keeps_fault_postimages_and_first_model_refusal
 pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     verified: &super::publish_active::VerifiedRetainedReopen,
     current_agents: &[layer2_core::sandbox::Agent],
@@ -74,81 +75,96 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     Vec<layer2_core::sandbox::store::SandboxLifecycleAgentMutation>,
     layer2_core::sandbox::store::SandboxStoreError,
 > {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_agent_postimage, select_revive_publication_agent, ReopenAgentPostimage,
+        ReopenAgentPostimageStep, ReviveAgentPublicationState,
+    };
     use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-    use layer2_core::sandbox::{AgentLogKind, AgentStatus, TypedFailure};
-    use layer3_adapter::wire::v4::AgentReopenOutcome;
+    use layer2_core::sandbox::{AgentLogKind, TypedFailure};
+    use layer3_adapter::wire::v4::{AgentFault, AgentReopenOutcome, Reopened};
 
+    let positions = current_agents
+        .iter()
+        .map(|agent| (super::reopen_owned::agent_publication_position(agent), agent))
+        .collect::<Vec<_>>();
+    let route = retained_reopen_agent_postimage::<
+        Agent,
+        &Reopened,
+        &AgentFault,
+        SandboxLifecycleAgentMutation,
+        layer2_core::sandbox::SandboxModelError,
+    >;
     verified
         .outcomes()
         .iter()
         .map(|(position, outcome)| {
-            let current = current_agents
-                .iter()
-                .find(|agent| agent.id == position.id)
-                .filter(|agent| position.matches(agent))
-                .ok_or(SandboxStoreError::Conflict)?;
-            let previous_generation = current
-                .conversation
-                .runtime_generation
-                .filter(|previous| *previous > 0)
-                .ok_or(SandboxStoreError::Conflict)?;
-            if current.status != AgentStatus::Paused
-                || current.conversation.active_turn.is_some()
-                || current.conversation.turn_timeout.is_some()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            // Agent restarts advance conversation.runtime_generation independently of
-            // Sandbox provision_generation, so reopen must strictly advance past the
-            // prior conversation generation while staying at least at the new boot's generation.
-            let conversation_generation = previous_generation
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?
-                .max(generation);
-
-            let mut next = current.clone();
-            let mut logs = Vec::with_capacity(2);
-            match outcome {
-                AgentReopenOutcome::Reopened(opened) => {
-                    next.conversation.runtime_generation = Some(conversation_generation);
-                    logs.push(AgentLogKind::ConversationOpened {
-                        conversation_id: opened.conversation_id.0.to_string(),
-                        runtime_generation: conversation_generation,
-                    });
-                    next.transition(AgentStatus::Ready, at.to_owned(), None)
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let current = select_revive_publication_agent(position.publication_position(), &positions)
+                .map(|current| {
+                    (current, ReviveAgentPublicationState {
+                        status: current.status,
+                        active_turn: current.conversation.active_turn,
+                        has_turn_timeout: current.conversation.turn_timeout.is_some(),
+                        generation: current.conversation.runtime_generation,
+                        revision: current.revision,
+                        sequence: current.conversation.last_seq,
+                    })
+                });
+            let outcome = match outcome {
+                AgentReopenOutcome::Reopened(opened) => Ok(opened),
+                AgentReopenOutcome::AgentFault(fault) => Err(fault),
+            };
+            let (applied, expected_revision, sequence, mut logs, from, to) =
+                match route(ReopenAgentPostimage::Selected { current, generation, outcome, at }) {
+                    ReopenAgentPostimageStep::Conflict => return Err(SandboxStoreError::Conflict),
+                    ReopenAgentPostimageStep::Open {
+                        current, expected_revision, at, receipt, generation, sequence, from, to,
+                    } => {
+                        let mut next = current.clone();
+                        next.conversation.runtime_generation = Some(generation);
+                        let logs = vec![AgentLogKind::ConversationOpened {
+                            conversation_id: receipt.conversation_id.0.to_string(),
+                            runtime_generation: generation,
+                        }];
+                        let applied = next.transition(to, at.to_owned(), None).map(|()| next);
+                        (applied, expected_revision, sequence, logs, from, to)
+                    }
+                    ReopenAgentPostimageStep::Fail {
+                        current, expected_revision, at, receipt, revision, sequence, from, to,
+                    } => {
+                        // Keep the original conversation and runtime generation on a fault.
+                        let mut next = current.clone();
+                        next.status = to;
+                        next.failure = Some(TypedFailure {
+                            class: receipt.code.clone(),
+                            detail: receipt.detail.clone(),
+                        });
+                        next.revision = revision;
+                        next.updated_at = at.to_owned();
+                        (Ok(next), expected_revision, sequence, Vec::with_capacity(1), from, to)
+                    }
+                    _ => unreachable!("the retained Agent and its outcome were just selected"),
+                };
+            let (mut next, sequence) = match route(ReopenAgentPostimage::Applied(applied, sequence)) {
+                ReopenAgentPostimageStep::SetSequence(agent, sequence) => (agent, sequence),
+                ReopenAgentPostimageStep::Model(error) => return Err(model_error(error)),
+                ReopenAgentPostimageStep::SequenceConflict => {
+                    return Err(SandboxStoreError::SequenceConflict)
                 }
-                AgentReopenOutcome::AgentFault(fault) => {
-                    // The failed slot keeps its original conversation and
-                    // does not claim the replacement generation.
-                    next.status = AgentStatus::Failed;
-                    next.failure = Some(TypedFailure {
-                        class: fault.code.clone(),
-                        detail: fault.detail.clone(),
-                    });
-                    next.revision = next
-                        .revision
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::Conflict)?;
-                    next.updated_at = at.to_owned();
-                }
-            }
-            logs.push(AgentLogKind::StatusChanged {
-                from: current.status,
-                to: next.status,
-            });
-            next.conversation.last_seq = next
-                .conversation
-                .last_seq
-                .checked_add(logs.len() as u64)
-                .ok_or(SandboxStoreError::SequenceConflict)?;
-            next.validate_conversation()
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            Ok(SandboxLifecycleAgentMutation {
-                expected_revision: current.revision,
+                _ => unreachable!("the Agent model transition just completed"),
+            };
+            logs.push(AgentLogKind::StatusChanged { from, to });
+            next.conversation.last_seq = sequence;
+            let validation = next.validate_conversation();
+            let material = SandboxLifecycleAgentMutation {
+                expected_revision,
                 agent: next,
                 logs,
-            })
+            };
+            match route(ReopenAgentPostimage::Validated(validation, material)) {
+                ReopenAgentPostimageStep::Publish(mutation) => Ok(mutation),
+                ReopenAgentPostimageStep::Model(error) => Err(model_error(error)),
+                _ => unreachable!("the Agent conversation was just validated"),
+            }
         })
         .collect()
 }

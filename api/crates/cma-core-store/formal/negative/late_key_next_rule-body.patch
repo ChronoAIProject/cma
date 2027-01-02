@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rejected_mint_rules.rs
++++ b/src/retained_provider_readback/rejected_mint_rules.rs
+@@ -253,1 +253,1 @@
+-            CommitResolution::Unknown(error) => LateKeyNext::Read { error, issuance },
++            CommitResolution::Unknown(error) => LateKeyNext::Again(error),

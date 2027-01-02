@@ -62,6 +62,48 @@ pub(super) async fn assert_single_retained_publication(
             .unwrap(),
         Confirmed::Replayed(())
     );
+    for (dispatch, receipt) in [
+        ("other-dispatch", receipt_sha256.as_str()),
+        (dispatch_sha256.as_str(), "other-receipt"),
+    ] {
+        assert_eq!(
+            store
+                .publish_retained_revive(ctx, dispatch, receipt, None, |_| {
+                    panic!("a mismatched terminal receipt must not republish its children")
+                })
+                .await
+                .unwrap(),
+            Confirmed::Superseded,
+        );
+    }
+    for (malformed, restored) in [
+        (
+            doc! {"op_revive_dispatch.payload_sha256": [&dispatch_sha256]},
+            doc! {"op_revive_dispatch.payload_sha256": &dispatch_sha256},
+        ),
+        (
+            doc! {"op_revive_receipt_sha256": [&receipt_sha256]},
+            doc! {"op_revive_receipt_sha256": &receipt_sha256},
+        ),
+    ] {
+        parents
+            .update_one(parent_filter.clone(), doc! {"$set": malformed})
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .publish_retained_revive(ctx, &dispatch_sha256, &receipt_sha256, None, |_| {
+                    panic!("an array-valued terminal receipt must not republish its children")
+                })
+                .await
+                .unwrap(),
+            Confirmed::Superseded,
+        );
+        parents
+            .update_one(parent_filter.clone(), doc! {"$set": restored})
+            .await
+            .unwrap();
+    }
     assert_eq!(parents.find_one(parent_filter).await.unwrap(), Some(parent));
     assert_eq!(agents.find_one(agent_filter).await.unwrap(), Some(child));
     assert_eq!(

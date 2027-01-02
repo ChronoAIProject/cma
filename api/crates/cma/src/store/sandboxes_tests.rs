@@ -420,3 +420,35 @@ fn always_on_policy_changes_preserve_original_admission_replay() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ordinary_credential_gate_refuses_channel_and_missing_rows() {
+    use crate::sandbox::{legacy_credentials::SandboxCredentialProvenance, CredentialError};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+
+    let (client, name, store) = database().await;
+    let sandbox = super::sandbox_mongo_integration_tests::sandbox("sbx_ordinary_credentials");
+    let missing = store.require_ordinary(&sandbox.id).await;
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    let ordinary = store.require_ordinary(&sandbox.id).await;
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": {"channel_renewal": Bson::Null}},
+        )
+        .await
+        .unwrap();
+    let channel = store.require_ordinary(&sandbox.id).await;
+    client.database(&name).drop().await.unwrap();
+
+    assert!(ordinary.is_ok());
+    for refused in [missing, channel] {
+        assert!(matches!(
+            refused,
+            Err(CredentialError::Unavailable(reason))
+                if reason == "credential effects require the original Sandbox allocation and renewable human authority"
+        ));
+    }
+}

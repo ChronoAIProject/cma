@@ -42,7 +42,14 @@ pub mod create_home_store_rules;
 pub mod restart_rollback_rules;
 pub mod restart_credit_rules;
 pub mod revive;
+pub mod revive_replay_rules;
 pub mod revive_rules;
+pub mod revive_caller_rules;
+pub mod revive_request_rules;
+pub mod revive_home_requests;
+pub mod revive_execution_credentials;
+pub mod revive_active_plan;
+pub mod revive_paused_plan;
 
 pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,

@@ -39,6 +39,7 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
 }
 
 impl RetainedReviveRollback {
+    // formal: blocked — Publish the rollback under the exact proof and cause. | MongoDB transaction and receipt serialization | revive_rollback_failure selects the original failure and gives missing quiescence priority. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
@@ -47,18 +48,20 @@ impl RetainedReviveRollback {
         cause: RollbackCause,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_failure;
         use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
         use sha2::{Digest, Sha256};
 
-        let Some(proof) = self.quiescence_proof(ctx) else {
+        let Some((proof, code)) = revive_rollback_failure(
+            self.quiescence_proof(ctx),
+            cause,
+            (CommandFailureCode::SandboxReviveTimeout, CommandFailureCode::RuntimeUnavailable),
+            SandboxStoreError::Conflict,
+        )? else {
             return Ok(Confirmed::StaleFence);
         };
         let failure = CommandFailure {
-            code: match cause {
-                RollbackCause::Deadline => CommandFailureCode::SandboxReviveTimeout,
-                RollbackCause::EffectRefused => CommandFailureCode::RuntimeUnavailable,
-                RollbackCause::CreateCredentialExpiry => return Err(SandboxStoreError::Conflict),
-            },
+            code,
             at: at.to_owned(),
         };
         let evidence = serde_json::to_vec(&(
@@ -81,50 +84,105 @@ impl RetainedReviveRollback {
             .await
     }
 
+    // formal: open — The Runner stages the exact retained rollback and sequences the original model calls. The CMA postimage witness and independent Runner qualification are pending.
     fn prepare_publication(
         self,
         current: &Sandbox,
         at: &str,
     ) -> Result<Sandbox, SandboxStoreError> {
-        let at_seconds =
-            layer2_core::seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
-        if current.status != SandboxStatus::Reviving
-            || current.runtime.is_some()
-            || layer2_core::seconds_from_rfc3339(&current.updated_at)
-                .is_none_or(|previous| previous > at_seconds)
-            || current.lifecycle.suspended_runtime.as_deref() != Some(&self.source)
-            || current
-                .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != self.home_identity)
-            || (self.source.provision_generation != Some(self.suspended_generation)
-                && self.suspended_generation != self.operation.runtime_generation)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut next = current.clone();
-        if self.source.provision_generation != Some(self.suspended_generation) {
-            let mut suspended = self.source;
-            suspended.provision_generation = Some(self.suspended_generation);
-            suspended.boot_id = None;
-            next.lifecycle.suspended_runtime = Some(Box::new(suspended));
-            if let Some(home) = next.lifecycle.home_recovery.as_mut() {
-                home.source_generation = self.suspended_generation;
-            }
-        }
-        next.lifecycle.runtime_provision = None;
-        next.fail_followup_runtime_update(
-            layer2_core::sandbox::TypedFailure {
-                class: "runtime_update_failed".into(),
-                detail: "the runtime revive before image update did not complete".into(),
+        use cma_operation_runner::fenced_timeout::{
+            revive_paused_plan::{prepare_revive_paused_plan, ReviveFollowup},
+            revive_rules::{
+                revive_rollback_publication, ReviveRollbackParent, ReviveRollbackSource,
             },
-            at.to_owned(),
+        };
+        use layer2_core::seconds_from_rfc3339;
+
+        let home = current.retained_home_recovery();
+        let publication = revive_rollback_publication(
+            ReviveRollbackParent {
+                status: current.status,
+                runtime_bound: current.runtime.is_some(),
+                updated_at: seconds_from_rfc3339(&current.updated_at),
+                binding: current
+                    .lifecycle
+                    .suspended_runtime
+                    .as_deref()
+                    .map(revive_rollback_binding),
+                home: home.map(|home| home.home_identity.as_str()),
+            },
+            ReviveRollbackSource {
+                binding: revive_rollback_binding(&self.source),
+                home: &self.home_identity,
+                stopped_generation: self.suspended_generation,
+                attempt_generation: self.operation.runtime_generation,
+            },
+            seconds_from_rfc3339(at),
         );
-        next.hydrate_pending_followup_update(None)
-            .map_err(model_error)?;
-        next.transition(SandboxStatus::Paused, at.to_owned(), None)
-            .map_err(model_error)?;
-        next.validate().map_err(model_error)?;
-        Ok(next)
+        let request = current.runtime_update_request().map(|request| ReviveFollowup {
+            target: &request.target_version,
+            requested_at: &request.requested_at,
+            started_at: request.started_at.as_deref(),
+            completed_at: request.completed_at.as_deref(),
+            failed_at: request.failed_at.as_deref(),
+        });
+        prepare_revive_paused_plan(
+            publication,
+            self.source,
+            home.map(|home| home.source_generation),
+            (current.pending_followup_update(), request),
+            at,
+            SandboxStoreError::Conflict,
+            |changes| {
+                let mut next = current.clone();
+                if let Some(source) = changes.source {
+                    next.lifecycle.suspended_runtime = Some(Box::new(source));
+                }
+                if let (Some(generation), Some(home)) =
+                    (changes.home_generation, next.lifecycle.home_recovery.as_mut())
+                {
+                    home.source_generation = generation;
+                }
+                next.lifecycle.runtime_provision = changes.provision;
+                if let (Some(failure), Some(request)) = (
+                    changes.followup,
+                    next.lifecycle
+                        .runtime_update
+                        .as_mut()
+                        .and_then(|state| state.request.as_mut()),
+                ) {
+                    request.started_at = Some(failure.started_at.to_owned());
+                    request.failure = Some(layer2_core::sandbox::TypedFailure {
+                        class: failure.class.to_owned(),
+                        detail: failure.detail.to_owned(),
+                    });
+                    request.failed_at = Some(failure.failed_at.to_owned());
+                }
+                next
+            },
+            |(mut next, pin)| {
+                next.hydrate_pending_followup_update(pin).map_err(model_error)?;
+                Ok(next)
+            },
+            |(mut next, status, at)| {
+                next.transition(status, at.to_owned(), None).map_err(model_error)?;
+                Ok(next)
+            },
+            |next| next.validate().map_err(model_error),
+        )
+    }
+}
+
+// formal: no decision — Project the five retained runtime binding fields for terminal comparison.
+fn revive_rollback_binding(
+    binding: &layer2_core::sandbox::RuntimeBinding,
+) -> cma_operation_runner::fenced_timeout::revive_rules::ReviveRollbackBinding<'_> {
+    cma_operation_runner::fenced_timeout::revive_rules::ReviveRollbackBinding {
+        runtime_id: &binding.runtime_id,
+        image: &binding.runtime_version,
+        boot: binding.boot_id.as_deref(),
+        generation: binding.provision_generation,
+        bound_at: &binding.bound_at,
     }
 }
 
@@ -137,7 +195,38 @@ pub(super) struct VerifiedReviveBatch {
     pub(super) verified: super::publish_active::VerifiedRetainedReopen,
 }
 
+// formal: blocked — Verify the complete material custody for the exact retained Sandbox and authority. | CredentialMaterial source and connection checks | revive_material_custody checks the original Sandbox, owner, source and authority and reaches each original observation only in the original order. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
+fn revive_material_matches(
+    sandbox: &Sandbox,
+    authority: &SandboxCredentialAuthority,
+    material: &crate::sandbox::credential::CredentialMaterial,
+) -> bool {
+    use cma_operation_runner::fenced_timeout::revive_execution_credentials::{
+        revive_material_custody, ReviveMaterialCustody,
+    };
+
+    revive_material_custody(
+        ReviveMaterialCustody {
+            sandbox: material.sandbox_id.as_str(),
+            owner: material.owner.as_str(),
+            source: &material.source,
+            authority: &material.authority,
+        },
+        ReviveMaterialCustody {
+            sandbox: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+            source: &sandbox.credential.source,
+            authority,
+        },
+        |(stored, expected)| stored == expected,
+        |()| material.matches_source(),
+        |()| material.matches_connection(sandbox),
+        |(stored, expected)| stored == expected,
+    )
+}
+
 impl SandboxWorker {
+    // formal: blocked — Carry exact issued or retained material through funding and Home before reserving the receiver. | Credential, MongoDB and provider awaits | qualify_revive_execution_credentials accepts the actual material under the original custody checks, and revive_funded_home carries the original funding and Home. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
     pub(in crate::sandbox) async fn execute_retained_revive(
         &self,
         store: &MongoSandboxStore,
@@ -147,11 +236,13 @@ impl SandboxWorker {
     ) -> Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
 
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_credential_input, ReviveCredentialInput,
+        };
         use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent};
         use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use crate::sandbox::runtime_mapping::runtime_options;
-        use crate::sandbox::worker::support::material_matches;
         use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
 
         let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
@@ -189,56 +280,72 @@ impl SandboxWorker {
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
-        let (material, renewed_credential) = if let Some(generation) = inputs.credential_renewal {
-            let managed = managed.ok_or(PhaseBError::Fatal)?;
-            let material = managed
-                .issue_for_revive(store, custody, sandbox, ctx, generation, now)
-                .await
-                .map_err(|error| match error {
-                    CredentialError::Uncertain | CredentialError::Unavailable(_) => retry(),
-                    _ => PhaseBError::Fatal,
-                })?;
-            let authority = &material.authority;
-            if authority.generation != generation
-                || !material_matches(sandbox, authority, &material)
-                || layer2_core::seconds_from_rfc3339(&authority.expires_at)
-                    .zip(u64::try_from(ctx.lease.deadline_at_ms.div_euclid(1_000)).ok())
-                    .is_none_or(|(expires, deadline)| expires <= deadline)
-            {
-                return Err(PhaseBError::Fatal);
-            }
-            let authority = authority.clone();
-            (material, Some(authority))
-        } else {
-            let authority = sandbox
-                .credential
-                .current
-                .as_ref()
-                .filter(|_| sandbox.credential.pending.is_none())
-                .ok_or(PhaseBError::Fatal)?;
-            let material = custody
-                .get(&sandbox.id, authority.generation)
-                .await
-                .map_err(|error| match error {
-                    CredentialCustodyError::Unavailable(_) => retry(),
-                    _ => PhaseBError::Fatal,
-                })?
-                .filter(|material| material_matches(sandbox, authority, material))
-                .ok_or(PhaseBError::Fatal)?;
-            (material, None)
+        use cma_operation_runner::fenced_timeout::revive_execution_credentials::{
+            qualify_revive_execution_credentials, revive_funded_home, ReviveExecutionCredential,
+            ReviveMaterialRead, RevivePreparationFailure,
         };
+
+        let preparation_error = |error| match error {
+            RevivePreparationFailure::Retry => retry(),
+            RevivePreparationFailure::Fatal => PhaseBError::Fatal,
+        };
+        let observed = match revive_credential_input(
+            inputs.credential_renewal,
+            managed,
+            sandbox.credential.current.as_ref(),
+            sandbox.credential.pending.is_some(),
+        ) {
+            ReviveCredentialInput::Issue { manager, generation } => ReviveMaterialRead::Issued {
+                generation,
+                material: manager
+                    .issue_for_revive(store, custody, sandbox, ctx, generation, now)
+                    .await
+                    .map_err(|error| match error {
+                        CredentialError::Uncertain | CredentialError::Unavailable(_) => {
+                            RevivePreparationFailure::Retry
+                        }
+                        _ => RevivePreparationFailure::Fatal,
+                    }),
+            },
+            ReviveCredentialInput::Reuse(authority) => ReviveMaterialRead::Retained {
+                authority,
+                material: custody
+                    .get(&sandbox.id, authority.generation)
+                    .await
+                    .map_err(|error| match error {
+                        CredentialCustodyError::Unavailable(_) => RevivePreparationFailure::Retry,
+                        _ => RevivePreparationFailure::Fatal,
+                    }),
+            },
+            ReviveCredentialInput::Refuse => ReviveMaterialRead::Refused,
+        };
+        let ReviveExecutionCredential { material, renewed: renewed_credential } =
+            qualify_revive_execution_credentials(
+                observed,
+                |(generation, material)| {
+                    let authority = &material.authority;
+                    cma_core_store::retained_provider_readback::rules::issued_revive_credential_matches(
+                        generation,
+                        authority.generation,
+                        || revive_material_matches(sandbox, authority, material),
+                        || layer2_core::seconds_from_rfc3339(&authority.expires_at),
+                        ctx.lease.deadline_at_ms,
+                    )
+                    .then(|| authority.clone())
+                },
+                |(authority, material)| revive_material_matches(sandbox, authority, material),
+            )
+            .map_err(preparation_error)?;
         let delivered_authority = material.authority.clone();
         let credential = CredentialPlan {
             value: RuntimeCredential::new(material.value.expose()),
             custody_generation: Some(material.authority.generation),
             github_route: material.github_route,
         };
-        let funded_until = self
-            .funding
-            .ensure_coverage(sandbox, now)
-            .await
-            .map_err(|_| retry())?;
-        let home = sandbox.retained_home_recovery().ok_or(PhaseBError::Fatal)?;
+        let funding = self.funding.ensure_coverage(sandbox, now).await.map_err(|_| ());
+        let (funded_until, home) =
+            revive_funded_home(funding, |()| sandbox.retained_home_recovery())
+                .map_err(preparation_error)?;
         let reservation = store
             .reserve_receiver_incarnation(
                 ctx,
@@ -362,6 +469,7 @@ impl SandboxWorker {
 
     /// Batch effects begin only after the exact boot and payload are durable.
     /// Drop the Mongo session before making the receiver call.
+    // formal: blocked — Confirm the exact receiver and payload, settle removed Agents, and send the original batch. | MongoDB and receiver awaits | retained_reopen_admission requires the checked receiver and original payload, opens Stop only after durable dispatch confirmation, and opens Reopen only after Stop succeeds. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_after_offline_agent_delete_replays_lost_stop
     async fn dispatch_admitted_reopen(
         &self,
         store: &MongoSandboxStore,
@@ -371,9 +479,31 @@ impl SandboxWorker {
         observed: &RuntimeStatus,
         batch: RetainedReopenBatch,
     ) -> Result<RetainedReviveBatch, RetainedEffectError> {
-        let receiver = super::home_recovery::revive_receiver_identity(&batch, observed)?;
-        let dispatch = batch.dispatch_identity(runtime)?;
-        match store
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            retained_reopen_admission, ReopenAdmission, ReopenAdmissionStep,
+        };
+
+        let route = retained_reopen_admission::<
+            RuntimeIdentity,
+            super::conversations::RetainedReopenDispatch,
+            super::conversations::DispatchedRetainedReopen,
+            RetainedEffectError,
+        >;
+        let receiver = match route(ReopenAdmission::Receiver(
+            super::home_recovery::revive_receiver_identity(&batch, observed),
+        )) {
+            ReopenAdmissionStep::Encode(receiver) => receiver,
+            ReopenAdmissionStep::Refused(error) => return Err(error),
+            _ => unreachable!("the receiver was just checked"),
+        };
+        let dispatch = match route(ReopenAdmission::Payload(
+            batch.dispatch_identity(runtime).map_err(RetainedEffectError::from),
+        )) {
+            ReopenAdmissionStep::Confirm(dispatch) => dispatch,
+            ReopenAdmissionStep::Refused(error) => return Err(error),
+            _ => unreachable!("the dispatch identity was just encoded"),
+        };
+        let confirmed = store
             .confirm_revive_batch_dispatch(
                 ctx,
                 sandbox,
@@ -383,118 +513,166 @@ impl SandboxWorker {
                 &batch.request().request.pending_dir_tombstones,
             )
             .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
-        {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {
-                super::removed_agent_stops::stop_removed_agents(
-                    store,
-                    self.dependencies.adapter.as_ref(),
-                    self.lifecycle_renewal.get().map(std::sync::Arc::as_ref),
-                    ctx,
-                    runtime,
-                    &dispatch,
-                    &batch,
-                )
-                .await?;
-                let dispatched = self
-                    .send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
-                    .await?;
-                Ok(RetainedReviveBatch {
-                    owner_epoch: ctx.owner_epoch,
-                    payload_sha256: dispatch.payload_sha256,
-                    credential: sandbox.credential.clone(),
-                    renewed_credential: None,
-                    credential_custody: None,
-                    dispatched,
-                })
-            }
-            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
+            .map_err(|error| {
+                RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
+            })?;
+        match route(ReopenAdmission::Durable(confirmed)) {
+            ReopenAdmissionStep::Stop => {}
+            ReopenAdmissionStep::Lost => return Err(RetainedEffectError::CustodyLost),
+            _ => unreachable!("the durable confirmation was just read"),
         }
+        let stopped = super::removed_agent_stops::stop_removed_agents(
+            store,
+            self.dependencies.adapter.as_ref(),
+            self.lifecycle_renewal.get().map(std::sync::Arc::as_ref),
+            ctx,
+            runtime,
+            &dispatch,
+            &batch,
+        )
+        .await;
+        match route(ReopenAdmission::Stopped(stopped)) {
+            ReopenAdmissionStep::Send => {}
+            ReopenAdmissionStep::Refused(error) => return Err(error),
+            _ => unreachable!("the retained Stop just completed"),
+        }
+        let sent = self.send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch).await?;
+        let ReopenAdmissionStep::Complete(dispatched) = route(ReopenAdmission::Finished(Some(sent))) else {
+            unreachable!("the original batch was just sent");
+        };
+        Ok(RetainedReviveBatch {
+            owner_epoch: ctx.owner_epoch,
+            payload_sha256: dispatch.payload_sha256,
+            credential: sandbox.credential.clone(),
+            renewed_credential: None,
+            credential_custody: None,
+            dispatched,
+        })
     }
 }
 
 impl VerifiedReviveBatch {
+    // formal: blocked — Compose the original Active parent, Agent mutations and ordered events. | Model postimages and Store mutation types | prepare_revive_active_plan passes the admitted image and live lease to the original parent mutation after Agent preparation, and uses the exact renewal and Agent results for events. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
     pub(super) fn prepare_publication(
         &self,
         at: &str,
     ) -> Result<SandboxLifecycleMutation, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::{
+            revive_active_plan::{prepare_revive_active_plan, ReviveActivePlan},
+            revive_rules::{revive_active_source, revive_publication_events, RevivePublicationEvent},
+        };
         use layer2_core::sandbox::store::{SandboxLifecycleAgentScope, SandboxMutationGuard};
-        use layer2_core::sandbox::{RuntimeBinding, SandboxEventKind};
+        use layer2_core::sandbox::SandboxEventKind;
 
         let current = &self.sandbox;
-        let source = current
-            .lifecycle
-            .suspended_runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if layer2_core::seconds_from_rfc3339(at).is_none()
-            || current.status != SandboxStatus::Reviving
-            || source.runtime_id != self.handle.0
-            || current.lifecycle.runtime_generation_high_water != self.runtime.generation
-            || current.credential.pending.is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let agents = super::support::retained_reopen_agent_mutations(
-            &self.verified,
-            &self.agents,
-            self.runtime.generation,
-            at,
-        )?;
-        let lease = current
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let binding = RuntimeBinding {
-            boot_id: Some(self.runtime.boot_id.clone()),
-            runtime_id: self.handle.0.clone(),
-            runtime_version: source.runtime_version.clone(),
-            provision_generation: Some(self.runtime.generation),
-            bound_at: at.to_owned(),
-        };
-        let mut next = current.clone();
-        next.lifecycle.interruption = None;
-        if let Some(authority) = &self.renewed_credential {
-            if let Some(previous) = next.credential.current.take() {
-                if previous.provider_key_id == authority.provider_key_id {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                next.credential
-                    .queue_revoke(previous.provider_key_id, at.to_owned());
-            }
-            next.credential.key_generation = authority.generation;
-            next.credential.current = Some(authority.clone());
-        }
-        next.credential.delivered = true;
-        next.publish_same_image_revival(lease, binding, at.to_owned())
-            .map_err(model_error)?;
-        let mut events = vec![
-            SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Reviving,
-                to: SandboxStatus::Active,
-            },
-            SandboxEventKind::Revived,
-        ];
-        if let Some(authority) = &self.renewed_credential {
-            events.push(SandboxEventKind::CredentialChanged {
-                key_generation: authority.generation,
-            });
-        }
-        events.extend(
-            agents
-                .iter()
-                .map(|change| SandboxEventKind::AgentStatusChanged {
-                    agent_id: change.agent.id.clone(),
-                    from: layer2_core::sandbox::AgentStatus::Paused,
-                    to: change.agent.status,
-                }),
+        let image = revive_active_source(
+            current.status,
+            current.lifecycle.suspended_runtime.as_deref().map(|binding| {
+                (binding.runtime_id.as_str(), binding.runtime_version.as_str())
+            }),
+            self.handle.as_str(),
+            (current.lifecycle.runtime_generation_high_water, self.runtime.generation),
+            layer2_core::seconds_from_rfc3339(at),
+            current.credential.pending.is_some(),
         );
+        let ReviveActivePlan { parent, agents, events } = prepare_revive_active_plan(
+            image,
+            SandboxStoreError::Conflict,
+            |()| super::support::retained_reopen_agent_mutations(
+                &self.verified,
+                &self.agents,
+                self.runtime.generation,
+                at,
+            ),
+            |()| current.in_flight_operation(),
+            |(image, lease)| self.prepare_active_parent(lease, image, at),
+            |(agents, renewed_generation)| {
+                let outcomes = agents
+                    .iter()
+                    .map(|change| (&change.agent.id, change.agent.status))
+                    .collect::<Vec<_>>();
+                revive_publication_events(renewed_generation, &outcomes)
+                    .into_iter()
+                    .map(|event| match event {
+                        RevivePublicationEvent::BecameActive => SandboxEventKind::StatusChanged {
+                            from: SandboxStatus::Reviving,
+                            to: SandboxStatus::Active,
+                        },
+                        RevivePublicationEvent::Revived => SandboxEventKind::Revived,
+                        RevivePublicationEvent::CredentialChanged(key_generation) => {
+                            SandboxEventKind::CredentialChanged { key_generation }
+                        }
+                        RevivePublicationEvent::AgentStatusChanged(agent_id, to) => {
+                            SandboxEventKind::AgentStatusChanged {
+                                agent_id: agent_id.clone(),
+                                from: layer2_core::sandbox::AgentStatus::Paused,
+                                to,
+                            }
+                        }
+                    })
+                    .collect()
+            },
+        )?;
         Ok(SandboxLifecycleMutation {
             guard: SandboxMutationGuard::capture(current),
-            sandbox: next,
+            sandbox: parent,
             agents,
             agent_scope: SandboxLifecycleAgentScope::AllLive,
             appended_at: at.to_owned(),
             events,
         })
+    }
+
+    // formal: blocked — Apply the original Revive parent and selected credential together. | Sandbox clone and claimed model mutation | revive_credential_publication retains the current key or installs the exact renewal and prior key debt. publish_same_image_revival checks the bound parent and applies the original Active model write. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
+    fn prepare_active_parent(
+        &self,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        image: &str,
+        at: &str,
+    ) -> Result<(Sandbox, Option<u64>), SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_credential_publication, ReviveCredentialPublication,
+        };
+        use layer2_core::sandbox::{RuntimeBinding, SandboxRevokeDebt};
+
+        let current = &self.sandbox;
+        let binding = RuntimeBinding {
+            boot_id: Some(self.runtime.boot_id.clone()),
+            runtime_id: self.handle.0.clone(),
+            runtime_version: image.to_owned(),
+            provision_generation: Some(self.runtime.generation),
+            bound_at: at.to_owned(),
+        };
+        let mut next = current.clone();
+        next.lifecycle.interruption = None;
+        let queued_keys = current
+            .credential
+            .revoke_debt
+            .iter()
+            .map(|debt| debt.provider_key_id.as_str())
+            .collect::<Vec<_>>();
+        let renewed_generation = match revive_credential_publication(
+            current.credential.current.as_ref().map(|authority| authority.provider_key_id.as_str()),
+            self.renewed_credential.as_ref().map(|authority| (authority.provider_key_id.as_str(), authority)),
+            &queued_keys,
+        ) {
+            ReviveCredentialPublication::Keep => None,
+            ReviveCredentialPublication::Refuse => return Err(SandboxStoreError::Conflict),
+            ReviveCredentialPublication::Install { authority, revoke } => {
+                if let Some(previous) = revoke {
+                    next.credential.revoke_debt.push(SandboxRevokeDebt {
+                        provider_key_id: previous.to_owned(),
+                        queued_at: at.to_owned(),
+                    });
+                }
+                next.credential.key_generation = authority.generation;
+                next.credential.current = Some(authority.clone());
+                Some(authority.generation)
+            }
+        };
+        next.credential.delivered = true;
+        next.publish_same_image_revival(lease, binding, at.to_owned())
+            .map_err(model_error)?;
+        Ok((next, renewed_generation))
     }
 }

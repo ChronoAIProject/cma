@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rejected_mint_rules.rs
++++ b/src/retained_provider_readback/rejected_mint_rules.rs
+@@ -200,1 +200,1 @@
+-        Some(false) => LateKeyStage::Refuse,
++        Some(false) => LateKeyStage::Staged,

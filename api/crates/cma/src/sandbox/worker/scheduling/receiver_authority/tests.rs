@@ -15,6 +15,164 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+tokio::task_local! {
+    static REPLAY_OBSERVER: Box<dyn Fn(ReplayEvent)>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReplayEvent {
+    Placement(bool),
+    SuspendRead,
+    ResumeRead,
+}
+
+pub(super) fn observe_replay(event: ReplayEvent) {
+    let _ = REPLAY_OBSERVER.try_with(|observe| observe(event));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_replay_rechecks_placement_only_after_the_exact_action_permit() {
+    use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
+    use crate::sandbox::worker::lifecycle::provider_replay_authorized;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+    use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+    use ReplayEvent::{Placement, ResumeRead, SuspendRead};
+
+    let (client, name, store) = database().await;
+    let store = Arc::new(store);
+    for (action, op_kind, read) in [
+        (
+            RuntimeTransitionAction::Suspend,
+            MajorOpKind::PauseSandbox,
+            SuspendRead,
+        ),
+        (
+            RuntimeTransitionAction::Resume,
+            MajorOpKind::ReviveSandbox,
+            ResumeRead,
+        ),
+    ] {
+        let permit = RuntimeTransitionPermit {
+            runtime: RuntimeHandle::new("fixture-runtime"),
+            generation: 1,
+            controller_uid: "fixture-controller".into(),
+            resource_version: "fixture-version".into(),
+            operation_id: "fixture-transition".into(),
+            action,
+        };
+        let mut changed = permit.clone();
+        changed.resource_version = "other-version".into();
+        let (matching_route, other_route) = match action {
+            RuntimeTransitionAction::Suspend => (
+                ProviderReplay::Pause(permit.clone()),
+                ProviderReplay::Revive(permit.clone()),
+            ),
+            RuntimeTransitionAction::Resume => (
+                ProviderReplay::Revive(permit.clone()),
+                ProviderReplay::Pause(permit.clone()),
+            ),
+        };
+        for (stored, presented, withdraw, allowed, checks) in [
+            (None, &permit, false, false, &[Placement(true), read][..]),
+            (
+                Some(other_route),
+                &permit,
+                false,
+                false,
+                &[Placement(true), read][..],
+            ),
+            (
+                Some(matching_route.clone()),
+                &changed,
+                false,
+                false,
+                &[Placement(true), read][..],
+            ),
+            (
+                Some(matching_route.clone()),
+                &permit,
+                false,
+                true,
+                &[Placement(true), read, Placement(true)][..],
+            ),
+            (
+                Some(matching_route),
+                &permit,
+                true,
+                false,
+                &[Placement(true), read, Placement(false)][..],
+            ),
+        ] {
+            let (router, routing) = DispatchRouting::fixture_router("a");
+            publish_placement(&router, 1, &["a"]);
+            let candidate = claimed_by_a(&routing);
+            let claim = OperationContext {
+                sandbox_id: candidate.id.clone(),
+                resource: OperationResource::Sandbox,
+                lease: ActiveOpLease::successor(
+                    None,
+                    "fixture-operation".into(),
+                    op_kind,
+                    "a".into(),
+                    1,
+                )
+                .unwrap(),
+                owner_epoch: 1,
+                runtime_generation: permit.generation,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::RetainedRuntime {
+                    runtime_id: permit.runtime.0.clone(),
+                    boot_id: "fixture-boot".into(),
+                    home_identity: "a".repeat(43),
+                },
+            };
+            let custody = Arc::new(DurableSandboxReceiverCustody::new(
+                Arc::new(MongoOperationGrant {
+                    store: store.clone(),
+                    routing: routing.clone(),
+                }),
+                Arc::new(ReceiverGatePort::new(permit.runtime.clone())),
+            ));
+            let scope = ReceiverScope {
+                routing,
+                candidate,
+                claim: claim.clone(),
+                store: store.clone(),
+                custody,
+                stopped: None,
+                provider_replay: stored,
+                initial_receiver: Arc::default(),
+            };
+            let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let record = observed.clone();
+            let result = REPLAY_OBSERVER.sync_scope(
+                Box::new(move |event| {
+                    record.lock().unwrap().push(event);
+                    if withdraw && event == read {
+                        router
+                            .replace_membership(
+                                &MembershipUpdate::Unavailable {
+                                    sequence: 2,
+                                    routing_generation: 2,
+                                },
+                                Instant::now(),
+                            )
+                            .unwrap();
+                    }
+                }),
+                || {
+                    RECEIVER_SCOPE
+                        .sync_scope(scope, || provider_replay_authorized(&claim, presented))
+                },
+            );
+            assert_eq!(result.unwrap(), allowed, "{action:?}, {checks:?}");
+            assert_eq!(observed.lock().unwrap().as_slice(), checks, "{action:?}");
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn expired_effect_authority_never_polls_runtime_io() {
     let expired = run_until(Instant::now(), async {

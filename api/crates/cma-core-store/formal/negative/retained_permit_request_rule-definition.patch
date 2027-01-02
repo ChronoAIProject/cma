@@ -1,7 +1,12 @@
 --- a/src/retained_provider_readback/transition_permit_rules_spec.rs
 +++ b/src/retained_provider_readback/transition_permit_rules_spec.rs
-@@ -39,3 +39,3 @@
+@@ -41,3 +41,8 @@
  ) -> bool {
--    allowed == (resource is Sandbox && claimed@ == observed@
-+    allowed == (resource is Sandbox && claimed@ =~= claimed@
-         && !(purpose is Forward && proposed is Some && phase is FencingRollback))
+-    allowed == retained_permit_request_admitted(resource, claimed, observed, purpose, proposed, phase)
++    let admitted = retained_permit_request_admitted(resource, claimed, observed, purpose, proposed, phase);
++    if purpose is ReviveRollback && phase is Executing {
++        allowed ==> admitted
++    } else {
++        allowed == admitted
++    }
+ }

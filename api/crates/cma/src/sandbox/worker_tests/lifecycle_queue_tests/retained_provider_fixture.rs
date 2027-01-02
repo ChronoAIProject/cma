@@ -28,16 +28,16 @@ pub(in crate::sandbox::worker_tests) fn retained_fixture_scope<'a, F: Future + '
     retained_fixture_scope_with_validity(
         store,
         claim,
-        provider_version,
+        Some(provider_version),
         Duration::from_secs(1),
         effect,
     )
 }
 
-async fn retained_fixture_scope_with_validity<F: Future>(
+pub(super) async fn retained_fixture_scope_with_validity<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
-    provider_version: &str,
+    provider_version: Option<&str>,
     valid_for: Duration,
     effect: F,
 ) -> F::Output {
@@ -67,7 +67,9 @@ async fn retained_fixture_scope_with_validity<F: Future>(
             now,
         )
         .unwrap();
-    let stopped = if claim.lease.op_kind == MajorOpKind::ReviveSandbox {
+    let stopped = if let (MajorOpKind::ReviveSandbox, Some(provider_version)) =
+        (claim.lease.op_kind, provider_version)
+    {
         store
             .read_revive_unlaunched_source(claim)
             .await
@@ -133,7 +135,8 @@ pub(in crate::sandbox::worker_tests) async fn retained_dispatch_fixture_scope_wi
     if let Some(sandbox) = store.read_revive_unlaunched_source(claim).await.unwrap() {
         record_resume_permit(store, claim, &sandbox).await;
     }
-    retained_fixture_scope_with_validity(store, claim, "fixture-version", valid_for, effect).await
+    retained_fixture_scope_with_validity(store, claim, Some("fixture-version"), valid_for, effect)
+        .await
 }
 
 async fn record_resume_permit(

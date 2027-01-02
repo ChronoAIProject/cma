@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal.rs
+@@ -146,3 +146,3 @@
+         } => Some((
+-            generation,
++            0,
+             ReviveRollbackRevocation::Key {

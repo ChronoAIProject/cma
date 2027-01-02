@@ -513,3 +513,10 @@ mod turn_delivery_recovery;
 mod turn_delivery_publication;
 
 mod provision_funding_identity;
+
+mod revive_caller_rules;
+mod revive_request_rules;
+mod revive_home_requests;
+mod revive_execution_credentials;
+mod revive_active_plan;
+mod revive_paused_plan;

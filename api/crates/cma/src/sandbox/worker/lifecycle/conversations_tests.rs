@@ -22,6 +22,8 @@ pub(in crate::sandbox) struct ReplayRuntime {
     replace_boot: AtomicBool,
     calls: AtomicUsize,
     executions: AtomicUsize,
+    status_reads: AtomicUsize,
+    reply_status: Option<RuntimeStatus>,
     recorded: std::sync::Mutex<Option<RestoreAndReopenBatchReceipt>>,
     held_reply: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
 }
@@ -34,6 +36,8 @@ impl ReplayRuntime {
             replace_boot: AtomicBool::new(false),
             calls: AtomicUsize::new(0),
             executions: AtomicUsize::new(0),
+            status_reads: AtomicUsize::new(0),
+            reply_status: None,
             recorded: std::sync::Mutex::new(None),
             held_reply: None,
         }
@@ -82,10 +86,11 @@ impl ReplayRuntime {
                 "fixture lost the batch response".into(),
             ));
         }
-        Ok(RestoreAndReopenBatchResponse::new(
-            request.authority_fence,
-            receipt.clone(),
-        ))
+        let reply = RestoreAndReopenBatchResponse::new(request.authority_fence, receipt.clone());
+        Ok(match &self.reply_status {
+            Some(status) => reply.with_runtime_status(status.clone()),
+            None => reply,
+        })
     }
 
     pub(in crate::sandbox) fn status(&self) -> Result<RuntimeStatus> {
@@ -146,7 +151,54 @@ impl SandboxAdapter for ReplayRuntime {
     }
 
     async fn runtime_status(&self, _: &RuntimeHandle) -> Result<RuntimeStatus> {
+        self.status_reads.fetch_add(1, Ordering::SeqCst);
         self.status()
+    }
+}
+
+#[tokio::test]
+async fn retained_reopen_status_read_runs_only_when_the_receipt_omits_status() {
+    let original = SandboxWorker::retained_reopen_agent_fixture().await;
+    let runtime = RuntimeIdentity {
+        sandbox_id: original.sandbox_id.to_string(),
+        generation: 8,
+        home_identity: "a".repeat(43),
+        boot_id: "b".repeat(32),
+    };
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-reopen".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        1,
+    )
+    .unwrap();
+    let handle = RuntimeHandle::new("retained-runtime");
+    let ready = ReplayRuntime::new(runtime.clone(), false).status().unwrap();
+    let mut replaced = ready.clone();
+    replaced.boot_id = "c".repeat(32);
+
+    for (reply_status, reads, accepted) in [
+        (None, 1, true),
+        (Some(ready), 0, true),
+        (Some(replaced), 0, false),
+    ] {
+        let mut adapter = ReplayRuntime::new(runtime.clone(), false);
+        adapter.reply_status = reply_status;
+        let batch = batch(authority(&lease, &runtime), &original, Vec::new());
+        let admitted = batch.dispatch_identity(&handle).unwrap();
+        let observed = batch.send(&adapter, &handle, &admitted).await;
+        if accepted {
+            assert!(observed.is_ok());
+        } else {
+            assert!(matches!(
+                observed,
+                Err(AdapterError::Unavailable(message))
+                    if message == "retained reopen receiver changed before publication"
+            ));
+        }
+        assert_eq!(adapter.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.status_reads.load(Ordering::SeqCst), reads);
     }
 }
 
@@ -343,7 +395,11 @@ impl SandboxWorker {
         assert_eq!(adapter.calls.load(Ordering::SeqCst), 2);
         assert_eq!(adapter.executions.load(Ordering::SeqCst), 1);
         if reject_replacement_boot {
-            assert!(observed.is_err());
+            assert!(matches!(
+                observed,
+                Err(AdapterError::Unavailable(message))
+                    if message == "retained reopen receiver changed before publication"
+            ));
             return;
         }
 

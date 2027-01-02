@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_execution_credentials.rs
++++ b/src/fenced_timeout/revive_execution_credentials.rs
+@@ -71,3 +71,3 @@
+     let Ok(funding) = funding else {
+-        return Err(RevivePreparationFailure::Retry);
++        return Err(RevivePreparationFailure::Fatal);
+     };

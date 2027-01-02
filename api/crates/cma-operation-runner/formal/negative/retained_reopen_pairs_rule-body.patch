@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1700,1 +1700,2 @@
+-    pairs
++    let _ = pairs;
++    Vec::new()

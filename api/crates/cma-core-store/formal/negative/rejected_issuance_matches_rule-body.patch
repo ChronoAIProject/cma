@@ -1,0 +1,4 @@
+--- a/src/retained_provider_readback/rejected_mint_rules.rs
++++ b/src/retained_provider_readback/rejected_mint_rules.rs
+@@ -108,1 +107,0 @@
+-                && left.granted_at_ms == right.granted_at_ms

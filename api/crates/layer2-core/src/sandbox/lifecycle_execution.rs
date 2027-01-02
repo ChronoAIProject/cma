@@ -1,5 +1,5 @@
 //! Scheduling and evidence for a fenced Sandbox operation.
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle::ActiveOpLease;
 use super::lifecycle_execution_support::invalid_execution;
 use super::{
     Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
@@ -40,32 +40,51 @@ impl Sandbox {
 
     /// Apply the parent publication from a verified same-image reopen batch.
     /// The store commits the matching receipt and Agent outcomes in the same write.
+    // formal: open — The parent, runtime, time bounds and credential floor use the Revive rule. The validated aggregate write still needs its full postimage contract.
     pub fn publish_same_image_revival(
         &mut self,
         lease: &ActiveOpLease,
         binding: super::RuntimeBinding,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        use super::lifecycle_execution_support::valid_runtime_binding;
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_active_parent_matches, ReviveActiveParent,
+        };
 
-        let home = self
-            .retained_home_recovery()
-            .ok_or_else(invalid_execution)?;
-        if self.in_flight_operation() != Some(lease)
-            || lease.op_kind != MajorOpKind::ReviveSandbox
-            || lease.phase != OpExecPhase::Executing
-            || home.resume_pause.is_some()
-            || self.lifecycle.suspended_runtime.is_none()
-            || !valid_runtime_binding(&binding, &binding.bound_at)
-            || binding.provision_generation != Some(self.lifecycle.runtime_generation_high_water)
-            || self.needs_service_access_credential()
-            || crate::seconds_from_rfc3339(&at).is_none_or(|at| {
-                crate::seconds_from_rfc3339(&binding.bound_at).is_none_or(|bound| at < bound)
-            })
-        {
+        if !revive_active_parent_matches(
+            ReviveActiveParent {
+                status: self.status,
+                lease: self.operation_lease(),
+                home_resume_pause: self
+                    .retained_home_recovery()
+                    .map(|home| home.resume_pause.as_ref()),
+                suspended: self.lifecycle.suspended_runtime.as_deref(),
+                generation: self.lifecycle.runtime_generation_high_water,
+                scope_floor: self
+                    .credential
+                    .service_scope
+                    .as_ref()
+                    .map(|scope| scope.credential_generation_floor),
+                last_grant_floor: self
+                    .credential
+                    .service_grants
+                    .last()
+                    .map(|grant| grant.credential_generation_floor),
+                credential_generation: self
+                    .credential
+                    .current
+                    .as_ref()
+                    .map(|current| current.generation),
+            },
+            lease,
+            &binding,
+            (
+                crate::seconds_from_rfc3339(&at),
+                crate::seconds_from_rfc3339(&binding.bound_at),
+            ),
+        ) {
             return Err(invalid_execution());
         }
-        self.validate_resumed_binding(&binding)?;
         self.apply_claimed(
             &lease.owner_member,
             lease.op_fence,

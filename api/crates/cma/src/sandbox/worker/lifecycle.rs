@@ -17,3 +17,5 @@ use cma_sandbox_ops::worker::lifecycle::tombstones;
 mod unpublished_recovery;
 
 pub(in crate::sandbox) use conversations::DispatchedRetainedReopen;
+#[cfg(test)]
+pub(in crate::sandbox::worker) use home_recovery::provider_replay_authorized;

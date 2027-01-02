@@ -1,3 +1,5 @@
+use cma_types::content_digest::order::ordered_permutation;
+
 verus! {
 
 pub open spec fn revive_rollback_allocation_rule(
@@ -770,4 +772,275 @@ pub open spec fn retained_reopen_publication_boot_rule<E>(
     }
 }
 
+
+pub open spec fn retained_reopen_construction_rule<T, E>(
+    observed: ReopenConstruction<'_, T, E>, step: ReopenConstructionStep<'_, T, E>,
+) -> bool {
+    match observed {
+        ReopenConstruction::Claim(claim, receiver, now) => {
+            let live = retained_reopen_live_claim_rule(claim, receiver, now, true);
+            &&& (step is DeriveKey <==> live)
+            &&& (step is InvalidClaim <==> !live)
+        }
+        ReopenConstruction::Key(origin, supplied, admitted, fence) => {
+            let exact = origin > 0 && (supplied matches Some(key) && key@ == admitted@);
+            &&& (step == (ReopenConstructionStep::ReadRoster {
+                key: admitted, write_fence: fence, originating_fence: origin,
+            }) <==> exact)
+            &&& (step is ChangedOrigin <==> !exact)
+        }
+        ReopenConstruction::Tombstones(result) => match result {
+            Ok(material) => step == ReopenConstructionStep::Build(material),
+            Err(error) => step == ReopenConstructionStep::InvalidTombstones(error),
+        },
+    }
+}
+
+pub open spec fn retained_reopen_roster_row<A, P>(
+    sandbox: &str, rows: Seq<(&str, ReopenRosterRow<'_, A, P>)>, index: int,
+) -> bool {
+    let (id, row) = rows[index];
+    let previous = if index > 0 { Some(rows[index - 1].0) } else { None };
+    id@ == row.position.id@
+        && retained_reopen_position_rule((row.parent, sandbox), row.status, row.position, row.planned, previous, true)
+}
+
+pub open spec fn retained_reopen_roster_rule<A, P>(
+    sandbox: &str, incoming: Seq<(&str, ReopenRosterRow<'_, A, P>)>,
+    ordered: Seq<(&str, ReopenRosterRow<'_, A, P>)>, accepted: bool,
+) -> bool {
+    &&& ordered_permutation(incoming, ordered)
+    &&& (accepted <==> forall |i: int| 0 <= i < ordered.len()
+        ==> #[trigger] retained_reopen_roster_row(sandbox, ordered, i))
+}
+
+pub open spec fn valid_reopen_tombstone(home: &str, entry: (&str, &str, &str)) -> bool {
+    let path = vstd::utf8::encode_utf8(entry.0@);
+    entry.2@ == home@ && entry.1@.len() > 0 && path.len() > 0 && path[0] == b'/'
+}
+
+pub open spec fn valid_reopen_tombstones(home: &str, entries: Seq<(&str, &str, &str)>, end: int) -> bool {
+    forall |i: int| 0 <= i < end ==> valid_reopen_tombstone(home, #[trigger] entries[i])
+}
+
+pub open spec fn retained_directory_prefix(entries: Seq<(&str, &str, &str)>, end: int) -> Seq<usize>
+    decreases end,
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let index = end - 1;
+        let previous = retained_directory_prefix(entries, index);
+        if index == 0 || (entries[index - 1].0@, entries[index - 1].1@)
+            != (entries[index].0@, entries[index].1@) {
+            previous.push(index as usize)
+        } else {
+            previous
+        }
+    }
+}
+
+pub open spec fn retained_reopen_tombstones_rule(
+    home: &str, entries: Seq<(&str, &str, &str)>, result: Option<Vec<usize>>,
+) -> bool {
+    &&& (result is Some <==> valid_reopen_tombstones(home, entries, entries.len() as int))
+    &&& (result matches Some(positions) ==> positions@ == retained_directory_prefix(entries, entries.len() as int))
+    &&& (result matches Some(positions) ==> forall |i: int| 0 <= i < positions@.len()
+        ==> #[trigger] positions@[i] < entries.len())
+}
+
+
+pub open spec fn retained_reopen_verify_rule<E>(
+    observed: ReopenVerification<'_, E>, step: ReopenVerificationStep<E>,
+) -> bool {
+    match observed {
+        ReopenVerification::Custody { admitted, observed, now_ms, identity } => {
+            &&& (step is CheckReceipt <==> retained_reopen_custody_rule(admitted, observed, now_ms, identity, Ok(())))
+            &&& (step is Custody <==> !retained_reopen_custody_rule(admitted, observed, now_ms, identity, Ok(())))
+            &&& (step matches ReopenVerificationStep::Custody(error)
+                ==> retained_reopen_custody_rule(admitted, observed, now_ms, identity, Err(error)))
+        }
+        ReopenVerification::Receipt(result) => match result {
+            Ok(()) => step is Pair,
+            Err(error) => step == ReopenVerificationStep::Receipt(error),
+        },
+    }
+}
+
+pub open spec fn retained_reopen_pairs_rule<'a, P, O>(
+    positions: Seq<P>, outcomes: Seq<O>, pairs: Seq<(&'a P, &'a O)>,
+) -> bool {
+    &&& pairs.len() <= positions.len() && pairs.len() <= outcomes.len()
+    &&& (pairs.len() == positions.len() || pairs.len() == outcomes.len())
+    &&& forall |i: int| 0 <= i < pairs.len() ==> #[trigger] pairs[i] == (&positions[i], &outcomes[i])
+}
+
+pub open spec fn retained_paused_prefix(statuses: Seq<AgentStatus>, end: int) -> Seq<usize>
+    decreases end,
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let index = end - 1;
+        let prior = retained_paused_prefix(statuses, index);
+        if statuses[index] is Paused { prior.push(index as usize) } else { prior }
+    }
+}
+
+pub open spec fn retained_reopen_paused_rule(statuses: Seq<AgentStatus>, selected: Seq<usize>) -> bool {
+    &&& selected == retained_paused_prefix(statuses, statuses.len() as int)
+    &&& forall |i: int| 0 <= i < selected.len() ==> #[trigger] selected[i] < statuses.len()
+}
+
+pub open spec fn retained_reopen_publication_rule<T, E>(
+    observation: ReopenPublication<'_, T, E>, step: ReopenPublicationStep<T, E>,
+) -> bool {
+    match observation {
+        ReopenPublication::Handle(runtime, current) => {
+            &&& (step is Verify <==> runtime@ == current@)
+            &&& (step is ChangedHandle <==> runtime@ != current@)
+        }
+        ReopenPublication::Verified(result) => match result {
+            Ok(material) => step == ReopenPublicationStep::CheckRoster(material),
+            Err(error) => step == ReopenPublicationStep::InvalidReceipt(error),
+        },
+        ReopenPublication::Roster { sandbox, paused_count, positions, material } => {
+            let exact = revive_participant_roster_rule(sandbox, paused_count, positions@, true);
+            &&& (step == ReopenPublicationStep::Publish(material) <==> exact)
+            &&& (step is ChangedRoster <==> !exact)
+        }
+    }
+}
+
+
+pub open spec fn retained_reopen_admission_rule<R, D, T, E>(
+    observation: ReopenAdmission<R, D, T, E>,
+    step: ReopenAdmissionStep<R, D, T, E>,
+) -> bool {
+    match observation {
+        ReopenAdmission::Receiver(Ok(receiver)) => step == ReopenAdmissionStep::Encode(receiver),
+        ReopenAdmission::Receiver(Err(error)) => step == ReopenAdmissionStep::Refused(error),
+        ReopenAdmission::Payload(Ok(dispatch)) => step == ReopenAdmissionStep::Confirm(dispatch),
+        ReopenAdmission::Payload(Err(error)) => step == ReopenAdmissionStep::Refused(error),
+        ReopenAdmission::Durable(Confirmed::Applied(())) | ReopenAdmission::Durable(Confirmed::Replayed(())) => step is Stop,
+        ReopenAdmission::Durable(Confirmed::StaleFence | Confirmed::Superseded) => step is Lost,
+        ReopenAdmission::Stopped(Ok(())) => step is Send,
+        ReopenAdmission::Stopped(Err(error)) => step == ReopenAdmissionStep::Refused(error),
+        ReopenAdmission::Finished(Some(receipt)) => step == ReopenAdmissionStep::Complete(receipt),
+        ReopenAdmission::Finished(None) => step is Lost,
+    }
+}
+
+pub open spec fn retained_reopen_delivery_rule<P, T, E>(
+    observation: ReopenDelivery<P, T, E>,
+    step: ReopenDeliveryStep<P, T, E>,
+) -> bool {
+    match observation {
+        ReopenDelivery::Prepared(Ok(Some(receiver))) => step == ReopenDeliveryStep::Run(receiver),
+        ReopenDelivery::Prepared(Ok(None)) => step is Direct,
+        ReopenDelivery::Prepared(Err(error)) => step == ReopenDeliveryStep::Refused(error),
+        ReopenDelivery::Completed(Some(receipt)) => step == ReopenDeliveryStep::Complete(receipt),
+        ReopenDelivery::Completed(None) => step is Lost,
+        ReopenDelivery::Confirmed(Ok(Some(Ok(receipt)))) => step == ReopenDeliveryStep::Return(receipt),
+        ReopenDelivery::Confirmed(Ok(Some(Err(error)))) => step == ReopenDeliveryStep::Refused(error),
+        ReopenDelivery::Confirmed(Err(error)) => step == ReopenDeliveryStep::Refused(error),
+        ReopenDelivery::Confirmed(Ok(None)) => step is Lost,
+    }
+}
+
+pub open spec fn retained_reopen_send_rule<D, R, S, T, E>(
+    observation: ReopenSend<'_, D, R, S, T, E>,
+    step: ReopenSendStep<D, R, S, T, E>,
+) -> bool {
+    match observation {
+        ReopenSend::Encoded(Ok(dispatch)) => step == ReopenSendStep::Compare(dispatch),
+        ReopenSend::Encoded(Err(error)) => step == ReopenSendStep::Refused(error),
+        ReopenSend::Dispatch(computed, admitted) => {
+            let exact = retained_reopen_dispatch_rule(computed, admitted, true);
+            &&& (step is ReadReceiver <==> exact)
+            &&& (step is ChangedDispatch <==> !exact)
+        },
+        ReopenSend::Receiver(Some(receiver)) => step == ReopenSendStep::Transmit(receiver),
+        ReopenSend::Receiver(None) => step is MissingReceiver,
+        ReopenSend::Transmitted(Ok(response)) => step == ReopenSendStep::CheckReceipt(response),
+        ReopenSend::Transmitted(Err(error)) => step == ReopenSendStep::Refused(error),
+        ReopenSend::Receipt(Ok(Some(status))) => step == ReopenSendStep::Observe(status),
+        ReopenSend::Receipt(Ok(None)) => step is Fetch,
+        ReopenSend::Receipt(Err(error)) => step == ReopenSendStep::Refused(error),
+        ReopenSend::Fetched(Ok(status)) => step == ReopenSendStep::UseFetched(status),
+        ReopenSend::Fetched(Err(error)) => step == ReopenSendStep::Refused(error),
+        ReopenSend::Validated(Ok(receipt)) => step == ReopenSendStep::Complete(receipt),
+        ReopenSend::Validated(Err(error)) => step == ReopenSendStep::Refused(error),
+    }
+}
+
+pub open spec fn retained_reopen_agent_postimage_rule<'a, A, O, F, T, E>(
+    observation: ReopenAgentPostimage<'a, A, O, F, T, E>,
+    step: ReopenAgentPostimageStep<'a, A, O, F, T, E>,
+) -> bool {
+    match observation {
+        ReopenAgentPostimage::Selected { current: None, .. } => step is Conflict,
+        ReopenAgentPostimage::Selected { current: Some((current, state)), generation, outcome, at } => {
+            let conflict = revive_agent_publication_rule(state, generation, outcome, ReviveAgentPublication::Conflict);
+            &&& (step is Conflict <==> conflict)
+            &&& (step is Open || step is Fail || step is Conflict)
+            &&& (step matches ReopenAgentPostimageStep::Open {
+                    current: row, expected_revision, at: time, receipt, generation: target, sequence, from, to,
+                } ==> row == current && expected_revision == state.revision && time == at && from == state.status
+                    && to is Ready
+                    && revive_agent_publication_rule(state, generation, outcome, ReviveAgentPublication::Opened {
+                        receipt, generation: target, sequence,
+                    }))
+            &&& (step matches ReopenAgentPostimageStep::Fail {
+                    current: row, expected_revision, at: time, receipt, revision, sequence, from, to,
+                } ==> row == current && expected_revision == state.revision && time == at && from == state.status
+                    && to is Failed
+                    && revive_agent_publication_rule(state, generation, outcome, ReviveAgentPublication::Fault {
+                        receipt, revision, sequence,
+                    }))
+        },
+        ReopenAgentPostimage::Applied(Err(error), _) => step == ReopenAgentPostimageStep::Model(error),
+        ReopenAgentPostimage::Applied(Ok(_), None) => step is SequenceConflict,
+        ReopenAgentPostimage::Applied(Ok(agent), Some(sequence)) => step == ReopenAgentPostimageStep::SetSequence(agent, sequence),
+        ReopenAgentPostimage::Validated(Err(error), _) => step == ReopenAgentPostimageStep::Model(error),
+        ReopenAgentPostimage::Validated(Ok(()), material) => step == ReopenAgentPostimageStep::Publish(material),
+    }
+}
+
+pub open spec fn retained_paused_last(rows: Seq<&str>, index: int) -> bool {
+    forall |later: int| index < later < rows.len() ==> (#[trigger] rows[later])@ != rows[index]@
+}
+
+pub open spec fn retained_paused_count(rows: Seq<&str>, end: int) -> int
+    decreases end,
+{
+    if end <= 0 {
+        0
+    } else {
+        let index = end - 1;
+        retained_paused_count(rows, index) + if retained_paused_last(rows, index) { 1 } else { 0 }
+    }
+}
+
+pub open spec fn retained_paused_selection(rows: Seq<&str>, key: &str, selected: Option<usize>) -> bool {
+    match selected {
+        None => forall |i: int| 0 <= i < rows.len() ==> (#[trigger] rows[i])@ != key@,
+        Some(index) => index < rows.len() && rows[index as int]@ == key@
+            && retained_paused_last(rows, index as int),
+    }
+}
+
+pub open spec fn retained_reopen_paused_lookup_rule(
+    rows: Seq<&str>, requested: Seq<&str>, result: (usize, Vec<Option<usize>>),
+) -> bool {
+    &&& result.0 as int == retained_paused_count(rows, rows.len() as int)
+    &&& result.1@.len() == requested.len()
+    &&& forall |i: int| 0 <= i < requested.len()
+        ==> retained_paused_selection(rows, requested[i], #[trigger] result.1@[i])
+}
+
+pub open spec fn retained_reopen_origin_rule(fence: u64, origin: Option<u64>) -> bool {
+    &&& (origin is None <==> fence == 0)
+    &&& (origin == Some(fence) <==> fence > 0)
+}
 }

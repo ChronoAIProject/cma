@@ -1,19 +1,30 @@
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::{MongoSandboxStore, signed};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
+use cma_am_mongo_primitives::guarded::{FenceCheck, check_fence};
+use cma_core_store::retained_provider_readback::revive_rollback_terminal::{
+    ReviveRollbackAction as Action, ReviveRollbackCompanion as Companion, ReviveRollbackEvidence,
+    ReviveRollbackFence, ReviveRollbackObservation as Seen, ReviveRollbackRevocation,
+    revive_rollback_action, revive_rollback_companions, revive_rollback_replay,
+    revive_rollback_revocation, revive_rollback_start,
+};
+use cma_core_store::retained_provider_readback::settlement_rules::{
+    SettledCommit, StagedTerminal, settled_commit, staged_terminal,
+};
+use cma_operation_runner::fenced_timeout::revive_rules::revive_restore_pin;
+use layer2_core::sandbox::lifecycle::{OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
-use mongodb::bson::{self, doc, Bson};
+use mongodb::bson::{self, Bson, Document, doc};
 
 use super::{
-    command_apply_error, conflict, corrupt, db_unavailable, domain_error, guarded_error,
-    ReviveCredentialRenewal,
+    ReviveCredentialRenewal, command_apply_error, conflict, corrupt, db_unavailable, domain_error,
+    guarded_error,
 };
 
 impl MongoSandboxStore {
+    // formal: blocked — Execute the fenced Revive rollback and its exact terminal companions. | MongoDB session, aggregate preparation and BSON encoding | Decide current and replay reads, restore and renewal gates, revocation, paused roster, ordered companion writes, commit and majority readback with the rollback and terminal settlement rules. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers
     pub(crate) async fn publish_rolled_back_revive(
         &self,
         custody: &crate::store::MongoSandboxCredentialStore,
@@ -26,22 +37,17 @@ impl MongoSandboxStore {
         proof_sha256: &str,
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::{
-            CommandReviveOperation, ReviveSettlement, ReviveTriggerOutcome, REVIVE_TRIGGER_COMMAND,
+            CommandReviveOperation, REVIVE_TRIGGER_COMMAND, ReviveSettlement, ReviveTriggerOutcome,
         };
         use crate::store::outbox_debts::{
             CredentialTarget, DebtResource, DebtWriter, Origin, PendingIntent, WriterError,
         };
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::sandbox_transactions::ReviveIssuanceDisposition;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-        {
+        if !revive_rollback_start(&ctx.resource, ctx.lease.op_kind, ctx.lease.phase) {
             return Ok(Confirmed::Superseded);
         }
         let (proof, cause) = rollback;
@@ -62,58 +68,76 @@ impl MongoSandboxStore {
         let mut terminal = None;
         let staged = async {
             let id = ctx.resource_id();
-            match check_fence(&self.sandboxes, &mut session, id, ctx.lease.op_fence)
+            let fence = match check_fence(&self.sandboxes, &mut session, id, ctx.lease.op_fence)
                 .await
                 .map_err(guarded_error)?
             {
-                FenceCheck::Current => {}
-                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+                FenceCheck::Current => ReviveRollbackFence::Current,
+                FenceCheck::StaleFence => ReviveRollbackFence::Stale,
+                FenceCheck::Superseded => ReviveRollbackFence::Superseded,
+            };
+            match revive_rollback_action::<Document>(Seen::Fence(fence)) {
+                Action::ReadCurrent => {}
+                Action::Return(outcome) => return Ok(outcome),
+                _ => unreachable!("a fence observation only reads or returns"),
             }
-            let Some(row) = self
+            let current = self
                 .sandboxes
                 .find_one(current.clone())
                 .session(&mut session)
                 .await
-                .map_err(ApplyError::Driver)?
-            else {
-                return if self
-                    .sandboxes
-                    .find_one(replay.clone())
-                    .projection(doc! {"_id": 1})
-                    .session(&mut session)
-                    .await
-                    .map_err(ApplyError::Driver)?
-                    .is_some()
-                {
-                    Ok(Confirmed::Replayed(()))
-                } else {
-                    Ok(Confirmed::Superseded)
-                };
+                .map_err(ApplyError::Driver)?;
+            let row = match revive_rollback_action(Seen::Phase(current)) {
+                Action::Current(row) => row,
+                Action::ReadReplay => {
+                    let observed = self
+                        .sandboxes
+                        .find_one(replay.clone())
+                        .projection(doc! {"op_rollback_cause": 1, "op_revive_rollback_sha256": 1})
+                        .session(&mut session)
+                        .await
+                        .map_err(ApplyError::Driver)?;
+                    return Ok(early_rollback_replay(&replay, observed.as_ref()));
+                }
+                _ => unreachable!("a phase observation only supplies the row or reads its replay"),
             };
             let previous = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
-            let mut credential_target = None;
-            if let Some(generation) =
-                ReviveCredentialRenewal::admitted(&row, &previous).map_err(ApplyError::Domain)?
-            {
-                credential_target = match custody
-                    .revive_issuance_for_rollback(&mut session, &previous, ctx, generation)
-                    .await?
-                {
-                    ReviveIssuanceDisposition::NoDispatch => None,
-                    ReviveIssuanceDisposition::Accepted { provider_identity, provider_key_id } => {
-                        Some(CredentialTarget::Key { provider_identity, provider_key_id })
-                    }
-                    ReviveIssuanceDisposition::Unknown { mint_op_id, provider_identity, request_digest } => {
-                        Some(CredentialTarget::Mint { mint_op_id, provider_identity, request_digest })
-                    }
-                };
-                if credential_target.is_some() {
-                    next.credential.key_generation = generation;
-                    next.validate().map_err(|error| corrupt(error.to_string()))?;
-                }
+            let restore_pinned = revive_restore_pin(
+                previous
+                    .lifecycle
+                    .home_restore
+                    .as_deref()
+                    .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+                &ctx.lease.op_id,
+            );
+            match revive_rollback_action::<Document>(Seen::RestorePin(restore_pinned)) {
+                Action::Prepare => {}
+                Action::Return(outcome) => return Ok(outcome),
+                _ => unreachable!("the restore observation only prepares or returns"),
             }
+            let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
+            let admitted = ReviveCredentialRenewal::admitted(&row, &previous).map_err(ApplyError::Domain)?;
+            let credential_target = match revive_rollback_action::<Document>(Seen::Renewal(admitted)) {
+                Action::ReadIssuance(generation) => {
+                    let issuance = custody
+                        .revive_issuance_for_rollback(&mut session, &previous, ctx, generation)
+                        .await?;
+                    if let Some((generation, revocation)) = revive_rollback_revocation(generation, issuance) {
+                        next.credential.key_generation = generation;
+                        next.validate().map_err(|error| corrupt(error.to_string()))?;
+                        Some(match revocation {
+                            ReviveRollbackRevocation::Key { provider_identity, provider_key_id } =>
+                                CredentialTarget::Key { provider_identity, provider_key_id },
+                            ReviveRollbackRevocation::Mint { mint_op_id, provider_identity, request_digest } =>
+                                CredentialTarget::Mint { mint_op_id, provider_identity, request_digest },
+                        })
+                    } else {
+                        None
+                    }
+                }
+                Action::ReadUnpausedAgent => None,
+                _ => unreachable!("a renewal observation only requests or skips issuance"),
+            };
             let unpaused = self.agents.find_one(doc! {
                 "sandbox_id": previous.id.as_str(),
                 "$or": [
@@ -126,8 +150,10 @@ impl MongoSandboxStore {
             .session(&mut session)
             .await
             .map_err(ApplyError::Driver)?;
-            if unpaused.is_some() {
-                return Err(conflict());
+            match revive_rollback_action(Seen::UnpausedAgent(unpaused)) {
+                Action::ReadPausedRoster => {}
+                Action::Conflict => return Err(conflict()),
+                _ => unreachable!("an unpaused Agent observation only reads the roster or refuses"),
             }
             let agents = self.read_paused_revive_agents(&previous, &mut session).await?;
             let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
@@ -159,94 +185,101 @@ impl MongoSandboxStore {
                 },
             ).map_err(ApplyError::Domain)?;
             let outcome = phases.publish_terminal_in_session(&write, &mut session).await?;
-            if outcome != Confirmed::Applied(()) {
-                return Ok(outcome);
-            }
-            if let Some(target) = credential_target {
-                let origin = Origin {
-                    resource: DebtResource::Sandbox(previous.id.clone()),
-                    sandbox_id: previous.id.clone(),
-                    owner_id: previous.owner.clone(),
-                    op_id: ctx.lease.op_id.clone(),
-                    op_fence: ctx.lease.originating_fence(),
-                    write_fence: ctx.lease.op_fence,
-                };
-                let now_ms = phases.server_time_ms().await.map_err(ApplyError::Domain)?;
-                self.outbox_debts()
-                    .upsert_pending(
+            let companions = match revive_rollback_companions(outcome, credential_target, &agents, (failure.at.clone(), event)) {
+                Ok(companions) => companions,
+                Err(outcome) => return Ok(outcome),
+            };
+            for companion in companions {
+                match companion {
+                    Companion::Revoke(target) => {
+                        let origin = Origin {
+                            resource: DebtResource::Sandbox(previous.id.clone()),
+                            sandbox_id: previous.id.clone(),
+                            owner_id: previous.owner.clone(),
+                            op_id: ctx.lease.op_id.clone(),
+                            op_fence: ctx.lease.originating_fence(),
+                            write_fence: ctx.lease.op_fence,
+                        };
+                        let now_ms = phases.server_time_ms().await.map_err(ApplyError::Domain)?;
+                        self.outbox_debts()
+                            .upsert_pending(
+                                &mut session,
+                                &origin,
+                                &[PendingIntent::CredentialRevoke(vec![target])],
+                                now_ms,
+                            )
+                            .await
+                            .map_err(|error| match error {
+                                WriterError::Mongo(error) => ApplyError::Driver(error),
+                                WriterError::StaleFence | WriterError::Superseded => conflict(),
+                                error => corrupt(error.to_string()),
+                            })?;
+                    }
+                    Companion::SettleTrigger => self.settle_revive_trigger(
                         &mut session,
-                        &origin,
-                        &[PendingIntent::CredentialRevoke(vec![target])],
-                        now_ms,
+                        CommandReviveOperation {
+                            sandbox_id: &previous.id,
+                            op_id: &ctx.lease.op_id,
+                            op_fence: ctx.lease.op_fence,
+                        },
+                        &row,
+                        ReviveTriggerOutcome::RolledBack(&failure),
                     )
                     .await
-                    .map_err(|error| match error {
-                        WriterError::Mongo(error) => ApplyError::Driver(error),
-                        WriterError::StaleFence | WriterError::Superseded => conflict(),
-                        error => corrupt(error.to_string()),
-                    })?;
+                    .map_err(command_apply_error)?,
+                    Companion::SettleAgent(agent) => {
+                        self.settle_revive(
+                            &mut session,
+                            CommandReviveOperation {
+                                sandbox_id: &previous.id,
+                                op_id: &ctx.lease.op_id,
+                                op_fence: ctx.lease.op_fence,
+                            },
+                            &agent.id,
+                            SandboxStatus::Paused,
+                            ReviveSettlement::Failed(failure.clone()),
+                        )
+                        .await
+                        .map_err(command_apply_error)?;
+                    }
+                    Companion::RecordUsage => crate::store::sandbox_usage::save::record_saved(
+                        self,
+                        &mut session,
+                        &next,
+                        previous.revision,
+                    )
+                    .await?,
+                    Companion::AppendEvent((at, event)) => {
+                        crate::store::sandbox_events::append_in_transaction(
+                            self,
+                            &mut session,
+                            &next.id,
+                            at,
+                            event,
+                        )
+                        .await?;
+                    }
+                }
             }
-            self.settle_revive_trigger(
-                &mut session,
-                CommandReviveOperation {
-                    sandbox_id: &previous.id,
-                    op_id: &ctx.lease.op_id,
-                    op_fence: ctx.lease.op_fence,
-                },
-                &row,
-                ReviveTriggerOutcome::RolledBack(&failure),
-            )
-            .await
-            .map_err(command_apply_error)?;
-            for agent in &agents {
-                self.settle_revive(
-                    &mut session,
-                    CommandReviveOperation {
-                        sandbox_id: &previous.id,
-                        op_id: &ctx.lease.op_id,
-                        op_fence: ctx.lease.op_fence,
-                    },
-                    &agent.id,
-                    SandboxStatus::Paused,
-                    ReviveSettlement::Failed(failure.clone()),
-                )
-                .await
-                .map_err(command_apply_error)?;
-            }
-            crate::store::sandbox_usage::save::record_saved(
-                self,
-                &mut session,
-                &next,
-                previous.revision,
-            )
-            .await?;
-            crate::store::sandbox_events::append_in_transaction(
-                self,
-                &mut session,
-                &next.id,
-                failure.at,
-                event,
-            )
-            .await?;
             terminal = Some(write);
             Ok(Confirmed::Applied(()))
         }
         .await;
-        let result = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(write)) => {
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Confirmed::Applied(()),
-                    CommitOutcome::Unknown(error) => {
+        let result = match staged_terminal(staged, terminal) {
+            StagedTerminal::Commit(write) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Confirmed::Applied(()),
+                    SettledCommit::ReadBack(error) => {
                         phases
-                            .confirm_terminal_commit(&session, &write, error)
+                            .confirm_revive_terminal_commit(&session, &write, error)
                             .await?
                     }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    SettledCommit::Unavailable(error) => {
                         return Err(db_unavailable(error));
                     }
                 }
             }
-            (outcome, _) => {
+            StagedTerminal::Abort(outcome) => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
                 return outcome.map_err(domain_error);
             }
@@ -266,3 +299,19 @@ impl MongoSandboxStore {
         Ok(result)
     }
 }
+
+// formal: blocked — Project the rollback cause and proof digest from the prepared predicate and its returned row. | BSON scalar projection | The same-session phase read supplies custody, and revive_rollback_replay compares both actual scalar fields. | store::sandbox_controls::atomic_pause_revive::rollback::tests::early_revive_rollback_replay_requires_scalar_cause_and_proof
+fn early_rollback_replay(expected: &Document, observed: Option<&Document>) -> Confirmed<()> {
+    fn evidence(row: &Document) -> ReviveRollbackEvidence<'_> {
+        ReviveRollbackEvidence {
+            cause: row.get_str("op_rollback_cause").ok(),
+            proof_sha256: row.get_str("op_revive_rollback_sha256").ok(),
+        }
+    }
+
+    revive_rollback_replay(evidence(expected), observed.map(evidence))
+}
+
+#[cfg(test)]
+#[path = "rollback_tests.rs"]
+mod tests;

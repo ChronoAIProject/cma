@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -95,3 +95,3 @@
+     ) -> bool {
+-        accepted == (provider_permit_authorized(stored, expected)
++        accepted ==> (provider_permit_authorized(stored, expected)
+             && resume_permit_authorized(stored, outgoing, dispatched, rollback))

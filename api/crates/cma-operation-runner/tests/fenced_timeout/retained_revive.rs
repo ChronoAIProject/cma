@@ -1753,3 +1753,450 @@ fn retained_reopen_initial_claim_requires_live_attempt_and_receiver() {
         assert!(!retained_reopen_live_claim(wrong, receiver, 14));
     }
 }
+
+#[test]
+fn reopen_construction_keeps_original_key_and_current_fence() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_construction, ReopenConstruction, ReopenConstructionStep,
+        RetainedReopenAttempt, RetainedReopenClaim, ReviveReceiverIdentity,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let claim = RetainedReopenClaim {
+        lease: &lease,
+        owner_epoch: 1,
+        attempt: RetainedReopenAttempt::Revive,
+    };
+    let boot = "b".repeat(32);
+    let home = "a".repeat(43);
+    let receiver = ReviveReceiverIdentity {
+        sandbox: "sandbox",
+        generation: 7,
+        home: &home,
+        boot: &boot,
+    };
+    use ReopenConstruction::*;
+    use ReopenConstructionStep::*;
+    for (input, expected) in [
+        (Claim(claim, receiver, 2), DeriveKey),
+        (Claim(claim, receiver, lease.lease_until_ms), InvalidClaim),
+        (
+            Key(1, Some("origin"), "origin", 7),
+            ReadRoster {
+                key: "origin",
+                write_fence: 7,
+                originating_fence: 1,
+            },
+        ),
+        (Key(0, Some("origin"), "origin", 7), ChangedOrigin),
+        (Key(1, None, "origin", 7), ChangedOrigin),
+        (Key(1, Some("other"), "origin", 7), ChangedOrigin),
+        (Tombstones(Ok(42u64)), Build(42)),
+        (Tombstones(Err(5u8)), InvalidTombstones(5)),
+    ] {
+        assert_eq!(retained_reopen_construction(input), expected);
+    }
+}
+
+#[test]
+fn reopen_roster_keeps_every_agent_and_plan_in_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_roster, ReopenRosterRow, ReviveParticipant,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    let first = ReviveParticipant {
+        id: "a",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "tree",
+        revision: 4,
+        conversation: Some("conversation"),
+        sequence: 2,
+        generation: Some(1),
+    };
+    let second = ReviveParticipant {
+        id: "b",
+        sequence: 7,
+        ..first
+    };
+    let a = ReopenRosterRow {
+        parent: "sandbox",
+        status: AgentStatus::Paused,
+        position: first,
+        planned: ("a", "conversation"),
+        agent: 2u64,
+        plan: 3u64,
+    };
+    let b = ReopenRosterRow {
+        position: second,
+        planned: ("b", "conversation"),
+        agent: 5u64,
+        plan: 6u64,
+        ..a
+    };
+    let mut rows = [("b", b), ("a", a)];
+    assert!(retained_reopen_roster("sandbox", &mut rows));
+    assert_eq!(
+        (
+            rows[0].0,
+            rows[0].1.agent,
+            rows[0].1.plan,
+            rows[0].1.position.sequence
+        ),
+        ("a", 2, 3, 2)
+    );
+    assert_eq!(
+        (
+            rows[1].0,
+            rows[1].1.agent,
+            rows[1].1.plan,
+            rows[1].1.position.sequence
+        ),
+        ("b", 5, 6, 7)
+    );
+    assert!(!retained_reopen_roster(
+        "sandbox",
+        &mut [("a", a), ("a", a)]
+    ));
+    for wrong in [
+        ReopenRosterRow {
+            planned: ("a", "conversation"),
+            ..b
+        },
+        ReopenRosterRow {
+            parent: "foreign",
+            ..b
+        },
+        ReopenRosterRow {
+            status: AgentStatus::Ready,
+            ..b
+        },
+        ReopenRosterRow {
+            planned: ("b", "other"),
+            ..b
+        },
+    ] {
+        assert!(!retained_reopen_roster(
+            "sandbox",
+            &mut [("a", a), ("b", wrong)]
+        ));
+    }
+    assert!(!retained_reopen_roster("sandbox", &mut [("b", a)]));
+}
+
+#[test]
+fn reopen_tombstones_keep_distinct_incarnations_of_one_directory() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_tombstones;
+    let entries = [
+        ("/", "a", "home"),
+        ("/", "a", "home"),
+        ("/", "b", "home"),
+        ("/new", "b", "home"),
+    ];
+    assert_eq!(
+        retained_reopen_tombstones("home", &entries),
+        Some(vec![0, 2, 3])
+    );
+    assert_eq!(retained_reopen_tombstones("home", &[]), Some(Vec::new()));
+    for invalid in [
+        ("/", "b", "other"),
+        ("/", "", "home"),
+        ("a", "a", "home"),
+        ("", "a", "home"),
+    ] {
+        assert_eq!(
+            retained_reopen_tombstones("home", &[entries[0], invalid]),
+            None
+        );
+    }
+}
+
+#[test]
+fn reopen_verification_preserves_custody_and_wire_refusals() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_verify, ReopenVerification, ReopenVerificationStep, RetainedReopenAttempt,
+        RetainedReopenClaim, RetainedReopenRefusal, ReviveReceiverIdentity,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let claim = RetainedReopenClaim {
+        lease: &lease,
+        owner_epoch: 3,
+        attempt: RetainedReopenAttempt::Revive,
+    };
+    let receiver = ReviveReceiverIdentity {
+        sandbox: "s",
+        generation: 8,
+        home: "home",
+        boot: "boot",
+    };
+    let newer = lease.take_over("other".into(), 2).unwrap();
+    let stale = RetainedReopenClaim {
+        lease: &newer,
+        ..claim
+    };
+    let custody = |observed, now_ms, recorded| ReopenVerification::<u8>::Custody {
+        admitted: claim,
+        observed,
+        now_ms,
+        identity: ((1, receiver), recorded),
+    };
+    assert_eq!(
+        retained_reopen_verify(custody(claim, 2, Some((1, receiver)))),
+        ReopenVerificationStep::CheckReceipt
+    );
+    assert_eq!(
+        retained_reopen_verify(custody(claim, 2, None)),
+        ReopenVerificationStep::Custody(RetainedReopenRefusal::LostAuthority)
+    );
+    assert_eq!(
+        retained_reopen_verify(custody(stale, i64::MAX, None)),
+        ReopenVerificationStep::Custody(RetainedReopenRefusal::StaleFence(newer.op_fence))
+    );
+    assert_eq!(
+        retained_reopen_verify::<u8>(ReopenVerification::Receipt(Ok(()))),
+        ReopenVerificationStep::Pair
+    );
+    assert_eq!(
+        retained_reopen_verify(ReopenVerification::Receipt(Err(17u8))),
+        ReopenVerificationStep::Receipt(17u8)
+    );
+}
+
+#[test]
+fn reopen_pairs_preserve_every_position_and_outcome() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_pairs;
+    let positions = [3u64, 5];
+    let receipts = [7u64, 9];
+    assert_eq!(
+        retained_reopen_pairs(&positions, &receipts),
+        vec![(&3, &7), (&5, &9)]
+    );
+    assert_eq!(
+        retained_reopen_pairs(&positions, &receipts[..1]),
+        vec![(&3, &7)]
+    );
+    assert_eq!(
+        retained_reopen_pairs(&positions[..1], &receipts),
+        vec![(&3, &7)]
+    );
+    assert!(retained_reopen_pairs(&positions, &receipts[..0]).is_empty());
+    assert!(retained_reopen_pairs(&positions[..0], &receipts).is_empty());
+}
+
+#[test]
+fn reopen_paused_roster_keeps_only_paused_agents_in_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_paused;
+    use cma_sandbox_domain::status::AgentStatus::{Failed, Paused, Ready};
+    assert_eq!(
+        retained_reopen_paused(&[Paused, Ready, Failed, Paused]),
+        [0, 3]
+    );
+    assert!(retained_reopen_paused(&[Ready, Failed]).is_empty());
+    assert!(retained_reopen_paused(&[]).is_empty());
+}
+
+#[test]
+fn reopen_publication_checks_handle_receipt_and_entire_roster() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_publication, ReopenPublication, ReopenPublicationStep, ReviveParticipant,
+    };
+    let original = ReviveParticipant {
+        id: "one",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "tree",
+        revision: 4,
+        conversation: Some("conversation"),
+        sequence: 2,
+        generation: Some(1),
+    };
+    let matched = (original, Some(("sandbox", original)));
+    let missing = (original, None);
+    let advanced = (
+        original,
+        Some((
+            "sandbox",
+            ReviveParticipant {
+                sequence: 3,
+                ..original
+            },
+        )),
+    );
+    use ReopenPublication::*;
+    use ReopenPublicationStep::*;
+    let check = |input| retained_reopen_publication::<u64, u8>(input);
+    assert_eq!(check(Handle("runtime", "runtime")), Verify);
+    assert_eq!(check(Handle("runtime", "other")), ChangedHandle);
+    assert_eq!(check(Verified(Err(7))), InvalidReceipt(7));
+    assert_eq!(check(Verified(Ok(12))), CheckRoster(12));
+    for (count, positions, expected) in [
+        (1, &[matched][..], Publish(12)),
+        (0, &[], Publish(12)),
+        (2, &[matched], ChangedRoster),
+        (2, &[matched, missing], ChangedRoster),
+        (2, &[matched, advanced], ChangedRoster),
+    ] {
+        assert_eq!(
+            check(Roster {
+                sandbox: "sandbox",
+                paused_count: count,
+                positions,
+                material: 12
+            }),
+            expected
+        );
+    }
+}
+
+#[test]
+fn reopen_admission_keeps_confirmation_stop_and_send_in_order() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::{retained_reopen_admission, ReopenAdmission::*, ReopenAdmissionStep::*},
+    };
+    let check = retained_reopen_admission::<u8, u16, u32, u64>;
+    assert_eq!(check(Receiver(Ok(1))), Encode(1));
+    assert_eq!(check(Receiver(Err(2))), Refused(2));
+    assert_eq!(check(Payload(Ok(3))), Confirm(3));
+    assert_eq!(check(Payload(Err(4))), Refused(4));
+    assert_eq!(check(Durable(Confirmed::Applied(()))), Stop);
+    assert_eq!(check(Durable(Confirmed::Replayed(()))), Stop);
+    assert_eq!(check(Durable(Confirmed::StaleFence)), Lost);
+    assert_eq!(check(Durable(Confirmed::Superseded)), Lost);
+    assert_eq!(check(Stopped(Err(5))), Refused(5));
+    assert_eq!(check(Stopped(Ok(()))), Send);
+    assert_eq!(check(Finished(None)), Lost);
+    assert_eq!(check(Finished(Some(6))), Complete(6));
+}
+
+#[test]
+fn reopen_delivery_preserves_preparation_and_receiver_refusals() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_delivery, ReopenDelivery::*, ReopenDeliveryStep::*,
+    };
+    let check = retained_reopen_delivery::<u8, u16, u32>;
+    assert_eq!(check(Prepared(Ok(Some(1)))), Run(1));
+    assert_eq!(check(Prepared(Ok(None))), Direct);
+    assert_eq!(check(Prepared(Err(2))), Refused(2));
+    assert_eq!(check(Completed(None)), Lost);
+    assert_eq!(check(Completed(Some(3))), Complete(3));
+    assert_eq!(check(Confirmed(Err(4))), Refused(4));
+    assert_eq!(check(Confirmed(Ok(None))), Lost);
+    assert_eq!(check(Confirmed(Ok(Some(Err(5))))), Refused(5));
+    assert_eq!(check(Confirmed(Ok(Some(Ok(6))))), Return(6));
+}
+
+#[test]
+fn reopen_send_checks_dispatch_receipt_and_status_in_order() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_send, ReopenSend::*, ReopenSendStep::*,
+    };
+    let check = retained_reopen_send::<u8, u16, u32, u64, i32>;
+    assert_eq!(check(Encoded(Ok(1))), Compare(1));
+    assert_eq!(check(Encoded(Err(2))), Refused(2));
+    let admitted = ("runtime", "digest");
+    assert_eq!(check(Dispatch(admitted, admitted)), ReadReceiver);
+    assert_eq!(check(Dispatch(("other", "digest"), admitted)), ChangedDispatch);
+    assert_eq!(check(Dispatch(("runtime", "other"), admitted)), ChangedDispatch);
+    assert_eq!(check(Receiver(None)), MissingReceiver);
+    assert_eq!(check(Receiver(Some(3))), Transmit(3));
+    assert_eq!(check(Transmitted(Err(4))), Refused(4));
+    assert_eq!(check(Transmitted(Ok(11))), CheckReceipt(11));
+    assert_eq!(check(Receipt(Err(5))), Refused(5));
+    assert_eq!(check(Receipt(Ok(None))), Fetch);
+    assert_eq!(check(Receipt(Ok(Some(6)))), Observe(6));
+    assert_eq!(check(Fetched(Err(7))), Refused(7));
+    assert_eq!(check(Fetched(Ok(8))), UseFetched(8));
+    assert_eq!(check(Validated(Err(9))), Refused(9));
+    assert_eq!(check(Validated(Ok(10))), Complete(10));
+}
+
+#[test]
+fn reopen_agent_postimage_preserves_transition_sequence_and_validation() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_agent_postimage, ReopenAgentPostimage::*, ReopenAgentPostimageStep::*,
+        ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Failed, Paused, Ready};
+    let check = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>;
+    let current = 1;
+    let state = ReviveAgentPublicationState {
+        status: Paused,
+        active_turn: None,
+        has_turn_timeout: false,
+        generation: Some(7),
+        revision: 11,
+        sequence: 13,
+    };
+    let selected = |row, outcome| Selected {
+        current: row,
+        generation: 9,
+        outcome,
+        at: "time",
+    };
+    assert_eq!(check(selected(None, Ok(2))), Conflict);
+    assert_eq!(check(selected(Some((&current, state)), Ok(2))), Open {
+        current: &current,
+        expected_revision: 11,
+        at: "time",
+        receipt: 2,
+        generation: 9,
+        sequence: Some(15),
+        from: Paused,
+        to: Ready,
+    });
+    assert_eq!(check(selected(Some((&current, state)), Err(3))), Fail {
+        current: &current,
+        expected_revision: 11,
+        at: "time",
+        receipt: 3,
+        revision: 12,
+        sequence: Some(14),
+        from: Paused,
+        to: Failed,
+    });
+    let exhausted = ReviveAgentPublicationState { revision: u64::MAX, ..state };
+    assert_eq!(check(selected(Some((&current, exhausted)), Err(3))), Conflict);
+    assert_eq!(check(Applied(Err(4), None)), Model(4));
+    assert_eq!(check(Applied(Ok(5), None)), SequenceConflict);
+    assert_eq!(check(Applied(Ok(5), Some(15))), SetSequence(5, 15));
+    assert_eq!(check(Validated(Err(6), 7)), Model(6));
+    assert_eq!(check(Validated(Ok(()), 7)), Publish(7));
+}
+
+#[test]
+fn reopen_paused_lookup_uses_last_entry_and_counts_each_id_once() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_paused_lookup;
+    let rows = ["a", "b", "a", "c", "b"];
+    assert_eq!(
+        retained_reopen_paused_lookup(&rows, &["b", "missing", "a", "b", "c"]),
+        (3, vec![Some(4), None, Some(2), Some(4), Some(3)]),
+    );
+    assert_eq!(retained_reopen_paused_lookup(&rows, &[]), (3, vec![]));
+    assert_eq!(retained_reopen_paused_lookup(&[], &["a"]), (0, vec![None]));
+    assert_eq!(retained_reopen_paused_lookup(&["a", "a"], &["a"]), (1, vec![Some(1)]));
+    assert_eq!(retained_reopen_paused_lookup(&[], &[]), (0, vec![]));
+}
+
+#[test]
+fn reopen_origin_keeps_the_original_fence_and_refuses_zero() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_origin;
+    assert_eq!(retained_reopen_origin(0), None);
+    assert_eq!(retained_reopen_origin(1), Some(1));
+    assert_eq!(retained_reopen_origin(7), Some(7));
+    assert_eq!(retained_reopen_origin(u64::MAX), Some(u64::MAX));
+}

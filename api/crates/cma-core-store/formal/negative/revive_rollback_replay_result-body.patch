@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal.rs
+@@ -28,3 +28,3 @@
+     };
+-    if retained_text(row.cause, cause).is_ok() && retained_text(row.proof_sha256, proof).is_ok() {
++    if retained_text(row.cause, cause).is_ok() && retained_text(Some(proof), proof).is_ok() {
+         Confirmed::Replayed(())

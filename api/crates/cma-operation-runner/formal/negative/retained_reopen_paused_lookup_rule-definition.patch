@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -1036,2 +1036,1 @@
+-    &&& result.0 as int == retained_paused_count(rows, rows.len() as int)
+     &&& result.1@.len() == requested.len()

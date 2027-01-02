@@ -773,10 +773,15 @@ mod pause_publication_client;
 mod pause_suspend_source_client;
 mod pause_store_intake_client;
 
+mod permit_readback_client;
 mod retained_provider_readback_client;
 mod retained_revive_dispatch_client;
 mod retained_revive_readback_client;
+mod revive_rollback_terminal_client;
 mod retained_settlement_client;
+mod revive_forward_replay_client;
+mod revive_issuance_client;
+mod rejected_mint_client;
 mod retained_transition_permit_client;
 mod title_evidence_client;
 
@@ -1028,6 +1033,7 @@ mod work_envelope_client;
 mod workspaces_client;
 mod stale_turn_evidence_client;
 mod stale_turn_settlement_client;
+mod stale_turn_terminal_client;
 mod child_writer_claims_client;
 mod owner_hierarchy_client;
 mod work_publication_client;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_active_plan_spec.rs
++++ b/src/fenced_timeout/revive_active_plan_spec.rs
+@@ -60,3 +60,3 @@
+                                         && plan.parent == written && plan.agents == changes
+-                                        && events.ensures(((&changes, renewal),), plan.events),
++                                        && events.requires(((&changes, renewal),)),
+                                 },

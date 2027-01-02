@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1599,3 +1599,3 @@
+         }
+-        if index == 0 || entries[index - 1].0 != path || entries[index - 1].1 != incarnation {
++        if index == 0 || entries[index - 1].0 != path {
+             positions.push(index);

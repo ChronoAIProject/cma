@@ -86,6 +86,14 @@ mod restart_credit_client;
 
 #[path = "revive_client.rs"]
 mod revive_client;
+
+#[path = "revive_replay_client.rs"]
+mod revive_replay_client;
+mod revive_caller_client;
+mod revive_request_client;
+mod revive_home_client;
+mod revive_execution_credentials_client;
+mod revive_active_plan_client;
 include!("routing_client.rs");
 
 verus! {

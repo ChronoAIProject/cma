@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal_spec.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal_spec.rs
+@@ -106,3 +106,3 @@
+             && steps@[usage] is RecordUsage
+-            && steps@[usage + 1] == ReviveRollbackCompanion::AppendEvent(event)
++            && steps@[usage + 1] is AppendEvent
+     } else {

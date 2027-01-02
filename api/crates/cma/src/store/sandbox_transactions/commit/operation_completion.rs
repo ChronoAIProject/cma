@@ -13,6 +13,9 @@ use crate::store::outbox_debts::{
 use crate::store::transaction_terminal::GuardedTerminal;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
 use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_core_store::retained_provider_readback::{
+    revive_terminal_receipt_matches, settlement_rules::retained_readback_replay,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
@@ -126,6 +129,7 @@ pub(in crate::store) async fn settled_revive_mint(
 pub(crate) struct SandboxTerminalWrite {
     resource_id: String,
     fence: u64,
+    kind: MajorOpKind,
     predicate: Document,
     replay: Document,
     mutation: Document,
@@ -346,6 +350,7 @@ impl MongoSandboxPhases<'_> {
         Ok(SandboxTerminalWrite {
             resource_id: ctx.resource_id().to_owned(),
             fence: ctx.lease.op_fence,
+            kind: ctx.lease.op_kind,
             predicate,
             replay,
             mutation,
@@ -354,6 +359,7 @@ impl MongoSandboxPhases<'_> {
 
     /// Stage the parent update before companion writes. The caller commits or
     /// aborts the same transaction. Only Applied authorizes new companion writes.
+    // formal: blocked — Classify the guarded publication before checking its terminal postimage. | MongoDB driver | Only Superseded reads the receipt on the same session. Revive uses the shared terminal witness. | store::sandbox_transactions::commit::operation_completion::tests::revive_terminal_replay_requires_the_staged_status_and_phase
     pub(crate) async fn publish_terminal_in_session(
         &self,
         write: &SandboxTerminalWrite,
@@ -374,15 +380,18 @@ impl MongoSandboxPhases<'_> {
         .await;
         record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(&apply));
         let apply = apply.map_err(guard_error)?;
-        if apply == TransitionOutcome::Superseded
-            && collection
+        if apply == TransitionOutcome::Superseded {
+            let row = collection
                 .find_one(write.replay.clone())
                 .session(session)
                 .await
-                .map_err(ApplyError::Driver)?
-                .is_some()
-        {
-            return Ok(Confirmed::Replayed(()));
+                .map_err(ApplyError::Driver)?;
+            if row.as_ref().is_some_and(|row| {
+                write.kind != MajorOpKind::ReviveSandbox
+                    || revive_terminal_receipt_matches(row, &write.replay, &write.mutation)
+            }) {
+                return Ok(Confirmed::Replayed(()));
+            }
         }
         Ok(confirmed_transition(apply))
     }
@@ -398,6 +407,22 @@ impl MongoSandboxPhases<'_> {
             .read_sandbox_operation_commit(session, write.replay.clone(), error)
             .await?;
         Ok(Confirmed::Replayed(()))
+    }
+
+    // formal: blocked — Read the majority postimage after an unknown Revive commit. | MongoDB driver | The shared witness binds the original terminal predicate and retained_readback_replay preserves the original commit error. | store::sandbox_transactions::commit::operation_completion::tests::revive_terminal_commit_requires_the_majority_postimage
+    pub(in crate::store) async fn confirm_revive_terminal_commit(
+        &self,
+        session: &ClientSession,
+        write: &SandboxTerminalWrite,
+        error: mongodb::error::Error,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let row = self
+            .store
+            .read_sandbox_operation_commit(session, write.replay.clone(), error.clone())
+            .await?;
+        let matches = revive_terminal_receipt_matches(&row, &write.replay, &write.mutation);
+        retained_readback_replay(Some((matches, None)), (), error)
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
 
     #[cfg(test)]
@@ -484,4 +509,177 @@ fn validate_terminal_update(mutation: &Document) -> Result<(), SandboxStoreError
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use mongodb::{
+        event::{command::CommandEvent, EventHandler},
+        options::{ClientOptions, ReadConcern, WriteConcern},
+        Client,
+    };
+    use std::sync::{Arc, Mutex};
+
+    fn terminal_fixture(kind: MajorOpKind, status: &str, phase: &str) -> (SandboxTerminalWrite, Document) {
+        let id = "sandbox-terminal";
+        let kind_tag = value(&kind).unwrap();
+        let receipt = doc! {"op_fence": 7_i64, "sha256": "a".repeat(64)};
+        let write = SandboxTerminalWrite {
+            resource_id: id.into(),
+            fence: 7,
+            kind,
+            predicate: Document::new(),
+            replay: doc! {
+                "_id": id, "op_lease.op_id": "test-operation", "op_lease.op_kind": &kind_tag,
+                "op_lease.op_fence": 7_i64, "op_terminal_result": &receipt,
+            },
+            mutation: doc! {"$set": {"status": status, "record.status": status, "op_committed_phase": phase}},
+        };
+        let row = doc! {
+            "_id": id,
+            "status": status,
+            "record": {"status": status},
+            "op_committed_phase": phase,
+            "op_lease": {"op_id": "test-operation", "op_kind": kind_tag, "op_fence": 7_i32, "phase": phase},
+            "op_terminal_result": receipt,
+        };
+        (write, row)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_terminal_commit_requires_the_majority_postimage() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let name = format!("revive_terminal_{}", uuid::Uuid::new_v4().simple());
+        let finds = Arc::new(Mutex::new(Vec::<Document>::new()));
+        let seen = Arc::clone(&finds);
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command_name == "find" {
+                    seen.lock().unwrap().push(event.command);
+                }
+            }
+        }));
+        let client = Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let (write, exact) = terminal_fixture(MajorOpKind::ReviveSandbox, "active", "executing");
+        let mut array = exact.clone();
+        let lease = exact.get_document("op_lease").unwrap().clone();
+        array.insert("op_lease", vec![lease]);
+        let phases = store.sandbox_phases("reviving");
+        for (row, accepted) in [(exact, true), (array, false)] {
+            store.sandboxes
+                .replace_one(doc! {"_id": &write.resource_id}, &row)
+                .upsert(true)
+                .write_concern(WriteConcern::majority())
+                .await
+                .unwrap();
+            let mut session = client.start_session().await.unwrap();
+            let result = store.sandboxes
+                .find_one(write.replay.clone())
+                .read_concern(ReadConcern::majority())
+                .session(&mut session)
+                .await
+                .unwrap();
+            assert_eq!(result, Some(row), "Mongo's dotted query matches both forms");
+            let after = session.operation_time().unwrap();
+            finds.lock().unwrap().clear();
+            let error = mongodb::error::Error::custom("unknown Revive terminal commit");
+            let detail = error.to_string();
+            let result = phases.confirm_revive_terminal_commit(&session, &write, error).await;
+            if accepted {
+                assert_eq!(result.unwrap(), Confirmed::Replayed(()));
+            } else {
+                assert!(matches!(result, Err(SandboxStoreError::Unavailable(text)) if text == detail));
+            }
+            let reads = std::mem::take(&mut *finds.lock().unwrap());
+            let [read] = reads.as_slice() else { panic!("expected one majority find") };
+            assert_eq!(read.get_document("filter").unwrap(), &write.replay);
+            let concern = read.get_document("readConcern").unwrap();
+            assert_eq!(concern.get_str("level").unwrap(), "majority");
+            assert_eq!(concern.get_timestamp("afterClusterTime").unwrap(), after);
+            assert!(!read.contains_key("startTransaction"));
+        }
+        client.database(&name).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_terminal_replay_requires_the_staged_status_and_phase() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        let name = format!("revive_replay_{}", uuid::Uuid::new_v4().simple());
+        let finds = Arc::new(Mutex::new(Vec::<Document>::new()));
+        let seen = Arc::clone(&finds);
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command_name == "find" {
+                    seen.lock().unwrap().push(event.command);
+                }
+            }
+        }));
+        let client = Client::with_options(options).unwrap();
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        for (kind, from, status, phase) in [
+            (MajorOpKind::ReviveSandbox, "reviving", "active", "executing"),
+            (MajorOpKind::ReviveSandbox, "reviving", "paused", "fencing_rollback"),
+            (MajorOpKind::PauseSandbox, "pausing", "paused", "executing"),
+        ] {
+            let phases = store.sandbox_phases(from);
+            let (write, valid) = terminal_fixture(kind, status, phase);
+            let mut wrong_status = valid.clone();
+            wrong_status.insert("status", "failed");
+            let mut wrong_record = valid.clone();
+            wrong_record.get_document_mut("record").unwrap().insert("status", "failed");
+            let mut wrong_phase = valid.clone();
+            wrong_phase.insert("op_committed_phase", vec![phase]);
+            let mut wrong_lease_phase = valid.clone();
+            wrong_lease_phase.get_document_mut("op_lease").unwrap().insert("phase", vec![phase]);
+            let mut stale = valid.clone();
+            stale.get_document_mut("op_lease").unwrap().insert("op_fence", 8_i64);
+            let rejected = || {
+                if kind == MajorOpKind::ReviveSandbox {
+                    Confirmed::Superseded
+                } else {
+                    Confirmed::Replayed(())
+                }
+            };
+            for (row, expected, replay_reads) in [
+                (valid, Confirmed::Replayed(()), 1),
+                (wrong_status, rejected(), 1),
+                (wrong_record, rejected(), 1),
+                (wrong_phase, rejected(), 1),
+                (wrong_lease_phase, rejected(), 1),
+                (stale, Confirmed::StaleFence, 0),
+            ] {
+                store.sandboxes
+                    .replace_one(doc! {"_id": &write.resource_id}, row)
+                    .upsert(true)
+                    .write_concern(WriteConcern::majority())
+                    .await
+                    .unwrap();
+                let mut session = store.client.start_session().await.unwrap();
+                start_transaction(&mut session).await.unwrap();
+                finds.lock().unwrap().clear();
+                let actual = phases.publish_terminal_in_session(&write, &mut session).await.unwrap();
+                assert_eq!(actual, expected, "{kind:?} {status} {phase}");
+                let reads = std::mem::take(&mut *finds.lock().unwrap());
+                let mut readbacks = reads.iter().filter(|read| read.get_document("filter").ok() == Some(&write.replay));
+                if let Some(read) = readbacks.next() {
+                    assert_eq!(replay_reads, 1);
+                    let fence = reads.first().unwrap();
+                    assert_eq!(read.get_document("lsid").unwrap(), fence.get_document("lsid").unwrap());
+                    assert_eq!(read.get_i64("txnNumber").unwrap(), fence.get_i64("txnNumber").unwrap());
+                    assert!(readbacks.next().is_none());
+                } else {
+                    assert_eq!(replay_reads, 0);
+                }
+                session.abort_guarded().await.unwrap();
+            }
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }

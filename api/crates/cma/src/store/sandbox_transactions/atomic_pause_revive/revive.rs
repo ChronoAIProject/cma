@@ -1,15 +1,31 @@
+use crate::store::mongo_read_telemetry::Read;
+use crate::store::agents::read_agent;
 use cma_core_store::sandbox_custody_validation::{
     allows_retained_revive_credential, ReviveCredentialCheck,
 };
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
-use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
-use crate::store::agents::read_agent;
-use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use cma_am_mongo_primitives::guarded::FenceCheck;
+use cma_core_store::retained_provider_readback::revive_forward_companions::{
+    forward_revive_agent_writer, forward_revive_owner_closure, forward_revive_post_write, forward_revive_read,
+    ForwardReviveAgentWriter, ForwardReviveCompanion as Companion, ForwardReviveFence,
+    ForwardReviveOwnerClosure, ForwardReviveRead as Seen, ForwardReviveReadNext as ReadNext,
+};
+use cma_core_store::retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches;
+use cma_core_store::retained_provider_readback::revive_readback_rules::{
+    retained_read_guard, RetainedReadGuard,
+};
+use cma_core_store::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_terminal, SettledCommit, StagedTerminal,
+};
+use cma_operation_runner::fenced_timeout::revive_rules::{
+    revive_attachment_generation, revive_attachment_matches,
+    revive_ready_notification_indices, revive_restore_pin, revive_roster_index, ReviveAttachment,
+    ReviveAttachmentTarget,
+};
 use layer2_core::sandbox::lifecycle::{
     ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
 };
@@ -82,7 +98,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: blocked — Confirm retained Revive credential custody before publication. | cross-crate call | cma-core-store proves allows_retained_revive_credential. MongoDB supplies the transaction and the credential store reads the retained material. | sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart
+    // formal: open — The credential custody and majority receipt checks have separate rules. The complete staged publication, companion writes and in-session replay still need joined coverage.
     pub(crate) async fn publish_retained_revive(
         &self,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
@@ -107,17 +123,23 @@ impl MongoSandboxStore {
             SandboxStoreError,
         >,
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
         use crate::store::agent_log_segments::read_format;
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::agents::read_agent;
+        use crate::store::sandbox_mongo::commit_transaction;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !matches!(
+            retained_read_guard(
+                &ctx.resource,
+                ctx.lease.op_kind,
+                MajorOpKind::ReviveSandbox,
+                ctx.lease.phase,
+            ),
+            RetainedReadGuard::BeforeDeadline
+        ) {
             return Ok(Confirmed::Superseded);
         }
         let replay = retained_publication_filter(
@@ -148,27 +170,50 @@ impl MongoSandboxStore {
                 .find_one(&self.sandboxes, predicate)
                 .await
                 .map_err(ApplyError::Driver)?;
-            let Some(row) = current_row else {
-                // Only a miss needs separate stale-fence classification before replay.
-                match scope.check_lifecycle_fence(&self.sandboxes, id, ctx.lease.op_fence)
-                    .await.map_err(guarded_error)? {
-                    FenceCheck::Current => {}
-                    FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-                    FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            let row = match forward_revive_read(Seen::Phase(current_row)) {
+                ReadNext::Current(row) => row,
+                ReadNext::CheckFence => {
+                    let fence = match scope.check_lifecycle_fence(&self.sandboxes, id, ctx.lease.op_fence)
+                        .await.map_err(guarded_error)? {
+                        FenceCheck::Current => ForwardReviveFence::Current,
+                        FenceCheck::StaleFence => ForwardReviveFence::Stale,
+                        FenceCheck::Superseded => ForwardReviveFence::Superseded,
+                    };
+                    match forward_revive_read::<Document>(Seen::MissFence(fence)) {
+                        ReadNext::ReadReplay => {}
+                        ReadNext::Return(outcome) => return Ok(outcome),
+                        _ => unreachable!("a missing row only reads replay or returns"),
+                    }
+                    let replayed = scope
+                        .find_projected(
+                            &self.sandboxes,
+                            replay,
+                            doc! {"op_revive_dispatch": 1, "op_revive_receipt_sha256": 1},
+                        )
+                        .await
+                        .map_err(ApplyError::Driver)?
+                        .is_some_and(|row| {
+                            revive_forward_replay_row_matches(&row, dispatch_sha256, receipt_sha256)
+                        });
+                    let ReadNext::Return(outcome) = forward_revive_read::<Document>(Seen::Replay(replayed)) else {
+                        unreachable!("a replay observation always returns");
+                    };
+                    return Ok(outcome);
                 }
-                return if scope
-                    .find_projected(&self.sandboxes, replay.clone(), doc! {"_id": 1})
-                    .await
-                    .map_err(ApplyError::Driver)?
-                    .is_some()
-                {
-                    Ok(Confirmed::Replayed(()))
-                } else {
-                    Ok(Confirmed::Superseded)
-                };
+                _ => unreachable!("a phase observation only supplies the row or checks the fence"),
             };
             let (current, dispatch) =
                 read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+            if revive_restore_pin(
+                current
+                    .lifecycle
+                    .home_restore
+                    .as_deref()
+                    .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+                &ctx.lease.op_id,
+            ) {
+                return Ok(Confirmed::Superseded);
+            }
             let rows = self
                 .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
                 .await?;
@@ -177,10 +222,14 @@ impl MongoSandboxStore {
                 .map(read_agent)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ApplyError::Domain)?;
-            if agents
+            let roster = agents
                 .iter()
-                .any(|agent| agent.sandbox_id != current.id || agent.owner != current.owner)
-            {
+                .map(|agent| (agent.sandbox_id.as_str(), agent.owner.as_str()))
+                .collect::<Vec<_>>();
+            if !cma_operation_runner::fenced_timeout::revive_rules::revive_roster_parent_matches(
+                (current.id.as_str(), current.owner.as_str()),
+                &roster,
+            ) {
                 return Err(corrupt("retained reopen Agent lineage changed".into()));
             }
             let (mutation, tombstones, attachments, reopen_slots) = verify(CurrentRevivePublication {
@@ -203,7 +252,11 @@ impl MongoSandboxStore {
                 },
             })
             .map_err(ApplyError::Domain)?;
-            let attachments = revive_attachment_fields(&rows, &agents, &mutation, attachments)?;
+            let current_ids = rows.iter().zip(&agents)
+                .map(|(_, agent)| agent.id.as_str())
+                .collect::<Vec<_>>();
+            let attachments =
+                revive_attachment_fields(&rows, &agents, &current_ids, &mutation, attachments)?;
             let predecessor: Option<ActiveOpLease> = bson::deserialize_from_bson(
                 row.get("op_revive_predecessor_operation").cloned().ok_or_else(conflict)?,
             ).map_err(|error| corrupt(error.to_string()))?;
@@ -237,124 +290,153 @@ impl MongoSandboxStore {
                 },
             ).map_err(ApplyError::Domain)?;
             let published = scope.publish_sandbox_terminal(&phases, &write).await?;
-            if published != Confirmed::Applied(()) {
-                return Ok(published);
-            }
-            if let (Some(slots), Some(predecessor), Some(raw)) =
-                (reopen_slots, predecessor.as_ref(), row.get(PAUSE_PROOF).filter(|value| **value != bson::Bson::Null))
-            {
-                let pause = bson::deserialize_from_bson(raw.clone())
-                    .map_err(|error| corrupt(error.to_string()))?;
-                Box::pin(self.carry_owner_stop_closure(
-                    &mut scope,
-                    &current,
-                    next,
-                    &slots,
-                    ReviveClosureEvidence {
-                        pause,
-                        predecessor,
-                        revive: &ctx.lease,
-                        dispatch: dispatch_sha256,
-                        receipt: receipt_sha256,
-                        home: &dispatch.home_identity,
-                        boot: &dispatch.boot_id,
-                        generation: ctx.runtime_generation,
-                    },
-                )).await?;
+            match forward_revive_owner_closure(
+                published,
+                reopen_slots,
+                predecessor.as_ref(),
+                row.get(PAUSE_PROOF).filter(|value| **value != bson::Bson::Null),
+            ) {
+                ForwardReviveOwnerClosure::Return(outcome) => return Ok(outcome),
+                ForwardReviveOwnerClosure::WithClosure { slots, predecessor, pause_proof } => {
+                    let pause = bson::deserialize_from_bson(pause_proof.clone())
+                        .map_err(|error| corrupt(error.to_string()))?;
+                    Box::pin(self.carry_owner_stop_closure(
+                        &mut scope,
+                        &current,
+                        next,
+                        &slots,
+                        ReviveClosureEvidence {
+                            pause,
+                            predecessor,
+                            revive: &ctx.lease,
+                            dispatch: dispatch_sha256,
+                            receipt: receipt_sha256,
+                            home: &dispatch.home_identity,
+                            boot: &dispatch.boot_id,
+                            generation: ctx.runtime_generation,
+                        },
+                    )).await?;
+                }
+                ForwardReviveOwnerClosure::WithoutClosure => {}
             }
             let mut legacy = Vec::new();
             for change in &mutation.agents {
-                let (row, agent) = rows
-                    .iter()
-                    .zip(&agents)
-                    .find(|(_, agent)| agent.id == change.agent.id)
+                let index = revive_roster_index(&current_ids, change.agent.id.as_str())
                     .ok_or_else(conflict)?;
+                let (row, agent) = (&rows[index], &agents[index]);
                 let attachment = attachments.get(&agent.id);
-                if attachment.is_some() != (change.agent.status == layer2_core::sandbox::AgentStatus::Ready) {
-                    return Err(conflict());
-                }
-                if read_format(row).map_err(ApplyError::Domain)?.is_some() {
-                    self.publish_retained_agent_in_scope(
-                        &mut scope,
-                        &ctx.lease,
-                        agent,
-                        change,
-                        &mutation.appended_at,
-                        RetainedAgentPublication::Revive(attachment, &ctx.lease.op_id, predecessor.as_ref()),
-                    )
-                    .await?;
-                } else {
-                    legacy.push((row, agent, change, attachment));
+                match forward_revive_agent_writer(
+                    change.agent.status,
+                    attachment.is_some(),
+                    || read_format(row).map_err(ApplyError::Domain),
+                    conflict(),
+                )? {
+                    ForwardReviveAgentWriter::Segmented => {
+                        self.publish_retained_agent_in_scope(
+                            &mut scope,
+                            &ctx.lease,
+                            agent,
+                            change,
+                            &mutation.appended_at,
+                            RetainedAgentPublication::Revive(attachment, &ctx.lease.op_id, predecessor.as_ref()),
+                        )
+                        .await?;
+                    }
+                    ForwardReviveAgentWriter::Legacy => {
+                        legacy.push((row, agent, change, attachment));
+                    }
                 }
             }
             let session = scope.release();
-            if let Some((custody, authority)) = credential {
-                let material = custody.get_in_session(&current.id, authority.generation, session)
-                    .await
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
-                    .ok_or_else(conflict)?;
-                if !allows_retained_revive_credential(
-                    (material.sandbox_id.as_str(), material.owner.as_str()),
-                    (current.id.as_str(), current.owner.as_str()),
-                    |check| match check {
-                        ReviveCredentialCheck::SourceIdentity => material.source == current.credential.source,
-                        ReviveCredentialCheck::AuthorityIdentity => material.authority == *authority,
-                        ReviveCredentialCheck::SourceMaterial => material.matches_source(),
-                        ReviveCredentialCheck::Connection => material.matches_connection(&current),
-                        ReviveCredentialCheck::NextAuthority => next.credential.current.as_ref() == Some(authority),
-                    },
-                )
-                {
-                    return Err(conflict());
+            let companions = forward_revive_post_write(
+                credential, legacy, &tombstones, mutation.events,
+            );
+            for companion in companions {
+                match companion {
+                    Companion::VerifyCredential((custody, authority)) => {
+                        let material = custody.get_in_session(&current.id, authority.generation, session)
+                            .await
+                            .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
+                            .ok_or_else(conflict)?;
+                        if !allows_retained_revive_credential(
+                            (material.sandbox_id.as_str(), material.owner.as_str()),
+                            (current.id.as_str(), current.owner.as_str()),
+                            |check| match check {
+                                ReviveCredentialCheck::SourceIdentity => material.source == current.credential.source,
+                                ReviveCredentialCheck::AuthorityIdentity => material.authority == *authority,
+                                ReviveCredentialCheck::SourceMaterial => material.matches_source(),
+                                ReviveCredentialCheck::Connection => material.matches_connection(&current),
+                                ReviveCredentialCheck::NextAuthority => next.credential.current.as_ref() == Some(authority),
+                            },
+                        ) {
+                            return Err(conflict());
+                        }
+                    }
+                    Companion::PublishLegacy(legacy) => {
+                        for (row, agent, change, attachment) in legacy {
+                            self.publish_legacy_retained_agent(
+                                session, row, agent, change, &mutation.appended_at,
+                                RetainedAgentPublication::Revive(attachment, &ctx.lease.op_id, predecessor.as_ref()),
+                            )
+                            .await?;
+                        }
+                    }
+                    Companion::ClearTombstones(tombstones) => {
+                        self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, tombstones)
+                            .await?;
+                    }
+                    Companion::SettleCommands => {
+                        self.settle_published_revive_commands(
+                            session, ctx, &mutation.agents, &mutation.appended_at, &row,
+                        )
+                        .await?;
+                    }
+                    Companion::RecordUsage => {
+                        crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
+                            .await?;
+                    }
+                    Companion::AppendEvents(events) => {
+                        for event in events {
+                            crate::store::sandbox_events::append_in_transaction(
+                                self,
+                                session,
+                                &next.id,
+                                mutation.appended_at.clone(),
+                                event,
+                            )
+                            .await?;
+                        }
+                    }
                 }
             }
-            for (row, agent, change, attachment) in legacy {
-                self.publish_legacy_retained_agent(
-                    session, row, agent, change, &mutation.appended_at,
-                    RetainedAgentPublication::Revive(attachment, &ctx.lease.op_id, predecessor.as_ref()),
-                )
-                    .await?;
-            }
-            self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
-                .await?;
-            self.settle_published_revive_commands(session, ctx, &mutation, &row)
-                .await?;
-            crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
-                .await?;
-            for event in mutation.events {
-                crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    session,
-                    &next.id,
-                    mutation.appended_at.clone(),
-                    event,
-                )
-                .await?;
-            }
-            let ready_agents: Vec<_> = mutation
+            let agent_statuses: Vec<_> = mutation
                 .agents
                 .iter()
-                .filter(|change| change.agent.status == layer2_core::sandbox::AgentStatus::Ready)
-                .map(|change| change.agent.id.clone())
+                .map(|change| change.agent.status)
+                .collect();
+            let ready_agents = revive_ready_notification_indices(&agent_statuses)
+                .into_iter()
+                .map(|index| mutation.agents[index].agent.id.clone())
                 .collect();
             terminal = Some((write, ready_agents, mutation.agents.len(), tombstones.len()));
             Ok(Confirmed::Applied(()))
         }.await;
-        let (write, ready_agents, requested_count, tombstone_count) = match (staged, terminal) {
-            (Ok(Confirmed::Applied(())), Some(result)) => result,
-            (outcome, _) => {
-                session.abort_guarded().await.map_err(db_unavailable)?;
-                return outcome.map_err(domain_error);
-            }
-        };
-        let result = match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Confirmed::Applied(()),
-            CommitOutcome::Unknown(error) => {
+        let (write, ready_agents, requested_count, tombstone_count) =
+            match staged_terminal(staged, terminal) {
+                StagedTerminal::Commit(result) => result,
+                StagedTerminal::Abort(outcome) => {
+                    session.abort_guarded().await.map_err(db_unavailable)?;
+                    return outcome.map_err(domain_error);
+                }
+            };
+        let result = match settled_commit(commit_transaction(&mut session).await) {
+            SettledCommit::Applied => Confirmed::Applied(()),
+            SettledCommit::ReadBack(error) => {
                 phases
-                    .confirm_terminal_commit(&session, &write, error)
+                    .confirm_revive_terminal_commit(&session, &write, error)
                     .await?
             }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+            SettledCommit::Unavailable(error) => {
                 return Err(db_unavailable(error));
             }
         };
@@ -429,6 +511,7 @@ pub(in crate::store) fn retained_revive_fields(
 fn revive_attachment_fields(
     rows: &[Document],
     current: &[layer2_core::sandbox::Agent],
+    current_ids: &[&str],
     mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
     attachments: Vec<(
         layer2_core::AgentId,
@@ -442,38 +525,39 @@ fn revive_attachment_fields(
         .filter(|generation| *generation > 0)
         .ok_or_else(conflict)?;
     let generation_bson = signed(generation, "attachment generation").map_err(corrupt)?;
+    let mutation_ids = mutation.agents.iter()
+        .map(|change| change.agent.id.as_str())
+        .collect::<Vec<_>>();
     let mut fields = BTreeMap::new();
     for (id, proof) in attachments {
-        let agent = mutation
-            .agents
-            .iter()
-            .find(|change| change.agent.id == id)
-            .map(|change| &change.agent)
-            .ok_or_else(conflict)?;
-        let (row, previous) = rows
-            .iter()
-            .zip(current)
-            .find(|(_, previous)| previous.id == id)
-            .ok_or_else(conflict)?;
-        let conversation_generation = previous
-            .conversation
-            .runtime_generation
-            .filter(|value| *value > 0)
-            .and_then(|value| value.checked_add(1))
-            .map(|value| value.max(generation))
-            .ok_or_else(conflict)?;
-        if agent.status != layer2_core::sandbox::AgentStatus::Ready
-            || agent.sandbox_id != sandbox.id
-            || agent.owner != sandbox.owner
-            || proof.slot.as_str() != id.as_str()
-            || proof.runtime.0 != runtime.runtime_id
-            || runtime.boot_id.as_ref() != Some(&proof.boot_id)
-            || proof.authority_fence == 0
-            || proof.rt_op_id.is_empty()
-            || agent.conversation.conversation_id.as_deref()
-                != Some(proof.conversation_id.0.as_ref())
-            || agent.conversation.runtime_generation != Some(conversation_generation)
-        {
+        let agent_index = revive_roster_index(&mutation_ids, id.as_str()).ok_or_else(conflict)?;
+        let agent = &mutation.agents[agent_index].agent;
+        let current_index = revive_roster_index(current_ids, id.as_str()).ok_or_else(conflict)?;
+        let (row, previous) = (&rows[current_index], &current[current_index]);
+        let conversation_generation =
+            revive_attachment_generation(previous.conversation.runtime_generation, generation)
+                .ok_or_else(conflict)?;
+        if !revive_attachment_matches(
+            ReviveAttachmentTarget {
+                status: agent.status,
+                agent_parent: (agent.sandbox_id.as_str(), agent.owner.as_str()),
+                sandbox_parent: (sandbox.id.as_str(), sandbox.owner.as_str()),
+                agent: id.as_str(),
+                runtime: &runtime.runtime_id,
+                boot: runtime.boot_id.as_deref(),
+                conversation: agent.conversation.conversation_id.as_deref(),
+                generation: agent.conversation.runtime_generation,
+                expected_generation: conversation_generation,
+            },
+            ReviveAttachment {
+                slot: proof.slot.as_str(),
+                runtime: &proof.runtime.0,
+                boot: &proof.boot_id,
+                fence: proof.authority_fence,
+                operation: &proof.rt_op_id,
+                conversation: proof.conversation_id.0.as_ref(),
+            },
+        ) {
             return Err(conflict());
         }
         let conversation_generation_bson = signed(

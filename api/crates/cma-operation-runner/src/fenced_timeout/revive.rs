@@ -48,7 +48,7 @@ pub trait RetainedRevivePort: Sync {
     ) -> Result<Self::Receipt, Self::Error>;
 }
 
-// formal: core — Apply the proved read plan before provider effects, then inspect the exact dispatch or reserve and Resume as selected by revive_resume_route. | fenced_timeout::revive_rules::revive_resume_read
+// formal: blocked — Select and run the retained Revive provider path. | Store and provider awaits | revive_resume_read selects the persisted read and revive_resume_route selects inspection or Resume. The ports keep the original error and execute in the recorded order. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
 pub async fn resume_retained<P: RetainedRevivePort>(
     port: &P,
     target: P::Target,
@@ -109,7 +109,7 @@ pub trait ReviveRollbackPort: Sync {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-// formal: core — Apply revive_rollback_lookup, revive_resume_fence and revive_original_stop before the proved replacement step plan. Return only the physically confirmed target. | fenced_timeout::revive_rules::revive_replacement_step
+// formal: blocked — Retain the first rollback refusal and return only the physically confirmed target. | Store and provider awaits | revive_rollback_lookup, revive_resume_fence, revive_original_stop and revive_replacement_step select the next effect from each completed observation. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
 pub async fn stop_revive<P: ReviveRollbackPort>(
     port: &P,
     original: P::Target,
@@ -156,7 +156,7 @@ pub async fn stop_revive<P: ReviveRollbackPort>(
     }
 }
 
-// formal: core — Resolve durable dispatch before handing the same batch to the receiver. | fenced_timeout::driver::Confirmed::resolve
+// formal: blocked — Send the original batch after durable dispatch confirmation. | Store and receiver awaits | fenced_timeout::driver::Confirmed::resolve supplies the dispatch decision from the actual confirmation. | fenced_timeout::retained_revive::revive_sends_only_the_confirmed_reopen
 pub async fn dispatch_revive_reopen<Batch, Receipt, Error>(
     batch: Batch,
     confirm: impl AsyncFnOnce(&Batch) -> Result<Confirmed<()>, Error>,
@@ -169,7 +169,7 @@ pub async fn dispatch_revive_reopen<Batch, Receipt, Error>(
     send(batch).await.map(Some)
 }
 
-// formal: core — Apply the exact confirmed outcome and observed update to the follow-up decision. | fenced_timeout::revive_rules::revive_continues_image_update
+// formal: blocked — Continue a retained image update after confirmed Revive publication. | Store publication and follow-up awaits | revive_continues_image_update decides from the actual confirmation and pending update. The caller keeps the original publication outcome. | fenced_timeout::retained_revive::revive_checks_followup_after_confirmed_publication
 pub async fn publish_revive_reopen<Error>(
     publish: impl Future<Output = Result<(Confirmed<()>, Option<bool>), Error>>,
     continue_update: impl AsyncFnOnce(),

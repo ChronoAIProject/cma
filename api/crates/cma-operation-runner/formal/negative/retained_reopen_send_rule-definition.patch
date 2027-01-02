@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -964,2 +964,2 @@
+         ReopenSend::Receiver(None) => step is MissingReceiver,
+-        ReopenSend::Transmitted(Ok(response)) => step == ReopenSendStep::CheckReceipt(response),
++        ReopenSend::Transmitted(Ok(_)) => step is CheckReceipt,

@@ -22,3 +22,35 @@ pub(super) fn revive_credential_condition(
         "$expr": { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
     })
 }
+
+// formal: no decision — Borrow the fields of each source and keep its exact variant.
+pub(super) fn issued_source(source: &SandboxCredentialSource) -> IssuedCredentialSource<'_> {
+    match source {
+        SandboxCredentialSource::Managed => IssuedCredentialSource::Managed,
+        SandboxCredentialSource::ManagedConnection { initial } => {
+            IssuedCredentialSource::ManagedConnection {
+                service: initial.selection.service.as_str(),
+                connection: &initial.selection.connection_id,
+                access: match initial.requirement {
+                    RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                        IssuedRepositoryAccess::PublicWrite
+                    }
+                    RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                        IssuedRepositoryAccess::PrivateRead
+                    }
+                },
+                repository: &initial.repository,
+            }
+        }
+        SandboxCredentialSource::Provided { key_sha256 } => {
+            IssuedCredentialSource::Provided(key_sha256)
+        }
+        SandboxCredentialSource::Binding {
+            binding_id,
+            tool_endpoint,
+        } => IssuedCredentialSource::Binding {
+            id: binding_id,
+            tool_endpoint: tool_endpoint.as_deref(),
+        },
+    }
+}

@@ -2,7 +2,7 @@ use cma_runtime_wire::runtime::RuntimeHandle;
 use cma_sandbox_contract::runtime::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use cma_core_store::retained_provider_readback::rules::{
     expected_forward_permit, permit_action, provider_permit_view,
-    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
+    dispatched_loss_rollback_matches, fresh_revive_resume, loss_rollback_path, provider_permit_matches,
     revive_resume_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
     revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
@@ -139,6 +139,28 @@ verus! {
         let pause = permit_action(RuntimeTransitionAction::Suspend);
         let revive = permit_action(RuntimeTransitionAction::Resume);
         assert(pause is Suspend && revive is Resume); // checks permit_action_rule with retained_provider_readback_client::check_permit_action in retained_provider_readback::each_runtime_transition_keeps_its_permit_action
+    }
+
+    pub fn check_fresh_revive_resume(runtime: &str, foreign: &str, version: &str)
+        requires runtime@ != foreign@, version@.len() > 0,
+    {
+        let stored = ProviderPermit {
+            operation_id: runtime, action: PermitAction::Resume, runtime_id: runtime,
+            generation: 7, controller_uid: runtime, resource_version: version,
+        };
+        let expected = ExpectedProviderPermit {
+            operation_id: runtime, action: PermitAction::Resume, runtime_id: runtime,
+            generation: Some(7), controller_uid: runtime,
+        };
+        let other_controller = ExpectedProviderPermit { controller_uid: foreign, action: PermitAction::Resume, ..expected };
+        let no_generation = ExpectedProviderPermit { generation: None, action: PermitAction::Resume, ..expected };
+        let other_outgoing = ProviderPermit { runtime_id: foreign, action: PermitAction::Resume, ..stored };
+        let accepted = fresh_revive_resume(&stored, &expected, &stored, false, false);
+        let wrong_held = fresh_revive_resume(&stored, &other_controller, &stored, false, false);
+        let no_held_generation = fresh_revive_resume(&stored, &no_generation, &stored, false, false);
+        let wrong_outgoing = fresh_revive_resume(&stored, &expected, &other_outgoing, false, false);
+        let already_dispatched = fresh_revive_resume(&stored, &expected, &stored, true, false);
+        assert(accepted && !wrong_held && !no_held_generation && !wrong_outgoing && !already_dispatched); // checks fresh_revive_resume_rule with retained_provider_readback_client::check_fresh_revive_resume in retained_provider_readback::fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch
     }
 
     pub fn check_provider_permit_view(permit: &RuntimeTransitionPermit<RuntimeHandle>) {

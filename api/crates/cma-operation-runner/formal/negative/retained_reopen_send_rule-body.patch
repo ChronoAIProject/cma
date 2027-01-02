@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1904,2 +1904,5 @@
+         ReopenSend::Receiver(None) => MissingReceiver,
+-        ReopenSend::Transmitted(Ok(response)) => CheckReceipt(response),
++        ReopenSend::Transmitted(Ok(response)) => {
++            let _ = response;
++            Fetch
++        }

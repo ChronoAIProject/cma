@@ -107,19 +107,25 @@ async fn read_image_update_replay(
 pub(in crate::sandbox) fn pause_suspend_replay_permit(
     claim: &OperationContext,
 ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
+    let permit = scoped_replay(claim, |replay| match replay {
         ProviderReplay::Pause(permit) => Some(permit.clone()),
         _ => None,
-    })
+    });
+    #[cfg(test)]
+    super::tests::observe_replay(super::tests::ReplayEvent::SuspendRead);
+    permit
 }
 
 pub(in crate::sandbox) fn revive_resume_replay_permit(
     claim: &OperationContext,
 ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
+    let permit = scoped_replay(claim, |replay| match replay {
         ProviderReplay::Revive(permit) => Some(permit.clone()),
         _ => None,
-    })
+    });
+    #[cfg(test)]
+    super::tests::observe_replay(super::tests::ReplayEvent::ResumeRead);
+    permit
 }
 
 // formal: blocked — Select the original permit by its exact effect key after checking provider placement. | Tokio task-local receiver scope and Runner comparison | The scoped receiver checks placement, then the Runner rule tests the exact retained effect key. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application

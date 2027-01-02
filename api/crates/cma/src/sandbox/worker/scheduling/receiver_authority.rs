@@ -370,10 +370,12 @@ impl ReceiverScope {
 pub(in crate::sandbox) fn require_sandbox_provider_placement(
     claim: &OperationContext,
 ) -> Result<(), PhaseBError> {
-    if RECEIVER_SCOPE
+    let placed = RECEIVER_SCOPE
         .try_with(|scope| scope.accepts_claim(claim))
-        .unwrap_or(false)
-    {
+        .unwrap_or(false);
+    #[cfg(test)]
+    tests::observe_replay(tests::ReplayEvent::Placement(placed));
+    if placed {
         return Ok(());
     }
     Err(PhaseBError::CustodyLost)

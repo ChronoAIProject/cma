@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_request_rules.rs
++++ b/src/fenced_timeout/revive_request_rules.rs
+@@ -26,3 +26,3 @@
+     };
+-    retained_successor_bridge(source, generation, reaches)
++    retained_successor_bridge(source, 0, reaches)
+ }

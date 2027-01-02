@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -1809,2 +1809,5 @@
+     match observation {
+-        ReopenAdmission::Receiver(Ok(receiver)) => Encode(receiver),
++        ReopenAdmission::Receiver(Ok(receiver)) => {
++            let _ = receiver;
++            Stop
++        }

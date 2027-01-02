@@ -462,14 +462,19 @@ pub(in crate::sandbox::worker_tests) struct RetainedRuntimeObservation {
     compute_absent: tokio::sync::Notify,
     suspend_calls: std::sync::atomic::AtomicUsize,
     cancellation_boot: std::sync::Mutex<Option<String>>,
+    revive_inspection: std::sync::Mutex<Option<layer3_adapter::RuntimeInspection>>,
     fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
     absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
     active_successor: Option<u64>,
     suspended_generation: std::sync::Mutex<Option<u64>>,
     failed_reopen_slot: Option<AgentId>,
     reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
+    resume_reply_handle: Option<RuntimeHandle>,
     expected_resume_image: Option<String>,
     provider_version_after_observation: Option<String>,
+    provider_uid_after_observation: Option<String>,
+    change_stopped_observation: Option<fn(&mut layer3_adapter::RetainedStartupPolicyPredecessor)>,
+    transition_preparations: AtomicUsize,
     resume_calls: AtomicUsize,
     physical_transitions: Mutex<Vec<layer3_adapter::RuntimeTransitionPermit>>,
     resumed: AtomicBool,
@@ -642,6 +647,7 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         operation_id: &str,
         action: layer3_adapter::RuntimeTransitionAction,
     ) -> layer3_adapter::Result<layer3_adapter::RuntimeTransitionPermit> {
+        self.transition_preparations.fetch_add(1, Ordering::SeqCst);
         let authority = request
             .spec
             .home_volume
@@ -654,7 +660,10 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         Ok(layer3_adapter::RuntimeTransitionPermit {
             runtime: request.handle.clone(),
             generation: request.generation,
-            controller_uid: authority.sandbox_uid.clone(),
+            controller_uid: self
+                .provider_uid_after_observation
+                .clone()
+                .unwrap_or_else(|| authority.sandbox_uid.clone()),
             resource_version: self
                 .provider_version_after_observation
                 .clone()
@@ -711,7 +720,10 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         self.apply_physical_transition(permit, || {
             self.resumed.store(true, Ordering::SeqCst);
         })?;
-        Ok(previous.handle.clone())
+        Ok(self
+            .resume_reply_handle
+            .clone()
+            .unwrap_or_else(|| previous.handle.clone()))
     }
 
     async fn verify_suspended_runtime(
@@ -748,6 +760,9 @@ impl SandboxAdapter for RetainedRuntimeObservation {
         &self,
         request: &layer3_adapter::RuntimeAdoptionRequest,
     ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        if let Some(inspection) = self.revive_inspection.lock().unwrap().clone() {
+            return Ok(Some(inspection));
+        }
         assert!(self.fenced_permit.lock().unwrap().is_some());
         let boot_id = self.cancellation_boot.lock().unwrap().clone().unwrap();
         let status = serde_json::from_value(serde_json::json!({

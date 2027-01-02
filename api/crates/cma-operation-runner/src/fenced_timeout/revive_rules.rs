@@ -11,6 +11,7 @@ use cma_sandbox_contract::runtime::{RuntimeLifecycle, RuntimeTransitionAction};
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_types::content_digest::order::sort_entries;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -1474,5 +1475,606 @@ pub fn qualify_retained_reopen_publication_boot<E>(
         Ok(())
     } else {
         Err(ReviveSuccessorRefusal::Boot)
+    }
+}
+
+/// The original claim, the derived key comparison, and the validated batch
+/// material are observed in this order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenConstruction<'a, T, E> {
+    Claim(RetainedReopenClaim<'a>, ReviveReceiverIdentity<'a>, i64),
+    Key(u64, Option<&'a str>, &'a str, u64),
+    Tombstones(Result<T, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenConstructionStep<'a, T, E> {
+    DeriveKey,
+    ReadRoster {
+        key: &'a str,
+        write_fence: u64,
+        originating_fence: u64,
+    },
+    Build(T),
+    InvalidClaim,
+    ChangedOrigin,
+    InvalidTombstones(E),
+}
+
+/// Rule — Only a live claim derives the original key. Bind that key to
+/// the current write fence, and keep the exact validated batch material.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_construction_rule(observed, step)))]
+pub fn retained_reopen_construction<'a, T, E>(
+    observed: ReopenConstruction<'a, T, E>,
+) -> ReopenConstructionStep<'a, T, E> {
+    use ReopenConstructionStep::*;
+    match observed {
+        ReopenConstruction::Claim(claim, receiver, now) => {
+            if retained_reopen_live_claim(claim, receiver, now) {
+                DeriveKey
+            } else {
+                InvalidClaim
+            }
+        }
+        ReopenConstruction::Key(originating_fence, derived_origin, key, write_fence) => {
+            if originating_fence != 0 && matches!(derived_origin, Some(origin) if origin == key) {
+                ReadRoster {
+                    key,
+                    write_fence,
+                    originating_fence,
+                }
+            } else {
+                ChangedOrigin
+            }
+        }
+        ReopenConstruction::Tombstones(Ok(material)) => Build(material),
+        ReopenConstruction::Tombstones(Err(error)) => InvalidTombstones(error),
+    }
+}
+
+/// The exact Agent record and plan stay paired with all borrowed position fields.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, Copy))]
+pub struct ReopenRosterRow<'a, A, P> {
+    pub parent: &'a str,
+    pub status: AgentStatus,
+    pub position: ReviveParticipant<'a>,
+    pub planned: (&'a str, &'a str),
+    pub agent: A,
+    pub plan: P,
+}
+
+/// Rule — Sort by the actual Agent ID and qualify every exact position,
+/// preserving the whole Agent and plan pair for the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures retained_reopen_roster_rule(sandbox, old(rows)@, final(rows)@, accepted)
+))]
+pub fn retained_reopen_roster<A, P>(
+    sandbox: &str,
+    rows: &mut [(&str, ReopenRosterRow<'_, A, P>)],
+) -> bool {
+    sort_entries(rows);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= rows.len(),
+        ordered_permutation(old(rows)@, rows@),
+        forall |i: int| 0 <= i < index ==> #[trigger] retained_reopen_roster_row(sandbox, rows@, i),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let (id, row) = &rows[index];
+        let previous = if index == 0 {
+            None
+        } else {
+            Some(rows[index - 1].0)
+        };
+        if *id != row.position.id
+            || !retained_reopen_position_matches(
+                (row.parent, sandbox),
+                row.status,
+                row.position,
+                row.planned,
+                previous,
+            )
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!retained_reopen_roster_row(sandbox, rows@, index as int));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(retained_reopen_roster_row(sandbox, rows@, index as int));
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Rule — Validate every directory against the held Home and retain the
+/// first of each exact (path, incarnation) pair from the ordered input.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_reopen_tombstones_rule(home, entries@, result)))]
+pub fn retained_reopen_tombstones(
+    home: &str,
+    entries: &[(&str, &str, &str)],
+) -> Option<Vec<usize>> {
+    let mut positions = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= entries.len(),
+        valid_reopen_tombstones(home, entries@, index as int),
+        positions@ == retained_directory_prefix(entries@, index as int),
+        forall |i: int| 0 <= i < positions@.len() ==> #[trigger] positions@[i] < index,
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        let (path, incarnation, stored_home) = entries[index];
+        let bytes = path.as_bytes();
+        if stored_home != home || incarnation.is_empty() || bytes.is_empty() || bytes[0] != b'/' {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!valid_reopen_tombstone(home, entries@[index as int]));
+                assert(!valid_reopen_tombstones(home, entries@, entries@.len() as int));
+            }
+            return None;
+        }
+        if index == 0 || entries[index - 1].0 != path || entries[index - 1].1 != incarnation {
+            positions.push(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(retained_directory_prefix, 2);
+            assert(valid_reopen_tombstone(home, entries@[index as int]));
+            assert(valid_reopen_tombstones(home, entries@, index as int + 1));
+            assert(positions@ == retained_directory_prefix(entries@, index as int + 1));
+        }
+        index += 1;
+    }
+    Some(positions)
+}
+
+/// The same live guard runs before examining the response and its positions.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenVerification<'a, E> {
+    Custody {
+        admitted: RetainedReopenClaim<'a>,
+        observed: RetainedReopenClaim<'a>,
+        now_ms: i64,
+        identity: (
+            (u64, ReviveReceiverIdentity<'a>),
+            Option<(u64, ReviveReceiverIdentity<'a>)>,
+        ),
+    },
+    Receipt(Result<(), E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenVerificationStep<E> {
+    CheckReceipt,
+    Pair,
+    Custody(RetainedReopenRefusal),
+    Receipt(E),
+}
+
+/// Rule — Preserve the stale fence or lost custody before reading the
+/// receipt. Only an accepted Wire receipt may supply the ordered outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_verify_rule(observed, step)))]
+pub fn retained_reopen_verify<E>(observed: ReopenVerification<'_, E>) -> ReopenVerificationStep<E> {
+    match observed {
+        ReopenVerification::Custody {
+            admitted,
+            observed,
+            now_ms,
+            identity,
+        } => match retained_reopen_custody(admitted, observed, now_ms, identity) {
+            Ok(()) => ReopenVerificationStep::CheckReceipt,
+            Err(error) => ReopenVerificationStep::Custody(error),
+        },
+        ReopenVerification::Receipt(Ok(())) => ReopenVerificationStep::Pair,
+        ReopenVerification::Receipt(Err(error)) => ReopenVerificationStep::Receipt(error),
+    }
+}
+
+/// Rule — Retain each original position with its own receipt in the exact
+/// common prefix. A validated batch has one position for every receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(pairs => ensures retained_reopen_pairs_rule(positions@, outcomes@, pairs@)))]
+pub fn retained_reopen_pairs<'a, P, O>(
+    positions: &'a [P],
+    outcomes: &'a [O],
+) -> Vec<(&'a P, &'a O)> {
+    let mut pairs = Vec::with_capacity(positions.len().min(outcomes.len()));
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= positions.len(), index <= outcomes.len(),
+        pairs.len() == index,
+        forall |i: int| 0 <= i < index ==> #[trigger] pairs@[i] == (&positions@[i], &outcomes@[i]),
+        decreases positions.len() - index,
+    ))]
+    while index < positions.len() && index < outcomes.len() {
+        pairs.push((&positions[index], &outcomes[index]));
+        index += 1;
+    }
+    pairs
+}
+
+/// Rule — Visit every stored Agent in order, selecting exactly the paused
+/// entries for the map. The caller retains the original last-entry semantics.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures retained_reopen_paused_rule(statuses@, selected@)))]
+pub fn retained_reopen_paused(statuses: &[AgentStatus]) -> Vec<usize> {
+    let mut positions = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= statuses.len(),
+        positions@ == retained_paused_prefix(statuses@, index as int),
+        forall |i: int| 0 <= i < positions@.len() ==> #[trigger] positions@[i] < index,
+        decreases statuses.len() - index,
+    ))]
+    while index < statuses.len() {
+        if matches!(statuses[index], AgentStatus::Paused) {
+            positions.push(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(retained_paused_prefix, 2);
+            assert(positions@ == retained_paused_prefix(statuses@, index as int + 1));
+        }
+        index += 1;
+    }
+    positions
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenPublication<'a, T, E> {
+    Handle(&'a str, &'a str),
+    Verified(Result<T, E>),
+    Roster {
+        sandbox: &'a str,
+        paused_count: usize,
+        positions: &'a [(
+            ReviveParticipant<'a>,
+            Option<(&'a str, ReviveParticipant<'a>)>,
+        )],
+        material: T,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenPublicationStep<T, E> {
+    Verify,
+    CheckRoster(T),
+    Publish(T),
+    ChangedHandle,
+    InvalidReceipt(E),
+    ChangedRoster,
+}
+
+/// Rule — The handle is checked first. The verified receipt precedes the
+/// full paused roster, and only the matching roster releases its material.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_publication_rule(observation, step)))]
+pub fn retained_reopen_publication<T, E>(
+    observation: ReopenPublication<'_, T, E>,
+) -> ReopenPublicationStep<T, E> {
+    use ReopenPublicationStep::*;
+    match observation {
+        ReopenPublication::Handle(runtime, current) if runtime == current => Verify,
+        ReopenPublication::Handle(_, _) => ChangedHandle,
+        ReopenPublication::Verified(Ok(material)) => CheckRoster(material),
+        ReopenPublication::Verified(Err(error)) => InvalidReceipt(error),
+        ReopenPublication::Roster {
+            sandbox,
+            paused_count,
+            positions,
+            material,
+        } => {
+            if revive_participant_roster_matches(sandbox, paused_count, positions) {
+                Publish(material)
+            } else {
+                ChangedRoster
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenAdmission<R, D, T, E> {
+    Receiver(Result<R, E>),
+    Payload(Result<D, E>),
+    Durable(Confirmed<()>),
+    Stopped(Result<(), E>),
+    Finished(Option<T>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenAdmissionStep<R, D, T, E> {
+    Encode(R),
+    Confirm(D),
+    Stop,
+    Send,
+    Complete(T),
+    Refused(E),
+    Lost,
+}
+
+/// Rule — Only the confirmed dispatch can enter Stop, and only a successful Stop releases the batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_admission_rule(observation, step)))]
+pub fn retained_reopen_admission<R, D, T, E>(
+    observation: ReopenAdmission<R, D, T, E>,
+) -> ReopenAdmissionStep<R, D, T, E> {
+    use ReopenAdmissionStep::*;
+    match observation {
+        ReopenAdmission::Receiver(Ok(receiver)) => Encode(receiver),
+        ReopenAdmission::Receiver(Err(error)) => Refused(error),
+        ReopenAdmission::Payload(Ok(dispatch)) => Confirm(dispatch),
+        ReopenAdmission::Payload(Err(error)) => Refused(error),
+        ReopenAdmission::Durable(Confirmed::Applied(())) | ReopenAdmission::Durable(Confirmed::Replayed(())) => Stop,
+        ReopenAdmission::Durable(Confirmed::StaleFence | Confirmed::Superseded) => Lost,
+        ReopenAdmission::Stopped(Ok(())) => Send,
+        ReopenAdmission::Stopped(Err(error)) => Refused(error),
+        ReopenAdmission::Finished(Some(receipt)) => Complete(receipt),
+        ReopenAdmission::Finished(None) => Lost,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenDelivery<P, T, E> {
+    Prepared(Result<Option<P>, E>),
+    Completed(Option<T>),
+    Confirmed(Result<Option<Result<T, E>>, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenDeliveryStep<P, T, E> {
+    Run(P),
+    Complete(T),
+    Return(T),
+    Direct,
+    Refused(E),
+    Lost,
+}
+
+/// Rule — Preserve the prepared or direct receiver path, its custody and the exact send result.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_delivery_rule(observation, step)))]
+pub fn retained_reopen_delivery<P, T, E>(
+    observation: ReopenDelivery<P, T, E>,
+) -> ReopenDeliveryStep<P, T, E> {
+    use ReopenDeliveryStep::*;
+    match observation {
+        ReopenDelivery::Prepared(Ok(Some(receiver))) => Run(receiver),
+        ReopenDelivery::Prepared(Ok(None)) => Direct,
+        ReopenDelivery::Prepared(Err(error)) => Refused(error),
+        ReopenDelivery::Completed(Some(receipt)) => Complete(receipt),
+        ReopenDelivery::Completed(None) => Lost,
+        ReopenDelivery::Confirmed(Ok(Some(Ok(receipt)))) => Return(receipt),
+        ReopenDelivery::Confirmed(Ok(Some(Err(error)))) => Refused(error),
+        ReopenDelivery::Confirmed(Err(error)) => Refused(error),
+        ReopenDelivery::Confirmed(Ok(None)) => Lost,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenSend<'a, D, R, S, T, E> {
+    Encoded(Result<D, E>),
+    Dispatch((&'a str, &'a str), (&'a str, &'a str)),
+    Receiver(Option<R>),
+    Transmitted(Result<T, E>),
+    Receipt(Result<Option<S>, E>),
+    Fetched(Result<S, E>),
+    Validated(Result<T, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenSendStep<D, R, S, T, E> {
+    Compare(D),
+    ReadReceiver,
+    Transmit(R),
+    CheckReceipt(T),
+    Observe(S),
+    UseFetched(S),
+    Complete(T),
+    MissingReceiver,
+    Fetch,
+    Refused(E),
+    ChangedDispatch,
+}
+
+/// Rule — Recheck the admitted dispatch, require provenance, then validate the receipt and its status.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_send_rule(observation, step)))]
+pub fn retained_reopen_send<D, R, S, T, E>(
+    observation: ReopenSend<'_, D, R, S, T, E>,
+) -> ReopenSendStep<D, R, S, T, E> {
+    use ReopenSendStep::*;
+    match observation {
+        ReopenSend::Encoded(Ok(dispatch)) => Compare(dispatch),
+        ReopenSend::Encoded(Err(error)) => Refused(error),
+        ReopenSend::Dispatch(computed, admitted) => {
+            if retained_reopen_dispatch_matches(computed, admitted) {
+                ReadReceiver
+            } else {
+                ChangedDispatch
+            }
+        }
+        ReopenSend::Receiver(Some(receiver)) => Transmit(receiver),
+        ReopenSend::Receiver(None) => MissingReceiver,
+        ReopenSend::Transmitted(Ok(response)) => CheckReceipt(response),
+        ReopenSend::Transmitted(Err(error)) => Refused(error),
+        ReopenSend::Receipt(Ok(Some(status))) => Observe(status),
+        ReopenSend::Receipt(Ok(None)) => Fetch,
+        ReopenSend::Receipt(Err(error)) => Refused(error),
+        ReopenSend::Fetched(Ok(status)) => UseFetched(status),
+        ReopenSend::Fetched(Err(error)) => Refused(error),
+        ReopenSend::Validated(Ok(receipt)) => Complete(receipt),
+        ReopenSend::Validated(Err(error)) => Refused(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReopenAgentPostimage<'a, A, O, F, T, E> {
+    Selected {
+        current: Option<(&'a A, ReviveAgentPublicationState)>,
+        generation: u64,
+        outcome: Result<O, F>,
+        at: &'a str,
+    },
+    Applied(Result<A, E>, Option<u64>),
+    Validated(Result<(), E>, T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReopenAgentPostimageStep<'a, A, O, F, T, E> {
+    Open {
+        current: &'a A,
+        expected_revision: u64,
+        at: &'a str,
+        receipt: O,
+        generation: u64,
+        sequence: Option<u64>,
+        from: AgentStatus,
+        to: AgentStatus,
+    },
+    Fail {
+        current: &'a A,
+        expected_revision: u64,
+        at: &'a str,
+        receipt: F,
+        revision: u64,
+        sequence: Option<u64>,
+        from: AgentStatus,
+        to: AgentStatus,
+    },
+    SetSequence(A, u64),
+    Publish(T),
+    Conflict,
+    Model(E),
+    SequenceConflict,
+}
+
+/// Rule — Choose the exact opened or failed postimage and preserve transition,
+/// sequence and validation refusal priority before yielding the mutation.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retained_reopen_agent_postimage_rule(observation, step)))]
+pub fn retained_reopen_agent_postimage<'a, A, O, F, T, E>(
+    observation: ReopenAgentPostimage<'a, A, O, F, T, E>,
+) -> ReopenAgentPostimageStep<'a, A, O, F, T, E> {
+    use ReopenAgentPostimageStep::*;
+    match observation {
+        ReopenAgentPostimage::Selected { current: None, .. } => Conflict,
+        ReopenAgentPostimage::Selected { current: Some((current, state)), generation, outcome, at } => {
+            match revive_agent_publication(state, generation, outcome) {
+                ReviveAgentPublication::Conflict => Conflict,
+                ReviveAgentPublication::Opened { receipt, generation, sequence } => Open {
+                    current,
+                    expected_revision: state.revision,
+                    at,
+                    receipt,
+                    generation,
+                    sequence,
+                    from: state.status,
+                    to: AgentStatus::Ready,
+                },
+                ReviveAgentPublication::Fault { receipt, revision, sequence } => Fail {
+                    current,
+                    expected_revision: state.revision,
+                    at,
+                    receipt,
+                    revision,
+                    sequence,
+                    from: state.status,
+                    to: AgentStatus::Failed,
+                },
+            }
+        }
+        ReopenAgentPostimage::Applied(Err(error), _) => Model(error),
+        ReopenAgentPostimage::Applied(Ok(_), None) => SequenceConflict,
+        ReopenAgentPostimage::Applied(Ok(agent), Some(sequence)) => SetSequence(agent, sequence),
+        ReopenAgentPostimage::Validated(Err(error), _) => Model(error),
+        ReopenAgentPostimage::Validated(Ok(()), material) => Publish(material),
+    }
+}
+
+/// Rule — The last paused row for each ID wins. Count each ID once and
+/// answer every requested slot in its original order, including misses.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_reopen_paused_lookup_rule(rows@, requested@, result),
+))]
+pub fn retained_reopen_paused_lookup(
+    rows: &[&str],
+    requested: &[&str],
+) -> (usize, Vec<Option<usize>>) {
+    let mut count = 0;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= rows.len(),
+        count <= index,
+        count as int == retained_paused_count(rows@, index as int),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let mut later = index + 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            index < rows.len(), index < later, later <= rows.len(),
+            forall |i: int| index < i < later ==> (#[trigger] rows@[i])@ != rows@[index as int]@,
+            decreases rows.len() - later,
+        ))]
+        while later < rows.len() && rows[later] != rows[index] {
+            later += 1;
+        }
+        if later == rows.len() {
+            count += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(retained_paused_count, 2);
+            assert((later == rows.len()) == retained_paused_last(rows@, index as int));
+            assert(count as int == retained_paused_count(rows@, index as int + 1));
+        }
+        index += 1;
+    }
+
+    let mut selected = Vec::with_capacity(requested.len());
+    let mut slot = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        slot <= requested.len(), selected.len() == slot,
+        forall |i: int| 0 <= i < slot
+            ==> retained_paused_selection(rows@, requested@[i], #[trigger] selected@[i]),
+        decreases requested.len() - slot,
+    ))]
+    while slot < requested.len() {
+        let mut end = rows.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            end <= rows.len(), slot < requested.len(),
+            forall |i: int| end <= i < rows.len() ==> (#[trigger] rows@[i])@ != requested@[slot as int]@,
+            decreases end,
+        ))]
+        while end > 0 && rows[end - 1] != requested[slot] {
+            end -= 1;
+        }
+        let position = if end == 0 { None } else { Some(end - 1) };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(retained_paused_selection(rows@, requested@[slot as int], position));
+        }
+        selected.push(position);
+        slot += 1;
+    }
+    (count, selected)
+}
+
+/// Rule — A zero originating fence never supplies a supervisor key.
+/// Retain the exact positive fence across ownership takeover.
+#[cfg_attr(verus_keep_ghost, verus_spec(origin =>
+    ensures retained_reopen_origin_rule(fence, origin),
+))]
+pub fn retained_reopen_origin(fence: u64) -> Option<u64> {
+    if fence == 0 {
+        None
+    } else {
+        Some(fence)
     }
 }

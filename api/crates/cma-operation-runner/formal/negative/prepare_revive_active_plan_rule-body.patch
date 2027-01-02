@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_active_plan.rs
++++ b/src/fenced_timeout/revive_active_plan.rs
+@@ -35,3 +35,3 @@
+     let (parent, renewal) = prepare_parent((image, lease))?;
+-    let events = ordered_events((&agents, renewal));
++    let events = ordered_events((&agents, None));
+     Ok(ReviveActivePlan { parent, agents, events })

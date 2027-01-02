@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_execution_credentials_spec.rs
++++ b/src/fenced_timeout/revive_execution_credentials_spec.rs
+@@ -143,3 +143,3 @@
+         && *actual.authority == *expected.authority;
+-    &&& (result ==> bound && affirmative_revive_observation(connection_valid))
++    &&& (result ==> bound)
+     &&& (bound && affirmative_revive_observation(connection_valid) ==> result)

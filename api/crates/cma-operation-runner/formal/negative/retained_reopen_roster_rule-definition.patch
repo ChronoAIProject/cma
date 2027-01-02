@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -812,3 +812,3 @@
+     &&& ordered_permutation(incoming, ordered)
+-    &&& (accepted <==> forall |i: int| 0 <= i < ordered.len()
++    &&& (accepted ==> forall |i: int| 0 <= i < ordered.len()
+         ==> #[trigger] retained_reopen_roster_row(sandbox, ordered, i))

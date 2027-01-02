@@ -8,14 +8,14 @@ use layer2_core::SubjectId;
 use mongodb::{error::Result, ClientSession};
 use std::sync::Mutex;
 
-pub(in crate::store) struct FreshRuntimeStanding {
+pub(crate) struct FreshRuntimeStanding {
     start: CreditStart,
     verdict: Mutex<CreditAdmission>,
     calls: Mutex<Vec<(&'static str, SubjectId)>>,
 }
 
 impl FreshRuntimeStanding {
-    pub(in crate::store) fn new(verdict: CreditAdmission) -> Self {
+    pub(crate) fn new(verdict: CreditAdmission) -> Self {
         Self::for_start(CreditStart::FreshRuntime, verdict)
     }
 
@@ -27,11 +27,11 @@ impl FreshRuntimeStanding {
         }
     }
 
-    pub(in crate::store) fn set(&self, verdict: CreditAdmission) {
+    pub(crate) fn set(&self, verdict: CreditAdmission) {
         *self.verdict.lock().unwrap() = verdict;
     }
 
-    pub(in crate::store) fn calls(&self) -> Vec<(&'static str, SubjectId)> {
+    pub(crate) fn calls(&self) -> Vec<(&'static str, SubjectId)> {
         self.calls.lock().unwrap().clone()
     }
 }

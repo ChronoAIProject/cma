@@ -1079,4 +1079,521 @@ pub fn retained_reopen_publication_boot_requires_a_ready_exact_boot(
     assert(exact); // checks retained_reopen_publication_boot_rule with revive_client::retained_reopen_publication_boot_requires_a_ready_exact_boot in fenced_timeout::retained_revive::retained_reopen_publication_boot_requires_a_ready_exact_boot
 }
 
+
+pub fn check_retained_reopen_construction(
+    claim: cma_operation_runner::fenced_timeout::revive_rules::RetainedReopenClaim<'_>,
+    receiver: cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'_>,
+    now: i64,
+)
+    requires cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_live_claim_rule(claim, receiver, now, true),
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_construction, ReopenConstruction, ReopenConstructionStep,
+    };
+    proof! { reveal_strlit("origin"); reveal_strlit("other"); }
+    let issued = retained_reopen_construction::<u64, u8>(ReopenConstruction::Claim(claim, receiver, now));
+    let expired = retained_reopen_construction::<u64, u8>(ReopenConstruction::Claim(claim, receiver, i64::MAX));
+    let exact = retained_reopen_construction::<u64, u8>(ReopenConstruction::Key(1, Some("origin"), "origin", 7));
+    let zero = retained_reopen_construction::<u64, u8>(ReopenConstruction::Key(0, Some("origin"), "origin", 7));
+    let absent = retained_reopen_construction::<u64, u8>(ReopenConstruction::Key(1, None, "origin", 7));
+    let changed = retained_reopen_construction::<u64, u8>(ReopenConstruction::Key(1, Some("other"), "origin", 7));
+    let built = retained_reopen_construction::<u64, u8>(ReopenConstruction::Tombstones(Ok(42)));
+    let bad = retained_reopen_construction::<u64, u8>(ReopenConstruction::Tombstones(Err(5)));
+    let ghost key = exact == (ReopenConstructionStep::ReadRoster { key: "origin", write_fence: 7, originating_fence: 1 })
+        && zero is ChangedOrigin && absent is ChangedOrigin && changed is ChangedOrigin;
+    let ghost material = built == ReopenConstructionStep::Build(42u64) && bad == ReopenConstructionStep::InvalidTombstones(5u8);
+    assert(issued is DeriveKey && expired is InvalidClaim && key && material); // checks retained_reopen_construction_rule with revive_client::check_retained_reopen_construction in fenced_timeout::retained_revive::reopen_construction_keeps_original_key_and_current_fence
+}
+
+pub fn check_retained_reopen_roster() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_roster, ReopenRosterRow, ReviveParticipant,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    proof! { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("conversation"); reveal_strlit("sandbox"); }
+    let first = ReviveParticipant {
+        id: "a", owner: "owner", workspace: "workspace", worktree: "tree",
+        revision: 4, conversation: Some("conversation"), sequence: 2, generation: Some(1),
+    };
+    let a = ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("a", "conversation"), agent: 2u64, plan: 3u64,
+    };
+    let mut rows = Vec::new();
+    rows.push(("a", a));
+    let mut repeated = Vec::new();
+    repeated.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("a", "conversation"), agent: 2u64, plan: 3u64,
+    }));
+    repeated.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("a", "conversation"), agent: 5u64, plan: 6u64,
+    }));
+    let mut wrong = Vec::new();
+    wrong.push(("a", ReopenRosterRow {
+        parent: "sandbox", status: AgentStatus::Paused, position: first,
+        planned: ("b", "conversation"), agent: 2u64, plan: 3u64,
+    }));
+    let ghost incoming = rows@;
+    let ghost duplicate_input = repeated@;
+    let ghost wrong_input = wrong@;
+    let exact = retained_reopen_roster("sandbox", &mut rows);
+    let duplicate = retained_reopen_roster("sandbox", &mut repeated);
+    let changed = retained_reopen_roster("sandbox", &mut wrong);
+    proof! {
+        assert("a"@[0] != "b"@[0]);
+        assert(rows@.len() == 1 && wrong@.len() == 1 && repeated@.len() == 2);
+        assert(incoming.len() == 1 && wrong_input.len() == 1 && duplicate_input.len() == 2);
+        assert(rows@.contains(rows@[0]));
+        vstd::seq_lib::to_multiset_contains(rows@, rows@[0]);
+        vstd::seq_lib::to_multiset_contains(incoming, rows@[0]);
+        let original = choose |i: int| 0 <= i < incoming.len() && incoming[i] == rows@[0];
+        assert(original == 0);
+        assert(rows@[0] == incoming[0]);
+        assert forall |i: int| 0 <= i < repeated@.len() implies (#[trigger] repeated@[i]).0@ == "a"@ by {
+            let entry = repeated@[i];
+            assert(repeated@.contains(entry));
+            vstd::seq_lib::to_multiset_contains(repeated@, entry);
+            vstd::seq_lib::to_multiset_contains(duplicate_input, entry);
+            let prior = choose |j: int| 0 <= j < duplicate_input.len() && duplicate_input[j] == entry;
+            assert(prior == 0 || prior == 1);
+        }
+        assert(repeated@[0].0@ == repeated@[1].0@);
+        assert(wrong@.contains(wrong@[0]));
+        vstd::seq_lib::to_multiset_contains(wrong@, wrong@[0]);
+        vstd::seq_lib::to_multiset_contains(wrong_input, wrong@[0]);
+        let rejected = choose |i: int| 0 <= i < wrong_input.len() && wrong_input[i] == wrong@[0];
+        assert(rejected == 0);
+        assert(wrong@[0] == wrong_input[0]);
+        assert(wrong@[0].1.planned.0@ != wrong@[0].1.position.id@);
+        assert(rows@[0].1.agent == 2 && rows@[0].1.plan == 3);
+        assert(rows@[0].1.position.conversation == Some("conversation"));
+        assert(rows@[0].1.planned.1@.len() > 0);
+        assert(cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", rows@, 0,
+        ));
+        assert forall |i: int| 0 <= i < rows@.len() implies
+            #[trigger] cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+                "sandbox", rows@, i,
+            ) by {
+            assert(i == 0);
+        }
+        assert(!cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", repeated@, 1,
+        ));
+        assert(!cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_roster_row(
+            "sandbox", wrong@, 0,
+        ));
+    }
+    let ghost order = exact && rows@[0].1.agent == 2 && rows@[0].1.plan == 3 && !duplicate && !changed;
+    assert(order); // checks retained_reopen_roster_rule with revive_client::check_retained_reopen_roster in fenced_timeout::retained_revive::reopen_roster_keeps_every_agent_and_plan_in_order
+}
+
+pub fn check_retained_reopen_tombstones() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_tombstones, retained_directory_prefix,
+    };
+    proof! {
+        reveal_strlit("/");
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("home");
+        reveal_strlit("other");
+        assert("a"@[0] != "b"@[0]);
+        assert("home"@.len() != "other"@.len());
+        assert(vstd::utf8::encode_utf8("/"@) == seq![47u8]);
+    }
+    let entries = [("/", "a", "home"), ("/", "a", "home"), ("/", "b", "home")];
+    let kept = retained_reopen_tombstones("home", &entries);
+    let foreign = retained_reopen_tombstones("home", &[("/", "a", "home"), ("/", "b", "other")]);
+    let missing = retained_reopen_tombstones("home", &[("/", "", "home")]);
+    let relative = retained_reopen_tombstones("home", &[("a", "a", "home")]);
+    proof! { reveal_with_fuel(retained_directory_prefix, 5); reveal_strlit(""); }
+    let ghost exact = match &kept {
+        Some(positions) => positions@ == seq![0usize, 2usize],
+        None => kept is Some,
+    };
+    assert(exact && foreign is None && missing is None && relative is None); // checks retained_reopen_tombstones_rule with revive_client::check_retained_reopen_tombstones in fenced_timeout::retained_revive::reopen_tombstones_keep_distinct_incarnations_of_one_directory
+}
+
+
+pub fn check_retained_reopen_verify(
+    live: &cma_sandbox_domain::lease::ActiveOpLease,
+    moved: &cma_sandbox_domain::lease::ActiveOpLease,
+    receiver: cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'_>,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(live).2 != cma_sandbox_domain::lease::lease_facts(moved).2,
+        cma_sandbox_domain::lease::lease_facts(moved).2 == 9,
+        cma_sandbox_domain::lease::lease_facts(live).5 > 4,
+        cma_sandbox_domain::lease::lease_facts(live).6 > 4,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_custody_rule, retained_reopen_verify, revive_payload_receiver_result,
+        ReopenVerification, ReopenVerificationStep, RetainedReopenAttempt, RetainedReopenClaim,
+        RetainedReopenRefusal,
+    };
+    let attempt = RetainedReopenAttempt::Revive;
+    let admitted = RetainedReopenClaim { lease: live, owner_epoch: 3, attempt };
+    let current = RetainedReopenClaim { lease: live, owner_epoch: 3, attempt };
+    let stale = RetainedReopenClaim { lease: moved, owner_epoch: 3, attempt };
+    let foreign = RetainedReopenClaim { lease: live, owner_epoch: 4, attempt };
+    let identity = ((8u64, receiver), Some((8u64, receiver)));
+    proof! {
+        assert(revive_payload_receiver_result(receiver, Some(receiver), true));
+        assert(retained_reopen_custody_rule(admitted, current, 4, identity, Ok(())));
+        assert(retained_reopen_custody_rule(
+            admitted, stale, 4, identity, Err(RetainedReopenRefusal::StaleFence(9)),
+        ));
+        assert(retained_reopen_custody_rule(
+            admitted, foreign, 4, identity, Err(RetainedReopenRefusal::LostAuthority),
+        ));
+    }
+    let accepted = retained_reopen_verify::<u8>(ReopenVerification::Custody {
+        admitted, observed: current, now_ms: 4, identity,
+    });
+    let refused = retained_reopen_verify::<u8>(ReopenVerification::Custody {
+        admitted, observed: stale, now_ms: 4, identity,
+    });
+    let lost = retained_reopen_verify::<u8>(ReopenVerification::Custody {
+        admitted, observed: foreign, now_ms: 4, identity,
+    });
+    let paired = retained_reopen_verify::<u8>(ReopenVerification::Receipt(Ok(())));
+    let wire = retained_reopen_verify(ReopenVerification::Receipt(Err(5u8)));
+    let ghost exact = accepted is CheckReceipt
+        && refused == ReopenVerificationStep::Custody(RetainedReopenRefusal::StaleFence(9))
+        && lost == ReopenVerificationStep::Custody(RetainedReopenRefusal::LostAuthority)
+        && paired is Pair
+        && wire == ReopenVerificationStep::Receipt(5u8);
+    assert(exact); // checks retained_reopen_verify_rule with revive_client::check_retained_reopen_verify in fenced_timeout::retained_revive::reopen_verification_preserves_custody_and_wire_refusals
+}
+
+pub fn check_retained_reopen_pairs() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_pairs;
+    let positions: [u64; 3] = [4, 5, 6];
+    let outcomes: [u8; 2] = [7, 8];
+    let longer: [u8; 4] = [7, 8, 9, 10];
+    proof! {
+        assert(positions@.len() == 3);
+        assert(outcomes@.len() == 2);
+        assert(longer@.len() == 4);
+    }
+    let short = retained_reopen_pairs(&positions, &outcomes);
+    let wide = retained_reopen_pairs(&positions, &longer);
+    let ghost exact = short@.len() == 2
+        && short@[0] == (&positions@[0], &outcomes@[0])
+        && short@[1] == (&positions@[1], &outcomes@[1])
+        && wide@.len() == 3
+        && wide@[0] == (&positions@[0], &longer@[0])
+        && wide@[2] == (&positions@[2], &longer@[2]);
+    assert(exact); // checks retained_reopen_pairs_rule with revive_client::check_retained_reopen_pairs in fenced_timeout::retained_revive::reopen_pairs_preserve_every_position_and_outcome
+}
+
+pub fn check_retained_reopen_paused() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_paused_prefix, retained_reopen_paused,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    let mixed = [AgentStatus::Ready, AgentStatus::Paused, AgentStatus::Failed, AgentStatus::Paused];
+    let quiet = [AgentStatus::Ready, AgentStatus::Working];
+    let paused = [AgentStatus::Paused, AgentStatus::Paused];
+    proof! {
+        reveal_with_fuel(retained_paused_prefix, 5);
+        assert(retained_paused_prefix(mixed@, 4) == seq![1usize, 3usize]);
+        assert(retained_paused_prefix(quiet@, 2) == Seq::<usize>::empty());
+        assert(retained_paused_prefix(paused@, 2) == seq![0usize, 1usize]);
+    }
+    let selected = retained_reopen_paused(&mixed);
+    let empty = retained_reopen_paused(&quiet);
+    let both = retained_reopen_paused(&paused);
+    let ghost exact = selected@ == seq![1usize, 3usize]
+        && empty@ == Seq::<usize>::empty()
+        && both@ == seq![0usize, 1usize];
+    assert(exact); // checks retained_reopen_paused_rule with revive_client::check_retained_reopen_paused in fenced_timeout::retained_revive::reopen_paused_roster_keeps_only_paused_agents_in_order
+}
+
+pub fn check_retained_reopen_publication() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_publication, revive_participant_roster_rule, ReopenPublication,
+        ReopenPublicationStep, ReviveParticipant,
+    };
+    proof! {
+        reveal_strlit("sandbox");
+        reveal_strlit("other");
+        reveal_strlit("runtime");
+        reveal_strlit("current");
+        reveal_strlit("conversation");
+        assert("sandbox"@ != "other"@);
+        assert("runtime"@ != "current"@);
+    }
+    let planned = ReviveParticipant {
+        id: "a",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "tree",
+        revision: 4,
+        conversation: Some("conversation"),
+        sequence: 2,
+        generation: Some(1),
+    };
+    let positions = [(planned, Some(("sandbox", planned)))];
+    let foreign = [(planned, Some(("other", planned)))];
+    proof! {
+        assert(revive_participant_roster_rule("sandbox", 1, positions@, true));
+        assert(!revive_participant_roster_rule("sandbox", 1, foreign@, true));
+        assert(!revive_participant_roster_rule("sandbox", 0, positions@, true));
+    }
+    let same = retained_reopen_publication::<u64, u8>(ReopenPublication::Handle("runtime", "runtime"));
+    let changed = retained_reopen_publication::<u64, u8>(ReopenPublication::Handle("runtime", "current"));
+    let verified = retained_reopen_publication::<u64, u8>(ReopenPublication::Verified(Ok(7u64)));
+    let invalid = retained_reopen_publication::<u64, u8>(ReopenPublication::Verified(Err(5u8)));
+    let published = retained_reopen_publication::<u64, u8>(ReopenPublication::Roster {
+        sandbox: "sandbox",
+        paused_count: 1,
+        positions: &positions,
+        material: 7u64,
+    });
+    let parent = retained_reopen_publication::<u64, u8>(ReopenPublication::Roster {
+        sandbox: "sandbox",
+        paused_count: 1,
+        positions: &foreign,
+        material: 7u64,
+    });
+    let short = retained_reopen_publication::<u64, u8>(ReopenPublication::Roster {
+        sandbox: "sandbox",
+        paused_count: 0,
+        positions: &positions,
+        material: 7u64,
+    });
+    let ghost exact = same is Verify
+        && changed is ChangedHandle
+        && verified == ReopenPublicationStep::CheckRoster(7u64)
+        && invalid == ReopenPublicationStep::InvalidReceipt(5u8)
+        && published == ReopenPublicationStep::Publish(7u64)
+        && parent is ChangedRoster
+        && short is ChangedRoster;
+    assert(exact); // checks retained_reopen_publication_rule with revive_client::check_retained_reopen_publication in fenced_timeout::retained_revive::reopen_publication_checks_handle_receipt_and_entire_roster
+}
+
+pub fn check_retained_reopen_admission() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_admission, ReopenAdmission, ReopenAdmissionStep,
+    };
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    let encoded = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Receiver(Ok(1u8)));
+    let receiver = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Receiver(Err(2u64)));
+    let confirmed = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Payload(Ok(3u16)));
+    let payload = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Payload(Err(4u64)));
+    let applied = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Durable(Confirmed::Applied(())));
+    let replayed = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Durable(Confirmed::Replayed(())));
+    let stale = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Durable(Confirmed::StaleFence));
+    let superseded = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Durable(Confirmed::Superseded));
+    let stopped = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Stopped(Err(5u64)));
+    let send = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Stopped(Ok(())));
+    let lost = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Finished(None::<u32>));
+    let complete = retained_reopen_admission::<u8, u16, u32, u64>(ReopenAdmission::Finished(Some(6u32)));
+    assert(encoded == ReopenAdmissionStep::Encode(1u8) && receiver == ReopenAdmissionStep::Refused(2u64) && confirmed == ReopenAdmissionStep::Confirm(3u16) && payload == ReopenAdmissionStep::Refused(4u64) && applied is Stop && replayed is Stop && stale is Lost && superseded is Lost && stopped == ReopenAdmissionStep::Refused(5u64) && send is Send && lost is Lost && complete == ReopenAdmissionStep::Complete(6u32)); // checks retained_reopen_admission_rule with revive_client::check_retained_reopen_admission in fenced_timeout::retained_revive::reopen_admission_keeps_confirmation_stop_and_send_in_order
+}
+
+pub fn check_retained_reopen_delivery() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_delivery, ReopenDelivery, ReopenDeliveryStep,
+    };
+    let run = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Prepared(Ok(Some(1u8))));
+    let direct = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Prepared(Ok(None)));
+    let prepared = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Prepared(Err(2u32)));
+    let lost = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Completed(None::<u16>));
+    let complete = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Completed(Some(3u16)));
+    let refused = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Confirmed(Err(4u32)));
+    let missing = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Confirmed(Ok(None)));
+    let inner = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Confirmed(Ok(Some(Err(5u32)))));
+    let returned = retained_reopen_delivery::<u8, u16, u32>(ReopenDelivery::Confirmed(Ok(Some(Ok(6u16)))));
+    assert(run == ReopenDeliveryStep::Run(1u8) && direct is Direct && prepared == ReopenDeliveryStep::Refused(2u32) && lost is Lost && complete == ReopenDeliveryStep::Complete(3u16) && refused == ReopenDeliveryStep::Refused(4u32) && missing is Lost && inner == ReopenDeliveryStep::Refused(5u32) && returned == ReopenDeliveryStep::Return(6u16)); // checks retained_reopen_delivery_rule with revive_client::check_retained_reopen_delivery in fenced_timeout::retained_revive::reopen_delivery_preserves_preparation_and_receiver_refusals
+}
+
+pub fn check_retained_reopen_send() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_dispatch_rule, retained_reopen_send, ReopenSend, ReopenSendStep,
+    };
+    let runtime = "runtime";
+    let digest = "digest";
+    let other = "other";
+    proof! {
+        reveal_strlit("runtime");
+        reveal_strlit("digest");
+        reveal_strlit("other");
+        assert(runtime@ != other@);
+        assert(digest@ != other@);
+        assert(retained_reopen_dispatch_rule((runtime, digest), (runtime, digest), true));
+        assert(!retained_reopen_dispatch_rule((other, digest), (runtime, digest), true));
+        assert(!retained_reopen_dispatch_rule((runtime, other), (runtime, digest), true));
+    }
+    let encoded = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Encoded(Ok(1u8)));
+    let encode_error = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Encoded(Err(2i32)));
+    let same = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Dispatch((runtime, digest), (runtime, digest)));
+    let runtime_changed = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Dispatch((other, digest), (runtime, digest)));
+    let payload_changed = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Dispatch((runtime, other), (runtime, digest)));
+    let missing = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Receiver(None::<u16>));
+    let transmit = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Receiver(Some(3u16)));
+    let transmit_error = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Transmitted(Err(4i32)));
+    let transmitted = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Transmitted(Ok(11u64)));
+    let receipt_error = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Receipt(Err(5i32)));
+    let fetch = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Receipt(Ok(None)));
+    let observed = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Receipt(Ok(Some(6u32))));
+    let fetch_error = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Fetched(Err(7i32)));
+    let fetched = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Fetched(Ok(8u32)));
+    let invalid = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Validated(Err(9i32)));
+    let complete = retained_reopen_send::<u8, u16, u32, u64, i32>(ReopenSend::Validated(Ok(10u64)));
+    assert(encoded == ReopenSendStep::Compare(1u8) && encode_error == ReopenSendStep::Refused(2i32) && same is ReadReceiver && runtime_changed is ChangedDispatch && payload_changed is ChangedDispatch && missing is MissingReceiver && transmit == ReopenSendStep::Transmit(3u16) && transmit_error == ReopenSendStep::Refused(4i32) && transmitted == ReopenSendStep::CheckReceipt(11u64) && receipt_error == ReopenSendStep::Refused(5i32) && fetch is Fetch && observed == ReopenSendStep::Observe(6u32) && fetch_error == ReopenSendStep::Refused(7i32) && fetched == ReopenSendStep::UseFetched(8u32) && invalid == ReopenSendStep::Refused(9i32) && complete == ReopenSendStep::Complete(10u64)); // checks retained_reopen_send_rule with revive_client::check_retained_reopen_send in fenced_timeout::retained_revive::reopen_send_checks_dispatch_receipt_and_status_in_order
+}
+
+pub fn check_retained_reopen_agent_postimage() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_agent_postimage, revive_agent_publication_rule, revive_attachment_generation_rule,
+        revive_log_reaches, ReopenAgentPostimage, ReopenAgentPostimageStep, ReviveAgentPublication,
+        ReviveAgentPublicationState,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    let current = 1u8;
+    let at = "time";
+    let state = ReviveAgentPublicationState {
+        status: AgentStatus::Paused,
+        active_turn: None,
+        has_turn_timeout: false,
+        generation: Some(7),
+        revision: 11,
+        sequence: 13,
+    };
+    let exhausted = ReviveAgentPublicationState { revision: u64::MAX, ..state };
+    proof! {
+        assert(revive_attachment_generation_rule(Some(7u64), 9u64, Some(9u64)));
+        assert(revive_log_reaches(13, 2, Some(15)));
+        assert(revive_log_reaches(13, 1, Some(14)));
+        assert(revive_agent_publication_rule::<u16, u32>(
+            state, 9, Ok(2u16),
+            ReviveAgentPublication::Opened { receipt: 2, generation: 9, sequence: Some(15) },
+        ));
+        assert(!revive_agent_publication_rule::<u16, u32>(state, 9, Ok(2u16), ReviveAgentPublication::Conflict));
+        assert(revive_agent_publication_rule::<u16, u32>(
+            state, 9, Err(3u32),
+            ReviveAgentPublication::Fault { receipt: 3, revision: 12, sequence: Some(14) },
+        ));
+        assert(!revive_agent_publication_rule::<u16, u32>(state, 9, Err(3u32), ReviveAgentPublication::Conflict));
+        assert(revive_agent_publication_rule::<u16, u32>(exhausted, 9, Err(3u32), ReviveAgentPublication::Conflict));
+    }
+    let missing = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Selected {
+        current: None, generation: 9, outcome: Ok(2u16), at,
+    });
+    let opened = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Selected {
+        current: Some((&current, state)), generation: 9, outcome: Ok(2u16), at,
+    });
+    let failed = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Selected {
+        current: Some((&current, state)), generation: 9, outcome: Err(3u32), at,
+    });
+    let blocked = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Selected {
+        current: Some((&current, exhausted)), generation: 9, outcome: Err(3u32), at,
+    });
+    let model = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Applied(Err(4i32), None));
+    let unordered = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Applied(Ok(5u8), None));
+    let sequenced = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Applied(Ok(5u8), Some(15)));
+    let invalid = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Validated(Err(6i32), 7u64));
+    let published = retained_reopen_agent_postimage::<u8, u16, u32, u64, i32>(ReopenAgentPostimage::Validated(Ok(()), 7u64));
+    let ghost exact_open = opened == (ReopenAgentPostimageStep::Open {
+        current: &current, expected_revision: 11, at, receipt: 2u16,
+        generation: 9, sequence: Some(15), from: AgentStatus::Paused, to: AgentStatus::Ready,
+    });
+    let ghost exact_fail = failed == (ReopenAgentPostimageStep::Fail {
+        current: &current, expected_revision: 11, at, receipt: 3u32,
+        revision: 12, sequence: Some(14), from: AgentStatus::Paused, to: AgentStatus::Failed,
+    });
+    assert(missing is Conflict && blocked is Conflict && exact_open && exact_fail && model == ReopenAgentPostimageStep::Model(4i32) && unordered is SequenceConflict && sequenced == ReopenAgentPostimageStep::SetSequence(5u8, 15) && invalid == ReopenAgentPostimageStep::Model(6i32) && published == ReopenAgentPostimageStep::Publish(7u64)); // checks retained_reopen_agent_postimage_rule with revive_client::check_retained_reopen_agent_postimage in fenced_timeout::retained_revive::reopen_agent_postimage_preserves_transition_sequence_and_validation
+}
+pub fn check_retained_reopen_paused_lookup() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_paused_count, retained_paused_last, retained_paused_selection,
+        retained_reopen_paused_lookup,
+    };
+    proof! {
+        reveal_strlit("same");
+        reveal_strlit("other");
+        reveal_strlit("missing");
+        assert("same"@ != "other"@);
+        assert("same"@ != "missing"@);
+        assert("other"@ != "missing"@);
+    }
+    let stored = ["same", "other", "same"];
+    let asked = ["same", "missing", "same"];
+    let rows: &[&str] = &stored;
+    let requested: &[&str] = &asked;
+    proof! {
+        reveal_with_fuel(retained_paused_count, 4);
+        assert(rows@.len() == 3 && requested@.len() == 3);
+        assert(rows@[0]@ == "same"@ && rows@[2]@ == "same"@ && rows@[1]@ == "other"@);
+        assert(requested@[0]@ == "same"@ && requested@[2]@ == "same"@ && requested@[1]@ == "missing"@);
+        assert(rows@[0]@ == rows@[2]@ && rows@[0]@ != rows@[1]@ && rows@[2]@ != rows@[1]@);
+        assert(requested@[1]@ != rows@[0]@ && requested@[1]@ != rows@[1]@ && requested@[1]@ != rows@[2]@);
+        assert(retained_paused_last(rows@, 2) && retained_paused_last(rows@, 1) && !retained_paused_last(rows@, 0));
+        assert(retained_paused_count(rows@, 0) == 0);
+        assert(retained_paused_count(rows@, 1) == 0);
+        assert(retained_paused_count(rows@, 2) == 1);
+        assert(retained_paused_count(rows@, rows@.len() as int) == 2);
+        assert(retained_paused_selection(rows@, requested@[0], Some(2usize)));
+        assert(!retained_paused_selection(rows@, requested@[0], None));
+        assert(!retained_paused_selection(rows@, requested@[0], Some(0usize)));
+        assert(!retained_paused_selection(rows@, requested@[0], Some(1usize)));
+        assert(retained_paused_selection(rows@, requested@[1], None));
+        assert(!retained_paused_selection(rows@, requested@[1], Some(0usize)));
+        assert(!retained_paused_selection(rows@, requested@[1], Some(1usize)));
+        assert(!retained_paused_selection(rows@, requested@[1], Some(2usize)));
+        assert(retained_paused_selection(rows@, requested@[2], Some(2usize)));
+        assert forall |chosen: Option<usize>|
+            #[trigger] retained_paused_selection(rows@, requested@[0], chosen) implies chosen == Some(2usize)
+        by {
+            match chosen {
+                None => {
+                    assert(rows@[2]@ == requested@[0]@);
+                },
+                Some(index) => {
+                    assert(index < rows@.len());
+                    assert(rows@[index as int]@ == requested@[0]@);
+                    assert(retained_paused_last(rows@, index as int));
+                    assert(index != 0 && index != 1);
+                    assert(index == 2);
+                },
+            }
+        };
+        assert forall |chosen: Option<usize>|
+            #[trigger] retained_paused_selection(rows@, requested@[1], chosen) implies chosen is None
+        by {
+            match chosen {
+                None => {},
+                Some(index) => {
+                    assert(index < rows@.len());
+                    assert(rows@[index as int]@ != requested@[1]@);
+                },
+            }
+        };
+        assert forall |chosen: Option<usize>|
+            #[trigger] retained_paused_selection(rows@, requested@[2], chosen) implies chosen == Some(2usize)
+        by {
+            assert(requested@[2]@ == requested@[0]@);
+            match chosen {
+                None => {
+                    assert(rows@[2]@ == requested@[2]@);
+                },
+                Some(index) => {
+                    assert(index < rows@.len());
+                    assert(rows@[index as int]@ == requested@[2]@);
+                    assert(retained_paused_last(rows@, index as int));
+                    assert(index == 2);
+                },
+            }
+        };
+    }
+    let found = retained_reopen_paused_lookup(rows, requested);
+    reveal_with_fuel(retained_paused_count, 4);
+    assert(found.0 == 2 && found.1@ =~= seq![Some(2usize), None, Some(2usize)]); // checks retained_reopen_paused_lookup_rule with revive_client::check_retained_reopen_paused_lookup in fenced_timeout::retained_revive::reopen_paused_lookup_uses_last_entry_and_counts_each_id_once
+}
+
 }

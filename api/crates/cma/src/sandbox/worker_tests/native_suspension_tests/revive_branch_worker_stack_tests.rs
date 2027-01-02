@@ -158,6 +158,7 @@ struct Interposer {
     lose_next: AtomicBool,
     stale_generation: AtomicBool,
     held: Mutex<Option<Hold>>,
+    reopen_attempts: AtomicUsize,
     delivered: AtomicUsize,
     lost: AtomicUsize,
     removed_agent: Option<AgentId>,
@@ -183,6 +184,7 @@ impl Interposer {
             lose_next: AtomicBool::new(false),
             stale_generation: AtomicBool::new(false),
             held: Mutex::new(None),
+            reopen_attempts: AtomicUsize::new(0),
             delivered: AtomicUsize::new(0),
             lost: AtomicUsize::new(0),
             removed_agent: None,
@@ -428,6 +430,7 @@ impl SandboxAdapter for Interposer {
         handle: &RuntimeHandle,
         request: &RestoreAndReopenBatchRequest,
     ) -> layer3_adapter::Result<RestoreAndReopenBatchResponse> {
+        self.reopen_attempts.fetch_add(1, Ordering::SeqCst);
         if let Some(removed) = &self.removed_agent {
             if self.stops.lock().unwrap().len() < 2 {
                 return Err(AdapterError::Unavailable(
@@ -998,6 +1001,7 @@ fn revive_after_offline_removal_replays_lost_stop(remove_workspace: bool) {
         );
         stop.clone()
     };
+    assert_eq!(adapter.reopen_attempts.load(Ordering::SeqCst), 0);
     assert_eq!(adapter.replies(), (0, 0));
 
     let (applied, _) = on_workers(&workers, "removed-agent-replay", sweep(&worker, &retry));
@@ -1006,6 +1010,7 @@ fn revive_after_offline_removal_replays_lost_stop(remove_workspace: bool) {
         adapter.stops.lock().unwrap().as_slice(),
         &[first.clone(), first]
     );
+    assert_eq!(adapter.reopen_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(adapter.replies(), (1, 0));
     on_fixture_thread(&setup, || async {
         let row = revival.row().await;

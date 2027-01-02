@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -2064,3 +2064,4 @@
+         slot += 1;
+     }
+-    (count, selected)
++    let reported = if count == 0 { 1 } else { 0 };
++    (reported, selected)

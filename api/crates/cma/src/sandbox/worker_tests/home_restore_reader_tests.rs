@@ -266,6 +266,30 @@ impl ReviveFixture {
             .unwrap()
     }
 
+    async fn install_restore_pin(
+        &self,
+        pin: Pin,
+        ctx: &OperationContext,
+        at: &str,
+    ) -> SandboxHomeRestore {
+        let restore = pin.record(&self.sandbox, ctx, at);
+        let result = self
+            .rows
+            .update_one(
+                doc! {
+                    "_id": ctx.sandbox_id.as_str(),
+                    "op_lease.op_id": &ctx.lease.op_id,
+                    "op_lease.op_fence": i64::try_from(ctx.lease.op_fence).unwrap(),
+                    "record.lifecycle.home_restore": {"$exists": false},
+                },
+                doc! {"$set": {"record.lifecycle.home_restore": bson::serialize_to_bson(&restore).unwrap()}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.modified_count, 1);
+        restore
+    }
+
     async fn read_when_due(&self) -> OperationContext {
         let id = &self.sandbox.id;
         let shard = layer2_core::sandbox_shard_id(id.as_str());
@@ -425,6 +449,154 @@ async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
         }
         database.drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn restore_pin_after_confirmed_absence_fences_revive_rollback_publication() {
+    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::SandboxEventKind;
+
+    for pin in [Pin::Unfinished, Pin::CompletedHere, Pin::CompletedEarlier] {
+        let (client, database) = database().await;
+        let fixture = ReviveFixture::new(&database, &client, None).await;
+        let cause = RollbackCause::EffectRefused;
+        let phases = fixture.store.sandbox_phases("reviving");
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&fixture.admitted, Some(cause))
+                .await
+                .unwrap(),
+            Confirmed::Applied(cause)
+        );
+        let rollback = fixture.read_when_due().await;
+        assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
+        let current = fixture.readback().await;
+        let worker = retained_worker(fixture.store.clone(), fixture.adapter.clone()).await;
+        fixture.adapter.confirm_compute_absence();
+        let receipt = tokio::time::timeout(
+            Duration::from_secs(4),
+            retained_fixture_scope(
+                &fixture.store,
+                &rollback,
+                "fixture-version",
+                Box::pin(worker.fence_retained_revive_for_rollback(
+                    &fixture.store,
+                    &rollback,
+                    &current,
+                )),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the original runtime must be confirmed stopped before the restore");
+        let at = layer2_core::now_rfc3339();
+        let restore = fixture.install_restore_pin(pin, &rollback, &at).await;
+        let before = fixture.persisted_row().await;
+        let events = fixture
+            .store
+            .sandbox_events(&current.id, 0, 100)
+            .await
+            .unwrap();
+        let result = receipt
+            .publish(&fixture.store, &fixture.custody, &rollback, cause, &at)
+            .await
+            .unwrap();
+        let after = fixture.readback().await;
+        let after_events = fixture
+            .store
+            .sandbox_events(&current.id, 0, 100)
+            .await
+            .unwrap();
+        assert_eq!(after.lifecycle.home_restore.as_deref(), Some(&restore));
+        assert_eq!(after.operation_lease(), Some(&rollback.lease));
+        match pin {
+            Pin::Unfinished | Pin::CompletedHere => {
+                assert_eq!(result, Confirmed::Superseded);
+                assert_eq!(after.status, SandboxStatus::Reviving);
+                assert_eq!(fixture.persisted_row().await, before);
+                assert_eq!(after_events, events);
+            }
+            Pin::CompletedEarlier => {
+                assert_eq!(result, Confirmed::Applied(()));
+                assert_eq!(after.status, SandboxStatus::Paused);
+                assert_eq!(after.lifecycle.home, current.lifecycle.home);
+                assert_eq!(
+                    after.retained_runtime_binding(),
+                    current.retained_runtime_binding()
+                );
+                let [terminal] = after_events.strip_prefix(events.as_slice()).unwrap() else {
+                    panic!("expected one Revive rollback event");
+                };
+                assert_eq!(
+                    terminal.kind,
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Reviving,
+                        to: SandboxStatus::Paused,
+                    }
+                );
+            }
+        }
+        database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn restore_pin_after_reopen_reply_fences_revive_publication() {
+    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+
+    let (client, database) = database().await;
+    let fixture = ReviveFixture::new(&database, &client, None).await;
+    let worker = retained_worker(fixture.store.clone(), fixture.adapter.clone()).await;
+    let ctx = &fixture.admitted;
+    let receipt = Box::pin(retained_fixture_scope(
+        &fixture.store,
+        ctx,
+        "fixture-version",
+        Box::pin(worker.execute_retained_revive(&fixture.store, ctx, None, &fixture.custody)),
+    ))
+    .await
+    .unwrap_or_else(|_| panic!("the original Revive must receive a confirmed Reopen reply"));
+    assert_eq!(fixture.adapter.reopen_calls(), 1);
+
+    let now = fixture
+        .store
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let at = layer2_core::now_rfc3339();
+    let restore = fixture.install_restore_pin(Pin::Unfinished, ctx, &at).await;
+    let before = fixture.persisted_row().await;
+    let events = fixture
+        .store
+        .sandbox_events(&ctx.sandbox_id, 0, 100)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        Box::pin(receipt.publish(&fixture.store, ctx, now, &at))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    let result = fixture.readback().await;
+    assert_eq!(result.status, SandboxStatus::Reviving);
+    assert_eq!(result.lifecycle.home_restore.as_deref(), Some(&restore));
+    assert_eq!(fixture.persisted_row().await, before);
+    assert_eq!(
+        fixture
+            .store
+            .sandbox_events(&ctx.sandbox_id, 0, 100)
+            .await
+            .unwrap(),
+        events
+    );
+    assert_eq!(fixture.adapter.reopen_calls(), 1);
+    database.drop().await.unwrap();
 }
 
 #[tokio::test]

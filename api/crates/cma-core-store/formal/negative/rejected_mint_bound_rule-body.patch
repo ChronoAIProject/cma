@@ -1,0 +1,4 @@
+--- a/src/retained_provider_readback/rejected_mint_rules.rs
++++ b/src/retained_provider_readback/rejected_mint_rules.rs
+@@ -42,1 +41,0 @@
+-        && mint.owners.0 == mint.owners.1

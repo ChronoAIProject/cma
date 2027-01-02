@@ -1,0 +1,11 @@
+--- a/src/retained_provider_readback/revive_rollback_terminal_spec.rs
++++ b/src/retained_provider_readback/revive_rollback_terminal_spec.rs
+@@ -72,5 +72,5 @@
+         ReviveIssuanceDisposition::Accepted { provider_identity, provider_key_id } =>
+-            target == Some((generation, ReviveRollbackRevocation::Key {
+-                provider_identity, provider_key_id,
+-            })),
++            target matches Some((_, ReviveRollbackRevocation::Key {
++                provider_identity: issuer, provider_key_id: key,
++            })) && issuer == provider_identity && key == provider_key_id,
+         ReviveIssuanceDisposition::Unknown { mint_op_id, provider_identity, request_digest } =>

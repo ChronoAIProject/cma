@@ -423,15 +423,13 @@ impl MongoSandboxStore {
         paused: &layer2_core::sandbox::Sandbox,
         remove_workspace: bool,
     ) -> layer2_core::sandbox::Agent {
-        use crate::store::sandbox_maintenance::mongo_integration_tests::{
-            insert_agent, ready_agent,
-        };
+        use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
         use crate::store::sandbox_mongo_integration_tests::ready_workspace;
         use layer2_core::sandbox::store::{
-            AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentStore,
+            AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentLogStore, AgentStore,
             WorkspaceAdmissionStore, WorkspaceStore, WorktreeStore,
         };
-        use layer2_core::sandbox::{AgentStatus, Worktree, WorktreeStatus};
+        use layer2_core::sandbox::{AgentLogKind, AgentStatus, Worktree, WorktreeStatus};
 
         let at = layer2_core::now_rfc3339();
         let workspace = ready_workspace(paused, "wks_offline_remove", "offline-remove");
@@ -439,7 +437,7 @@ impl MongoSandboxStore {
         let mut agent = ready_agent(paused, "agt_offline_remove");
         agent.workspace_id = workspace.id.clone();
         agent.status = AgentStatus::Paused;
-        agent.hydrate_operation_fence(27);
+        agent.conversation.last_seq = 0;
         self.create_worktree(Worktree {
             id: agent.worktree_id.clone(),
             workspace_id: workspace.id.clone(),
@@ -455,12 +453,36 @@ impl MongoSandboxStore {
         })
         .await
         .unwrap();
-        insert_agent(self, &agent, &at).await;
+        self.create_agent(agent.clone()).await.unwrap();
+        // Delete checks the complete history from the original Created entry.
+        let created = self
+            .append_agent_log(
+                &agent.id,
+                at.clone(),
+                AgentLogKind::Created {
+                    workspace_id: agent.workspace_id.clone(),
+                    worktree_id: agent.worktree_id.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        let opened = self
+            .append_agent_log(
+                &agent.id,
+                at.clone(),
+                AgentLogKind::ConversationOpened {
+                    conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                    runtime_generation: agent.conversation.runtime_generation.unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!((created.seq, opened.seq), (1, 2));
         let written = self
             .agents
             .update_one(
                 doc! {"_id": agent.id.as_str()},
-                doc! {"$set": {"startup_open_payload": {
+                doc! {"$set": {"op_lease": {"op_fence": 27_i64}, "startup_open_payload": {
                     "rt_op_id": "c".repeat(64),
                     "resources": {"agent_id": agent.id.as_str(), "worktree": {
                         "workspace": &workspace.name, "name": "wt-1",
@@ -470,6 +492,9 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         assert_eq!(written.matched_count, 1);
+        let agent = self.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(agent.operation_fence(), 27);
+        assert_eq!(agent.conversation.last_seq, 2);
 
         if remove_workspace {
             self.begin_workspace_removal(&workspace.id, &workspace.owner, at)

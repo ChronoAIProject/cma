@@ -5,6 +5,8 @@ use crate::agent_sandbox::model::dns_label;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::std_specs::hash::{hash_set_inv, lemma_hash_set_insert_ensures_if_obeys_deep_eq};
+#[cfg(verus_keep_ghost)]
 include!("runtime_bootstrap_spec.rs");
 
 pub const RUNTIME_BOOTSTRAP_LABEL: &str = "dev.chrono.cma.runtime-bootstrap";
@@ -205,32 +207,141 @@ fn commit_id(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// A Reopened outcome carries the conversation. A fault carries only its slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReopenOutcome<'a> {
+    Reopened(&'a str, &'a str),
+    AgentFault(&'a str),
+}
+
+/// Rule — Require the exact fence and operation, then one ordered reply
+/// per distinct requested slot. A successful reply must keep its conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures reopen_batch_receipt_result(request, reply, slots, outcomes, accepted)))]
+pub fn reopen_batch_receipt(
+    request: (u64, &str),
+    reply: (u64, &str),
+    slots: &[(&str, &str)],
+    outcomes: &[ReopenOutcome<'_>],
+) -> bool {
+    if request.0 != reply.0 || request.1 != reply.1 || slots.len() != outcomes.len() {
+        return false;
+    }
+    let mut seen = HashSet::<String>::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            request.0 == reply.0, request.1@ == reply.1@,
+            index <= slots.len(), slots.len() == outcomes.len(),
+            hash_set_inv(&seen),
+            forall |key: Seq<char>| #[trigger] seen.deep_view().contains(key)
+                <==> exists |i: int| 0 <= i < index && (#[trigger] slots@[i]).0@ == key,
+            forall |i: int| 0 <= i < index
+                ==> reopen_outcome_matches(#[trigger] slots@[i], outcomes@[i]),
+            forall |i: int, j: int| #![trigger slots@[i], slots@[j]]
+                0 <= i < j < index ==> slots@[i].0@ != slots@[j].0@,
+        decreases slots.len() - index,
+    ))]
+    while index < slots.len() {
+        let slot = slots[index];
+        let key = slot.0.to_owned();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost previous = seen;
+            let ghost previous_keys = seen.deep_view();
+            let ghost prior_key = key;
+        }
+        let inserted = seen.insert(key);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(vstd::laws_eq::obeys_deep_eq::<String>()) by {
+                reveal(vstd::laws_eq::obeys_deep_eq);
+            }
+            lemma_hash_set_insert_ensures_if_obeys_deep_eq(&previous, &seen, prior_key, inserted);
+        }
+        if !inserted {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(previous_keys.contains(slot.0@));
+                let earlier = choose |i: int| 0 <= i < index
+                    && (#[trigger] slots@[i]).0@ == slot.0@;
+                assert(slots@[earlier].0@ == slots@[index as int].0@);
+            }
+            return false;
+        }
+        let matches = match outcomes[index] {
+            ReopenOutcome::Reopened(agent, conversation) => {
+                agent == slot.0 && conversation == slot.1
+            }
+            ReopenOutcome::AgentFault(agent) => agent == slot.0,
+        };
+        if !matches {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!reopen_outcome_matches(slots@[index as int], outcomes@[index as int]));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(reopen_outcome_matches(slots@[index as int], outcomes@[index as int]));
+            assert forall |key: Seq<char>| #[trigger] seen.deep_view().contains(key)
+                == (exists |i: int| 0 <= i <= index && (#[trigger] slots@[i]).0@ == key) by {
+                if key == slot.0@ {
+                    assert(slots@[index as int].0@ == key);
+                } else if seen.deep_view().contains(key) {
+                    assert(previous_keys.contains(key));
+                } else if exists |i: int| 0 <= i <= index && (#[trigger] slots@[i]).0@ == key {
+                    let i = choose |i: int| 0 <= i <= index && (#[trigger] slots@[i]).0@ == key;
+                    assert(i < index);
+                    assert(previous_keys.contains(key));
+                }
+            }
+            assert forall |i: int, j: int| #![trigger slots@[i], slots@[j]]
+                0 <= i < j <= index implies slots@[i].0@ != slots@[j].0@ by {
+                if j == index {
+                    assert(previous_keys.contains(slots@[i].0@));
+                    assert(!previous_keys.contains(slot.0@));
+                }
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Admit exactly one ordered receipt for each retained slot and conversation.
+// formal: core — Project the original wire fence, operation, ordered slots and outcome variants. | runtime_bootstrap::reopen_batch_receipt
 pub fn validate_reopen_batch_receipt(
     request: &RestoreAndReopenBatchRequest,
     response: &RestoreAndReopenBatchResponse,
 ) -> Result<()> {
-    let receipt = &response.receipt;
-    let mut slots = HashSet::new();
-    if response.authority_fence != request.authority_fence
-        || receipt.rt_op_id != request.request.rt_op_id
-        || receipt.agents.len() != request.request.agents.len()
-        || request
-            .request
-            .agents
-            .iter()
-            .zip(&receipt.agents)
-            .any(|(agent, outcome)| {
-                !slots.insert(&agent.agent_id)
-                    || match outcome {
-                        AgentReopenOutcome::Reopened(reopened) => {
-                            reopened.agent_id != agent.agent_id
-                                || reopened.conversation_id != agent.conversation_id
-                        }
-                        AgentReopenOutcome::AgentFault(fault) => fault.agent_id != agent.agent_id,
-                    }
-            })
-    {
+    let slots = request
+        .request
+        .agents
+        .iter()
+        .map(|agent| (agent.agent_id.as_str(), agent.conversation_id.0.as_ref()))
+        .collect::<Vec<_>>();
+    let outcomes = response
+        .receipt
+        .agents
+        .iter()
+        .map(|outcome| match outcome {
+            AgentReopenOutcome::Reopened(reopened) => ReopenOutcome::Reopened(
+                reopened.agent_id.as_str(),
+                reopened.conversation_id.0.as_ref(),
+            ),
+            AgentReopenOutcome::AgentFault(fault) => {
+                ReopenOutcome::AgentFault(fault.agent_id.as_str())
+            }
+        })
+        .collect::<Vec<_>>();
+    if !reopen_batch_receipt(
+        (request.authority_fence, &request.request.rt_op_id),
+        (response.authority_fence, &response.receipt.rt_op_id),
+        &slots,
+        &outcomes,
+    ) {
         return Err(AdapterError::Rejected(
             "runtime reopen receipt does not match the admitted batch".into(),
         ));
