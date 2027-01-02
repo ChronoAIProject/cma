@@ -171,26 +171,9 @@ pub(super) async fn apply(
         message
     });
     let binding = request.binding_for(&command.envelope.command_id, &response)?;
-    let mut cancel = if let Some(deadline) = cancel_deadline {
-        let dispatch = response
-            .work
-            .dispatch
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        let effect =
-            DeterministicKeyTree::new(agent.id.as_str(), binding.command_id.as_str(), cancel_fence)
-                .supervisor_operation_key("cancel_turn");
-        Some(doc! {
-            "op_key": effect.as_str(),
-            "fence": signed(cancel_fence, "cancel fence").map_err(|_| CommandLedgerError::Corrupt)?,
-            "turn_sequence": signed(dispatch.turn_sequence, "cancel turn").map_err(|_| CommandLedgerError::Corrupt)?,
-            "runtime_generation": signed(dispatch.runtime_generation, "cancel generation")
-                .map_err(|_| CommandLedgerError::Corrupt)?,
-            "deadline": deadline,
-        })
-    } else {
-        None
-    };
+    let mut cancel = cancel_deadline
+        .map(|deadline| cancel_document(&agent, &binding, &response, cancel_fence, deadline))
+        .transpose()?;
     if let Some(stop) = stop {
         if !stop.fence(store, &parent, session).await? {
             return Ok((TargetedControlInspection::NotAdmitted, None));
@@ -226,6 +209,32 @@ pub(super) async fn apply(
         TargetedControlInspection::Existing(Box::new(result)),
         message,
     ))
+}
+
+// formal: blocked — Render the existing targeted cancellation receipt from the original response dispatch. | MongoDB BSON and key derivation | Both ordinary and explicit Stop admission use this exact encoder. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::plain_stop_tests::plain_stop_keeps_the_admitted_response_and_turn
+pub(super) fn cancel_document(
+    agent: &layer2_core::sandbox::Agent,
+    binding: &TargetedControlBinding,
+    response: &AdmittedAgentCommand,
+    cancel_fence: u64,
+    deadline: &str,
+) -> Result<Document, CommandLedgerError> {
+    let dispatch = response
+        .work
+        .dispatch
+        .as_ref()
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let effect =
+        DeterministicKeyTree::new(agent.id.as_str(), binding.command_id.as_str(), cancel_fence)
+            .supervisor_operation_key("cancel_turn");
+    Ok(doc! {
+        "op_key": effect.as_str(),
+        "fence": signed(cancel_fence, "cancel fence").map_err(|_| CommandLedgerError::Corrupt)?,
+        "turn_sequence": signed(dispatch.turn_sequence, "cancel turn").map_err(|_| CommandLedgerError::Corrupt)?,
+        "runtime_generation": signed(dispatch.runtime_generation, "cancel generation")
+            .map_err(|_| CommandLedgerError::Corrupt)?,
+        "deadline": deadline,
+    })
 }
 
 pub(in crate::store::agent_commands) fn binding(

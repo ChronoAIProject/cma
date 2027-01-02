@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -71,3 +71,3 @@
+     if source_kind is SendMessage && (status is Queued || status is InProgress || status is WaitingAction)
+-        && !guild_launch && dispatch == Some(target) {
++        && !guild_launch && dispatch.is_some() {
+         bound == response_id

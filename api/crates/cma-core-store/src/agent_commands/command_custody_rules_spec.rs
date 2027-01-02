@@ -51,4 +51,35 @@ pub open spec fn single_park_answer<F: FnOnce() -> bool>(answer: F) -> bool {
     !(answer.ensures((), true) && answer.ensures((), false))
 }
 
+pub open spec fn plain_interrupt_target_rule(
+    kind: AgentOperationKind, source: AgentSourceKind, person_owned: bool,
+    turn: Option<u64>, generation: Option<u64>, target: Option<(u64, u64)>,
+) -> bool {
+    if kind is Interrupt && person_owned && (source is UserInterface || source is Api)
+        && turn.is_some() && generation.is_some()
+        && turn.unwrap() > 0 && generation.unwrap() > 0 {
+        target == Some((turn.unwrap(), generation.unwrap()))
+    } else {
+        target.is_none()
+    }
+}
+
+pub open spec fn plain_interrupt_response_rule<Id>(
+    target: (u64, u64), source_kind: AgentOperationKind, status: AgentResponseStatus,
+    guild_launch: bool, response_id: Option<Id>, dispatch: Option<(u64, u64)>, bound: Option<Id>,
+) -> bool {
+    if source_kind is SendMessage && (status is Queued || status is InProgress || status is WaitingAction)
+        && !guild_launch && dispatch == Some(target) {
+        bound == response_id
+    } else {
+        bound.is_none()
+    }
+}
+
+pub open spec fn interrupt_generation_rule(
+    retained: Option<u64>, current: Option<u64>, matches: bool,
+) -> bool {
+    matches <==> retained.is_none() || retained == current
+}
+
 }

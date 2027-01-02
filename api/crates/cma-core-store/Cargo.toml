@@ -6459,6 +6459,9 @@ items = [
     "agent_commands::command_custody_rules::interrupt_claimed",
     "agent_commands::command_custody_rules::launch_reservation_admitted",
     "agent_commands::command_custody_rules::reconciliation_unchanged",
+    "agent_commands::command_custody_rules::plain_interrupt_target",
+    "agent_commands::command_custody_rules::plain_interrupt_response",
+    "agent_commands::command_custody_rules::interrupt_generation_matches",
 ]
 
 [[package.metadata.cma.does]]

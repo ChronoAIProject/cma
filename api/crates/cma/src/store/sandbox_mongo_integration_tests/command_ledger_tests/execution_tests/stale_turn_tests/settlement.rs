@@ -102,7 +102,7 @@ async fn exercise_settlement(
         Some((earlier_rows, false)),
     )
     .await;
-    if race == Some(Race::ConfirmedStop) {
+    if matches!(race, Some(Race::ConfirmedStop { .. })) {
         let mut updated = agent.clone();
         updated.capabilities = RuntimeCapabilities::new([
             RuntimeCapability::Conversation,
@@ -284,7 +284,7 @@ async fn exercise_settlement(
             source: source(final_cursor),
         },
     };
-    if race == Some(Race::ConfirmedStop) {
+    if let Some(Race::ConfirmedStop { plain }) = race {
         Box::pin(requested_stop::settle(
             &store,
             &scan,
@@ -293,6 +293,7 @@ async fn exercise_settlement(
             &evidence.snapshot.agent,
             &parent,
             &first,
+            plain,
         ))
         .await;
         client.database(&name).drop().await.unwrap();

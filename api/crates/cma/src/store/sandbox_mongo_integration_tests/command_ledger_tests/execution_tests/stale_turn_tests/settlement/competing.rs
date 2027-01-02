@@ -9,7 +9,7 @@ pub(super) enum Race {
     Canonical,
     Checkpoint,
     Interrupt,
-    ConfirmedStop,
+    ConfirmedStop { plain: bool },
     Successor,
 }
 
@@ -181,7 +181,7 @@ impl Competition<'_> {
                 AgentResponseStatus::Completed,
                 Some(TurnStopReason::EndTurn),
             ),
-            Race::Checkpoint | Race::ConfirmedStop => unreachable!(),
+            Race::Checkpoint | Race::ConfirmedStop { .. } => unreachable!(),
         };
         if let Some(stop_reason) = stop_reason {
             assert!(after_refusal.is_empty());

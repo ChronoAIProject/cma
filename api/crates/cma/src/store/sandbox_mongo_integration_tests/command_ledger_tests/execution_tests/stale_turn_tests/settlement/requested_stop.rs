@@ -8,7 +8,20 @@ async fn a_sealed_stop_releases_both_commands_once() {
         false,
         EARLIER_ROWS,
         None,
-        Some(Race::ConfirmedStop),
+        Some(Race::ConfirmedStop { plain: false }),
+        false,
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn a_sealed_plain_stop_releases_both_commands_once() {
+    Box::pin(exercise_settlement(
+        false,
+        EARLIER_ROWS,
+        None,
+        Some(Race::ConfirmedStop { plain: true }),
         false,
     ))
     .await;
@@ -22,6 +35,7 @@ pub(super) async fn settle(
     agent: &Agent,
     parent: &Sandbox,
     first: &AdmittedAgentCommand,
+    plain: bool,
 ) {
     let mut command = live_request(agent, parent, "sealed-stop");
     command.envelope.command = AgentCommand::Interrupt;
@@ -32,22 +46,29 @@ pub(super) async fn settle(
     audit.capability = layer2_core::resource_access::ResourceCapability::OperateAgent;
     audit.observations[0].capabilities = vec![audit.capability];
     command.admission_audit = Some(audit);
-    let stop = store
-        .reserve_targeted_control(TargetedControlReservation {
-            command,
-            target: TargetedResponse {
-                response_id: first.receipt.response_id.clone().unwrap(),
-                turn_sequence: agent.conversation.active_turn.unwrap(),
-            },
-            observed_agent_revision: agent.revision,
-            revision_policy: Default::default(),
-            agent_created_at: agent.created_at.clone(),
-            retry_deadline: None,
-        })
-        .await
-        .unwrap()
-        .binding
-        .command_id;
+    let stop = if plain {
+        record(store.reserve_command(command).await.unwrap())
+            .receipt
+            .envelope
+            .command_id
+    } else {
+        store
+            .reserve_targeted_control(TargetedControlReservation {
+                command,
+                target: TargetedResponse {
+                    response_id: first.receipt.response_id.clone().unwrap(),
+                    turn_sequence: agent.conversation.active_turn.unwrap(),
+                },
+                observed_agent_revision: agent.revision,
+                revision_policy: Default::default(),
+                agent_created_at: agent.created_at.clone(),
+                retry_deadline: None,
+            })
+            .await
+            .unwrap()
+            .binding
+            .command_id
+    };
     let input = ConversationInputSender::spawn(2, |_| async { Ok(()) });
     let (execution, writes) = fixture_interruptible_command_execution(store, agent, input);
     let worker = AgentCommandWorker::new(store.clone(), execution, "stop-worker".into()).unwrap();

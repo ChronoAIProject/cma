@@ -1,0 +1,6 @@
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -86,3 +86,2 @@
+     if !matches!(kind, AgentOperationKind::Interrupt)
+-        || !person_owned
+         || !matches!(

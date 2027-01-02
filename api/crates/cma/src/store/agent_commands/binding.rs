@@ -421,7 +421,7 @@ pub(in crate::store) async fn bind(
         }
     };
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
-        super::targeted_control::validate_retained_cancel(&row, &command)?;
+        super::targeted_control::validate_cancel_dispatch(&row, &command, current)?;
     }
     let cancel = row.get_document("turn_cancel").ok();
     let reservation_marker = cancel.is_some_and(|row| row.contains_key("credit_stop"));

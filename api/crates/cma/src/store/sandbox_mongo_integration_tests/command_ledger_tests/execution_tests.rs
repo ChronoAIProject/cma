@@ -51,6 +51,7 @@ mod interrupt_readiness_tests;
 mod legacy_session_ceilings_tests;
 mod operator_stop_execution_tests;
 mod ownership_tests;
+mod plain_stop_tests;
 mod queued_turn_contention_tests;
 mod session_ceilings_tests;
 mod stale_turn_tests;

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -111,3 +111,3 @@
+     let current = match dispatch {
+-        Some((turn, generation)) => turn == target.0 && generation == target.1,
++        Some(_) => true,
+         None => false,

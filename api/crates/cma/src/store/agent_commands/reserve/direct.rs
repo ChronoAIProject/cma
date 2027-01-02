@@ -1,6 +1,7 @@
 //! Single-transaction personal-owner command reservation:
 //! RTT 1: batched lineage/standing/claim/ledger read (overlapped with read-only
 //!        linearizable standing and immutable custody confirmation)
+//! A Stop of an active response also reads that response on the same session.
 //! RTT 2: ordered bulkWrite fencing the Agent, advancing order, inserting
 //!        audit + command + outer claim (no owner-wide write lock)
 //! RTT 3: `commitTransaction`
@@ -352,7 +353,7 @@ async fn apply_once(
     let record = reservation
         .record(order, agent.conversation.last_seq, target_turn)
         .map_err(|_| DirectError::Fallback)?;
-    let first = match super::prepare_insert(
+    let mut first = match super::prepare_insert(
         store,
         &loaded.agent_row,
         &loaded.parent_row,
@@ -367,6 +368,15 @@ async fn apply_once(
         Err(ApplyError::Driver(error)) => return Err(DirectError::Driver(error)),
         Err(ApplyError::Domain(_)) => return Err(DirectError::Fallback),
     };
+    let response_fence = match super::super::targeted_control::bind_plain_interrupt(
+        store, &reservation, &agent, &record, &mut first.command, session,
+    )
+    .await
+    {
+        Ok(fence) => fence,
+        Err(ApplyError::Driver(error)) => return Err(DirectError::Driver(error)),
+        Err(ApplyError::Domain(_)) => return Err(DirectError::Fallback),
+    };
     let claim_doc = completed_claim_document(&request.claim, request.outcome.clone())
         .map_err(|_| DirectError::Fallback)?;
     match bulk_write::commit_writes(
@@ -375,7 +385,7 @@ async fn apply_once(
             agent_id: agent.id.as_str(),
             agent_fence,
             parent_fence,
-            response_fence: None,
+            response_fence: response_fence.as_ref(),
             order_write,
             first,
             replacement: None,

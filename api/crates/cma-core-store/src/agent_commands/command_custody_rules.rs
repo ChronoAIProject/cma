@@ -1,5 +1,10 @@
 //! Decide who may claim, reserve or reconcile a stored Agent command.
 
+use cma_conversation_types::sandbox::{
+    agent_io::{AgentResponseStatus, AgentSourceKind},
+    AgentOperationKind,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -67,4 +72,67 @@ pub fn reconciliation_unchanged<F: FnOnce() -> bool, G: FnOnce() -> bool>(
     unchecked: G,
 ) -> bool {
     !dispatched || ended || (parked() && !unchecked())
+}
+
+// Rule — An ordinary person-owned API or page Interrupt can bind only the running turn of the current Runtime generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures plain_interrupt_target_rule(kind, source, person_owned, turn, generation, target)))]
+pub fn plain_interrupt_target(
+    kind: AgentOperationKind,
+    source: AgentSourceKind,
+    person_owned: bool,
+    turn: Option<u64>,
+    generation: Option<u64>,
+) -> Option<(u64, u64)> {
+    if !matches!(kind, AgentOperationKind::Interrupt)
+        || !person_owned
+        || !matches!(
+            source,
+            AgentSourceKind::UserInterface | AgentSourceKind::Api
+        )
+    {
+        return None;
+    }
+    match (turn, generation) {
+        (Some(turn), Some(generation)) if turn > 0 && generation > 0 => Some((turn, generation)),
+        _ => None,
+    }
+}
+
+// Rule — Bind only a nonterminal ordinary response of the exact running turn and generation, with its original response identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(bound => ensures plain_interrupt_response_rule(target, source_kind, status, guild_launch, response_id, dispatch, bound)))]
+pub fn plain_interrupt_response<Id: Copy>(
+    target: (u64, u64),
+    source_kind: AgentOperationKind,
+    status: AgentResponseStatus,
+    guild_launch: bool,
+    response_id: Option<Id>,
+    dispatch: Option<(u64, u64)>,
+) -> Option<Id> {
+    let current = match dispatch {
+        Some((turn, generation)) => turn == target.0 && generation == target.1,
+        None => false,
+    };
+    if matches!(source_kind, AgentOperationKind::SendMessage)
+        && matches!(
+            status,
+            AgentResponseStatus::Queued
+                | AgentResponseStatus::InProgress
+                | AgentResponseStatus::WaitingAction
+        )
+        && !guild_launch
+        && current
+    {
+        response_id
+    } else {
+        None
+    }
+}
+
+// Rule — A retained cancel can dispatch only on its recorded Runtime generation. An ordinary command without that sidecar keeps its existing route.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures interrupt_generation_rule(retained, current, matches)))]
+pub fn interrupt_generation_matches(retained: Option<u64>, current: Option<u64>) -> bool {
+    match retained {
+        None => true,
+        Some(generation) => current == Some(generation),
+    }
 }

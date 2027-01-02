@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    if kind is Interrupt && person_owned && (source is UserInterface || source is Api)
++    if kind is Interrupt && (source is UserInterface || source is Api)
+         && turn.is_some() && generation.is_some()

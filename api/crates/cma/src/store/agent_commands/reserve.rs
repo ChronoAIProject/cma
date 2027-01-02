@@ -585,6 +585,7 @@ async fn apply_reservation(
         session,
     )
     .await?;
+    let plain_response_fence;
     let response_fence = if let ReservationGuard::Control {
         binding,
         cancel,
@@ -613,6 +614,12 @@ async fn apply_reservation(
             );
         }
         Some(response_fence)
+    } else if matches!(guard, ReservationGuard::Exact) {
+        plain_response_fence = super::targeted_control::bind_plain_interrupt(
+            store, request, &agent, &record, &mut first.command, session,
+        )
+        .await?;
+        plain_response_fence.as_ref()
     } else {
         None
     };

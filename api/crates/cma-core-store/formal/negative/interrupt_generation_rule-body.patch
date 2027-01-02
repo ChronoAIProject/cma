@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -131,3 +131,3 @@
+         None => true,
+-        Some(generation) => current == Some(generation),
++        Some(_) => true,
+     }

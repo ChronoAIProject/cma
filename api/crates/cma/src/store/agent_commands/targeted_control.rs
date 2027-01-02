@@ -26,6 +26,8 @@ pub(super) use apply::binding;
 mod credit_stop;
 pub(super) use credit_stop::retained_credit_stop;
 mod fences;
+mod plain;
+pub(super) use plain::bind_plain_interrupt;
 mod publication;
 pub(super) use publication::recover_missed_interrupt;
 pub(in crate::store) use publication::settle_published_interrupt;
@@ -110,6 +112,25 @@ pub(super) fn validate_retained_cancel(
 ) -> Result<(), CommandLedgerError> {
     if let Some((binding, authority)) = read_turn_cancel(row, control)? {
         saved_outcome(row, control, &binding, &authority)?;
+    }
+    Ok(())
+}
+
+// formal: blocked — Read the retained cancellation receipt and check the original Runtime generation before binding a dispatch. | BSON | The same generation rule accepts a missing legacy sidecar or an exact current generation. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::plain_stop_tests::plain_stop_keeps_the_admitted_response_and_turn
+pub(super) fn validate_cancel_dispatch(
+    row: &Document,
+    command: &AdmittedAgentCommand,
+    agent: &Agent,
+) -> Result<(), CommandLedgerError> {
+    let cancel = read_turn_cancel(row, command)?;
+    if let Some((binding, authority)) = &cancel {
+        saved_outcome(row, command, binding, authority)?;
+    }
+    if !cma_core_store::agent_commands::command_custody_rules::interrupt_generation_matches(
+        cancel.map(|(_, authority)| authority.runtime_generation),
+        agent.conversation.runtime_generation,
+    ) {
+        return Err(CommandLedgerError::StaleClaim);
     }
     Ok(())
 }

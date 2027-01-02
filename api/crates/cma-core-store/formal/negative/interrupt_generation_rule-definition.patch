@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    matches <==> retained.is_none() || retained == current
++    matches <==> retained.is_none() || current.is_some()
+ }
