@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -75,3 +75,3 @@
+         && !same_tree
+-        && matches!(previous.refused_fence, Some(refused) if refused < accepted)
++        && matches!(previous.refused_fence, Some(refused) if refused <= accepted)
+     {

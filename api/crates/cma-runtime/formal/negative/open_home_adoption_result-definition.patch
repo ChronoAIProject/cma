@@ -1,0 +1,11 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -81,4 +81,6 @@
+     &&& (action is InspectFinal <==> !overlapped && needs_read && final_inode is None)
+-    &&& (action is MarkPopulated <==> !overlapped && needs_read && exact)
+-    &&& (action is Populate <==> !overlapped && (adoption is None || (needs_read && final_inode is Some && !exact)))
++    &&& (!overlapped && needs_read && exact ==> action is MarkPopulated)
++    &&& (action is MarkPopulated ==> !overlapped && needs_read && final_inode is Some)
++    &&& (!overlapped && adoption is None ==> action is Populate)
++    &&& (action is Populate ==> !overlapped && (adoption is None || (needs_read && final_inode is Some && !exact)))
+ }

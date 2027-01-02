@@ -1,0 +1,11 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -23,1 +23,2 @@
+-    &&& (action is Replace <==> replace)
++    &&& (replace ==> action is Replace)
++    &&& (action is Replace ==> previous is Some)
+@@ -25,2 +26,2 @@
+-    &&& (action is Refuse <==> (previous is None && exact_cleanup)
+-        || (previous is Some && !resume && !reuse && !replace))
++    &&& (action is Refuse <==> ! (action is Replace) && ((previous is None && exact_cleanup)
++        || (previous is Some && !resume && !reuse && !replace)))

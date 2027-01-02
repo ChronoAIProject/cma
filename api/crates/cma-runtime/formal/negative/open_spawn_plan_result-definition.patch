@@ -1,0 +1,6 @@
+--- a/src/start_agent_open_spec.rs
++++ b/src/start_agent_open_spec.rs
+@@ -48,3 +48,2 @@
+     &&& (action is FreshHome <==> pending is Some)
+-    &&& (action matches OpenSpawnPlan::FreshHome(home) ==> Some(home) == pending)
+ }

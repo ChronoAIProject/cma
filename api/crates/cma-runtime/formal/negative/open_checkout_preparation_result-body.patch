@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -110,3 +110,3 @@
+         None if cleanup => ResumeCleanup,
+-        None if registered.is_some() => Publish,
++        None if registered.is_some() => Stage,
+         None if home.is_none() && writer.is_none() && fresh.is_some() => match launch {

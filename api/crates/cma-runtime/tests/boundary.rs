@@ -1896,3 +1896,6 @@ fn archive_output_contract() {
 mod journal_operation;
 #[path = "boundary/journal_receipt.rs"]
 mod journal_receipt;
+
+#[path = "boundary/start_agent_open.rs"]
+mod start_agent_open;

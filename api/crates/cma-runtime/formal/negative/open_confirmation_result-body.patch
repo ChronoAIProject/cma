@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -165,3 +165,3 @@
+         Err((true, error)) => OpenConfirmation::Retry(error),
+-        Err((false, error)) => OpenConfirmation::CleanUp(error),
++        Err((false, error)) => OpenConfirmation::Retry(error),
+     }

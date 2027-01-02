@@ -1,0 +1,7 @@
+--- a/src/start_agent_open.rs
++++ b/src/start_agent_open.rs
+@@ -175,3 +175,3 @@
+ pub fn open_checkout_failure(code: &str, retryable: bool) -> bool {
+-    code == "worktree_add_indeterminate" && !retryable
++    code == "worktree_add_indeterminate" || !retryable
+ }
