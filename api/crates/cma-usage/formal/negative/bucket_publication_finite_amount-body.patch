@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -388,1 +388,1 @@
+-    bits < 0x7ff0_0000_0000_0000 || bits == 0x8000_0000_0000_0000
++    bits < 0x7ff0_0000_0000_0000 || bits == 0

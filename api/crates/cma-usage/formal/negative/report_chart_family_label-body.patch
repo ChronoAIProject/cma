@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -243,1 +243,1 @@
+-        ReportChartFamily::RankedOwner => "chart_owner",
++        ReportChartFamily::RankedOwner => "chart_explicit_owner",

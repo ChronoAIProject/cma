@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -282,1 +282,1 @@
+-    stored == Some(expected)
++    stored.is_none() || stored == Some(expected)

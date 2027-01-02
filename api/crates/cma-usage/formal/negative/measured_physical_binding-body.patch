@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -405,3 +405,3 @@
+ ) -> bool {
+-    measured_binding_scope(actual, expected) && matches!(proof, ProofStatus::Verified)
++    measured_binding_scope(actual, expected)
+ }

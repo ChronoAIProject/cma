@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys.rs
++++ b/src/completeness/retry_keys.rs
+@@ -31,3 +31,3 @@
+     let minute = stored?;
+-    if minute < 0 {
++    if minute <= 0 {
+         return None;

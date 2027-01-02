@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules_spec.rs
++++ b/src/admission_history_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        HistoryReadPlan::AbortAndRetry => result is TransientDriver,
++        HistoryReadPlan::AbortAndRetry => result is TransientDriver || result is CensusFailed,

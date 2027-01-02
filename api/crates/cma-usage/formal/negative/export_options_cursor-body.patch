@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -65,3 +65,3 @@
+     }
+-    let last = count.checked_sub(2).ok_or(MetricsError::Unavailable)?;
++    let last = count.checked_sub(1).ok_or(MetricsError::Unavailable)?;
+     Ok(Some(last))

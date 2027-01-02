@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -86,1 +86,1 @@
+-    matches == (ledger_request_identity(requested) == ledger_request_identity(retained))
++    matches ==> (ledger_request_identity(requested) == ledger_request_identity(retained))

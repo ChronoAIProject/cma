@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -89,1 +89,1 @@
+-    fresh == row.is_none()
++    fresh ==> row.is_none()

@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules_spec.rs
++++ b/src/completeness_delivery_rules_spec.rs
+@@ -49,1 +49,1 @@
+-            release && completeness_retry_delay_rule(seconds, delay),
++            completeness_retry_delay_rule(seconds, delay),

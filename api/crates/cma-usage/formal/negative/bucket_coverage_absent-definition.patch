@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -239,1 +239,1 @@
+-    result <==> !(record_present || digest_present)
++    result ==> !(record_present || digest_present)

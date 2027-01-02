@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -76,1 +76,1 @@
+-    !conflicts.is_empty()
++    conflicts.is_empty()

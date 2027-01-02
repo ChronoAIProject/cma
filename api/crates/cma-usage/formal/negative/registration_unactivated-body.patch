@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -125,1 +125,1 @@
+-    limit.is_none() && !required && !observed
++    limit.is_none() && !required

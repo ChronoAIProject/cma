@@ -1,0 +1,5 @@
+--- a/src/measured_record_rules_spec.rs
++++ b/src/measured_record_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    result == measured_hex_nibble(nibble)
++    (result == measured_hex_nibble(nibble) || result == b'A')

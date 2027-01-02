@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules.rs
++++ b/src/global_admission_rules.rs
+@@ -69,1 +69,1 @@
+-        HomeActivation::Unreadable => GlobalActivation::Refuse,
++        HomeActivation::Unreadable => GlobalActivation::Legacy,

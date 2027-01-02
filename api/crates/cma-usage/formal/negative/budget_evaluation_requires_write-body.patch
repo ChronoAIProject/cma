@@ -1,0 +1,5 @@
+--- a/src/budget_evaluation_rules.rs
++++ b/src/budget_evaluation_rules.rs
+@@ -21,1 +21,1 @@
+-    evaluation.changed() || now.saturating_sub(evaluated_at) >= REFRESH_SECONDS
++    evaluation.changed() || now.saturating_sub(evaluated_at) >= REFRESH_SECONDS + 1

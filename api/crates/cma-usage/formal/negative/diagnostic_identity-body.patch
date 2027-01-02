@@ -1,0 +1,6 @@
+--- a/src/diagnostic_identity.rs
++++ b/src/diagnostic_identity.rs
+@@ -81,3 +81,2 @@
+         && left.sandbox_id == right.sandbox_id
+-        && left.owner_subject == right.owner_subject
+         && same_optional_text(left.pod_name, right.pod_name)

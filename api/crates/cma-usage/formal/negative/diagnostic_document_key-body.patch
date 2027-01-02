@@ -1,0 +1,7 @@
+--- a/src/diagnostic_keys.rs
++++ b/src/diagnostic_keys.rs
+@@ -39,3 +39,3 @@
+ pub fn diagnostic_key(physical: &str) -> String {
+-    let mut key = "diagnostic:".to_owned();
++    let mut key = "diagnostics:".to_owned();
+     key.push_str(physical);

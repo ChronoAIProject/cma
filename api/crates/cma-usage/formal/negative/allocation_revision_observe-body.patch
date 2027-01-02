@@ -1,7 +1,5 @@
 --- a/src/sandbox_metrics/allocation/revision_chain.rs
 +++ b/src/sandbox_metrics/allocation/revision_chain.rs
-@@ -34,3 +34,3 @@
-     ) -> Self {
+@@ -85,1 +85,1 @@
 -        if from >= to || started_at > ended_at || ended_at <= from || started_at >= to {
 +        if from >= to || started_at >= ended_at || ended_at <= from || started_at >= to {
-             return self;

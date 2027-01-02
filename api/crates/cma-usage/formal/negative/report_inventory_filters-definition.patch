@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -98,1 +98,1 @@
+-    matches <==> (report_inventory_status_filter_rule(known, statuses, true)
++    matches ==> (report_inventory_status_filter_rule(known, statuses, true)

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -228,1 +228,1 @@
+-    result <==> left == right
++    result ==> left == right

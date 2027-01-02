@@ -1,0 +1,5 @@
+--- a/src/budget_period_storage_rules_spec.rs
++++ b/src/budget_period_storage_rules_spec.rs
+@@ -6,1 +6,1 @@
+-        BudgetPeriodLayoutField::Int32(value) if value == BUDGET_PERIOD_COUNTER_LAYOUT =>
++        BudgetPeriodLayoutField::Int32(value) if value >= BUDGET_PERIOD_COUNTER_LAYOUT =>

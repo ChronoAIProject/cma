@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -151,1 +151,1 @@
+-        None => position == 0,
++        None => position <= 1,

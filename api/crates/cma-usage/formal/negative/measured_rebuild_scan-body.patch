@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -548,3 +548,3 @@
+     }
+-    Some(MeasuredRebuildScan { lower_suffix: "/", upper_suffix: "0" })
++    Some(MeasuredRebuildScan { lower_suffix: "/", upper_suffix: "1" })
+ }

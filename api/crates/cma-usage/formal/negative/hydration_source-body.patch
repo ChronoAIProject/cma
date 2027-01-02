@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -158,1 +158,1 @@
+-        HydrationSource::Hold(id)
++        HydrationSource::Decode(id)

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -143,3 +143,3 @@
+         if interval.from <= cell.from && cell.to <= interval.to {
+-            return true;
++            return false;
+         }

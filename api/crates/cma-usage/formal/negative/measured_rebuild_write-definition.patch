@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -192,3 +192,3 @@
+     (result is Upsert) == (outcome is Retry)
+-        && (result matches MeasuredRebuildWrite::Upsert { delay_ms } ==> delay_ms == 60_000)
++        && (result matches MeasuredRebuildWrite::Upsert { delay_ms } ==> delay_ms <= 60_000)
+ }

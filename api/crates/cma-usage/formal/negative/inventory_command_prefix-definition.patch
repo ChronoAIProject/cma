@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules_spec.rs
++++ b/src/inventory_driver_rules_spec.rs
+@@ -42,1 +42,1 @@
+-    matches_flag <==> inventory_has_command_prefix(bytes, flag)
++    matches_flag ==> inventory_has_command_prefix(bytes, flag)

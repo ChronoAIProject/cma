@@ -1,0 +1,5 @@
+--- a/src/measured_repair_cli_rules_spec.rs
++++ b/src/measured_repair_cli_rules_spec.rs
+@@ -22,1 +22,1 @@
+-                == (arguments[1], arguments[2], arguments[3], arguments[4], apply),
++                == (arguments[1], arguments[2], arguments[3], arguments[4], preview),

@@ -1,0 +1,5 @@
+--- a/src/budget_baseline_rules.rs
++++ b/src/budget_baseline_rules.rs
+@@ -35,1 +35,1 @@
+-    let value = policy.value_usage(input, output)?;
++    let value = policy.value_usage(output, input)?;

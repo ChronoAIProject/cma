@@ -1,4 +1,4 @@
-use cma_usage::{budget::{BudgetError, BudgetPolicy, OwnerBudget}, daily_available};
+use cma_usage::{budget::{BudgetError, BudgetPolicy, OwnerBudget}, daily_available, daily_read_plan, DailyReadPlan};
 use vstd::prelude::*;
 
 verus! {
@@ -27,6 +27,13 @@ pub fn check_exhausted_and_overflow(policy: &BudgetPolicy, exhausted: &OwnerBudg
     assert(capped == Ok(0u64));
     let invalid = daily_available(overflow, policy);
     assert(invalid == Err(BudgetError::Unavailable));
+}
+
+pub fn check_daily_read_policy(policy: &BudgetPolicy) {
+    let active = daily_read_plan(Some(policy));
+    assert(active matches DailyReadPlan::Read(selected) && selected == policy);
+    let inactive = daily_read_plan(None);
+    assert(inactive is Disabled); // checks daily_read_plan_rule as daily_read_policy with check_daily_read_policy in budget::daily_budget::tests::owner_read_requires_policy_and_keeps_its_exact_fields
 }
 
 }

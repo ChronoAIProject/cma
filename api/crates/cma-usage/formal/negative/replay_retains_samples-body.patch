@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -875,1 +875,1 @@
+-    true
++    false

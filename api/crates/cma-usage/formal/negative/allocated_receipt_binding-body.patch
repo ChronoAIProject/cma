@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -109,1 +109,1 @@
+-        || receipt.digest != event.digest
++        || false

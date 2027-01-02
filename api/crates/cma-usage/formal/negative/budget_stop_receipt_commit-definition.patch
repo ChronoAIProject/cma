@@ -1,0 +1,7 @@
+--- a/src/budget_stop_authority_rules_spec.rs
++++ b/src/budget_stop_authority_rules_spec.rs
+@@ -24,2 +24,2 @@
+-    &&& (result is Retry) == (commit is Retry)
+-    &&& (result is Unavailable) == (commit is Unknown || commit is Failed)
++    &&& (result is Retry) == (commit is Unknown)
++    &&& (result is Unavailable) == (commit is Retry || commit is Failed)

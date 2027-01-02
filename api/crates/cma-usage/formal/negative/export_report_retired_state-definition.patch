@@ -1,0 +1,6 @@
+--- a/src/report_retirement_rules_spec.rs
++++ b/src/report_retirement_rules_spec.rs
+@@ -3,3 +3,2 @@
+ pub open spec fn report_retired_state_rule(kind: SnapshotKind, state: &str) -> bool {
+-    &&& (kind is Retained ==> state@ == "view_retired"@)
+     &&& (!(kind is Retained) ==> state@ == "retired"@)

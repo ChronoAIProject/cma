@@ -1,0 +1,5 @@
+--- a/src/measured_publication_rules.rs
++++ b/src/measured_publication_rules.rs
+@@ -42,1 +42,1 @@
+-                && current.evidence_id == expected.evidence_id
++                && current.evidence_id == current.evidence_id

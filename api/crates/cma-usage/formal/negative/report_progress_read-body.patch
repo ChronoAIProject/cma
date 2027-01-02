@@ -1,7 +1,7 @@
 --- a/src/report_progress_rules.rs
 +++ b/src/report_progress_rules.rs
-@@ -11,3 +11,3 @@
-         Some(value) => value,
--        None => Ok(empty),
-+        None => Err(MetricsError::Unavailable),
+@@ -15,3 +15,3 @@
+     if !has_record_field {
+-        return Ok(empty);
++        return Err(MetricsError::Unavailable);
      }

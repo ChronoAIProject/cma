@@ -1,7 +1,7 @@
 --- a/src/completeness_uuid_spec.rs
 +++ b/src/completeness_uuid_spec.rs
-@@ -12,3 +12,3 @@
- pub open spec fn canonical_v4_uuid_rule(bytes: Seq<u8>, result: bool) -> bool {
+@@ -13,1 +13,3 @@
 -    result <==> bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> uuid_position(i, #[trigger] bytes[i])
-+    (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> uuid_position(i, #[trigger] bytes[i])) ==> result
- }
++    &&& (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> uuid_position(i, #[trigger] bytes[i])) ==> result
++    &&& result ==> bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==>
++        uuid_position(i, #[trigger] bytes[i]) || (i == 14 && bytes[i] == 53)

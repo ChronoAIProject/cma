@@ -1,0 +1,6 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -67,3 +67,2 @@
+ pub open spec fn billing_uuid_value_rule(key_prefix: u128, result: u128) -> bool {
+-    &&& (result >> 76) & 15u128 == 4u128
+     &&& (result >> 62) & 3u128 == 2u128

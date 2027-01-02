@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "budget_stop_source_boundary",
+  "test": "mongo::cached_stop_requires_authority_and_receipt_uses_first_writer_reason"
+}

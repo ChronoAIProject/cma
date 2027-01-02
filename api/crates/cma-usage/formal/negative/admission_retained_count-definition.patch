@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules_spec.rs
++++ b/src/admission_count_rules_spec.rs
+@@ -30,1 +30,1 @@
+-    admission_count_identity(if total >= bound { bound } else { total }, limit, count)
++    count.observed as int <= bound && count.observed as int <= total

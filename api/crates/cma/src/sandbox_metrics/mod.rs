@@ -1,13 +1,18 @@
 //! Background reporting, isolated from Agent/lifecycle transactions.
+#[path = "allocation_maintenance_ports.rs"]
 mod allocation_maintenance;
 mod diagnostics;
 mod measured;
 mod observer;
+#[path = "projection_ports.rs"]
 mod projection;
 mod report;
-mod report_trace;
+#[cfg(test)]
+mod report_trace_tests;
 mod source;
+#[path = "summary_ports.rs"]
 mod summary;
+#[path = "warmer_ports.rs"]
 mod warmer;
 use crate::{config::Config, store::usage_reports::ReportingStore};
 use layer2_core::sandbox_metrics::{MetricsError, MetricsService};

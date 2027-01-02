@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules_spec.rs
++++ b/src/allocation_bucket_read_rules_spec.rs
+@@ -53,1 +53,1 @@
+-    &&& source matches Err(error) ==> result == Err(error)
++    &&& source matches Err(error) ==> result.is_err()

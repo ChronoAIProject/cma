@@ -1,0 +1,4 @@
+--- a/src/report_lifecycle_rules_spec.rs
++++ b/src/report_lifecycle_rules_spec.rs
+@@ -24,1 +23,0 @@
+-    &&& class is Unavailable ==> key@ == "unavailable"@

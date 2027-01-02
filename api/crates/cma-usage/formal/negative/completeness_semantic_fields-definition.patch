@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -181,1 +181,1 @@
+-    result@ == seq!["statement_id", "revision", "previous_statement_digest", "positions"]
++    result@[0] == "statement_id"

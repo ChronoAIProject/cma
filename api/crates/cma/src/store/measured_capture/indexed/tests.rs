@@ -1,5 +1,6 @@
 use super::{model::*, IndexedCustody, MANIFESTS, PROJECTIONS};
 use crate::store::measured_capture::{
+    decode,
     ledger::{FreezeRequest, MeasuredLedger, ReadRequest},
     preview::custody_samples,
     tests::fixture_binding,
@@ -386,7 +387,7 @@ async fn indexed_custody_matches_exhaustive_and_refuses_missing_projection_befor
         .await
         .unwrap()
         .unwrap();
-    let projected = Projection::from_source(1, &source).unwrap();
+    let projected = Projection::from_source(1, &source, decode).unwrap();
     let rows = database.collection::<Document>(PROJECTIONS);
     rows.update_one(
         doc! {"_id": projected.id()},

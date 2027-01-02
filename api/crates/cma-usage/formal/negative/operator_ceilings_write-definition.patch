@@ -1,0 +1,5 @@
+--- a/src/operator_ceilings_rules_spec.rs
++++ b/src/operator_ceilings_rules_spec.rs
+@@ -21,1 +21,1 @@
+-                CeilingsFence::SetRevision(expected) => document_present && revision != 0 && expected == revision,
++                CeilingsFence::SetRevision(expected) => document_present && expected == revision,

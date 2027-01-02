@@ -1,0 +1,13 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -131,3 +131,7 @@
+-    &&& (result is Busy) <==> over_budget || invalid
+-    &&& (result is Empty) <==> !over_budget && !invalid && no_rows
+-    &&& (result is Query) <==> !over_budget && !invalid && !no_rows
++    if over_budget || invalid {
++        result is Busy
++    } else if no_rows {
++        result is Empty
++    } else {
++        true
++    }

@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -260,1 +260,1 @@
+-    outbox_decimal(value).ok_or(TransportError::Invalid)
++    outbox_decimal(value).ok_or(TransportError::Conflict)

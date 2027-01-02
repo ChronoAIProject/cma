@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules.rs
++++ b/src/global_admission_rules.rs
+@@ -143,1 +143,1 @@
+-        || !matches!(reservation, GlobalReservationKind::Legacy)
++        || matches!(reservation, GlobalReservationKind::Legacy)

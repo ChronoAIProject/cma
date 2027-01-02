@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -33,1 +33,1 @@
+-            result matches Ok(seconds) && seconds as int == time as int
++            result.is_ok()

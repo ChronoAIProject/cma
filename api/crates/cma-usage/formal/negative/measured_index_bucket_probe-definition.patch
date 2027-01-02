@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -41,1 +41,1 @@
+-    &&& (limit.is_some() ==> limit.unwrap() as int == leaves as int + 1)
++    &&& (limit.is_some() ==> limit.unwrap() as int >= leaves as int)

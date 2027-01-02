@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -65,1 +65,1 @@
+-    slices
++    Vec::new()

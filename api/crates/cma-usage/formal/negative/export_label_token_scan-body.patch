@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules.rs
++++ b/src/owner_labels/rules.rs
+@@ -127,1 +127,1 @@
+-            return true;
++            return false;

@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -176,1 +176,1 @@
+-    matches!(status, ReportStatus::Ready) && generated.is_none()
++    matches!(status, ReportStatus::Ready) || generated.is_none()

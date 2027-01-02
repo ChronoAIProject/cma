@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -168,1 +168,1 @@
+-    BudgetStopAgentFields { id, owner, runtime_generation, active_turn }
++    BudgetStopAgentFields { id, owner, runtime_generation, active_turn: runtime_generation }

@@ -1,0 +1,5 @@
+--- a/src/report_projection_rules.rs
++++ b/src/report_projection_rules.rs
+@@ -10,1 +10,1 @@
+-    owner_matches && newer && inside_cutoff
++    newer && inside_cutoff

@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -199,1 +199,1 @@
+-    transient || duplicate
++    transient

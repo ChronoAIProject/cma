@@ -1,0 +1,7 @@
+--- a/src/controlled_report_update_spec.rs
++++ b/src/controlled_report_update_spec.rs
+@@ -25,3 +25,3 @@
+             &&& start == before
+-            &&& after == end
++            &&& (after == end || after == start)
+             &&& start < end <= len

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -223,3 +223,3 @@
+         && forall |revision: u64| (#[trigger] result.contains(revision))
+-            == selected_binding_revision(entries, expected, entries.len() as int, revision)
++            ==> selected_binding_revision(entries, expected, entries.len() as int, revision)
+ }

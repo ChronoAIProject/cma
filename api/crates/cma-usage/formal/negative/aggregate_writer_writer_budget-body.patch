@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -11,1 +11,1 @@
+-    let ceiling = if configured <= reserved { configured } else { reserved };
++    let ceiling = if configured >= reserved { configured } else { reserved };

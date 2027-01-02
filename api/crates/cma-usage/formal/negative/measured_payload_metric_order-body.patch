@@ -1,0 +1,5 @@
+--- a/src/measured_payload_rules.rs
++++ b/src/measured_payload_rules.rs
+@@ -53,1 +53,1 @@
+-    (&metrics[0], &metrics[1], &metrics[2])
++    (&metrics[0], &metrics[2], &metrics[1])

@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -67,1 +67,1 @@
+-    &&& (read matches Some(Err(error)) ==> decoded == Err(error))
++    &&& (read matches Some(Err(error)) ==> decoded == Err(error) || decoded == Ok(None))

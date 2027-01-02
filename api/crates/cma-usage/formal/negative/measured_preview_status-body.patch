@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -88,1 +88,1 @@
+-    if intervals == 0 { "no_interval_coverage" } else { "preview" }
++    if intervals == 0 { "preview" } else { "no_interval_coverage" }

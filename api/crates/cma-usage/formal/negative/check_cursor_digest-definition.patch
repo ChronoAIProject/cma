@@ -1,0 +1,7 @@
+--- a/src/usage_delivery_reconciliation_spec.rs
++++ b/src/usage_delivery_reconciliation_spec.rs
+@@ -18,3 +18,3 @@
+     } else {
+-        result == Err(CursorInspectionError::Conflict)
++        result == Err(CursorInspectionError::Conflict) || (retained.is_some() && result == Ok(()))
+     }

@@ -1,0 +1,7 @@
+--- a/src/diagnostic_freshness.rs
++++ b/src/diagnostic_freshness.rs
+@@ -19,3 +19,3 @@
+         None => InfrastructureRead::Unavailable,
+-        Some(Some(observed_at)) if cutoff.saturating_sub(observed_at) <= 90 => {
++        Some(Some(observed_at)) if cutoff.saturating_sub(observed_at) < 90 => {
+             InfrastructureRead::Retain

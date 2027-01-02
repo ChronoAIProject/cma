@@ -1,28 +1,33 @@
 //! A newer source head reads only appended intervals, then replays the exact fold.
 use super::*;
+use crate::allocation_bucket_coverage::{appended_replay, retained_delta_prefix, AppendedReplay};
 
 impl DayBucket {
+    // formal: core — Forward the retained BSON cutoff and revisions after the original source validation. | allocation_bucket_coverage::retained_delta_prefix
     pub fn delta_revision(&self, state: &SandboxUsage, range: Range) -> Result<Option<u64>> {
         // This also enforces identity, baseline and monotonic source metadata.
         // An older projected tail is deliberately not reusable by itself.
         let _complete_projection = self.validate_source(state)?;
-        if range.from < self.day || range.to > self.day + DAY || range.from >= range.to {
-            return Err(MetricsError::Unavailable);
-        }
-        let Some(input) = &self.boundary else {
-            return Ok(None);
-        };
-        if self.complete_lifecycle != state.complete_lifecycle
-            || self.total.projection.continuity.is_none()
-            || self.revision >= state.revision
-            || !input.scope_valid
-            || input.queried_to < self.last_observed_at.min(self.day + DAY)
-        {
-            return Ok(None);
-        }
-        Ok(Some(self.revision))
+        check_bucket_start(self.day, range.from)?;
+        check_bucket_range(
+            Range {
+                from: self.day,
+                to: self.day + DAY,
+            },
+            range,
+        )?;
+        Ok(retained_delta_prefix(
+            (self.complete_lifecycle, state.complete_lifecycle),
+            self.total.projection.continuity.is_some(),
+            self.boundary.as_ref().map(Boundary::source),
+            self.day + DAY,
+            self.last_observed_at,
+            self.revision,
+            state.revision,
+        ))
     }
 
+    // formal: core — Use the proven appended interval action to refuse, reopen the raw read, or run the original allocation fold. | allocation_bucket_coverage::appended_replay
     pub fn project_delta(
         &self,
         state: &SandboxUsage,
@@ -32,24 +37,10 @@ impl DayBucket {
         let revision = self
             .delta_revision(state, range)?
             .ok_or(MetricsError::Unavailable)?;
-        if appended.windows(2).any(|p| p[0].revision >= p[1].revision)
-            || appended.iter().any(|e| {
-                e.sandbox_id != state.sandbox_id
-                    || e.revision <= revision
-                    || e.revision > state.revision
-                    || e.started_at > e.ended_at
-                    || e.ended_at > state.last_observed_at
-            })
-        {
-            return Err(MetricsError::Unavailable);
-        }
-        if appended
-            .iter()
-            .any(|e| e.started_at < self.last_observed_at)
-        {
-            // A source outside the append-only writer contract needs the full
-            // raw fold so overlap/incomplete semantics remain authoritative.
-            return Ok(None);
+        match appended_replay(state, revision, self.last_observed_at, appended) {
+            AppendedReplay::Refuse => return Err(MetricsError::Unavailable),
+            AppendedReplay::FullRead => return Ok(None),
+            AppendedReplay::Replay => (),
         }
         // Supported source writers append at the old watermark. Keep the old
         // prefix in its original revision order and replay with the new tail;

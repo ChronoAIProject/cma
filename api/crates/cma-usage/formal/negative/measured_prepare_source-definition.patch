@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -230,1 +230,1 @@
+-        && expected.namespace@ == actual.namespace@)
++        && expected.epoch@ == actual.epoch@)

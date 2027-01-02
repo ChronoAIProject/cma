@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -389,1 +389,1 @@
+-    if revision < 0 {
++    if revision <= 0 {

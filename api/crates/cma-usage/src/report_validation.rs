@@ -71,7 +71,14 @@ pub fn fits_chart(from: u64, to: u64, canonical: u64, step: u64) -> bool {
         return false;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn chart_bucket_arithmetic(from: u64, to: u64, canonical: u64, step: u64)
+            requires from < to, 0 < canonical <= step
+            ensures from as int / step as int <= (to as int - 1) / step as int,
+        {
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(from as int, to as int - 1, step as int);
+        }
+
         chart_bucket_arithmetic(from, to, canonical, step);
     }
     (to - 1) / step - from / step < 2016
@@ -144,11 +151,39 @@ pub fn report_resolution(range: Range, requested: Option<u64>) -> Result<u64, Qu
     };
     if step < minimum || !allowed_resolution(step) || !step.is_multiple_of(canonical) {
         #[cfg(verus_keep_ghost)]
-        proof! { resolution_witness(range, canonical, index, requested, Err(QueryRefusal::Step(minimum))); }
+        ::vstd::prelude::proof! {
+            proof fn resolution_witness(range: Range, canonical: u64, index: usize, step: Option<u64>,
+                result: Result<u64, QueryRefusal>)
+                requires
+                    canonical == nominal_resolution(range),
+                    first_step(range.from, range.to, canonical, index as int),
+                    result == selected_resolution(step, canonical, index as int),
+                ensures report_resolution_rule(range, step, result),
+            {
+                assert(exists |i: int| #[trigger] first_step(range.from, range.to, canonical, i)
+                    && result == selected_resolution(step, canonical, i));
+            }
+
+            resolution_witness(range, canonical, index, requested, Err(QueryRefusal::Step(minimum)));
+        }
         return Err(QueryRefusal::Step(minimum));
     }
     #[cfg(verus_keep_ghost)]
-    proof! { resolution_witness(range, canonical, index, requested, Ok(step)); }
+    ::vstd::prelude::proof! {
+        proof fn resolution_success_witness(range: Range, canonical: u64, index: usize, step: Option<u64>,
+            result: Result<u64, QueryRefusal>)
+            requires
+                canonical == nominal_resolution(range),
+                first_step(range.from, range.to, canonical, index as int),
+                result == selected_resolution(step, canonical, index as int),
+            ensures report_resolution_rule(range, step, result),
+        {
+            assert(exists |i: int| #[trigger] first_step(range.from, range.to, canonical, i)
+                && result == selected_resolution(step, canonical, i));
+        }
+
+        resolution_success_witness(range, canonical, index, requested, Ok(step));
+    }
     Ok(step)
 }
 
@@ -214,7 +249,7 @@ pub fn no_control(bytes: &[u8]) -> bool {
             || (byte == 0xc2 && i + 1 < bytes.len() && matches!(bytes[i + 1], 0x80..=0x9f))
         {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(control_at(bytes@, i as int)); }
+            ::vstd::prelude::proof! { assert(control_at(bytes@, i as int)); }
             return false;
         }
         i += 1;
@@ -389,11 +424,30 @@ pub fn canonical_status_ranks(ranks: &[u8]) -> Vec<u8> {
     while rank < 9 {
         if contains_rank(ranks, rank) {
             #[cfg(verus_keep_ghost)]
-            proof! { include_rank(ranks@, result@, rank); }
+            ::vstd::prelude::proof! {
+                proof fn include_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
+                    requires rank < 9, status_prefix(ranks, output, rank), ranks.contains(rank), ranks_in_order(output),
+                    ensures status_prefix(ranks, output.push(rank), (rank + 1) as u8), ranks_in_order(output.push(rank)),
+                {
+                    assert forall |r: u8| (#[trigger] output.push(rank).contains(r)) == (r <= rank && ranks.contains(r)) by {
+                        vstd::seq_lib::lemma_seq_contains_after_push(output, rank, r);
+                    }
+                }
+
+                include_rank(ranks@, result@, rank);
+            }
             result.push(rank);
         } else {
             #[cfg(verus_keep_ghost)]
-            proof! { skip_rank(ranks@, result@, rank); }
+            ::vstd::prelude::proof! {
+                proof fn skip_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
+                    requires rank < 9, status_prefix(ranks, output, rank), !ranks.contains(rank),
+                    ensures status_prefix(ranks, output, (rank + 1) as u8),
+                {
+                }
+
+                skip_rank(ranks@, result@, rank);
+            }
         }
         rank += 1;
     }

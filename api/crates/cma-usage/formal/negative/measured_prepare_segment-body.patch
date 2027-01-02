@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -550,1 +550,1 @@
+-    let end = until.unwrap_or(observed).min(proof_until).max(start);
++    let end = until.unwrap_or(observed).max(start);

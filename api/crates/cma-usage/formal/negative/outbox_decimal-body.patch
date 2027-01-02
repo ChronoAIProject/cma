@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules.rs
++++ b/src/usage_outbox_rules.rs
+@@ -104,3 +104,3 @@
+     if bytes.is_empty() || bytes.len() > 19 || (bytes.len() > 1 && bytes[0] == b'0') {
+-        return None;
++        return Some(0);
+     }

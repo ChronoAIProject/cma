@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -51,1 +51,1 @@
+-    &&& out.1 == (exact <= cap)
++    &&& out.1 ==> (exact <= cap)

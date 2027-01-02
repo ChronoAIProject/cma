@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -162,3 +162,3 @@
+ pub fn snapshot_available(invalidated: bool) -> Result<(), SnapshotError> {
+-    if invalidated {
++    if !invalidated {
+         Err(SnapshotError::Unavailable)

@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules_spec.rs
++++ b/src/measured_index_capacity_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& partition.1 as int == second as int % 64
++    &&& partition.1 < 64

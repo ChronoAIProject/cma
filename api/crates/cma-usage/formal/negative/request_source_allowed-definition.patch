@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -93,1 +93,1 @@
+-    allowed == (!(status is Deleted) && sequence <= last_sequence)
++    allowed ==> (!(status is Deleted) && sequence <= last_sequence)

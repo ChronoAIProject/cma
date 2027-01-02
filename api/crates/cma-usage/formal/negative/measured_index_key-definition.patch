@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -101,1 +101,1 @@
+-    key =~= prefix@ + measured_index_key_fields(fields@)
++    key.len() == (prefix@ + measured_index_key_fields(fields@)).len()

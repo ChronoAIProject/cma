@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules.rs
++++ b/src/inventory_snapshot_rules.rs
+@@ -57,1 +57,1 @@
+-        Some(previous) => inventory_key_precedes(previous, key),
++        Some(_) => true,

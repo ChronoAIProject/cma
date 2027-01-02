@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -276,1 +276,1 @@
+-    matched == 0
++    matched <= 1

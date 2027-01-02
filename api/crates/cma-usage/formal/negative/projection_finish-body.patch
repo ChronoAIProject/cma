@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -223,1 +223,1 @@
+-        ProjectCommit::Retry => None,
++        ProjectCommit::Retry => Some(Ok(projected)),

@@ -1,0 +1,7 @@
+--- a/src/usage_lifecycle_fold.rs
++++ b/src/usage_lifecycle_fold.rs
+@@ -28,1 +28,4 @@
++    if event.at.len() == 0 {
++        return Ok(None);
++    }
+     observe(previous, sandbox, event.seq, event.at, false)

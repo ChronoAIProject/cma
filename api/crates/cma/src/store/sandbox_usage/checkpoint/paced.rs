@@ -1,13 +1,29 @@
 //! Spread low-credit checkpoints across the minute using retained payer standing.
 
-use super::{epoch_millis, unavailable, MongoSandboxStore, UsageCheckpointAuthority};
+use super::{
+    authority_projection, read_checkpoint_authority, unavailable, MongoSandboxStore,
+    UsageCheckpointAuthority,
+};
 use cma_usage::sandbox_usage::minute_checkpoint::{paced_cutoff, CHECKPOINT_SECONDS};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use layer2_core::{sandbox::lifecycle::SandboxStatus, sandbox::store::SandboxStoreError};
 use mongodb::bson::doc;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tokio::sync::watch;
+
+fn epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
 
 const SANDBOX_PAGE: usize = 100;
 const CHECKPOINTS_PER_TICK: usize = 24;
@@ -130,14 +146,14 @@ impl MongoSandboxStore {
                     "status": SandboxStatus::Active.as_str(),
                     "_id": {"$gt": &after},
                 })
-                .projection(UsageCheckpointAuthority::projection())
+                .projection(authority_projection())
                 .sort(doc! {"_id": 1})
                 .limit(SANDBOX_PAGE as i64)
                 .await
                 .map_err(unavailable)?;
             let mut count = 0;
             while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
-                let target = UsageCheckpointAuthority::read(&row)?;
+                let target = read_checkpoint_authority(&row)?;
                 after.clone_from(&target.sandbox_id);
                 targets.insert(target.sandbox_id.clone(), target);
                 count += 1;

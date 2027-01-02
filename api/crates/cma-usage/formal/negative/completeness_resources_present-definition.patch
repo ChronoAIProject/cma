@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -151,1 +151,1 @@
+-    !result == ((running && compute.is_none()) || (disk_gib > 0 && home.is_none()))
++    result ==> !((running && compute.is_none()) || (disk_gib > 0 && home.is_none()))

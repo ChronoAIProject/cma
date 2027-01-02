@@ -1,0 +1,4 @@
+--- a/src/report_trace_rules/stages_spec.rs
++++ b/src/report_trace_rules/stages_spec.rs
+@@ -47,1 +46,0 @@
+-    &&& (after.outcome is Complete) <==> succeeded

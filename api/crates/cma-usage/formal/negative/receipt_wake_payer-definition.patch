@@ -1,0 +1,7 @@
+--- a/src/delivery_worker_rules_spec.rs
++++ b/src/delivery_worker_rules_spec.rs
+@@ -64,2 +64,2 @@
+-        result.is_none()
+-    } else {
++        true
++    } else {

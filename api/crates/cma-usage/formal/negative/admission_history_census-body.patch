@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules.rs
++++ b/src/admission_history_rules.rs
+@@ -66,1 +66,1 @@
+-        Err(status) => status,
++        Err(_) => unavailable,

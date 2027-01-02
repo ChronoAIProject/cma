@@ -1,0 +1,5 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -163,1 +163,1 @@
+-                    Ok(text) => result == Ok(text@ == stored_digest@),
++                    Ok(_) => result is Ok,

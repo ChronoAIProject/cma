@@ -1,9 +1,10 @@
 mod legacy_write;
 mod completeness_outcomes;
-mod inventory_linkage;
 mod parent_amounts;
 mod daily_budget;
 mod allocation_midnight;
+mod allocation_bucket_publication_client;
+mod allocation_bucket_coverage_client;
 mod allocation_revision_chain;
 mod completeness_delivery_client;
 mod completeness_prefix_client;
@@ -17,7 +18,6 @@ mod quantize;
 mod projection;
 mod projection_batch;
 mod lifecycle;
-mod inventory_budget;
 mod query_validation;
 mod statement_validation;
 mod measured_claims_client;
@@ -42,9 +42,9 @@ pub fn check_spend_total() {
 }
 
 pub fn check_period() {
-    let actual = period(Some(7), Some(7));
+    let actual = cma_platform::rules::period(Some(7), Some(7));
     assert(actual.is_none());
-    let other = period(Some(7), Some(8));
+    let other = cma_platform::rules::period(Some(7), Some(8));
     assert(other == Some((7, 8)));
 }
 
@@ -653,13 +653,14 @@ pub fn check_owner_policy_limits() {
 }
 
 pub fn check_model_limits() {
-    use cma_usage::budget::{validate_model, BudgetError};
+    use cma_platform::budget::request_model::validate_model;
+    use cma_usage::budget::BudgetError;
     let actual = validate_model("sample", 1_048_577, true);
     assert(actual == Err(BudgetError::InvalidPolicy));
 }
 
 pub fn check_fingerprint() {
-    use cma_usage::budget::valid_fingerprint;
+    use cma_platform::budget::request_model::valid_fingerprint;
     let mut bytes = Vec::new();
     bytes.push(b'G');
     let is_digest = valid_fingerprint(bytes.as_slice());
@@ -667,7 +668,8 @@ pub fn check_fingerprint() {
 }
 
 pub fn check_request_quote() {
-    use cma_usage::budget::{quote_validated, BudgetError, RequestModelPolicy};
+    use cma_platform::budget::request_model::quote_validated;
+    use cma_usage::budget::{BudgetError, RequestModelPolicy};
     let policy = example_policy();
     let model = RequestModelPolicy { model: String::new(), input_overhead_tokens: 4 };
     let actual = quote_validated(&model, &policy, "", 5, 0, "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789");
@@ -921,3 +923,134 @@ mod receipt_query_plan_client;
 mod parent_view_rules_client;
 #[path = "credit_standing_client.rs"]
 mod credit_standing;
+mod usage_export_keys;
+mod visitor_allowance;
+mod measured_payload;
+mod measured_records;
+mod cold_allocation_clock;
+mod retry_keys;
+mod controlled_report_update;
+mod report_submission;
+mod report_diagnostics;
+mod report_snapshot;
+mod report_options;
+mod report_owner_allocation;
+mod report_retirement;
+mod report_view_admission;
+mod report_view_finish;
+mod report_admission;
+mod owner_page_access;
+
+mod owner_labels;
+mod billing_format;
+mod measured_delivery;
+mod measured_discovery;
+mod measured_lease;
+mod measured_bridge;
+mod usage_delivery_reconciliation;
+mod usage_outbox_rules;
+mod allocated_stream_rules;
+mod allocated_projection_rules;
+mod allocated_payload_rules;
+
+
+mod allocated_project_rules;
+mod allocated_inventory_rules;
+mod allocated_capture_rules;
+mod allocated_producer_rules;
+mod allocated_transport_rules;
+mod nyxid_cursor_page_rules;
+mod raw_allocation_rules;
+mod allocation_read_rules;
+mod allocated_delivery_rules;
+mod completeness_delivery_rules;
+mod completeness_backfill_rules;
+mod completeness_publication_rules;
+mod measured_completeness_rules;
+mod measured_freeze_rules;
+mod measured_prepare_rules;
+mod measured_replay_rules;
+mod measured_index_capacity_rules;
+mod measured_index_generation_rules;
+mod measured_index_model_rules;
+mod measured_index_root_rules;
+mod measured_index_reader_rules;
+mod measured_index_writer_rules;
+mod measured_index_backfill_rules;
+mod measured_ledger_rules;
+mod billing_day_rules;
+mod billing_amount_rules;
+mod measured_preview_rules;
+mod measured_transaction_rules;
+mod measured_publication_rules;
+mod measured_repair_cli_rules;
+mod measured_repair_rules;
+mod budget_evaluation_rules;
+mod budget_transition_rules;
+mod budget_baseline_rules;
+mod budget_counter_rules;
+mod budget_counter_accounting_rules;
+mod budget_period_storage_rules;
+mod budget_stop_authority_rules;
+mod budget_stop_source_rules;
+mod budget_cancellation_rules;
+mod budget_spend_ledger_rules;
+mod budget_request_rules;
+
+mod cold_allocation_rules;
+mod allocation_rollup_rules;
+mod allocation_bucket_read_client;
+mod allocation_bucket_schema_client;
+mod allocation_bucket_lease_client;
+mod allocation_bucket_worker_client;
+mod allocation_maintenance_client;
+mod report_trace_client;
+mod usage_snapshot_read_client;
+mod on_demand_view_client;
+mod report_warmer_client;
+mod report_schema_client;
+mod report_lifecycle_client;
+mod report_work_client;
+mod report_inventory_client;
+mod usage_store_client;
+mod usage_lifecycle_fold_client;
+mod usage_save_custody_client;
+mod usage_rebaseline_contract_client;
+mod aggregate_projection_writer_client;
+mod retained_report_view_client;
+mod scoped_report_reads_client;
+mod report_pressure_client;
+mod report_store_startup_client;
+mod inventory_budget_client;
+mod inventory_linkage_client;
+mod inventory_snapshot_client;
+mod inventory_driver_client;
+mod admission_count_client;
+mod admission_history_client;
+mod admission_history_shape_client;
+mod nyxid_response_client;
+mod nyxid_pagination_client;
+mod delivery_worker_client;
+mod billing_lease_client;
+mod billing_provider_gate_client;
+mod billing_store_client;
+mod checkpoint_authority_client;
+mod checkpoint_mode_client;
+mod billing_migration_client;
+mod platform_write_client;
+mod admission_session_client;
+mod fresh_admission_client;
+mod home_room_client;
+mod launch_home_client;
+mod global_admission_client;
+mod sandbox_owner_quota_client;
+mod registration_capacity_client;
+mod operator_ceilings_client;
+mod shared_child_capacity_client;
+mod request_budget_charge_client;
+mod request_budget_outcome_client;
+mod request_budget_wait_client;
+mod source_metric_wire_client;
+mod fleet_display_client;
+
+mod report_projection_client;

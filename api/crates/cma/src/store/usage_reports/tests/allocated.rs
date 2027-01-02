@@ -206,6 +206,11 @@ async fn collection_enabled_keeps_measured_results_and_corrupt_source_failures()
     let own = state(1, from);
     seed(&store, std::slice::from_ref(&own)).await;
     measured_fixture(&store, &own, from).await;
+    let live = store
+        .live_readings(&[own.sandbox_id.to_string()])
+        .await
+        .unwrap();
+    assert_eq!(live[own.sandbox_id.as_str()].owner, own.owner.as_str());
     let query = ReportInput {
         from: Some(from),
         to: Some(from + 60),

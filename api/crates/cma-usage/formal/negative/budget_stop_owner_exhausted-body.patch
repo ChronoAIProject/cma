@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -86,1 +86,1 @@
+-    spent as u128 + reserved as u128 > limit as u128
++    spent as u128 + reserved as u128 >= limit as u128

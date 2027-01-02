@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -101,1 +101,1 @@
+-    while index < 16 {
++    while index < 15 {

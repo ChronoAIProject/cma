@@ -1,0 +1,5 @@
+--- a/src/measured_repair_cli_rules_spec.rs
++++ b/src/measured_repair_cli_rules_spec.rs
+@@ -44,1 +44,1 @@
+-    admitted == (text_valid(namespace@) && text_valid(issuer@))
++    admitted == text_valid(namespace@)

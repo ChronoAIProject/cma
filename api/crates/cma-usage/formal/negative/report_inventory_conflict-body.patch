@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules.rs
++++ b/src/report_inventory_rules.rs
+@@ -84,1 +84,1 @@
+-    expected_id == live_id && expected_owner != live_owner
++    expected_owner != live_owner

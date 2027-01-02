@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -58,1 +58,1 @@
+-    &&& record.recorded_at == now
++    &&& true

@@ -65,3 +65,13 @@ fn bounded_owner_view_preserves_valuation_and_rollover() {
     );
     assert_eq!(daily_available(&OwnerBudget::default(), &policy), Ok(100));
 }
+
+#[test]
+fn owner_read_requires_policy_and_keeps_its_exact_fields() {
+    assert!(matches!(daily_read_plan(None), DailyReadPlan::Disabled));
+    let configured = policy();
+    let DailyReadPlan::Read(selected) = daily_read_plan(Some(&configured)) else {
+        panic!("the owner policy must select the ledger read");
+    };
+    assert_eq!(selected, &configured);
+}

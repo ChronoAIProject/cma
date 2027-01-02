@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -428,1 +428,1 @@
+-        LedgerBodyFailure::Driver { confirmed_retry: false } => LedgerBodyAction::ResolveRetained,
++        LedgerBodyFailure::Driver { confirmed_retry: false } => LedgerBodyAction::Retry,

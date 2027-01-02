@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages_spec.rs
++++ b/src/report_trace_rules/stages_spec.rs
+@@ -33,1 +33,1 @@
+-    result.failed_stage is None && result.outcome is Cancelled
++    result.failed_stage is None

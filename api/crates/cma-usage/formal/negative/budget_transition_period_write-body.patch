@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules.rs
++++ b/src/budget_transition_rules.rs
+@@ -61,1 +61,1 @@
+-            Some(signed) => BudgetTransitionPeriodWrite::Replace(signed),
++            Some(signed) => BudgetTransitionPeriodWrite::Replace(signed / 2),

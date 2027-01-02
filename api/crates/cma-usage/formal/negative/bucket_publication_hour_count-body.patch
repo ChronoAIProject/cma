@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -395,1 +395,1 @@
+-    if hours as u64 == total.seconds() / UTC_HOUR_SECONDS {
++    if (hours as u64) < total.seconds() / UTC_HOUR_SECONDS {

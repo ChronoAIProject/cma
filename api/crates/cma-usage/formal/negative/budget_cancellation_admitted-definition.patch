@@ -1,0 +1,5 @@
+--- a/src/budget_cancellation_rules_spec.rs
++++ b/src/budget_cancellation_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    admitted == ((status is Completed || status is Failed || status is Cancelled) && dispatch.is_none())
++    ((status is Completed || status is Failed || status is Cancelled) && dispatch.is_none()) ==> admitted

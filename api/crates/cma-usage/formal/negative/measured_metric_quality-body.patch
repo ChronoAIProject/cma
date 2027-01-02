@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -365,3 +365,3 @@
+         MeasuredQuality::Observed if matches!(quantity, Some(value) if value == "0") =>
+-            Coverage::ObservedZero,
++            Coverage::Observed,
+         MeasuredQuality::Observed => Coverage::Observed,

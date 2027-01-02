@@ -1,0 +1,7 @@
+--- a/src/diagnostic_bindings_rules.rs
++++ b/src/diagnostic_bindings_rules.rs
+@@ -27,3 +27,3 @@
+         if active[position] == *key {
+-            return false;
++            return true;
+         }

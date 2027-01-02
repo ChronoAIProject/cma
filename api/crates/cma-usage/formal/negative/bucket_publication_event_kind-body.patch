@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -508,1 +508,1 @@
+-            | (Checkpoint, Checkpoint)
++            | (Checkpoint, StateChanged)

@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -55,1 +55,1 @@
+-    result == (stored.version == 1
++    result ==> (stored.version == 1

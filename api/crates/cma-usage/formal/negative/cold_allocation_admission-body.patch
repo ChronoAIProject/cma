@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -29,1 +29,1 @@
+-    } else if states == 0 || range.from >= range.to || range.seconds() <= DAY {
++    } else if states == 0 || range.from >= range.to || range.seconds() < DAY {

@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -14,3 +14,3 @@
+ pub fn admission_minute(at: u64) -> u64 {
+-    at / 60
++    at / 61
+ }

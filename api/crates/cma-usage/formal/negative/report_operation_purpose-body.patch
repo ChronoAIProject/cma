@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -121,1 +121,1 @@
+-        Some(MajorOpKind::UpdateSandboxImage) => Some("image_rotation"),
++        Some(MajorOpKind::UpdateSandboxImage) => Some("revive"),

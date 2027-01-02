@@ -1,0 +1,4 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -228,1 +228,0 @@
+-    &&& 0 <= (to_ms as int - (seconds.1 as int) * 1000) < 1000

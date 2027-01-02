@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -64,1 +64,1 @@
+-        Some(previous) => measured_index_write_increment(previous),
++        Some(previous) => Some(previous),

@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape_spec.rs
++++ b/src/admission_history_shape_spec.rs
+@@ -17,1 +17,1 @@
+-    linked <==> later.revision as int == earlier.revision as int + 1 && *later.old == *earlier.new
++    linked ==> later.revision as int > earlier.revision as int && *later.old == *earlier.new

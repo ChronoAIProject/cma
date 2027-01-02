@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -62,1 +62,1 @@
+-    matches!(check, Err(EvidenceError::ConflictingObservation))
++    check.is_err()

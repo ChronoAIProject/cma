@@ -1,5 +1,6 @@
 //! Scope-bound retained report and membership reads.
 use super::{decode, unavailable, JOBS};
+use crate::report_admission_rules::reuse_admission;
 use crate::sandbox_metrics::{MetricsError, Report, ReportStatus, Result, Scope};
 use crate::{pool::DB_DEADLINE, ReportingStore};
 use futures_util::TryStreamExt;
@@ -31,6 +32,7 @@ impl ReportingStore {
         Ok(report)
     }
 
+    // formal: core — Apply the proved reuse result to the decoded report and stored state. | report_admission_rules::reuse_admission
     pub async fn read_admitted_report(&self, hash: &str, at: u64) -> Result<Option<Report>> {
         if let Some(d) = self
             .collection(JOBS)
@@ -40,14 +42,12 @@ impl ReportingStore {
             .map_err(unavailable)?
         {
             let report: Report = decode(&d)?;
-            if report.status == ReportStatus::Failed {
-                return Err(MetricsError::Unavailable);
-            }
-            if report.expires_at <= at
-                || matches!(d.get_str("state"), Ok("retired" | "view_retired"))
-            {
-                return Err(MetricsError::Expired);
-            }
+            reuse_admission(
+                report.status == ReportStatus::Failed,
+                d.get_str("state").ok(),
+                report.expires_at,
+                at,
+            )?;
             return Ok(Some(report));
         }
         Ok(None)

@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -57,1 +57,1 @@
+-    needs <==> previous.is_some() && previous != Some(expected)
++    needs ==> previous.is_some() && previous != Some(expected)

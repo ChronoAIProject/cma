@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -243,1 +243,1 @@
+-    result == if materialization_events_valid(state, events) { Ok(()) } else { Err(MetricsError::Unavailable) }
++    materialization_events_valid(state, events) ==> result == Ok(())

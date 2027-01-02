@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -137,1 +137,1 @@
+-    rows != 0
++    rows > 1

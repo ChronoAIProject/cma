@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -24,1 +24,1 @@
+-    from <= to && to - from <= max
++    from <= to && to - from < max

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -285,1 +285,1 @@
+-    if expected.from <= from && to <= expected.to && actual.from == from && actual.to == to {
++    if expected.from <= from && to <= expected.to && actual.from >= from && actual.to == to {

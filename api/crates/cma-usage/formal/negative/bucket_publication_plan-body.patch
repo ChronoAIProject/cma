@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -61,1 +61,1 @@
+-    if baseline_unchanged && current.coverage.to > next.coverage.to {
++    if baseline_unchanged && current.coverage.to < next.coverage.to {

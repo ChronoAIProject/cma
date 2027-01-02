@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape_spec.rs
++++ b/src/admission_history_shape_spec.rs
+@@ -13,1 +13,1 @@
+-    matches_head <==> newest_matches && length as int == retained
++    matches_head ==> newest_matches && length as int == retained

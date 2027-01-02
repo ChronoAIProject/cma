@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -46,1 +46,1 @@
+-            return Some("immutable_resource_conflict");
++            return prepared;

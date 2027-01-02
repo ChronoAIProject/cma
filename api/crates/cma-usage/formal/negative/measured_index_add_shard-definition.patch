@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -34,1 +34,1 @@
+-        Some(after) => after.members == current.members | bit && after.rows as int == total,
++        Some(after) => after.rows as int == total,

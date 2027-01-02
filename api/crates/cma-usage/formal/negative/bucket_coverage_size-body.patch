@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -538,1 +538,1 @@
+-    if byte_len > 2 * 1024 * 1024 {
++    if byte_len >= 2 * 1024 * 1024 {

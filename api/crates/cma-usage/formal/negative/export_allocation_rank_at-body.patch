@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -176,3 +176,3 @@
+ pub fn allocation_rank_at(start: usize, offset: usize) -> Option<usize> {
+-    start.checked_add(offset)
++    start.checked_add(offset.saturating_add(1))
+ }

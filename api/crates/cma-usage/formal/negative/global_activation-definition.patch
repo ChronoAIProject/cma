@@ -1,0 +1,5 @@
+--- a/src/global_admission_rules_spec.rs
++++ b/src/global_admission_rules_spec.rs
+@@ -12,1 +12,1 @@
+-        HomeActivation::Unreadable => path is Refuse,
++        HomeActivation::Unreadable => path is Refuse || path is Legacy,

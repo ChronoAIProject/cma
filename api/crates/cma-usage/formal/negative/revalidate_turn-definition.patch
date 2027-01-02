@@ -1,7 +1,5 @@
 --- a/src/budget/ledger_spec.rs
 +++ b/src/budget/ledger_spec.rs
-@@ -202,3 +202,3 @@
-     } else {
+@@ -203,1 +203,1 @@
 -        result == Err(BudgetError::Unavailable) && *current == *prior
 +        result == Err(BudgetError::Unavailable) && current.observed == prior.observed
-     }

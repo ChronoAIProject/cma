@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules_spec.rs
++++ b/src/budget_counter_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& shard as int - 1 == digest_prefix as int % (PLATFORM_COUNTER_COUNT as int - 1)
++    &&& digest_prefix <= u8::MAX

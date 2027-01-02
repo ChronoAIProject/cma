@@ -1,0 +1,6 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -87,2 +87,1 @@
+-    if !allocated_wire_id(receipt.receipt_id)
+-        || receipt.event_id != event.event_id
++    if receipt.event_id != event.event_id

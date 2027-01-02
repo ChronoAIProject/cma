@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -45,1 +45,1 @@
+-    &&& state.settings_revision == revision
++    &&& true

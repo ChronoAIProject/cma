@@ -26,7 +26,7 @@ pub fn v2_parent(cohort: &str, generation: Option<u64>, shard: Option<u16>) -> b
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum DebitSource {
     Certified,
     Conservative,
@@ -46,6 +46,17 @@ pub struct ConservativeBooking {
     pub debit: StoredDebit,
     pub expected_units: u64,
     pub observed_units: u64,
+}
+
+/// A present debit field must decode to a debit or preserve the decoder error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    present_debit_rule(decoded, result),
+))]
+pub fn require_present_debit<T, E>(decoded: Result<T, E>) -> Result<Option<T>, E> {
+    match decoded {
+        Ok(debit) => Ok(Some(debit)),
+        Err(error) => Err(error),
+    }
 }
 
 impl ConservativeBooking {

@@ -1,6 +1,12 @@
 //! Retained daily snapshots of allocated ledger projections.
 use crate::store::usage_reports::{decode, encode, expires, unavailable};
 use crate::{
+    allocation_read_rules::{
+        allocation_read_admission, AllocationReadAdmission, AllocationReadPath,
+    },
+    allocation_rollup_rules::{
+        allocation_rollup_authority, AllocationRollupSource, RetainedAllocationRollup,
+    },
     sandbox_metrics::{allocation, AllocatedPeriod, MetricsError, Range, Result},
     sandbox_usage::SandboxUsage,
 };
@@ -34,6 +40,7 @@ impl AllocationEvidence {
 }
 
 pub const COLLECTION: &str = "sandbox_usage_rollups";
+pub const INDEX_KEYS: [(&str, i32); 2] = [("sandbox_id", 1), ("day", 1)];
 const LEGACY_PROJECTION_VERSIONS: &[i32] = &[1, 2];
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,6 +56,7 @@ struct Rollup {
     start_closed: bool,
 }
 
+// formal: core — Admit the original state count and day range before opening the MongoDB cursor. | allocation_read_rules::allocation_read_admission
 pub async fn read_rollups(
     collection: Collection<Document>,
     session: &mut ClientSession,
@@ -57,7 +65,10 @@ pub async fn read_rollups(
     range: Range,
     deadline: Duration,
 ) -> Result<BTreeMap<String, allocation::Projection>> {
-    if states.len() > 200 || range.seconds() > 86_400 {
+    if matches!(
+        allocation_read_admission(AllocationReadPath::Overlap, states.len(), range),
+        AllocationReadAdmission::Busy
+    ) {
         return Err(MetricsError::Busy);
     }
     let day = range.from / 86_400 * 86_400;
@@ -75,13 +86,14 @@ pub async fn read_rollups(
         .map_err(unavailable)?
     {
         let r = read_rollup(&d)?;
-        if states.iter().any(|s| valid_rollup(s, range, day, &r)) {
+        if states.iter().any(|s| valid_rollup(s, range, &r)) {
             cached.insert(r.sandbox_id, r.projection);
         }
     }
     Ok(cached)
 }
 
+// formal: core — Decode the retained BSON and reuse a projection only for its matching slice and proved allocation authority. | allocation_rollup_rules::allocation_rollup_authority
 pub fn match_cached_rollup<'a>(
     document: &Document,
     states: &'a [SandboxUsage],
@@ -93,7 +105,7 @@ pub fn match_cached_rollup<'a>(
     };
     let state = states
         .iter()
-        .find(|state| valid_rollup(state, slice, slice.from / 86_400 * 86_400, &rollup));
+        .find(|state| valid_rollup(state, slice, &rollup));
     Ok(state.map(|state| (slice, state, rollup.projection)))
 }
 
@@ -110,20 +122,29 @@ fn read_rollup(document: &Document) -> Result<Rollup> {
     Ok(rollup)
 }
 
-fn valid_rollup(state: &SandboxUsage, range: Range, day: u64, rollup: &Rollup) -> bool {
-    rollup.schema_version == allocation::PROJECTION_VERSION as u32
-        && rollup.projection.continuity.is_some()
-        && (rollup.projection.period.projected_tail_seconds == 0
-            || state.current_allocation() == state.allocation)
-        && rollup.day == day
-        && rollup.range == range
-        && state.sandbox_id.as_str() == rollup.sandbox_id
-        && state.owner.as_str() == rollup.owner
-        && (state.revision == rollup.source_watermark
-            || (state.revision > rollup.source_watermark
-                && (rollup.start_closed || state.created_at >= range.from)
-                && rollup.projection.period.complete
-                && rollup.projection.period.projected_tail_seconds == 0))
+// formal: core — Project the durable state and decoded rollup fields into the cache authority rule. | allocation_rollup_rules::allocation_rollup_authority
+fn valid_rollup(state: &SandboxUsage, range: Range, rollup: &Rollup) -> bool {
+    let source = AllocationRollupSource {
+        sandbox: state.sandbox_id.as_str(),
+        owner: state.owner.as_str(),
+        created_at: state.created_at,
+        revision: state.revision,
+        status: state.status.as_str(),
+        allocation: &state.allocation,
+    };
+    let retained = RetainedAllocationRollup {
+        version: rollup.schema_version,
+        sandbox: rollup.sandbox_id.as_str(),
+        owner: rollup.owner.as_str(),
+        day: rollup.day,
+        range: rollup.range,
+        source_watermark: rollup.source_watermark,
+        tail_seconds: rollup.projection.period.projected_tail_seconds,
+        has_continuity: rollup.projection.continuity.is_some(),
+        start_closed: rollup.start_closed,
+        complete: rollup.projection.period.complete,
+    };
+    allocation_rollup_authority(&source, range, &retained)
 }
 
 pub fn cache_update(

@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules.rs
++++ b/src/owner_labels/rules.rs
+@@ -105,1 +105,1 @@
+-    (end, hyphens)
++    (end, 0)

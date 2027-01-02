@@ -1,9 +1,5 @@
 --- a/src/completeness_contract.rs
 +++ b/src/completeness_contract.rs
-@@ -837,5 +837,5 @@
-         }
-     }
--    false
-+    true
- }
- 
+@@ -883,1 +883,1 @@
+-                return true;
++                return false;

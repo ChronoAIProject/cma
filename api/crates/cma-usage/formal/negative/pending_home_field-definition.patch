@@ -1,0 +1,5 @@
+--- a/src/launch_home_rules_spec.rs
++++ b/src/launch_home_rules_spec.rs
+@@ -44,1 +44,1 @@
+-        PendingHomeField::Integer(_) => decoded == Err(PendingHomeError::Negative),
++        PendingHomeField::Integer(_) => decoded == Err(PendingHomeError::Negative) || decoded == Ok(0),

@@ -1,0 +1,6 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -100,3 +100,2 @@
+     optional_measured_text(left.compute, right.compute)
+-        && left.compute_generation == right.compute_generation
+         && optional_measured_text(left.home, right.home)

@@ -266,7 +266,7 @@ async fn assert_retained_refresh_hold(f: &Fixture, original: &FactHead, outbox: 
 async fn completeness_pending_rebuild_respects_current_refresh_hold() {
     use super::refresh::{head, retry};
     use super::refresh_source::{Response, Source};
-    use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
+    use cma_usage::completeness_delivery_storage::MinuteOutcome;
 
     let f = completeness_fixture().await;
     let source = Source::new(&f).await;

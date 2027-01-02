@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules.rs
++++ b/src/inventory_driver_rules.rs
+@@ -69,1 +69,1 @@
+-    if bytes.len() < prefix.len() {
++    if bytes.len() <= prefix.len() {

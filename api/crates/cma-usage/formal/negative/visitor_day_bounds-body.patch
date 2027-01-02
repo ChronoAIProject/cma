@@ -1,0 +1,5 @@
+--- a/src/visitor_allowance.rs
++++ b/src/visitor_allowance.rs
+@@ -33,1 +33,1 @@
+-    (day, (day + 1).checked_mul(DAY_SECONDS))
++    (day, day.checked_mul(DAY_SECONDS))

@@ -1,0 +1,7 @@
+--- a/src/usage_delivery_reconciliation.rs
++++ b/src/usage_delivery_reconciliation.rs
+@@ -43,3 +43,3 @@
+     match retained {
+-        Some(digest) if digest == expected => Ok(()),
++        Some(digest) if digest != expected => Ok(()),
+         _ => Err(CursorInspectionError::Conflict),

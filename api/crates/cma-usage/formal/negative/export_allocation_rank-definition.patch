@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -64,3 +64,3 @@
+     match result {
+-        Some(next) => next as int == rank as int + 1,
++        Some(next) => next as int >= rank as int + 1,
+         None => rank == i64::MAX,

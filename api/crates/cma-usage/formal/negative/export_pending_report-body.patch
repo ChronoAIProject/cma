@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -142,3 +142,3 @@
+         expires_storage: diagnostic_revision(expires),
+-        reserved_bytes: reservation,
++        reserved_bytes: 0,
+     }

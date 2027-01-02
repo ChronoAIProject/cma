@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules.rs
++++ b/src/budget_stop_authority_rules.rs
+@@ -88,1 +88,1 @@
+-    if !projection_matched(settings_matched) {
++    if settings_matched == 0 {

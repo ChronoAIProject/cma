@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -55,1 +55,1 @@
+-    serialized_size <= 15 * 1024 * 1024
++    serialized_size < 15 * 1024 * 1024

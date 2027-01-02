@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -40,3 +40,3 @@
+ pub fn discovery_start(authority_start: u64, rounded_source_start: u64) -> u64 {
+-    authority_start.max(rounded_source_start)
++    authority_start.min(rounded_source_start)
+ }

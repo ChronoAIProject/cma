@@ -1,0 +1,7 @@
+--- a/src/budget_counter_rules_spec.rs
++++ b/src/budget_counter_rules_spec.rs
+@@ -57,2 +57,2 @@
+-    &&& keys.len() == PLATFORM_COUNTER_COUNT
+-    &&& forall |i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i])@ == budget_counter_key_spec(start, i as u16)
++    &&& keys.len() <= PLATFORM_COUNTER_COUNT
++    &&& forall |i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i])@ == budget_counter_key_spec(start, i as u16)

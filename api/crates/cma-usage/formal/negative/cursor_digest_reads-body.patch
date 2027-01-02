@@ -1,0 +1,7 @@
+--- a/src/usage_delivery_reconciliation.rs
++++ b/src/usage_delivery_reconciliation.rs
+@@ -25,3 +25,3 @@
+         match head {
+-            Some(digest) => Some((contiguous, digest)),
++            Some(digest) => Some((validated, digest)),
+             None => None,

@@ -1,0 +1,5 @@
+--- a/src/measured_payload_rules.rs
++++ b/src/measured_payload_rules.rs
+@@ -10,1 +10,1 @@
+-    minute.checked_add(60)
++    minute.checked_add(59)

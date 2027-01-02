@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -35,1 +35,1 @@
+-        Err(MetricsError::Unavailable) => !permitted,
++        Err(MetricsError::Unavailable) => !permitted || keep,

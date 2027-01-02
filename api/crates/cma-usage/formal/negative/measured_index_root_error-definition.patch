@@ -1,0 +1,5 @@
+--- a/src/measured_index_root_rules_spec.rs
++++ b/src/measured_index_root_rules_spec.rs
+@@ -51,1 +51,1 @@
+-    &&& (observed.is_some() ==> observed.unwrap() == selected)
++    &&& true

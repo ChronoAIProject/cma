@@ -1,0 +1,7 @@
+--- a/src/budget_period_storage_rules_spec.rs
++++ b/src/budget_period_storage_rules_spec.rs
+@@ -83,2 +83,2 @@
+-    &&& (result == Some(false)) == (!distributed && remaining == 0)
+-    &&& result.is_none() == (!distributed && remaining != 0)
++    &&& (result == Some(false)) == (!distributed && remaining <= 1)
++    &&& result.is_none() == (!distributed && remaining > 1)

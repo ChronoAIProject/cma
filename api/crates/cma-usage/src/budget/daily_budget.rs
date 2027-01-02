@@ -53,3 +53,18 @@ pub fn daily_available(ledger: &OwnerBudget, policy: &BudgetPolicy) -> Result<u6
         Ok(policy.owner_day_limit - charged)
     }
 }
+
+/// The accounting read only runs when the Platform snapshot supplies an owner policy.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DailyReadPlan<'a> {
+    Disabled,
+    Read(&'a BudgetPolicy),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures daily_read_plan_rule(policy, result)))]
+pub fn daily_read_plan(policy: Option<&BudgetPolicy>) -> DailyReadPlan<'_> {
+    match policy {
+        Some(policy) => DailyReadPlan::Read(policy),
+        None => DailyReadPlan::Disabled,
+    }
+}

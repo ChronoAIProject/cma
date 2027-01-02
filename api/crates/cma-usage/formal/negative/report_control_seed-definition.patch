@@ -1,0 +1,5 @@
+--- a/src/report_schema_rules_spec.rs
++++ b/src/report_schema_rules_spec.rs
+@@ -33,1 +33,1 @@
+-    &&& seed.upsert && !seed.multi
++    &&& seed.upsert

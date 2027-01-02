@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -96,1 +96,1 @@
+-    result == delivery_unique_before(sorted)
++    result.len() <= delivery_unique_before(sorted).len()

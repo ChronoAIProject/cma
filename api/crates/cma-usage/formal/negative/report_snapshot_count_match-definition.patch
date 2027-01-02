@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -178,3 +178,3 @@
+ pub open spec fn snapshot_count_matches_rule(expected: i64, actual: u64, matches: bool) -> bool {
+-    matches <==> actual == expected as u64
++    matches ==> actual == expected as u64
+ }

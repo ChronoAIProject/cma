@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules.rs
++++ b/src/allocation_bucket_read_rules.rs
+@@ -78,1 +78,1 @@
+-        through_revision: current,
++        through_revision: after_revision,

@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules.rs
++++ b/src/report_lifecycle_rules.rs
+@@ -131,1 +131,1 @@
+-        200
++        100

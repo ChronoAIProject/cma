@@ -1,0 +1,4 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -123,1 +122,0 @@
+-    &&& observed matches CommitResolution::Unknown(error) ==> *action == UsageCommitAction::ReturnError(error)

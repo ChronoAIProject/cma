@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules.rs
++++ b/src/budget_spend_ledger_rules.rs
+@@ -136,1 +136,1 @@
+-    key.push_str(start);
++    key.push_str(observed_through);

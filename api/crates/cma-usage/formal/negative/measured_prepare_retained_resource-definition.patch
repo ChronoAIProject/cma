@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -257,1 +257,1 @@
+-    matches == (exists |i: int| 0 <= i < captures.len()
++    matches == (exists |i: int| 0 <= i + 1 < captures.len()

@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -88,3 +88,3 @@
+         && stored.tracking_started_at == incoming.tracking_started_at
+-        && stored.revision < incoming.revision
++        && stored.revision <= incoming.revision
+         && stored.ended_at <= incoming.started_at

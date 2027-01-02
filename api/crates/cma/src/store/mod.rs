@@ -1,11 +1,14 @@
 //! Durable adapters that do not depend on a resource aggregate.
+#[path = "admission_session_ports.rs"]
 mod admission_capacity;
+#[path = "fresh_admission_ports.rs"]
 mod admission_checks;
 
 pub(crate) mod account_deletions;
 pub(crate) mod account_erasure;
 pub(crate) mod account_notices;
 pub mod activity;
+#[path = "admission_ceilings_ports.rs"]
 pub(crate) mod admission_ceilings;
 pub(crate) mod admission_control;
 #[cfg(test)]
@@ -424,6 +427,7 @@ pub(crate) mod legal_consents;
 mod media_uploads;
 mod online_backfill;
 pub(crate) mod provenance_progress;
+#[path = "registration_capacity_ports.rs"]
 pub(crate) mod registration_capacity;
 mod retained_consents;
 mod segment_response;
@@ -489,6 +493,7 @@ pub(crate) mod home_backups;
 mod launch_context;
 #[cfg(test)]
 mod launch_context_mongo_integration_tests;
+#[path = "launch_home_ports.rs"]
 pub(crate) mod launch_home_capacity;
 pub(crate) mod ledger_census;
 #[path = "ledger_collection_adapter.rs"]
@@ -538,6 +543,7 @@ pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
+#[path = "platform_write_ports.rs"]
 mod platform_write_coordination;
 mod profile_documents;
 mod profile_draft_admission;
@@ -551,6 +557,7 @@ mod profile_operator_mongo_integration_tests;
 mod profile_pin_admission;
 mod profile_references;
 mod profiles;
+#[path = "request_limits_ports.rs"]
 pub(crate) mod request_limits;
 mod resource_access;
 mod retained_reopen;
@@ -603,6 +610,7 @@ pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRec
 pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
+#[path = "sandbox_usage_ports.rs"]
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;
@@ -697,6 +705,7 @@ pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;
 pub(crate) use cma_platform::settings_defaults;
+#[path = "shared_child_capacity_ports.rs"]
 mod shared_child_capacity;
 pub(crate) mod suggestion_control;
 mod suggestions;
@@ -769,10 +778,13 @@ pub(crate) mod released_runtimes;
 pub(crate) mod warm_pools_v2;
 
 // Measured reporting read models (#1332); independent of lifecycle writes.
+#[path = "allocation_bucket_ports.rs"]
 pub(crate) mod allocation_buckets;
 pub(crate) mod sandbox_metric_bindings;
-pub(crate) mod sandbox_metric_rollups;
+pub(crate) use cma_usage::metric_rollups as sandbox_metric_rollups;
+#[path = "sandbox_usage_rollups/ports.rs"]
 pub(crate) mod sandbox_usage_rollups;
+#[path = "usage_reports/application_ports.rs"]
 pub(crate) mod usage_reports;
 
 #[cfg(test)]

@@ -751,7 +751,7 @@ async fn empty_source_revision_advances_the_closed_minute_without_owning_a_slice
         .await
         .unwrap()
         .unwrap();
-    let empty = super::super::project::read_capture(&empty).unwrap();
+    let empty = super::super::read_capture(&empty).unwrap();
     assert_eq!(empty.source.started_at, empty.source.ended_at);
     let stream = capture
         .completeness_source_page("")
@@ -788,7 +788,7 @@ async fn empty_source_revision_advances_the_closed_minute_without_owning_a_slice
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn two_clients_record_the_same_closed_usage_minute_once() {
     use crate::store::sandbox_usage::checkpoint::{
-        UsageCheckpointAuthority, UsageCheckpointOutcome,
+        read_checkpoint_authority, UsageCheckpointOutcome,
     };
     let fixture = Fixture::new(true).await;
     let parent = fixture.parent("minute-fixture").await;
@@ -800,7 +800,7 @@ async fn two_clients_record_the_same_closed_usage_minute_once() {
         .await
         .unwrap()
         .unwrap();
-    let authority = UsageCheckpointAuthority::read(&row).unwrap();
+    let authority = read_checkpoint_authority(&row).unwrap();
     let peer_client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();

@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -258,1 +258,1 @@
+-    state.seconds == event.seconds && state.source_sequence == event.source_sequence
++    state.seconds == event.seconds

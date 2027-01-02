@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -29,3 +29,3 @@
+ pub fn signed_count(count: u64) -> Option<i64> {
+-    if count > i64::MAX as u64 {
++    if count >= i64::MAX as u64 {
+         None

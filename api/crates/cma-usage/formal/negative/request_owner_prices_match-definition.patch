@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -124,1 +124,1 @@
+-    matched == (retained matches Some(prices) && prices@[0] == input && prices@[1] == output)
++    matched ==> (retained matches Some(prices) && prices@[0] == input && prices@[1] == output)

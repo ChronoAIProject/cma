@@ -1,0 +1,7 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -90,3 +90,1 @@
+-    &&& ((plan is Corrupt) == (remaining != 0))
+-    &&& ((plan is Empty) == (remaining == 0 && verified == 0))
+-    &&& ((plan is Read) == (remaining == 0 && verified > 0))
++    &&& ((plan is Corrupt) ==> (remaining != 0))

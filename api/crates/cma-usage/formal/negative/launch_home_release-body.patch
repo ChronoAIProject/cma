@@ -1,0 +1,5 @@
+--- a/src/launch_home_rules.rs
++++ b/src/launch_home_rules.rs
+@@ -91,1 +91,1 @@
+-        decrement_pending: reserved,
++        decrement_pending: !reserved,

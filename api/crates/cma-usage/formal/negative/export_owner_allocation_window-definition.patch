@@ -1,0 +1,6 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -28,3 +28,2 @@
+             &&& end <= requested_end
+-            &&& (end == count || end == requested_end)
+         }

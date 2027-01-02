@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -261,1 +261,1 @@
+-    !observed.is_empty() && measured_index_same_certification_directory(observed, retained)
++    measured_index_same_certification_directory(observed, retained)

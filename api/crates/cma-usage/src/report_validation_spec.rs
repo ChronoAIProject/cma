@@ -49,13 +49,6 @@ pub open spec fn minimum_resolution_rule(from: u64, to: u64, canonical: u64,
     }
 }
 
-proof fn chart_bucket_arithmetic(from: u64, to: u64, canonical: u64, step: u64)
-    requires from < to, 0 < canonical <= step
-    ensures from as int / step as int <= (to as int - 1) / step as int,
-{
-    vstd::arithmetic::div_mod::lemma_div_is_ordered(from as int, to as int - 1, step as int);
-}
-
 pub open spec fn allowed_resolution_rule(step: u64, result: bool) -> bool {
     result == chart_steps().contains(step)
 }
@@ -84,18 +77,6 @@ pub open spec fn report_resolution_rule(range: Range, step: Option<u64>,
         _ => exists |i: int| #[trigger] first_step(range.from, range.to, canonical, i)
             && result == selected_resolution(step, canonical, i),
     }
-}
-
-proof fn resolution_witness(range: Range, canonical: u64, index: usize, step: Option<u64>,
-    result: Result<u64, QueryRefusal>)
-    requires
-        canonical == nominal_resolution(range),
-        first_step(range.from, range.to, canonical, index as int),
-        result == selected_resolution(step, canonical, index as int),
-    ensures report_resolution_rule(range, step, result),
-{
-    assert(exists |i: int| #[trigger] first_step(range.from, range.to, canonical, i)
-        && result == selected_resolution(step, canonical, i));
 }
 
 pub open spec fn report_window_and_step_rule(from: Option<u64>, to: Option<u64>, now: u64,
@@ -216,22 +197,6 @@ pub open spec fn status_ranks_rule(ranks: Seq<u8>, output: Seq<u8>) -> bool {
 
 pub open spec fn rank_membership_rule(ranks: Seq<u8>, rank: u8, result: bool) -> bool {
     result <==> ranks.contains(rank)
-}
-
-
-proof fn include_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
-    requires rank < 9, status_prefix(ranks, output, rank), ranks.contains(rank), ranks_in_order(output),
-    ensures status_prefix(ranks, output.push(rank), (rank + 1) as u8), ranks_in_order(output.push(rank)),
-{
-    assert forall |r: u8| (#[trigger] output.push(rank).contains(r)) == (r <= rank && ranks.contains(r)) by {
-        vstd::seq_lib::lemma_seq_contains_after_push(output, rank, r);
-    }
-}
-
-proof fn skip_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
-    requires rank < 9, status_prefix(ranks, output, rank), !ranks.contains(rank),
-    ensures status_prefix(ranks, output, (rank + 1) as u8),
-{
 }
 
 

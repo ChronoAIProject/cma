@@ -1,0 +1,7 @@
+--- a/src/measured_publication_rules_spec.rs
++++ b/src/measured_publication_rules_spec.rs
+@@ -72,2 +72,2 @@
+-        &&& (end < current.next ==> updated.replay as int == end)
+-        &&& (end >= current.next ==> updated.replay <= current.next && updated.replay <= floor
++        &&& (end <= current.next ==> updated.replay as int == end)
++        &&& (end > current.next ==> updated.replay <= current.next && updated.replay <= floor

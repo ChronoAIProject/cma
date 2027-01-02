@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules_spec.rs
++++ b/src/measured_freeze_rules_spec.rs
+@@ -14,1 +14,1 @@
+-                identity.retained_fact == Some(fact) && identity.revision as int == revision as int + 1
++                identity.revision as int == revision as int + 1

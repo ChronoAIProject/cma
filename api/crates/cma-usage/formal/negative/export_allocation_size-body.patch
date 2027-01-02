@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -155,3 +155,3 @@
+ pub fn allocation_size(count: usize, reported: i64) -> bool {
+-    reported == count as i64
++    reported >= count as i64
+ }

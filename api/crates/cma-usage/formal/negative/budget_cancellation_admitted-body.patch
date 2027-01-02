@@ -1,0 +1,5 @@
+--- a/src/budget_cancellation_rules.rs
++++ b/src/budget_cancellation_rules.rs
+@@ -14,1 +14,1 @@
+-    status.is_terminal() && dispatch.is_none()
++    status.is_terminal()

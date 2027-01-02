@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -43,1 +43,1 @@
+-        (true, _) => RetainedCandidate::Retry(2),
++        (true, _) => RetainedCandidate::Retry(30),

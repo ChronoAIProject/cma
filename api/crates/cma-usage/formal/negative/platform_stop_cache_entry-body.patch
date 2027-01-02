@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -186,1 +186,1 @@
+-    PlatformStopCacheEntry { period_key, closed, read_at }
++    PlatformStopCacheEntry { period_key, closed: !closed, read_at }

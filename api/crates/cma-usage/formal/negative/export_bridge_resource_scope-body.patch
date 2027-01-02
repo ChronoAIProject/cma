@@ -1,0 +1,7 @@
+--- a/src/measured_bridge_plan.rs
++++ b/src/measured_bridge_plan.rs
+@@ -62,3 +62,3 @@
+             || (same_optional_text(current.runtime_id, previous.runtime_id)
+-                && current.runtime_generation == previous.runtime_generation))
++                && current.runtime_generation != previous.runtime_generation))
+ }

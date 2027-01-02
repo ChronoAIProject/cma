@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -154,1 +154,1 @@
+-    if retained.is_some() {
++    if retained.is_none() {

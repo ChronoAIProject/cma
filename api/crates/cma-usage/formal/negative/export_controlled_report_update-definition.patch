@@ -1,0 +1,7 @@
+--- a/src/controlled_report_update_spec.rs
++++ b/src/controlled_report_update_spec.rs
+@@ -13,3 +13,3 @@
+             &&& steps@[1] matches ControlledWrite::Fence { key: slot, holder: worker }
+-                && slot@ == key@ && worker@ == holder@
++                && slot@ == key@
+         },

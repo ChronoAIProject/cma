@@ -1,0 +1,5 @@
+--- a/src/request_budget_outcome_spec.rs
++++ b/src/request_budget_outcome_spec.rs
+@@ -17,1 +17,1 @@
+-                    Some(id) if concern && session => next == RequestBudgetWrite::Confirm { error, receipt: id },
++                    Some(id) if concern && session => next == RequestBudgetWrite::Confirm { error, receipt: id } || next == RequestBudgetWrite::Refuse(error),

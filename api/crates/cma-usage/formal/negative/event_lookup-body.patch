@@ -1,0 +1,5 @@
+--- a/src/delivery_worker_rules.rs
++++ b/src/delivery_worker_rules.rs
+@@ -36,1 +36,1 @@
+-        Ok(Some(receipt)) if audit => EventLookup::AuditReceipt(receipt),
++        Ok(Some(receipt)) if audit => EventLookup::UseReceipt(receipt),

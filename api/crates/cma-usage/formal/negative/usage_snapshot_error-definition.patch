@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    (failure is InvalidContinuation) <==> continuation && command_code == Some(239)
++    (failure is InvalidContinuation) ==> continuation && command_code == Some(239)

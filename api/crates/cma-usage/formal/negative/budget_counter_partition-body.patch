@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules.rs
++++ b/src/budget_counter_rules.rs
+@@ -48,1 +48,1 @@
+-    1 + u16::from(digest_prefix) % (PLATFORM_COUNTER_COUNT - 1)
++    1 + u16::from(digest_prefix) % (PLATFORM_COUNTER_COUNT - 2)

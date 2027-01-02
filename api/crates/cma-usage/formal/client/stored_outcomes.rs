@@ -3,8 +3,16 @@ use cma_usage::{
     v2_conflict_budget, v2_enrolled, ConflictPlan, ConservativeBooking, DebitSource, StoredDebit,
 };
 use vstd::prelude::*;
+use cma_usage::require_present_debit;
 
 verus! {
+
+fn check_present_debit() {
+    let rejected = require_present_debit::<u64, u64>(Err(23));
+    assert(rejected == Err(23)); // checks present_debit_rule as stored_present_debit with check_present_debit in budget_parent::stored_certification_keeps_terminal_states
+    let decoded = require_present_debit::<u64, u64>(Ok(41));
+    assert(decoded == Ok(Some(41)));
+}
 
 pub fn check_enrollment(reservation: &TurnReservation, booked: &TurnReservation)
     requires
@@ -13,7 +21,7 @@ pub fn check_enrollment(reservation: &TurnReservation, booked: &TurnReservation)
         booked.settled,
 {
     let enrolled = v2_enrolled(reservation);
-    assert(enrolled); // checks v2_enrollment_rule as stored_enrollment with check_enrollment in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(enrolled); // checks v2_enrollment_rule as stored_enrollment with check_enrollment in budget_parent::stored_certification_keeps_terminal_states
     let already_booked = v2_enrolled(booked);
     assert(!already_booked);
 }
@@ -25,7 +33,7 @@ pub fn check_awaiting_booking(reservation: &TurnReservation)
 {
     let debit = StoredDebit { source: DebitSource::Conservative, units: 100, at: 86_400, owner_day: 1 };
     let plan = v2_awaiting_booking(reservation, debit);
-    assert(plan.is_some()); // checks v2_awaiting_booking_rule as stored_waiting_booking with check_awaiting_booking in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(plan.is_some()); // checks v2_awaiting_booking_rule as stored_waiting_booking with check_awaiting_booking in budget_parent::stored_certification_keeps_terminal_states
     let plan = plan.unwrap();
     assert(plan.expected_units == 100 && plan.observed_units == 80);
     assert(plan.debit.units == 100 && plan.debit.at == 86_400 && plan.debit.owner_day == 1);
@@ -38,7 +46,7 @@ pub fn check_conservative_coverage() {
     let debit = StoredDebit { source: DebitSource::Conservative, units: 100, at: 0, owner_day: 0 };
     let booking = ConservativeBooking { debit, expected_units: 100, observed_units: 100 };
     let covers_exactly = booking.covers_observed();
-    assert(covers_exactly); // checks conservative_booking_covers_rule as stored_conservative_coverage with check_conservative_coverage in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(covers_exactly); // checks conservative_booking_covers_rule as stored_conservative_coverage with check_conservative_coverage in budget_parent::stored_certification_keeps_terminal_states
     let more_observed = ConservativeBooking { debit, expected_units: 100, observed_units: 101 };
     let falls_short = more_observed.covers_observed();
     assert(!falls_short);
@@ -50,7 +58,7 @@ pub fn check_pending(reservation: &TurnReservation)
         reservation.observed == 30, reservation.reserved_units == 100,
 {
     let exactly_observed = pending_terminal(reservation, 30);
-    assert(exactly_observed); // checks stored_pending_rule as stored_pending_terminal with check_pending in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(exactly_observed); // checks stored_pending_rule as stored_pending_terminal with check_pending in budget_parent::stored_certification_keeps_terminal_states
     let exactly_reserved = pending_terminal(reservation, 100);
     assert(exactly_reserved);
     let below_observed = pending_terminal(reservation, 29);
@@ -65,7 +73,7 @@ pub fn check_v2_conflict_budget(reservation: &TurnReservation, insufficient: &Tu
         insufficient.reserved_units < insufficient.observed,
 {
     let exact = v2_conflict_budget(reservation);
-    assert(exact); // checks v2_conflict_budget_rule as stored_conflict_v2_budget with check_v2_conflict_budget in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(exact); // checks v2_conflict_budget_rule as stored_conflict_v2_budget with check_v2_conflict_budget in budget_parent::stored_certification_keeps_terminal_states
     let below = v2_conflict_budget(insufficient);
     assert(!below);
 }
@@ -78,7 +86,7 @@ pub fn check_conflict_plan(unbooked: &TurnReservation, booked: &TurnReservation)
         booked.observed == 30, booked.reserved_units == 100,
 {
     let refused_no_debit = conflict_plan(booked, 29, None);
-    assert(refused_no_debit is Refuse); // checks stored_conflict_rule as stored_conflict_plan with check_conflict_plan in store::budget::certification::tests::stored_certification_keeps_terminal_states
+    assert(refused_no_debit is Refuse); // checks stored_conflict_rule as stored_conflict_plan with check_conflict_plan in budget_parent::stored_certification_keeps_terminal_states
     let before_settlement = conflict_plan(unbooked, 29, None);
     assert(before_settlement is AcceptUnbooked);
     let not_a_conflict = conflict_plan(unbooked, 30, None);

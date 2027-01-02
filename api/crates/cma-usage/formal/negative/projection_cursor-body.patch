@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -111,1 +111,1 @@
+-        Some(value) if value >= 0 => Some(value as u64),
++        Some(value) if value > 0 => Some(value as u64),

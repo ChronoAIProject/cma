@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan.rs
++++ b/src/allocation_bucket_schema_plan.rs
+@@ -100,1 +100,1 @@
+-        generation: 0,
++        generation: 1,

@@ -1,0 +1,8 @@
+--- a/src/diagnostic_identity_spec.rs
++++ b/src/diagnostic_identity_spec.rs
+@@ -79,3 +79,4 @@
+ ) -> bool {
+-    &&& diagnostic_names(left) =~= diagnostic_names(right)
++    &&& (diagnostic_names(left).take(7) + diagnostic_names(left).skip(8))
++        =~= (diagnostic_names(right).take(7) + diagnostic_names(right).skip(8))
+     &&& diagnostic_incarnation(left) =~= diagnostic_incarnation(right)

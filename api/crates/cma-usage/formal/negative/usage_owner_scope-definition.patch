@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -26,1 +26,1 @@
+-    &&& filter matches Some(key) ==> key.0@ == "owner"@ && Some(key.1) == owner
++    &&& filter matches Some(key) ==> Some(key.1) == owner

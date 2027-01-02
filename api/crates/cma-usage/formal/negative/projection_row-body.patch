@@ -1,0 +1,7 @@
+--- a/src/allocated_projection_rules.rs
++++ b/src/allocated_projection_rules.rs
+@@ -33,3 +33,3 @@
+         after: id,
+-        held: result.is_err(),
++        held: false,
+     }

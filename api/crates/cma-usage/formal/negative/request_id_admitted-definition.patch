@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -9,1 +9,1 @@
+-    admitted == (turn_sequence != 0 && 1 <= request_id@.len() <= 160
++    admitted ==> (turn_sequence != 0 && 1 <= request_id@.len() <= 160

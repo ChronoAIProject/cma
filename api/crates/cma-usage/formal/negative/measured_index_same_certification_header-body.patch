@@ -1,0 +1,4 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -201,1 +201,0 @@
+-        && same_outbox_text(left.cursor, right.cursor)

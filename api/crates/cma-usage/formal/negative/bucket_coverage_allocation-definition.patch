@@ -1,0 +1,9 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -56,3 +56,3 @@
+-    same <==> left.running == right.running
+-        && (left.cpu_millis, left.memory_mib, left.disk_gib)
+-            == (right.cpu_millis, right.memory_mib, right.disk_gib)
++    left.running == right.running
++        && (left.cpu_millis, left.memory_mib, left.disk_gib)
++            == (right.cpu_millis, right.memory_mib, right.disk_gib) ==> same

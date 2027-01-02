@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    valid == (evidence.revision != 0 && digest_valid(evidence.writer_floor@)
++    valid ==> (evidence.revision != 0 && digest_valid(evidence.writer_floor@)

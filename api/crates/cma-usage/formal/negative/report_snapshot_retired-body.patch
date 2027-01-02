@@ -1,0 +1,6 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -126,3 +126,2 @@
+     matches!(state, Some(value) if value == "retired")
+-        || matches!(state, Some(value) if value == "view_retired")
+ }

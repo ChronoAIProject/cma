@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules.rs
++++ b/src/budget_stop_authority_rules.rs
+@@ -102,1 +102,1 @@
+-        Some(BudgetError::PlatformExhausted)
++        Some(BudgetError::OwnerExhausted)

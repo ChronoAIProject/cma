@@ -1,0 +1,5 @@
+--- a/src/nyxid_cursor_page_rules_spec.rs
++++ b/src/nyxid_cursor_page_rules_spec.rs
+@@ -27,1 +27,1 @@
+-        Err(_) => result == Err(TransportError::Invalid),
++        Err(_) => result.is_err(),

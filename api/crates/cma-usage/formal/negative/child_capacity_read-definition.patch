@@ -1,0 +1,5 @@
+--- a/src/shared_child_capacity_rules_spec.rs
++++ b/src/shared_child_capacity_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    if count > 16 { result == ChildCapacityRead::Count(count) } else { result is LegacyReservation }
++    if count > 16 { result == ChildCapacityRead::Count(count) } else { result is LegacyReservation || result == ChildCapacityRead::Count(count) }

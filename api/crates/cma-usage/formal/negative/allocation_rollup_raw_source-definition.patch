@@ -1,0 +1,5 @@
+--- a/src/allocation_rollup_rules_spec.rs
++++ b/src/allocation_rollup_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    selected == (exists|index: int| 0 <= index < requested.len() && (#[trigger] requested[index])@ == id@)
++    selected ==> (exists|index: int| 0 <= index < requested.len() && (#[trigger] requested[index])@ == id@)

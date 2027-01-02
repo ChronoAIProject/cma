@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -33,1 +33,1 @@
+-        Some((period, value)) if period == key => Some(value),
++        Some((period, value)) => Some(value),

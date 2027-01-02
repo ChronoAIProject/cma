@@ -1,0 +1,7 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -62,2 +62,2 @@
+-    displayable <==> (id.len() == 36 && inventory_bytes_at_rule(id, 0, seq![115u8, 98u8, 120u8, 95u8], true)
+-        && forall |i: int| 4 <= i < id.len() ==> inventory_hex(#[trigger] id[i]))
++    (id.len() == 36 && inventory_bytes_at_rule(id, 0, seq![115u8, 98u8, 120u8, 95u8], true)
++        && forall |i: int| 4 <= i < id.len() ==> inventory_hex(#[trigger] id[i])) ==> displayable

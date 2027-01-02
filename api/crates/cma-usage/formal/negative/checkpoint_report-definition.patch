@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -78,1 +78,1 @@
+-    report == (counts.attempts_exhausted > 0 || counts.identity_mismatch > 0 || counts.state_write_miss > 0)
++    counts.state_write_miss == 0 ==> report == (counts.attempts_exhausted > 0 || counts.identity_mismatch > 0)

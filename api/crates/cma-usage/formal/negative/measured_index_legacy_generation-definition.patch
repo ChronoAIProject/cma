@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules_spec.rs
++++ b/src/measured_index_model_rules_spec.rs
+@@ -74,1 +74,1 @@
+-    valid == (generation > 0 && revision > 0 && digest_valid(writer_floor@) && published)
++    valid ==> (generation > 0 && revision > 0 && digest_valid(writer_floor@) && published)

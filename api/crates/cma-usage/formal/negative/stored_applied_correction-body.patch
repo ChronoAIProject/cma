@@ -1,6 +1,6 @@
 --- a/src/budget/stored_applied.rs
 +++ b/src/budget/stored_applied.rs
-@@ -53,3 +53,3 @@
+@@ -48,3 +48,3 @@
          match debit_correction(self.final_units, self.debit.units) {
 -            Ok(delta) => delta == self.correction,
 +            Ok(delta) => delta >= self.correction,

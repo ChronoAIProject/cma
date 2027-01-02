@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -45,1 +45,1 @@
+-        None => stored.is_none() || (stored matches Some(value) && value < 0),
++        None => stored.is_none() || (stored matches Some(value) && value <= 0),

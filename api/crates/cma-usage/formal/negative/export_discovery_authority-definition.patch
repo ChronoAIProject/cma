@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    matches <==> namespace@ == expected_namespace@ && issuer@ == expected_issuer@ && first_minute % 60 == 0
++    matches <==> namespace@ == expected_namespace@ && issuer@ == expected_issuer@ && (first_minute % 60 == 0 || first_minute == 61)
+ }

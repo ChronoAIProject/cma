@@ -1,0 +1,7 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -140,2 +140,2 @@
+-    &&& (read is Busy) <==> has_family == Some(false) && ranked
+-    &&& (read is Source) <==> has_family.is_none() || (has_family == Some(false) && !ranked)
++    &&& (read is Busy) ==> has_family == Some(false) && ranked
++    &&& (has_family.is_none() || (has_family == Some(false) && !ranked)) ==> read is Source

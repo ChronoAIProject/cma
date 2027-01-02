@@ -1,0 +1,8 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -34,3 +34,4 @@
+     let source_matches = source_owner matches Some(source) && source@ == owner@;
+-    accepted <==> row_matches && source_matches && rank == Some(expected_rank as i64)
++    (accepted ==> row_matches && rank == Some(expected_rank as i64))
++        && (row_matches && source_matches && rank == Some(expected_rank as i64) ==> accepted)
+ }

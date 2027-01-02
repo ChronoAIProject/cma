@@ -1,0 +1,7 @@
+--- a/src/measured_bridge_plan.rs
++++ b/src/measured_bridge_plan.rs
+@@ -45,3 +45,3 @@
+     binding.sandbox == parent.sandbox
+-        && binding.owner == parent.owner
++        && binding.owner != parent.owner
+         && matches!(parent.resource.home_generation, Some(value) if value.as_str() == binding.volume_uid)

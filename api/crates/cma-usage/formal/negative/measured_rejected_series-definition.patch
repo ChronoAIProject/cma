@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules_spec.rs
++++ b/src/measured_freeze_rules_spec.rs
+@@ -79,1 +79,1 @@
+-        ==> measured_rejected_series_prefix(samples, row@, samples.len() as int)
++        ==> row@.len() == samples.len()

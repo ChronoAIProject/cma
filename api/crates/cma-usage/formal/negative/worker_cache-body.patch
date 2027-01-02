@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_worker_rules.rs
++++ b/src/allocation_bucket_worker_rules.rs
+@@ -215,1 +215,1 @@
+-    } else if retained.0 > live.0 || retained.1 > live.1 {
++    } else if retained.0 > live.0 {

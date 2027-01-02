@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -221,1 +221,1 @@
+-    measured_index_same_certification_header(left, right) && directory()
++    measured_index_same_certification_header(left, right)

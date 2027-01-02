@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn view_finish_ack(matched: u64) -> bool {
+-    matched == 1
++    matched <= 1
+ }

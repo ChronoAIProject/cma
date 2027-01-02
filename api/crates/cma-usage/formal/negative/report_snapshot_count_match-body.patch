@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -327,3 +327,3 @@
+ pub fn snapshot_count_matches(expected: i64, actual: u64) -> bool {
+-    actual == expected as u64
++    actual <= expected as u64
+ }

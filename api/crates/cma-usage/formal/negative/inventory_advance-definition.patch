@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules_spec.rs
++++ b/src/allocated_inventory_rules_spec.rs
+@@ -38,1 +38,1 @@
+-        None => !retained || registered as int + 1 > i64::MAX,
++        None => true,

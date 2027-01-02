@@ -1,0 +1,13 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -258,5 +258,5 @@
+-    result == if actual matches Some(observed) && observed == expected {
+-        Ok(())
+-    } else {
+-        Err(MetricsError::Unavailable)
+-    }
++    if actual matches Some(observed) && observed == expected {
++        result.is_ok() || result == Err(MetricsError::Unavailable)
++    } else {
++        result == Err(MetricsError::Unavailable)
++    }

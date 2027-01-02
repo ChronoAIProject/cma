@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -102,3 +102,3 @@
+         last_revision: revision,
+-        complete_lifecycle: complete_lifecycle && revision == 1,
++        complete_lifecycle,
+         sequence: 0,

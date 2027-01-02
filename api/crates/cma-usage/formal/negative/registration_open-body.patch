@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -30,1 +30,1 @@
+-        RegistrationMarker::Unreadable => RegistrationOpen::Open { activated: true, quarantine: true },
++        RegistrationMarker::Unreadable => RegistrationOpen::Open { activated: true, quarantine: false },

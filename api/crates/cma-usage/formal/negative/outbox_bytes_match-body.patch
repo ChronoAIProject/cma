@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules.rs
++++ b/src/usage_outbox_rules.rs
+@@ -76,3 +76,3 @@
+     if payload.len() != canonical.len() {
+-        return false;
++        return true;
+     }

@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn allocation_rank(rank: i64) -> Option<i64> {
+-    rank.checked_add(1)
++    rank.checked_add(2)
+ }

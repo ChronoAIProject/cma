@@ -1,0 +1,4 @@
+--- a/src/raw_allocation_rules.rs
++++ b/src/raw_allocation_rules.rs
+@@ -146,1 +146,0 @@
+-        && matches!(envelope.owner, Some(owner) if owner == record.owner)

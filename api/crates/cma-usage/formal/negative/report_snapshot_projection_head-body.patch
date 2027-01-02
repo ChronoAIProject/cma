@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -180,3 +180,3 @@
+         (Some(Some(value)), Some(generation))
+-            if value == generation && manifest && !invalidated =>
++            if value == generation && manifest && invalidated =>
+         {

@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules.rs
++++ b/src/measured_index_generation_rules.rs
+@@ -89,1 +89,1 @@
+-    if current.members & bit != 0 {
++    if current.members & bit == u64::MAX {

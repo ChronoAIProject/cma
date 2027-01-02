@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -48,3 +48,3 @@
+ ) -> Result<(), SnapshotError> {
+-    if retired || expires <= at {
++    if expires <= at {
+         return Err(SnapshotError::Expired);

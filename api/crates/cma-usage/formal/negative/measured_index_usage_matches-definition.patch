@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules_spec.rs
++++ b/src/measured_index_capacity_rules_spec.rs
+@@ -62,1 +62,1 @@
+-    &&& (valid ==> covers_permits && exact_rows)
++    &&& (valid ==> exact_rows)

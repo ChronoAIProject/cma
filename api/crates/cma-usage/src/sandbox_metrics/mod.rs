@@ -27,6 +27,7 @@ pub use crate::rules::RETENTION_SECONDS;
 pub const IDENTITY_RETENTION_SECONDS: u64 = 90 * 86_400;
 pub const FRESHNESS_SECONDS: u64 = 90;
 pub use crate::report_validation::FINALIZATION_DELAY_SECONDS;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const REPORT_TTL_SECONDS: u64 = 600;
 pub const SOURCE: &str = cma_sandbox_contract::sandbox_metrics::REPORT_SOURCE;
 pub const ALGORITHM_VERSION: u32 = 1;

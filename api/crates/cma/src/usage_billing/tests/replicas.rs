@@ -242,7 +242,7 @@ async fn later_attempt_failure_cannot_erase_an_unknown_provider_outcome() {
     let provider = Provider::new().await;
     provider.state.block_post.store(true, Ordering::SeqCst);
     let first = f.first.claim_usage_delivery(now()).await.unwrap().unwrap();
-    let worker = Exporter::new(f.first.clone(), config(&provider.url)).unwrap();
+    let worker = new_exporter(f.first.clone(), config(&provider.url)).unwrap();
     let attempt = tokio::spawn(async move { worker.deliver(&first).await });
     tokio::time::timeout(Duration::from_secs(5), provider.state.posted.notified())
         .await
@@ -251,7 +251,7 @@ async fn later_attempt_failure_cannot_erase_an_unknown_provider_outcome() {
     assert!(attempt.await.unwrap_err().is_cancelled());
     assert_eq!(provider.state.effects.lock().unwrap().len(), 6);
     f.expire().await;
-    let worker = Exporter::new(f.second.clone(), config(&provider.url)).unwrap();
+    let worker = new_exporter(f.second.clone(), config(&provider.url)).unwrap();
     provider
         .state
         .reject_verification
@@ -317,7 +317,7 @@ async fn takeover_during_provider_verification_refuses_the_former_workers_post()
         .block_verification
         .store(true, Ordering::SeqCst);
     let original = Arc::new(f.first.claim_usage_delivery(now()).await.unwrap().unwrap());
-    let worker = Exporter::new(f.first.clone(), config(&provider.url)).unwrap();
+    let worker = new_exporter(f.first.clone(), config(&provider.url)).unwrap();
     let token = original.clone();
     let attempt = tokio::spawn(async move { worker.deliver(&token).await });
     tokio::time::timeout(Duration::from_secs(5), provider.state.verified.notified())
@@ -328,7 +328,7 @@ async fn takeover_during_provider_verification_refuses_the_former_workers_post()
     provider.state.release_verification.notify_one();
     assert_eq!(attempt.await.unwrap(), Err("billing_claim_lost"));
     assert_eq!(provider.state.attempts.load(Ordering::SeqCst), 0);
-    let worker = Exporter::new(f.second.clone(), config(&provider.url)).unwrap();
+    let worker = new_exporter(f.second.clone(), config(&provider.url)).unwrap();
     worker.deliver(&successor).await.unwrap();
     f.second
         .finish_usage_delivery(&successor, now(), None)
@@ -347,7 +347,7 @@ async fn lost_owner_and_lost_renewal_preserve_unknown_and_replay_exact_provider_
         let provider = Provider::new().await;
         provider.state.block_post.store(true, Ordering::SeqCst);
         let original = Arc::new(f.first.claim_usage_delivery(now()).await.unwrap().unwrap());
-        let worker = Exporter::new(f.first.clone(), config(&provider.url)).unwrap();
+        let worker = new_exporter(f.first.clone(), config(&provider.url)).unwrap();
         let token = original.clone();
         let attempt = tokio::spawn(async move {
             worker
@@ -383,7 +383,7 @@ async fn lost_owner_and_lost_renewal_preserve_unknown_and_replay_exact_provider_
             .finish_usage_delivery(&original, now(), None)
             .await
             .is_err());
-        let worker = Exporter::new(f.second.clone(), config(&provider.url)).unwrap();
+        let worker = new_exporter(f.second.clone(), config(&provider.url)).unwrap();
         worker.deliver(&successor).await.unwrap();
         f.second
             .finish_usage_delivery(&successor, now(), None)

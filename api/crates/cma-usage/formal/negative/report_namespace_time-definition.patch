@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -88,2 +87,0 @@
+-    &&& action matches RetainedNamespaceTime::Generated(seconds) ==>
+-        pointer_time matches Some(time) && seconds as int == time as int

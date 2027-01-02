@@ -1,0 +1,11 @@
+--- a/src/registration_capacity_rules_spec.rs
++++ b/src/registration_capacity_rules_spec.rs
+@@ -47,4 +47,4 @@
+-    bound == match limit {
+-        Some(limit) => limit as i64,
+-        None => i64::MAX,
+-    }
++    match limit {
++        Some(limit) => bound == limit as i64,
++        None => true,
++    }

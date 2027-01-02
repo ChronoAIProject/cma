@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -74,2 +73,0 @@
+-    &&& (decoder matches Some(LifecycleDecoder::Ordinary)) <==> !access_only
+-    &&& (decoder matches Some(LifecycleDecoder::AccessGrant)) <==> (access_only && tag is AccessRevision)

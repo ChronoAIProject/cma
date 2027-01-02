@@ -1,0 +1,7 @@
+--- a/src/report_submission_rules_spec.rs
++++ b/src/report_submission_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn wait_for_submission_rule(pending: bool, workers: usize, result: bool) -> bool {
+-    result <==> pending && workers != 0
++    result ==> pending && workers != 0
+ }

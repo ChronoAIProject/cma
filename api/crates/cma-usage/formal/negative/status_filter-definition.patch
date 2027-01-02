@@ -1,0 +1,5 @@
+--- a/src/report_lifecycle_rules_spec.rs
++++ b/src/report_lifecycle_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    matched <==> (class matches ReportStatusClass::Known(status) && status@ == wanted@)
++    matched ==> class is Known

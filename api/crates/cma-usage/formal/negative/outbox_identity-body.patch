@@ -1,0 +1,6 @@
+--- a/src/usage_outbox_rules.rs
++++ b/src/usage_outbox_rules.rs
+@@ -66,3 +66,2 @@
+         && stored.sequence == sequence
+-        && same_outbox_text(stored.digest, Some(digest))
+         && same_outbox_text(stored.owner, payload.owner)

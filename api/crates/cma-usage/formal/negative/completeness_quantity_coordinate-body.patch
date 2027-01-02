@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -264,1 +264,1 @@
+-        Dimension::Cpu => ("cpu", "sandbox_cpu_millis_seconds", "sandbox_cpu_core_nanoseconds_v1"),
++        Dimension::Cpu => ("cpu", "sandbox_cpu_core_nanoseconds_v1", "sandbox_cpu_core_nanoseconds_v1"),

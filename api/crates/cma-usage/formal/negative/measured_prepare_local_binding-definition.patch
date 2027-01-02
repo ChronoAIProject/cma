@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -285,1 +285,1 @@
+-    local == (subject@ == candidate_subject@ && owner@ == candidate_owner@)
++    local == (subject@ == candidate_subject@)

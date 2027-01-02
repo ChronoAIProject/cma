@@ -1,0 +1,5 @@
+--- a/src/operator_ceilings_rules.rs
++++ b/src/operator_ceilings_rules.rs
+@@ -20,1 +20,1 @@
+-        Some(Err(())) => CeilingsField::Malformed,
++        Some(Err(())) => CeilingsField::Default,

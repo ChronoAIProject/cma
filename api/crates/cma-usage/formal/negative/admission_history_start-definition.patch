@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules_spec.rs
++++ b/src/admission_history_rules_spec.rs
+@@ -8,1 +8,1 @@
+-        HistoryStartPlan::Retry => start is Transient,
++        HistoryStartPlan::Retry => start is Transient || start is Failed,

@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules.rs
++++ b/src/measured_index_model_rules.rs
+@@ -113,1 +113,1 @@
+-        || !digest(row.evidence_digest) || !measured_index_scope(row.owner, row.sandbox)
++        || !measured_index_scope(row.owner, row.sandbox)

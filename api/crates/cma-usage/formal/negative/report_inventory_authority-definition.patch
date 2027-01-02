@@ -1,0 +1,4 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -49,1 +48,0 @@
+-    &&& result.revision == revision as i64

@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn allocation_page_length_rule(start: usize, end: usize, actual: usize, valid: bool) -> bool {
+-    valid <==> start as int + actual as int == end as int
++    valid ==> start as int + actual as int == end as int
+ }

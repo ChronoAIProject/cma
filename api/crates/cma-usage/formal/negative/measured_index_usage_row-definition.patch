@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules_spec.rs
++++ b/src/measured_index_capacity_rules_spec.rs
+@@ -41,1 +41,1 @@
+-    valid == (segment < 64 && registered & (1u64 << segment) != 0 && 1 <= used <= capacity)
++    valid ==> (segment < 64 && registered & (1u64 << segment) != 0 && 1 <= used <= capacity)

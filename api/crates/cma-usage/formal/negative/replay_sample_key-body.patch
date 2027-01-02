@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -322,1 +322,1 @@
+-        u64::MAX - bits + 1
++        u64::MAX - bits

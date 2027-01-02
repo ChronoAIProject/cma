@@ -1,0 +1,5 @@
+--- a/src/budget_cancellation_rules.rs
++++ b/src/budget_cancellation_rules.rs
+@@ -47,1 +47,1 @@
+-    } else if reservation.sequence.is_some() || reservation.agent != command_agent {
++    } else if reservation.sequence.is_some() {

@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -126,1 +126,1 @@
+-    complete == (first_missing == None)
++    complete ==> (first_missing == None)

@@ -1,0 +1,5 @@
+--- a/src/allocated_capture_rules_spec.rs
++++ b/src/allocated_capture_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& writes.steps@[0] is Source
++    &&& true

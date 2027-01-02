@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -204,1 +204,1 @@
+-        room: limit - bytes,
++        room: limit,

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    result == (if bytes <= 4_194_304 { Ok(()) } else { Err(MetricsError::Busy) })
++    bytes > 4_194_304 ==> result == Err(MetricsError::Busy)

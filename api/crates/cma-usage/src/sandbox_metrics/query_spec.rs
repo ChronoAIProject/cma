@@ -12,6 +12,13 @@ pub open spec fn query_text_preserved(source: Option<String>, actual: Option<&st
     }
 }
 
+pub open spec fn authorized_owner_page_rule(
+    admin: bool, query: &OwnerQuery, result: core::result::Result<u16, QueryRefusal>,
+) -> bool {
+    &&& (result == Err(QueryRefusal::Forbidden)) <==> !admin
+    &&& (admin ==> metrics_owner_rule(query, result))
+}
+
 pub open spec fn report_identity_preserved(source: &Filters, actual: ReportIdentity<'_>) -> bool {
     &&& query_text_preserved(source.sandbox_id, actual.sandbox)
     &&& query_text_preserved(source.agent_id, actual.agent)

@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -129,3 +129,3 @@
+         Metric::Cpu => AllocationMetric {
+-            field: "cpu_core_hours",
++            field: "disk_gib_hours",
+             index: 0,

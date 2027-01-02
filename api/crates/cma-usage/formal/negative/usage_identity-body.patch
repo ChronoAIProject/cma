@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules.rs
++++ b/src/usage_snapshot_read_rules.rs
+@@ -44,1 +44,1 @@
+-        (Some(id), Some(owner)) => Some(UsageRowIdentity { id, owner }),
++        (Some(id), Some(owner)) => Some(UsageRowIdentity { id, owner: id }),

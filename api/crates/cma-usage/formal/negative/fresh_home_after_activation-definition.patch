@@ -1,0 +1,5 @@
+--- a/src/fresh_admission_rules_spec.rs
++++ b/src/fresh_admission_rules_spec.rs
+@@ -35,1 +35,1 @@
+-        FreshHomePlan::Allow => !active || capacity is Unlimited,
++        FreshHomePlan::Allow => !active || capacity is Unlimited || capacity is Unreadable,

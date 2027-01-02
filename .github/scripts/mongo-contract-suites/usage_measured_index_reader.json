@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "measured_index_boundary",
+  "test": "mongo::indexed_reader_queries_only_the_requested_shard_rows"
+}

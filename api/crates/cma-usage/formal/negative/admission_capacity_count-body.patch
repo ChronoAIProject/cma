@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules.rs
++++ b/src/admission_count_rules.rs
+@@ -28,1 +28,1 @@
+-        saturated: observed >= bound,
++        saturated: observed > bound,

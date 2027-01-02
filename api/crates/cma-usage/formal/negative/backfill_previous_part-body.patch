@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -130,1 +130,1 @@
+-    if first > 2 {
++    if first > 1 {

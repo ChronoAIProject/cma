@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -24,3 +24,3 @@
+         && signed_count(charts) == stored_charts
+-        && charts as u128 >= chart_floor
++        && charts as u128 > chart_floor
+ }

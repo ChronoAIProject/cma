@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -26,1 +26,1 @@
+-    if revision >= i64::MAX as u64 {
++    if revision >= i64::MAX as u64 - 1 {

@@ -4,7 +4,13 @@ use super::{
     digest,
     interval::CustodySample,
 };
-use crate::sandbox_usage::UsageEvent;
+use crate::{
+    measured_ledger_rules::{
+        measured_ledger_request, measured_ledger_successor, CorrectionKey, LedgerRequest, LedgerScope,
+        RetainedRevision,
+    },
+    sandbox_usage::UsageEvent,
+};
 use cma_sandbox_contract::sandbox_metrics::SourceMetric;
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +99,19 @@ pub enum BatchError {
 }
 
 impl EvidenceScope {
+    // formal: no decision — Borrow every field of the retained evidence scope.
+    pub(crate) fn ledger_scope(&self) -> LedgerScope<'_> {
+        LedgerScope {
+            owner: &self.owner_id,
+            sandbox: &self.sandbox_id,
+            window: &self.window_id,
+            from_ms: self.from_ms,
+            to_ms: self.to_ms,
+            rate_card: &self.rate_card_id,
+            rate_card_version: self.rate_card_version,
+        }
+    }
+
     fn validate(&self) -> Result<(), BatchError> {
         if [
             &self.owner_id,
@@ -125,6 +144,13 @@ impl EvidenceScope {
             self.to_ms,
         ))
         .map_err(|_| BatchError::Invalid)
+    }
+}
+
+impl CorrectionReference {
+    // formal: no decision — Borrow both fields of the exact correction identity.
+    pub(crate) fn ledger_key(&self) -> CorrectionKey<'_> {
+        CorrectionKey { evidence_id: &self.evidence_id, digest: &self.evidence_sha256 }
     }
 }
 
@@ -258,28 +284,51 @@ impl FrozenEvidence {
         Ok(())
     }
 
+    // formal: core — Bind the validated predecessor, exact revision, correction reference and cutoff. | measured_ledger_rules::measured_ledger_successor
     pub fn validate_successor(&self, prior: &Self) -> Result<(), BatchError> {
         self.validate()?;
         prior.validate()?;
-        if self.payload.scope != prior.payload.scope
-            || prior.revision().checked_add(1) != Some(self.revision())
-            || self.payload.source_cutoff_ms < prior.payload.source_cutoff_ms
-            || self.payload.correction_of.as_ref() != Some(&prior.reference())
-        {
+        if !measured_ledger_successor(
+            &RetainedRevision {
+                scope: prior.payload.scope.ledger_scope(),
+                cutoff_ms: prior.payload.source_cutoff_ms,
+                revision: prior.revision(),
+                key: CorrectionKey {
+                    evidence_id: prior.evidence_id(),
+                    digest: prior.evidence_sha256(),
+                },
+            },
+            &LedgerRequest {
+                scope: self.payload.scope.ledger_scope(),
+                cutoff_ms: self.payload.source_cutoff_ms,
+                correction: self.payload.correction_of.as_ref().map(CorrectionReference::ledger_key),
+            },
+            self.revision(),
+        ) {
             return Err(BatchError::Conflict);
         }
         Ok(())
     }
 
+    // formal: core — Match the original scope, cutoff and optional correction reference. | measured_ledger_rules::measured_ledger_request
     pub fn matches_request(
         &self,
         scope: &EvidenceScope,
         cutoff_ms: u64,
         correction: Option<&CorrectionReference>,
     ) -> bool {
-        &self.payload.scope == scope
-            && self.payload.source_cutoff_ms == cutoff_ms
-            && self.payload.correction_of.as_ref() == correction
+        measured_ledger_request(
+            &LedgerRequest {
+                scope: scope.ledger_scope(),
+                cutoff_ms,
+                correction: correction.map(CorrectionReference::ledger_key),
+            },
+            &LedgerRequest {
+                scope: self.payload.scope.ledger_scope(),
+                cutoff_ms: self.payload.source_cutoff_ms,
+                correction: self.payload.correction_of.as_ref().map(CorrectionReference::ledger_key),
+            },
+        )
     }
 
     pub fn scope(&self) -> &EvidenceScope {

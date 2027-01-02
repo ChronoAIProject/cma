@@ -473,7 +473,45 @@ impl Statement {
                 });
             }
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn extend_timeline(s: &Statement, i: usize, cursor: u64, previous: u64)
+                    requires
+                        i < s.timeline@.len(),
+                        timeline_prefix(s, i as int, cursor, previous),
+                        slice_valid(&s.timeline@[i as int], cursor, s.scope.end_ms.0, previous, s.capture_revision.0),
+                    ensures timeline_prefix(s, i as int + 1, s.timeline@[i as int].interval.end_ms.0,
+                        s.timeline@[i as int].source_revision.0),
+                {
+                // Only the position of each slice matters here, not what makes a slice valid.
+                hide(slice_valid);
+                assert(predecessor_end(s, i as int + 1) == s.timeline@[i as int].interval.end_ms.0);
+                assert(predecessor_revision(s, i as int + 1) == s.timeline@[i as int].source_revision.0);
+                assert forall |j: int| 0 <= j < i as int + 1 implies #[trigger] slice_valid(
+                    &s.timeline@[j], predecessor_end(s, j), s.scope.end_ms.0,
+                    predecessor_revision(s, j), s.capture_revision.0,
+                ) by {
+                    if j == i as int {
+                        assert(cursor == predecessor_end(s, j));
+                        assert(previous == predecessor_revision(s, j));
+                    }
+                }
+                }
+
+                proof fn extend_expected(slices: Seq<LifecycleSlice>, i: usize, keys: Seq<Expected<'_>>, before: usize)
+                    requires
+                        i < slices.len(),
+                        expected_keys(slices.take(i as int), keys.take(before as int)),
+                        keys.skip(before as int).map_values(|k: Expected<'_>| (k.dimension, *k.resource, *k.interval)) =~= slice_keys(slices[i as int]),
+                        before <= keys.len(),
+                    ensures expected_keys(slices.take(i as int + 1), keys),
+                {
+                    let prefix = slices.take(i as int + 1);
+                    assert(prefix.drop_last() =~= slices.take(i as int));
+                    assert(prefix.last() == slices[i as int]);
+                    assert(keys.take(before as int) + keys.skip(before as int) =~= keys);
+                    reveal_with_fuel(expected_sequence, 2);
+                }
+
                 extend_timeline(self, index, cursor, previous);
                 extend_expected(self.timeline@, index, expected@, _before);
             }
@@ -483,7 +521,7 @@ impl Statement {
         }
         require(cursor == self.scope.end_ms.0, "lifecycle_gap")?;
         #[cfg(verus_keep_ghost)]
-        proof! { assert(self.timeline@.take(index as int) =~= self.timeline@); }
+        ::vstd::prelude::proof! { assert(self.timeline@.take(index as int) =~= self.timeline@); }
         Ok(expected)
     }
 
@@ -514,7 +552,16 @@ impl Statement {
         while index < self.contributions.len() {
             let result = self.validate_contribution_row(expected, index);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn row_refused(s: &Statement, expected: Seq<Expected<'_>>, i: int, reason: &'static str)
+                    requires 0 <= i < s.contributions@.len(), rows_prefix(s, expected, i),
+                        contribution_refusal(s, expected, i) == Err(reason),
+                    ensures rows_rule(s, expected, Err(reason)),
+                {
+                    assert(exists |j: int| 0 <= j < s.contributions@.len()
+                        && #[trigger] contribution_refusal(s, expected, j) == Err(reason) && rows_prefix(s, expected, j));
+                }
+
                 if let Err(reason) = result {
                     row_refused(self, expected@, index as int, reason);
                 }
@@ -623,7 +670,26 @@ fn compare_utf8(left_text: &str, right_text: &str) -> std::cmp::Ordering {
     while i < common {
         if left[i] != right[i] {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn lex_witness(left: Seq<u8>, right: Seq<u8>, i: int)
+                    requires 0 <= i < left.len(), i < right.len(), left[i] != right[i], shared_prefix(left, right, i),
+                    ensures lex_before(left, right) == (left[i] < right[i]),
+                {
+                    if left[i] < right[i] {
+                        assert(exists |j: int| 0 <= j < left.len() && j < right.len() && #[trigger] left[j] < right[j]
+                            && shared_prefix(left, right, j));
+                    } else {
+                        assert forall |j: int| 0 <= j < left.len() && j < right.len() && #[trigger] left[j] < right[j]
+                        implies !shared_prefix(left, right, j) by {
+                            if j < i {
+                                assert(left[j] == right[j]);
+                            } else if i < j {
+                                assert(!shared_prefix(left, right, j));
+                            }
+                        }
+                    }
+                }
+
                 lex_witness(left@, right@, i as int);
                 lex_witness(right@, left@, i as int);
             }
@@ -636,7 +702,21 @@ fn compare_utf8(left_text: &str, right_text: &str) -> std::cmp::Ordering {
         i += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { utf8_common_prefix(left@, right@, common as int); }
+    ::vstd::prelude::proof! {
+        proof fn utf8_common_prefix(left: Seq<u8>, right: Seq<u8>, common: int)
+            requires 0 <= common <= left.len(), common <= right.len(),
+                common == left.len() || common == right.len(), shared_prefix(left, right, common),
+            ensures lex_before(left, right) == (left.len() < right.len()),
+                lex_before(right, left) == (right.len() < left.len()),
+                (left == right) == (left.len() == right.len()),
+        {
+            if left.len() == right.len() {
+                assert(left =~= right);
+            }
+        }
+
+        utf8_common_prefix(left@, right@, common as int);
+    }
     if left.len() < right.len() {
         Ordering::Less
     } else if left.len() > right.len() {
@@ -841,21 +921,153 @@ fn find_fact(facts: &[FactRef], id: &str) -> bool {
         match compare_utf8(&facts[mid].fact_id, id) {
             std::cmp::Ordering::Equal => {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
+                    proof fn utf8_equal(a: Seq<char>, b: Seq<char>)
+                        requires encode_utf8(a) == encode_utf8(b),
+                        ensures a == b,
+                    {
+                        vstd::utf8::encode_utf8_decode_utf8(a);
+                        vstd::utf8::encode_utf8_decode_utf8(b);
+                    }
+
                     utf8_equal(facts@[mid as int].fact_id@, id@);
                 }
                 return true;
             }
             std::cmp::Ordering::Less => {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
+                    proof fn lex_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+                        requires lex_before(a, b), lex_before(b, c)
+                        ensures lex_before(a, c)
+                    {
+                        let i = if a.len() < b.len() && shared_prefix(a, b, a.len() as int) {
+                            a.len() as int
+                        } else {
+                            choose |i: int| 0 <= i < a.len() && i < b.len() && #[trigger] a[i] < b[i] && shared_prefix(a, b, i)
+                        };
+                        let j = if b.len() < c.len() && shared_prefix(b, c, b.len() as int) {
+                            b.len() as int
+                        } else {
+                            choose |j: int| 0 <= j < b.len() && j < c.len() && #[trigger] b[j] < c[j] && shared_prefix(b, c, j)
+                        };
+                        let first = if i < j { i } else { j };
+                        assert(shared_prefix(a, c, first)) by {
+                            assert forall |k: int| 0 <= k < first implies #[trigger] a[k] == c[k] by {
+                                assert(a[k] == b[k] && b[k] == c[k]);
+                            }
+                        }
+                        if first < a.len() {
+                            assert(0 <= first < a.len() && first < c.len() && a[first] < c[first]) by {
+                                if i < j {
+                                    assert(a[i] < b[i] && b[i] == c[i]);
+                                } else if j < i {
+                                    assert(a[j] == b[j] && b[j] < c[j]);
+                                } else {
+                                    assert(a[i] < b[i] && b[i] < c[i]);
+                                }
+                            }
+                            assert(exists |i: int| 0 <= i < a.len() && i < c.len() && #[trigger] a[i] < c[i]
+                                && shared_prefix(a, c, i));
+                        }
+                    }
+
+                    proof fn fact_precedes(facts: Seq<FactRef>, low: int, high: int)
+                        requires 0 <= low < high < facts.len(), canonical_fact_prefix(facts, facts.len() as int)
+                        ensures lex_before(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high].fact_id@))
+                        decreases high - low
+                    {
+                        assert(lex_before(encode_utf8(facts[high - 1].fact_id@), encode_utf8(facts[high].fact_id@)));
+                        if low < high - 1 {
+                            fact_precedes(facts, low, high - 1);
+                            lex_transitive(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high - 1].fact_id@),
+                                encode_utf8(facts[high].fact_id@));
+                        }
+                    }
+
+                    proof fn exclude_lower(facts: Seq<FactRef>, id: Seq<char>, mid: usize)
+                        requires mid < facts.len(), canonical_fact_prefix(facts, facts.len() as int),
+                            lex_before(encode_utf8(facts[mid as int].fact_id@), encode_utf8(id)),
+                        ensures forall |i: int| 0 <= i <= mid ==> (#[trigger] facts[i]).fact_id@ != id,
+                    {
+                        assert forall |i: int| 0 <= i <= mid implies (#[trigger] facts[i]).fact_id@ != id by {
+                            if i < mid {
+                                fact_precedes(facts, i, mid as int);
+                                lex_transitive(encode_utf8(facts[i].fact_id@), encode_utf8(facts[mid as int].fact_id@),
+                                    encode_utf8(id));
+                            }
+                        }
+                    }
+
                     exclude_lower(facts@, id@, mid);
                 }
                 low = mid + 1;
             }
             std::cmp::Ordering::Greater => {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
+                    proof fn upper_lex_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+                        requires lex_before(a, b), lex_before(b, c)
+                        ensures lex_before(a, c)
+                    {
+                        let i = if a.len() < b.len() && shared_prefix(a, b, a.len() as int) {
+                            a.len() as int
+                        } else {
+                            choose |i: int| 0 <= i < a.len() && i < b.len() && #[trigger] a[i] < b[i] && shared_prefix(a, b, i)
+                        };
+                        let j = if b.len() < c.len() && shared_prefix(b, c, b.len() as int) {
+                            b.len() as int
+                        } else {
+                            choose |j: int| 0 <= j < b.len() && j < c.len() && #[trigger] b[j] < c[j] && shared_prefix(b, c, j)
+                        };
+                        let first = if i < j { i } else { j };
+                        assert(shared_prefix(a, c, first)) by {
+                            assert forall |k: int| 0 <= k < first implies #[trigger] a[k] == c[k] by {
+                                assert(a[k] == b[k] && b[k] == c[k]);
+                            }
+                        }
+                        if first < a.len() {
+                            assert(0 <= first < a.len() && first < c.len() && a[first] < c[first]) by {
+                                if i < j {
+                                    assert(a[i] < b[i] && b[i] == c[i]);
+                                } else if j < i {
+                                    assert(a[j] == b[j] && b[j] < c[j]);
+                                } else {
+                                    assert(a[i] < b[i] && b[i] < c[i]);
+                                }
+                            }
+                            assert(exists |i: int| 0 <= i < a.len() && i < c.len() && #[trigger] a[i] < c[i]
+                                && shared_prefix(a, c, i));
+                        }
+                    }
+
+                    proof fn upper_fact_precedes(facts: Seq<FactRef>, low: int, high: int)
+                        requires 0 <= low < high < facts.len(), canonical_fact_prefix(facts, facts.len() as int)
+                        ensures lex_before(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high].fact_id@))
+                        decreases high - low
+                    {
+                        assert(lex_before(encode_utf8(facts[high - 1].fact_id@), encode_utf8(facts[high].fact_id@)));
+                        if low < high - 1 {
+                            upper_fact_precedes(facts, low, high - 1);
+                            upper_lex_transitive(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high - 1].fact_id@),
+                                encode_utf8(facts[high].fact_id@));
+                        }
+                    }
+
+                    proof fn exclude_upper(facts: Seq<FactRef>, id: Seq<char>, mid: usize)
+                        requires mid < facts.len(), canonical_fact_prefix(facts, facts.len() as int),
+                            lex_before(encode_utf8(id), encode_utf8(facts[mid as int].fact_id@)),
+                        ensures forall |i: int| mid <= i < facts.len() ==> (#[trigger] facts[i]).fact_id@ != id,
+                    {
+                        assert forall |i: int| mid <= i < facts.len() implies (#[trigger] facts[i]).fact_id@ != id by {
+                            if mid < i {
+                                upper_fact_precedes(facts, mid as int, i);
+                                upper_lex_transitive(encode_utf8(id), encode_utf8(facts[mid as int].fact_id@),
+                                    encode_utf8(facts[i].fact_id@));
+                            }
+                        }
+                    }
+
                     exclude_upper(facts@, id@, mid);
                 }
                 high = mid;

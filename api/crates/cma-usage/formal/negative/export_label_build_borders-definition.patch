@@ -1,0 +1,5 @@
+--- a/src/owner_labels/literal_spec.rs
++++ b/src/owner_labels/literal_spec.rs
+@@ -50,1 +50,1 @@
+-    result.len() == needle.len() && border_table(needle, result)
++    border_table(needle, result)

@@ -1,0 +1,9 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -40,4 +40,2 @@
+-    &&& (decision is Retained) == (new_coverage >= old_coverage && old_quantity.is_none())
+-    &&& (decision is CheckSupport) == (
+-        new_coverage >= old_coverage && old_quantity.is_some() && new_quantity.is_some()
+-    )
++    &&& (decision is Retained) ==> new_coverage >= old_coverage
++    &&& (decision is CheckSupport) ==> new_coverage >= old_coverage && new_quantity.is_some()

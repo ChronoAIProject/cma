@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules_spec.rs
++++ b/src/allocated_stream_rules_spec.rs
+@@ -39,3 +39,3 @@
+     &&& position.last_revision == position.first_revision
+-    &&& position.complete_lifecycle ==> original_complete && revision == 1
++    &&& position.complete_lifecycle ==> original_complete
+     &&& original_complete && revision == 1 ==> position.complete_lifecycle

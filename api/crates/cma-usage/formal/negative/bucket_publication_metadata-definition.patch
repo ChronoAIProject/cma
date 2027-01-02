@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -50,1 +50,1 @@
+-    result == if valid { Ok(()) } else { Err(MetricsError::Unavailable) }
++    !valid ==> result == Err(MetricsError::Unavailable)

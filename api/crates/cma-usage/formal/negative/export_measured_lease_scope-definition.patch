@@ -1,0 +1,7 @@
+--- a/src/measured_lease_rules_spec.rs
++++ b/src/measured_lease_rules_spec.rs
+@@ -7,3 +7,3 @@
+     let prefix = prefix.spec_bytes();
+-    accepted <==> prefix.len() <= key.len()
++    accepted ==> prefix.len() <= key.len()
+         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] key[i] == prefix[i])

@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn discovery_resume_rule(count: usize, previous: Option<String>, result: Option<String>) -> bool {
+-    &&& count < 32 ==> result.is_none()
++    &&& count < 31 ==> result.is_none()
+     &&& count >= 32 ==> result == previous

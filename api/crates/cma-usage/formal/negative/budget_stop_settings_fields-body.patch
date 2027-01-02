@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -148,1 +148,1 @@
+-    BudgetStopSettingsFields { platform, owner }
++    BudgetStopSettingsFields { platform, owner: None }

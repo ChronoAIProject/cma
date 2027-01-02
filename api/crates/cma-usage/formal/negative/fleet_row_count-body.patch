@@ -1,0 +1,5 @@
+--- a/src/report_projection_rules.rs
++++ b/src/report_projection_rules.rs
+@@ -37,1 +37,1 @@
+-        excluded: if facts.cpu_incomplete || facts.memory_incomplete || facts.disk_incomplete {
++        excluded: if facts.cpu_incomplete || facts.memory_incomplete {

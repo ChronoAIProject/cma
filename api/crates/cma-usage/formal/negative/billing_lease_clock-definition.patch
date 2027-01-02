@@ -1,0 +1,5 @@
+--- a/src/billing_lease_rules_spec.rs
++++ b/src/billing_lease_rules_spec.rs
+@@ -15,1 +15,1 @@
+-        now as int == sum
++        now as int <= sum

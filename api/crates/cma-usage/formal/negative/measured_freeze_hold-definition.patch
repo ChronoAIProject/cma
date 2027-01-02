@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules_spec.rs
++++ b/src/measured_freeze_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    &&& changed ==> result == Some("immutable_resource_conflict")
++    &&& changed ==> result.is_some()

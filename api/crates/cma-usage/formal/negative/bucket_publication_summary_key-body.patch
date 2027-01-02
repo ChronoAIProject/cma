@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -225,1 +225,1 @@
+-        && optional_text_matches(stored.owner, expected.owner)
++        && optional_text_matches(stored.owner, expected.key)

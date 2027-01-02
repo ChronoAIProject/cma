@@ -1,0 +1,7 @@
+--- a/src/measured_index_writer_rules_spec.rs
++++ b/src/measured_index_writer_rules_spec.rs
+@@ -19,2 +19,2 @@
+-    &&& ((plan is ReadSegments) == (!retained && projection == Some(false) && segments == None))
+-    &&& ((plan is Initialize) == (!retained && projection == Some(false) && segments == Some(false)))
++    &&& ((plan is ReadSegments) ==> (!retained && projection == Some(false) && segments != Some(true)))
++    &&& ((plan is Initialize) ==> (!retained && projection == Some(false) && segments == Some(false)))

@@ -1,0 +1,5 @@
+--- a/src/measured_publication_rules.rs
++++ b/src/measured_publication_rules.rs
+@@ -284,1 +284,1 @@
+-    let next = measured_prepare_endpoint(previous, 1);
++    let next = measured_prepare_endpoint(previous, 0);

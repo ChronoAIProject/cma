@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn view_queue_room_rule(queued: u64, cap: u64, result: bool) -> bool {
+-    result <==> queued < cap
++    (queued < cap ==> result) && (result ==> queued <= cap)
+ }

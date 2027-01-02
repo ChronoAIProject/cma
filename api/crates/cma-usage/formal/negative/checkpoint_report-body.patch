@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -179,1 +179,1 @@
+-    counts.attempts_exhausted != 0 || counts.identity_mismatch != 0 || counts.state_write_miss != 0
++    counts.attempts_exhausted != 0 || counts.identity_mismatch != 0

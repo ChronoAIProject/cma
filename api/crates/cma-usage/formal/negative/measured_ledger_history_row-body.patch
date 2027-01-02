@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -209,1 +209,1 @@
+-    observed == Some(expected) && retained < maximum
++    observed == Some(expected) && retained <= maximum

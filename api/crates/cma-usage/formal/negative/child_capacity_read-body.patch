@@ -1,0 +1,5 @@
+--- a/src/shared_child_capacity_rules.rs
++++ b/src/shared_child_capacity_rules.rs
+@@ -19,1 +19,1 @@
+-    if count > MAX_SHARED_CHILDREN {
++    if count >= MAX_SHARED_CHILDREN {

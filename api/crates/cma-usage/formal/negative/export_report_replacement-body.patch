@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -94,3 +94,3 @@
+     ReportReplacement {
+-        id,
++        id: hash,
+         hash,

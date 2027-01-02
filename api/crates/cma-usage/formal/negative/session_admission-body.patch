@@ -1,0 +1,5 @@
+--- a/src/admission_session_rules.rs
++++ b/src/admission_session_rules.rs
+@@ -46,1 +46,1 @@
+-                && !existing_consumer,
++                && existing_consumer,

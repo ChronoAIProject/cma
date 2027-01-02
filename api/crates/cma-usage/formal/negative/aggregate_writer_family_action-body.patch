@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -269,1 +269,1 @@
+-        Err(MetricsError::Busy) => ProjectionFamilyAction::Skip,
++        Err(MetricsError::Busy) => ProjectionFamilyAction::Append,

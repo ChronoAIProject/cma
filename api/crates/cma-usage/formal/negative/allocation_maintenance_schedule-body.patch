@@ -1,0 +1,5 @@
+--- a/src/allocation_maintenance_rules.rs
++++ b/src/allocation_maintenance_rules.rs
+@@ -35,1 +35,1 @@
+-        idle_secs: 2,
++        idle_secs: 1,

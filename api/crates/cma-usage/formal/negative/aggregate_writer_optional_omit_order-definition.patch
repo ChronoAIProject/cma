@@ -1,0 +1,4 @@
+--- a/src/report_projection_writer_rules_spec.rs
++++ b/src/report_projection_writer_rules_spec.rs
+@@ -20,1 +19,0 @@
+-    &&& families[3]@ == "chart_owner"@

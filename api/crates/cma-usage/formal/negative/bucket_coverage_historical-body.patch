@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -207,1 +207,1 @@
+-        && bucket.projected_tail == 0
++        && bucket.projected_tail <= 1

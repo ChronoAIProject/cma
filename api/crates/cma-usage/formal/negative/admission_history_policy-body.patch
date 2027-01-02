@@ -1,0 +1,4 @@
+--- a/src/admission_history_shape.rs
++++ b/src/admission_history_shape.rs
+@@ -22,1 +21,0 @@
+-        && left.owner_active_sessions == right.owner_active_sessions

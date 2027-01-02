@@ -1,0 +1,4 @@
+--- a/src/report_lifecycle_rules_spec.rs
++++ b/src/report_lifecycle_rules_spec.rs
+@@ -81,1 +80,0 @@
+-    &&& *source matches Some(HydrationSource::Hold(raw)) ==> id == Some(raw) && quarantined

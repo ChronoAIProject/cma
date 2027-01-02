@@ -1,0 +1,5 @@
+--- a/src/measured_repair_cli_rules.rs
++++ b/src/measured_repair_cli_rules.rs
+@@ -124,1 +124,1 @@
+-            dry_run: !apply,
++            dry_run: apply,

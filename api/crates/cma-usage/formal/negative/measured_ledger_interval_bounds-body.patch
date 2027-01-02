@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -383,1 +383,1 @@
+-    Some((from, to, from / 1000, to / 1000))
++    Some((from, to, from / 1000, from / 1000))

@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -12,3 +12,3 @@
+     if matches!(kind, SnapshotKind::Retained) {
+-        "view_retired"
++        "retired"
+     } else {

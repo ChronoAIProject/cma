@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -248,1 +248,1 @@
+-        family: families[omission],
++        family: families[0],

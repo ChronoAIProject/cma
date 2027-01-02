@@ -1,0 +1,5 @@
+--- a/src/visitor_allowance_spec.rs
++++ b/src/visitor_allowance_spec.rs
+@@ -9,1 +9,1 @@
+-            Some(seconds) => seconds as int == end,
++            Some(seconds) => seconds as int <= end,

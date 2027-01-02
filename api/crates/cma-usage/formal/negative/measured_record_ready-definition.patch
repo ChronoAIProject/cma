@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -291,3 +291,3 @@
+             MeasuredRecordRead::ResidualResource(None) => reason@ == "residual_resource_missing"@,
+-            MeasuredRecordRead::RetainedManifest(None) => reason@ == "retained_manifest_pending"@,
++            MeasuredRecordRead::RetainedManifest(None) => true,
+             _ => false,

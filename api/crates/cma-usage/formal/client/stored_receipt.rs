@@ -25,7 +25,7 @@ pub fn check_certified_units(producer: &str, id: &str, digest: &str, policy: &Bu
         runtime_generation: 3, input_tokens: 7, output_tokens: 4,
     };
     let accepted = certified_units(receipt, parent);
-    assert(accepted == Some(26u64)); // checks certified_units_rule as stored_receipt_units with check_certified_units in store::budget::certification::tests::stored_certification_checks_receipt_scope_and_signed_value
+    assert(accepted == Some(26u64)); // checks certified_units_rule as stored_receipt_units with check_certified_units in budget_parent::stored_certification_checks_receipt_scope_and_signed_value
     let wrong_owner = StoredReceipt { owner: "other-owner", ..receipt };
     let rejected_owner = certified_units(wrong_owner, parent);
     assert(rejected_owner.is_none());

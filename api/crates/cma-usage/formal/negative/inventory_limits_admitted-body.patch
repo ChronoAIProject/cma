@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules.rs
++++ b/src/inventory_driver_rules.rs
+@@ -19,1 +19,1 @@
+-    limits.page_size != 0 && limits.page_size <= 128
++    limits.page_size <= 128

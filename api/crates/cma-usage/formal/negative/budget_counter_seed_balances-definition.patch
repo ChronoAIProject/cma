@@ -1,0 +1,7 @@
+--- a/src/budget_counter_accounting_rules_spec.rs
++++ b/src/budget_counter_accounting_rules_spec.rs
+@@ -12,2 +12,2 @@
+-    (shard == 0 ==> seed == (spent, reserved))
+-        && (shard != 0 ==> seed == (0u64, 0u64))
++    (shard == 1 ==> seed == (spent, reserved))
++        && (shard != 1 ==> seed == (0u64, 0u64))

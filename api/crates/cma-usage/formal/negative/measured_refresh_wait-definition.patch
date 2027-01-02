@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -303,3 +303,3 @@
+         && (result matches Some(outcome) ==>
+-            (outcome matches Outcome::Retry(reason) && reason@ == "refresh_hold_pending"@))
++            (outcome is Retry))
+ }

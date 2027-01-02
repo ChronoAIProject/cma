@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/arithmetic.rs
++++ b/src/report_trace_rules/arithmetic.rs
+@@ -18,1 +18,1 @@
+-    (total / 1000, total.saturating_sub(stage_total))
++    (total / 1001, total.saturating_sub(stage_total))

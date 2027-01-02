@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -31,1 +31,1 @@
+-    let next = if retrying { cursor } else { minute_end };
++    let next = minute_end;

@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -142,1 +142,1 @@
+-    matches!(count, Ok(value) if value < upper)
++    matches!(count, Ok(value) if value <= upper)

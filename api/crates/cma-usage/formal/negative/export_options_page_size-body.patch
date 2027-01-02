@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -83,3 +83,3 @@
+ pub fn options_page_size(limit: u16) -> u32 {
+-    limit as u32 + 1
++    limit as u32
+ }

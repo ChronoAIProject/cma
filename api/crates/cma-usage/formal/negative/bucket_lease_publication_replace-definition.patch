@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -41,1 +41,1 @@
+-    &&& prior.is_none() ==> result == Ok(true)
++    &&& prior.is_none() ==> result.is_ok()

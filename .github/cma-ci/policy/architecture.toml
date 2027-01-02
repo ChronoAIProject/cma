@@ -123,7 +123,7 @@ name = "cma-usage"
 manifest = "api/crates/cma-usage/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-http", "cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-types", "cma-kit-http", "cma-kit-mongo", "cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-codex-acp"

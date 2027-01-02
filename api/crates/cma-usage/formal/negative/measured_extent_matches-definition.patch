@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -187,3 +187,3 @@
+ pub open spec fn measured_extent_matches_rule(retained: &str, measured: &str, result: bool) -> bool {
+-    result == (retained@ == measured@)
++    result ==> (retained@ == measured@)
+ }

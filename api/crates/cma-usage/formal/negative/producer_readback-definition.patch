@@ -1,0 +1,5 @@
+--- a/src/allocated_producer_rules_spec.rs
++++ b/src/allocated_producer_rules_spec.rs
+@@ -21,1 +21,1 @@
+-    &&& (result matches Some(forbidden) ==> forbidden == stored.forbidden)
++    &&& true

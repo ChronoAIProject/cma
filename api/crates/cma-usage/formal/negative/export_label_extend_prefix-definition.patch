@@ -1,0 +1,5 @@
+--- a/src/owner_labels/literal_spec.rs
++++ b/src/owner_labels/literal_spec.rs
+@@ -46,1 +46,1 @@
+-    best_extension(needle, original as int, byte, result as int)
++    result <= original + 1

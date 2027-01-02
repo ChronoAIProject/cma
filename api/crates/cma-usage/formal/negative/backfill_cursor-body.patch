@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -40,1 +40,1 @@
+-        None => Some(capture_start / 60 * 60),
++        None => Some(capture_start),

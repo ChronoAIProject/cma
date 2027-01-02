@@ -1,0 +1,7 @@
+--- a/src/usage_export_key_rules.rs
++++ b/src/usage_export_key_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn measured_key_shape(fields: usize) -> bool {
+-    fields == 1
++    fields <= 1
+ }

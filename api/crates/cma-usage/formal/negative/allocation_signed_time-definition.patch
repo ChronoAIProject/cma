@@ -1,0 +1,5 @@
+--- a/src/allocation_read_rules_spec.rs
++++ b/src/allocation_read_rules_spec.rs
+@@ -37,1 +37,1 @@
+-    signed as int == allocation_signed_time_value(timestamp)
++    timestamp <= i64::MAX as u64 ==> signed as int == timestamp as int

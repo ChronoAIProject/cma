@@ -1,0 +1,7 @@
+--- a/src/measured_publication_rules_spec.rs
++++ b/src/measured_publication_rules_spec.rs
+@@ -85,2 +85,2 @@
+-    &&& (route is Skip) == (write is Hold)
+-    &&& (route is Stage) == (!(write is Hold) && enabled)
++    &&& (route is Skip) == ((write is Hold) && !enabled)
++    &&& (route is Stage) == enabled

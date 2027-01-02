@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules.rs
++++ b/src/report_projection_writer_rules.rs
+@@ -185,1 +185,1 @@
+-        kind: "contributor",
++        kind: "chart_owner",

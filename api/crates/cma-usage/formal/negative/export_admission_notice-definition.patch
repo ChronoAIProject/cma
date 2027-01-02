@@ -1,0 +1,6 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -91,3 +91,2 @@
+     let bytes = held as int + reservation as int;
+-    &&& (count <= u64::MAX as int ==> result.0 as int == count)
+     &&& (count > u64::MAX as int ==> result.0 == 0)

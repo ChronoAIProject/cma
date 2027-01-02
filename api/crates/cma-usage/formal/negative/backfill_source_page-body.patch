@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -102,1 +102,1 @@
+-        Some((namespace, after, 32))
++        Some((namespace, after, 0))

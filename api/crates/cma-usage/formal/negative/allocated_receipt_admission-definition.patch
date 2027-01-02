@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules_spec.rs
++++ b/src/allocated_transport_rules_spec.rs
+@@ -37,1 +37,1 @@
+-        Err(TransportError::Conflict) => !outbox_decimal_rule(accepted, None) && !identity,
++        Err(TransportError::Conflict) => !outbox_decimal_rule(accepted, None),

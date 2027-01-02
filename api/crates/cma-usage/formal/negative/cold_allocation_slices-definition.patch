@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    cold_allocation_slice_prefix(range, range.to, slices)
++    cold_allocation_slice_prefix(range, range.from, slices)

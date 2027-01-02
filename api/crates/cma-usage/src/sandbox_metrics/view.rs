@@ -1,5 +1,8 @@
 //! Stable usage selections and explicit snapshot freshness. Authority is always live.
 use super::*;
+use crate::report_view_admission_rules::{
+    view_key_matches, view_scope_matches, view_window_matches,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -100,20 +103,29 @@ impl ViewSelection {
         .map_err(|_| MetricsError::Unavailable)?;
         Ok(format!("usage-view:{:x}", Sha256::digest(bytes)))
     }
+    // formal: core — JSON encoding and SHA-256 build the existing keys. The scope, key and duration decisions use the original fields. | crate::report_view_admission_rules::view_scope_matches
     pub fn matches(&self, scope: &Scope, report: &Report) -> Result<bool> {
+        if !view_scope_matches(
+            &scope.principal,
+            scope.admin,
+            &report.scope.principal,
+            report.scope.admin,
+        ) {
+            return Ok(false);
+        }
         let selected = Self {
             window: self.window,
             query: report.query.clone(),
             refresh: false,
         };
-        Ok(report.scope == *scope
-            && self.key(scope)? == selected.key(&report.scope)?
-            && self.window.seconds().is_none_or(|seconds| {
-                report.query.to.checked_sub(report.query.from) == Some(seconds)
-            }))
+        Ok(
+            view_key_matches(&self.key(scope)?, &selected.key(&report.scope)?)
+                && view_window_matches(self.window.seconds(), report.query.from, report.query.to),
+        )
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefreshState {

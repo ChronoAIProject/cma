@@ -1,0 +1,9 @@
+--- a/src/budget_stop_authority_rules_spec.rs
++++ b/src/budget_stop_authority_rules_spec.rs
+@@ -41,3 +41,3 @@
+-        BudgetStopPeriodFence::NoStop => settings_matched != 1,
+-        BudgetStopPeriodFence::Unavailable => settings_matched == 1 && revision > i64::MAX,
+-        BudgetStopPeriodFence::Write(signed) => settings_matched == 1 && signed as int == revision as int,
++        BudgetStopPeriodFence::NoStop => settings_matched == 0,
++        BudgetStopPeriodFence::Unavailable => settings_matched > 0 && revision > i64::MAX,
++        BudgetStopPeriodFence::Write(signed) => settings_matched > 0 && signed as int == revision as int,

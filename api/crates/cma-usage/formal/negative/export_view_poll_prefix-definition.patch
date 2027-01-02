@@ -1,0 +1,6 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -53,3 +53,2 @@
+ pub open spec fn view_poll_prefix_rule(admin: bool, prefix: &str) -> bool {
+-    &&& (admin ==> prefix@ == "/api/v1/admin/usage/metrics"@)
+     &&& (!admin ==> prefix@ == "/api/v1/usage/metrics"@)

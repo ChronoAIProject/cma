@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules_spec.rs
++++ b/src/usage_store_rules_spec.rs
+@@ -13,1 +13,1 @@
+-    matches <==> (query_text(stored.id), query_text(stored.owner), stored.revision)
++    matches ==> (query_text(stored.id), query_text(stored.owner), stored.revision)

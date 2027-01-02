@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -81,1 +81,1 @@
+-    selected <==> (requested.len() == 0 || (known matches Some(status)
++    selected ==> (requested.len() == 0 || (known matches Some(status)

@@ -5,12 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("report_progress_rules_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_read_rule(record, empty, result)))]
-pub fn progress_read<T>(record: Option<Result<T>>, empty: T) -> Result<T> {
-    match record {
-        Some(value) => value,
-        None => Ok(empty),
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_decode_rule(has_record_field, result)))]
+pub fn progress_should_decode(has_record_field: bool) -> bool {
+    has_record_field
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_read_rule(has_record_field, decoded, empty, result)))]
+pub fn progress_read<T>(has_record_field: bool, decoded: Option<Result<T>>, empty: T) -> Result<T> {
+    if !has_record_field {
+        return Ok(empty);
     }
+    decoded.unwrap_or(Err(MetricsError::Unavailable))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures progress_write_rule(matched, result)))]
@@ -37,12 +42,19 @@ mod tests {
 
     #[test]
     fn progress_record_and_lease_boundaries() {
-        assert_eq!(progress_read(None, 0u64).unwrap(), 0);
-        assert_eq!(progress_read(Some(Ok(8u64)), 0).unwrap(), 8);
+        assert_eq!(progress_read(false, None, 0u64).unwrap(), 0);
+        assert_eq!(progress_read(true, Some(Ok(8u64)), 0).unwrap(), 8);
         assert!(matches!(
-            progress_read(Some(Err::<u64, _>(MetricsError::Unavailable)), 0),
+            progress_read(true, Some(Err::<u64, _>(MetricsError::Unavailable)), 0),
             Err(MetricsError::Unavailable)
         ));
+        assert!(!progress_should_decode(false));
+        assert!(progress_should_decode(true));
+        assert!(matches!(
+            progress_read(true, None, 0),
+            Err(MetricsError::Unavailable)
+        ));
+        assert_eq!(progress_read(false, Some(Ok(9)), 0).unwrap(), 0);
         assert!(progress_write(1).is_ok());
         assert!(matches!(progress_write(0), Err(MetricsError::Unavailable)));
         assert!(matches!(progress_write(2), Err(MetricsError::Unavailable)));

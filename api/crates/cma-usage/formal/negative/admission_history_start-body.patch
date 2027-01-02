@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules.rs
++++ b/src/admission_history_rules.rs
+@@ -27,1 +27,1 @@
+-        HistoryStartResult::Failed(error) => HistoryStartPlan::Refuse(error),
++        HistoryStartResult::Failed(_) => HistoryStartPlan::Retry,

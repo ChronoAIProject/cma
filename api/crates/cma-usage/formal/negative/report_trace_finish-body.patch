@@ -1,0 +1,5 @@
+--- a/src/report_trace_rules/stages.rs
++++ b/src/report_trace_rules/stages.rs
+@@ -101,1 +101,1 @@
+-        self.outcome = if succeeded { Outcome::Complete } else { Outcome::Failed };
++        self.outcome = if succeeded { Outcome::Cancelled } else { Outcome::Failed };

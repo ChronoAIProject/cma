@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape.rs
++++ b/src/admission_history_shape.rs
+@@ -64,1 +64,1 @@
+-    while index < links.len() {
++    while index < links.len().min(2) {

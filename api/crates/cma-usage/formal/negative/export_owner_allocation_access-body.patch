@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -15,3 +15,3 @@
+ pub fn owner_allocation_access(admin: bool) -> Result<()> {
+-    if admin {
++    if !admin {
+         Ok(())

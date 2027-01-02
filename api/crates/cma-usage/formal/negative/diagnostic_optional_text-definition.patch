@@ -1,0 +1,7 @@
+--- a/src/diagnostic_identity_spec.rs
++++ b/src/diagnostic_identity_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn diagnostic_optional_text_equal_rule(left: Option<&String>, right: Option<&String>, result: bool) -> bool {
+-    result <==> diagnostic_optional_text_view(left) == diagnostic_optional_text_view(right)
++    result ==> diagnostic_optional_text_view(left) == diagnostic_optional_text_view(right)
+ }

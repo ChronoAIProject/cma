@@ -1,0 +1,5 @@
+--- a/src/report_projection_rules.rs
++++ b/src/report_projection_rules.rs
+@@ -50,1 +50,1 @@
+-    !covered_is_zero || !expected_is_zero
++    !covered_is_zero

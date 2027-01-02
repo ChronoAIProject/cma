@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        CloudObservationWrite::Replay => retained_units == Some(proposed_units),
++        CloudObservationWrite::Replay => retained_units.is_some(),

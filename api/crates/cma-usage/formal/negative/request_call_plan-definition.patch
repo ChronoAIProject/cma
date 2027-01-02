@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -39,1 +39,1 @@
+-        RequestBudgetPlan::Allow(next) => !unavailable && !exhausted && next as int == calls as int + 1,
++        RequestBudgetPlan::Allow(next) => !unavailable && !exhausted,

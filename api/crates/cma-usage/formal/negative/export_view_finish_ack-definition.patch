@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules_spec.rs
++++ b/src/report_view_finish_rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn view_finish_ack_rule(matched: u64, accepted: bool) -> bool {
+-    accepted <==> matched == 1
++    accepted ==> matched == 1
+ }

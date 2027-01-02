@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -137,1 +137,1 @@
+-            && actual_event@ == event@ && coordinate as int == generation as int,
++            && actual_event@ == event@ && coordinate as int >= generation as int,

@@ -1,0 +1,5 @@
+--- a/src/measured_publication_rules_spec.rs
++++ b/src/measured_publication_rules_spec.rs
+@@ -127,1 +127,1 @@
+-    open == ((write is Fact) && sequence == 0)
++    open == (sequence == 0)

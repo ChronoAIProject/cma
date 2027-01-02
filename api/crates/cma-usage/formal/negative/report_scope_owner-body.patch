@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -222,1 +222,1 @@
+-    if admin { None } else { Some(principal) }
++    if admin { Some(principal) } else { None }

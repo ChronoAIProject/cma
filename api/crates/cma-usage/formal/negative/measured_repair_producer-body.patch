@@ -1,0 +1,5 @@
+--- a/src/measured_repair_cli_rules.rs
++++ b/src/measured_repair_cli_rules.rs
+@@ -100,1 +100,1 @@
+-    text(namespace) && text(issuer)
++    text(namespace)

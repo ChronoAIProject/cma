@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -33,3 +33,3 @@
+ pub fn discovery_issuer_matches(expected: &str, retained: &str) -> bool {
+-    expected == retained
++    expected != retained
+ }

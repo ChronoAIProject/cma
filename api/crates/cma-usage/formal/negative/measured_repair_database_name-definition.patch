@@ -1,0 +1,5 @@
+--- a/src/measured_repair_cli_rules_spec.rs
++++ b/src/measured_repair_cli_rules_spec.rs
+@@ -39,1 +39,1 @@
+-    accepted == (1 <= name.spec_bytes().len() <= 63
++    accepted == (name.spec_bytes().len() <= 63

@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -113,3 +113,3 @@
+ pub fn allocated_stream_id_versions(stream: Option<usize>, epoch: Option<usize>) -> bool {
+-    stream == Some(4) && epoch == Some(4)
++    stream == Some(4) || epoch == Some(4)
+ }

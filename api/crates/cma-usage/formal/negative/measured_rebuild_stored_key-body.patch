@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -532,3 +532,3 @@
+ pub fn measured_rebuild_stored_key(fields: usize, stored: Option<&str>, expected: &str) -> bool {
+-    fields == 1 && matches!(stored, Some(value) if value == expected)
++    fields >= 1 && matches!(stored, Some(value) if value == expected)
+ }

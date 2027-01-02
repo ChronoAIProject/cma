@@ -1,0 +1,7 @@
+--- a/src/allocated_projection_rules_spec.rs
++++ b/src/allocated_projection_rules_spec.rs
+@@ -13,3 +13,3 @@
+         Some(after) => result == Ok(after),
+-        None => result is Err,
++        None => true,
+     }

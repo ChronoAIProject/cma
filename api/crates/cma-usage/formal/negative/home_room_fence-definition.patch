@@ -1,0 +1,5 @@
+--- a/src/home_room_rules_spec.rs
++++ b/src/home_room_rules_spec.rs
+@@ -13,1 +13,1 @@
+-        HomeRoomFence::Read(bound) => bound as int == effective && bound > 0,
++        HomeRoomFence::Read(bound) => (bound as int == effective && bound > 0) || effective == 0,

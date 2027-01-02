@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -21,3 +21,3 @@
+         (true, false) => OwnerOptionsSource::DirectorySearch,
+-        (false, false) => OwnerOptionsSource::RetainedSearch,
++        (false, false) => OwnerOptionsSource::DirectorySearch,
+         (false, true) => OwnerOptionsSource::RetainedIds,

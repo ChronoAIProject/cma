@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules.rs
++++ b/src/budget_counter_rules.rs
+@@ -173,1 +173,1 @@
+-    values[0] <= i64::MAX as u64 && values[1] <= i64::MAX as u64 && values[2] <= i64::MAX as u64
++    values[0] <= i64::MAX as u64 && values[1] <= u64::MAX && values[2] <= i64::MAX as u64

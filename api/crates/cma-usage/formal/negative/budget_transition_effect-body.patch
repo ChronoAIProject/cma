@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules.rs
++++ b/src/budget_transition_rules.rs
+@@ -103,1 +103,1 @@
+-        Ok(false) => BudgetTransitionEffect::AbortStale,
++        Ok(false) => BudgetTransitionEffect::Commit,

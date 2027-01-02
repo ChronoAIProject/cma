@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -172,1 +172,1 @@
+-        CheckpointOutcome::Recorded(_) => CheckpointAttempt::Recorded(outcome),
++        CheckpointOutcome::Recorded(_) => CheckpointAttempt::ReadOnly(outcome),

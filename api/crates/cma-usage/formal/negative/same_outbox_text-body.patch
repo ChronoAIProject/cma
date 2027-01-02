@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules.rs
++++ b/src/usage_outbox_rules.rs
+@@ -43,3 +43,3 @@
+         (None, None) => true,
+-        _ => false,
++        _ => true,
+     }

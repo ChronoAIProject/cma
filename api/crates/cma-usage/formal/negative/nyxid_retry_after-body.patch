@@ -1,0 +1,5 @@
+--- a/src/nyxid_response_rules.rs
++++ b/src/nyxid_response_rules.rs
+@@ -114,1 +114,1 @@
+-        (None, None) => 30,
++        (None, None) => 60,

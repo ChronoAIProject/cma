@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -379,3 +379,3 @@
+         Dimension::Cpu | Dimension::Memory => BindingKind::Compute,
+-        Dimension::Disk => BindingKind::Home,
++        Dimension::Disk => BindingKind::Compute,
+     }

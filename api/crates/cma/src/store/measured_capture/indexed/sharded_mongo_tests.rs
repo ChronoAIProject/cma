@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::measured_capture::{
+    decode,
     indexed::{sharded_generation, store_error},
     CaptureError, TransactionError,
 };
@@ -199,7 +200,7 @@ async fn sharded_index_captures_one_hot_physical_series_through_independent_repl
         Err(CaptureError::Unavailable)
     ));
     let original = index.originals.find_one(doc! {}).await.unwrap().unwrap();
-    let point = Projection::from_source(1, &original).unwrap();
+    let point = Projection::from_source(1, &original, decode).unwrap();
     let series = &point.keys.physical_series_id;
     let hour = point.hour();
     let mut permit_ids = vec![sharded_generation::permits_id(1, hour, series)];

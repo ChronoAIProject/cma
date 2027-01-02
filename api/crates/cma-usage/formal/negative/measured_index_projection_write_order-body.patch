@@ -1,0 +1,7 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -87,2 +87,2 @@
+-        IndexedProjectionWrite::HourDirectory,
+-        IndexedProjectionWrite::DayDirectory,
++        IndexedProjectionWrite::DayDirectory,
++        IndexedProjectionWrite::HourDirectory,

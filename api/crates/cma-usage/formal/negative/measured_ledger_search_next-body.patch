@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -358,1 +358,1 @@
+-        Some((middle + 1, high))
++        Some((middle + 1, middle + 1))

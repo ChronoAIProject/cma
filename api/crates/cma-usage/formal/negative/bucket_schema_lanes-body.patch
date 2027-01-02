@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan.rs
++++ b/src/allocation_bucket_schema_plan.rs
+@@ -74,1 +74,1 @@
+-    [Lane::Live, Lane::Backfill]
++    [Lane::Backfill, Lane::Live]

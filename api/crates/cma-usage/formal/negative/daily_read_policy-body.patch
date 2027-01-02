@@ -1,0 +1,7 @@
+--- a/src/budget/daily_budget.rs
++++ b/src/budget/daily_budget.rs
+@@ -66,3 +66,3 @@
+     match policy {
+-        Some(policy) => DailyReadPlan::Read(policy),
++        Some(_) => DailyReadPlan::Disabled,
+         None => DailyReadPlan::Disabled,

@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -39,1 +39,1 @@
+-    let minute = if replay { replay_at } else { next_minute };
++    let minute = next_minute;

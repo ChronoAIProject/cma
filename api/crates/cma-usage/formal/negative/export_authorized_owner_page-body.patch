@@ -1,0 +1,8 @@
+--- a/src/sandbox_metrics/query.rs
++++ b/src/sandbox_metrics/query.rs
+@@ -334,5 +334,2 @@
+ pub fn authorized_owner_page(admin: bool, query: &OwnerQuery) -> std::result::Result<u16, QueryRefusal> {
+-    if !admin {
+-        return Err(QueryRefusal::Forbidden);
+-    }
+     owner_query_limit(query)

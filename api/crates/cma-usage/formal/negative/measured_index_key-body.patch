@@ -1,0 +1,9 @@
+--- a/src/measured_index_generation_rules.rs
++++ b/src/measured_index_generation_rules.rs
+@@ -225,3 +225,3 @@
+-        assert(fields@.take(index as int) =~= fields@);
+-    }
+-    key
++        assert(fields@.take(index as int) =~= fields@);
++    }
++    String::new()

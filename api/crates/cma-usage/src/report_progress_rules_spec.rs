@@ -1,10 +1,15 @@
 verus! {
 
+pub open spec fn progress_decode_rule(has_record_field: bool, decode: bool) -> bool {
+    decode <==> has_record_field
+}
+
 pub open spec fn progress_read_rule<T>(
-    record: Option<Result<T>>, empty: T, result: Result<T>,
+    has_record_field: bool, decoded: Option<Result<T>>, empty: T, result: Result<T>,
 ) -> bool {
-    &&& (record.is_none() ==> result == Ok(empty))
-    &&& (record.is_some() ==> record == Some(result))
+    &&& !has_record_field ==> result == Ok(empty)
+    &&& has_record_field && decoded.is_none() ==> result == Err(MetricsError::Unavailable)
+    &&& has_record_field && decoded.is_some() ==> decoded == Some(result)
 }
 
 pub open spec fn progress_write_rule(matched: u64, result: Result<()>) -> bool {

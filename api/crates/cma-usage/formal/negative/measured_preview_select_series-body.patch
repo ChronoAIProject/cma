@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -83,1 +83,1 @@
+-        compare()
++        Ok(true)

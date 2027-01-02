@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules_spec.rs
++++ b/src/usage_outbox_rules_spec.rs
+@@ -70,3 +70,3 @@
+         Some(value) => canonical && value as int == decimal_prefix(bytes),
+-        None => !canonical,
++        None => !canonical || bytes == seq![b'7'],
+     }

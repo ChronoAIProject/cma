@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -126,1 +126,1 @@
+-    let position = if bits as int >= centre { -magnitude } else { magnitude };
++    let position = if bits as int >= centre { -magnitude - 1 } else { magnitude };

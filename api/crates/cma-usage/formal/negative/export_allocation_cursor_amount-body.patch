@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules.rs
++++ b/src/report_owner_allocation_rules.rs
+@@ -169,3 +169,3 @@
+ pub fn allocation_cursor_amount(cursor: Option<u64>, committed: u64) -> bool {
+-    cursor == Some(committed)
++    cursor.is_none() || cursor == Some(committed)
+ }

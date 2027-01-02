@@ -1,7 +1,9 @@
 //! Resumable read-model jobs. Progress never changes the allocation ledger.
 use super::{decode, encode, unavailable, CONTROL};
 use crate::pool::DB_DEADLINE;
-use crate::report_progress_rules::{binding_timestamp, progress_read, progress_write};
+use crate::report_progress_rules::{
+    binding_timestamp, progress_read, progress_should_decode, progress_write,
+};
 use crate::sandbox_metrics::Result;
 use crate::{control_fence, metric_bindings, ReportingStore};
 use mongodb::bson::doc;
@@ -13,18 +15,24 @@ pub struct Progress {
     pub to: u64,
 }
 impl ReportingStore {
-    // formal: blocked — Read the saved progress of one reporting job. | MongoDB driver | progress_read decides the default. This function reads and decodes the record. | reporting_store_mongo::progress_is_fenced_by_its_holder_and_reads_back
+    // formal: core — Observe the BSON record presence and apply its proved decode and exact return rules. | report_progress_rules::progress_read
     pub async fn progress(&self, key: &str) -> Result<Progress> {
-        let record = self
+        let document = self
             .collection(CONTROL)
             .find_one(doc! {"_id":key})
             .await
-            .map_err(unavailable)?
-            .filter(|d| d.contains_key("record"))
-            .map(|d| decode(&d));
-        progress_read(record, Progress::default())
+            .map_err(unavailable)?;
+        let has_record_field = document
+            .as_ref()
+            .is_some_and(|row| row.contains_key("record"));
+        let decoded = if progress_should_decode(has_record_field) {
+            document.as_ref().map(decode)
+        } else {
+            None
+        };
+        progress_read(has_record_field, decoded, Progress::default())
     }
-    // formal: blocked — Save the progress of one reporting job for its holder. | MongoDB driver | progress_write decides from the matched count. This function sends the fenced update. | reporting_store_mongo::progress_is_fenced_by_its_holder_and_reads_back
+    // formal: core — Apply the proved write result to the exact MongoDB matched count. | report_progress_rules::progress_write
     pub async fn save_progress(&self, key: &str, holder: &str, value: &Progress) -> Result<()> {
         let changed = self
             .collection(CONTROL)
@@ -37,20 +45,20 @@ impl ReportingStore {
             .matched_count;
         progress_write(changed)
     }
-    // formal: blocked — Read the earliest binding time. | MongoDB driver | binding_timestamp decides the value. This function reads the first row in time order. | reporting_store_mongo::first_binding_time_is_the_earliest_and_absent_without_rows
+    // formal: core — Pass the original signed BSON timestamp to the verified conversion. | report_progress_rules::binding_timestamp
     pub async fn first_binding_at(&self) -> Result<Option<u64>> {
-        self.collection(metric_bindings::COLLECTION)
+        let first = self
+            .collection(metric_bindings::COLLECTION)
             .find_one(doc! {})
             .sort(doc! {"valid_from":1})
             .max_time(DB_DEADLINE)
             .await
-            .map_err(unavailable)?
-            .map(|d| {
-                d.get_i64("valid_from")
-                    .map(binding_timestamp)
-                    .map_err(unavailable)
-            })
-            .transpose()
+            .map_err(unavailable)?;
+        let Some(doc) = first else {
+            return Ok(None);
+        };
+        let signed = doc.get_i64("valid_from").map_err(unavailable)?;
+        Ok(Some(binding_timestamp(signed)))
     }
 }
 

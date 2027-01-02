@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -159,1 +159,1 @@
+-        Some(generated) => at.saturating_sub(generated) >= freshness,
++        Some(generated) => at.saturating_sub(generated) > freshness,

@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -39,1 +39,1 @@
+-        && stored.revision == signed_count(source.revision)
++        && stored.revision == stored.revision

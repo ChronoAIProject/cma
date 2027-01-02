@@ -1,0 +1,9 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -250,5 +250,1 @@
+-    result =~= if has_partial {
+-        seq![BucketCursorKind::Summary, BucketCursorKind::Partial]
+-    } else {
+-        seq![BucketCursorKind::Summary]
+-    }
++    result.len() == if has_partial { 2nat } else { 1nat }

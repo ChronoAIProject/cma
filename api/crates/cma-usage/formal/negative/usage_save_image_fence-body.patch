@@ -1,0 +1,5 @@
+--- a/src/usage_save_custody_rules.rs
++++ b/src/usage_save_custody_rules.rs
+@@ -52,1 +52,1 @@
+-    previous_origin != next_origin || !same_image
++    previous_origin != next_origin

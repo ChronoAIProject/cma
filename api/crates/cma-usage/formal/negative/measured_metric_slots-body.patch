@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -590,3 +590,3 @@
+ pub fn measured_metric_slots() -> [(Dimension, usize); 3] {
+-    [(Dimension::Cpu, 0), (Dimension::Memory, 1), (Dimension::Disk, 2)]
++    [(Dimension::Cpu, 1), (Dimension::Memory, 0), (Dimension::Disk, 2)]
+ }

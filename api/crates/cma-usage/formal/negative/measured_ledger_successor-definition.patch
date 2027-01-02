@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -199,1 +199,1 @@
+-    accepted == (ledger_scope_identity(&prior.scope) == ledger_scope_identity(&next.scope)
++    accepted ==> (ledger_scope_identity(&prior.scope) == ledger_scope_identity(&next.scope)

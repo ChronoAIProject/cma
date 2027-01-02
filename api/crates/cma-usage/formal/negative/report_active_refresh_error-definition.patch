@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -59,1 +59,1 @@
+-        delay == Ok(2)
++        delay == Ok(2) || delay == Err(error)

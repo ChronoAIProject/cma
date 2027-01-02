@@ -38,6 +38,7 @@ async fn metrics_options_honor_circuit_without_commands_and_recover_with_polling
         budgets: fixture.budgets.clone(),
         circuit: fixture.circuit.clone(),
         notifications: fixture.notifications.clone(),
+        report_worker_subscription: fixture.report_worker_subscription.clone(),
         view_policy: fixture.view_policy.clone(),
     });
     let operator = scope("operator", true);

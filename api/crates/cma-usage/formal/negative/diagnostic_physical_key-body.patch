@@ -1,0 +1,7 @@
+--- a/src/diagnostic_keys.rs
++++ b/src/diagnostic_keys.rs
+@@ -24,3 +24,3 @@
+         if let Some(uid) = pod_uid {
+-            key.push_str(uid);
++            key.push_str(volume_uid);
+         }

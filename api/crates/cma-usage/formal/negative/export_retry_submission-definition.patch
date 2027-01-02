@@ -1,0 +1,7 @@
+--- a/src/report_submission_rules_spec.rs
++++ b/src/report_submission_rules_spec.rs
+@@ -7,3 +7,3 @@
+     match result {
+-        Some(milliseconds) => retry && milliseconds as int == 25 * (attempt as int + 1),
++        Some(milliseconds) => retry && milliseconds as int <= 25 * (attempt as int + 1),
+         None => !retry,

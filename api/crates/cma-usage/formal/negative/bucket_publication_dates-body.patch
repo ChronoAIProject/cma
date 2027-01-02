@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -331,1 +331,1 @@
+-    let last_partial = if range.to != last_seen_day && first_partial != Some(last_seen_day) {
++    let last_partial = if range.to != last_seen_day && first_partial == Some(last_seen_day) {

@@ -2,10 +2,6 @@
 
 use cma_types::AgentId;
 
-#[cfg(verus_keep_ghost)]
-pub use cma_platform::budget::request_model::{quote_validated, valid_fingerprint, validate_model};
-#[cfg(verus_keep_ghost)]
-pub use cma_platform::budget::{headroom_rule, policy_limits_rule, value_usage_rule, valued_units};
 pub use cma_platform::budget::{
     owner_day_timezones, BudgetError, BudgetPolicy, BudgetSettings, OwnerBudgetPolicy,
 };
@@ -26,6 +22,7 @@ pub mod stored_parent_rules;
 pub mod stored_receipt;
 pub mod stored_booking_day;
 pub mod stored_terminal;
+pub use stored_terminal::PLATFORM_COUNTER_COUNT;
 pub mod stored_applied;
 mod request;
 pub use request::{

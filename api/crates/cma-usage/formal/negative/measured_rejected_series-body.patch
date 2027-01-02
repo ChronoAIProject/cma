@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -133,1 +133,1 @@
+-    Some(encoded)
++    Some(Vec::new())

@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -28,3 +28,3 @@
+     if tracking_start < capture_start {
+-        Some((tracking_start, capture_start))
++        Some((capture_start, tracking_start))
+     } else {

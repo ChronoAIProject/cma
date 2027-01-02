@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -432,3 +432,3 @@
+ pub fn measured_extent_matches(retained: &str, measured: &str) -> bool {
+-    retained == measured
++    retained != measured
+ }

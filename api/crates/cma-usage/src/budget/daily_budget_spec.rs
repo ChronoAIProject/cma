@@ -20,4 +20,11 @@ pub open spec fn daily_available_rule(ledger: &OwnerBudget, policy: &BudgetPolic
     }
 }
 
+pub open spec fn daily_read_plan_rule(policy: Option<&BudgetPolicy>, result: DailyReadPlan<'_>) -> bool {
+    match policy {
+        Some(active) => result matches DailyReadPlan::Read(supplied) && supplied == active,
+        None => result is Disabled,
+    }
+}
+
 }

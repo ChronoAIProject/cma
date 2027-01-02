@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& result.is_some() == (sequence > 1)
++    &&& (result.is_some() ==> sequence > 1)

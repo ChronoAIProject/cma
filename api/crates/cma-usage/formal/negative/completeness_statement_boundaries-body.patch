@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -295,1 +295,1 @@
+-    let right = if end == minute_end { Boundary::Minute } else { Boundary::Retirement };
++    let right = if end == minute_end { Boundary::Minute } else { Boundary::Minute };

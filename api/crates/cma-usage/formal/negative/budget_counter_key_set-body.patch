@@ -1,0 +1,10 @@
+--- a/src/budget_counter_rules.rs
++++ b/src/budget_counter_rules.rs
+@@ -126,3 +126,4 @@
+-        shard += 1;
+-    }
+-    keys
++        shard += 1;
++    }
++    keys.pop();
++    keys

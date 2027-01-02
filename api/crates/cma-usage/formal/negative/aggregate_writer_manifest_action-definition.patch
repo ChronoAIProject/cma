@@ -1,0 +1,4 @@
+--- a/src/report_projection_writer_rules_spec.rs
++++ b/src/report_projection_writer_rules_spec.rs
+@@ -122,1 +121,0 @@
+-        &&& next as int == omission + 1

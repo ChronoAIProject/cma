@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules.rs
++++ b/src/measured_index_reader_rules.rs
+@@ -16,1 +16,1 @@
+-    let clipped = if upper > cutoff as u128 { cutoff } else { upper as u64 };
++    let clipped = cutoff;

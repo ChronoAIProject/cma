@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -81,3 +81,3 @@
+     retained.reason.is_some()
+-        && matches!(retained.mapping_revision, Some(revision) if revision > mapping_revision as u64)
++        && matches!(retained.mapping_revision, Some(revision) if revision >= mapping_revision as u64)
+ }

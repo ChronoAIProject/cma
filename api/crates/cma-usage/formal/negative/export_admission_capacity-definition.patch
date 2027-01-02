@@ -1,0 +1,8 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -53,3 +53,4 @@
+     &&& match result.0 {
+-        Ok(()) => allowed,
++        Ok(()) => allowed || (global_room && tenant as int <= wrapped_remaining(tenant_limit, requested)
++            && queued == queue_limit),
+         Err(error) => !allowed && error is Busy,

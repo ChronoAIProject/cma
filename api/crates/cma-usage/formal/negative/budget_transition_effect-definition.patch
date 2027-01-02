@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules_spec.rs
++++ b/src/budget_transition_rules_spec.rs
+@@ -51,1 +51,1 @@
+-        BudgetTransitionEffect::AbortError(error) => write == Err(error),
++        BudgetTransitionEffect::AbortError(_) => write is Err,

@@ -1,0 +1,8 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -71,3 +71,2 @@
+-    &&& (result is DayEndOverflow) <==> aligned_inputs && end > u64::MAX as int
+-    &&& (result is Accept) <==> aligned_inputs && queried_to as int <= end <= u64::MAX as int
+-    &&& (result is Refuse) <==> !aligned_inputs || (end <= u64::MAX as int && queried_to as int > end)
++    &&& (result is DayEndOverflow) ==> aligned_inputs && end > u64::MAX as int
++    &&& (result is Accept) ==> aligned_inputs && queried_to as int <= end <= u64::MAX as int

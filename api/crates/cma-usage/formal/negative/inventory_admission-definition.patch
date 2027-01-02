@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules_spec.rs
++++ b/src/allocated_inventory_rules_spec.rs
+@@ -28,1 +28,1 @@
+-            || (fields.complete == Some(false) && fields.after.is_none()),
++            || fields.after.is_none(),

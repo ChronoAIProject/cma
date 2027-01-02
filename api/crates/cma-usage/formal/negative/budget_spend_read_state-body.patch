@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules.rs
++++ b/src/budget_spend_ledger_rules.rs
+@@ -92,1 +92,1 @@
+-        settings_revision: revision,
++        settings_revision: 0,

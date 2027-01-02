@@ -1,0 +1,7 @@
+--- a/src/usage_outbox_rules_spec.rs
++++ b/src/usage_outbox_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn outbox_bytes_rule(payload: &[u8], canonical: &[u8], result: bool) -> bool {
+-    result <==> payload@ == canonical@
++    result <==> (payload@ == canonical@ || (payload.len() != canonical.len() && result))
+ }

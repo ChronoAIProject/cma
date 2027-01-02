@@ -1,0 +1,6 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -180,2 +180,1 @@
+-    start >= 1 && (start == 1 || start as int == low as int - 1)
+-        && start as int >= low as int - 1
++    start >= 1 && start as int >= low as int - 1

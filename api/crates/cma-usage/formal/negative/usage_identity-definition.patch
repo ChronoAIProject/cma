@@ -1,0 +1,5 @@
+--- a/src/usage_snapshot_read_rules_spec.rs
++++ b/src/usage_snapshot_read_rules_spec.rs
+@@ -21,1 +21,1 @@
+-    &&& result matches Some(identity) ==> id == Some(identity.id) && owner == Some(identity.owner)
++    &&& result matches Some(identity) ==> id == Some(identity.id)

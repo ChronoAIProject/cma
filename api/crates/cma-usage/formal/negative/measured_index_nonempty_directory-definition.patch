@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -152,1 +152,1 @@
+-    allowed == (1 <= rows <= maximum)
++    allowed ==> (1 <= rows <= maximum)

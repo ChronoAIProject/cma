@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules.rs
++++ b/src/budget_request_rules.rs
+@@ -266,1 +266,1 @@
+-        Some(prices) => prices[0] == input && prices[1] == output,
++        Some(prices) => prices[0] == input,

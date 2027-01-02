@@ -2,9 +2,13 @@ use super::*;
 use layer2_core::sandbox_usage::{UsageEvent, UsageEventKind, UsageTotals};
 use layer2_core::{SandboxId, SubjectId};
 
+#[path = "tests/boundary.rs"]
 mod boundary;
+#[path = "tests/live.rs"]
 mod live;
+#[path = "tests/mongo.rs"]
 mod mongo;
+#[path = "tests/recovery.rs"]
 mod recovery;
 
 fn state(id: u64, created_at: u64) -> SandboxUsage {

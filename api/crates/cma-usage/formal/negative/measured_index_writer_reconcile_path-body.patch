@@ -1,0 +1,5 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -150,1 +150,1 @@
+-    leaf()
++    Ok(true)

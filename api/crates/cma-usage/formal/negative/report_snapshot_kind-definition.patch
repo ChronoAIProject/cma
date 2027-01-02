@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -40,3 +40,3 @@
+     match result {
+-        SnapshotKind::Ordinary => kind.is_none(),
++        SnapshotKind::Ordinary => kind.is_none() || kind == Some(None),
+         SnapshotKind::Retained => retained,

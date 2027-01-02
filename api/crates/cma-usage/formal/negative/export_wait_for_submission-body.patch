@@ -1,0 +1,7 @@
+--- a/src/report_submission_rules.rs
++++ b/src/report_submission_rules.rs
+@@ -22,3 +22,3 @@
+ pub fn wait_for_submission(pending: bool, workers: usize) -> bool {
+-    pending && workers > 0
++    workers > 0
+ }

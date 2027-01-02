@@ -1,0 +1,7 @@
+--- a/src/owner_labels/selection_spec.rs
++++ b/src/owner_labels/selection_spec.rs
+@@ -19,3 +19,3 @@
+     match (name, selected) {
+-        (None, None) => true,
++        (None, _) => true,
+         (Some(name), Some((start, end))) => publishable_label(subject, name, start, end),

@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn payload_sequence(previous: u64, cutoff: u64, now: u64) -> Option<u64> {
+-    if now < cutoff || previous >= i64::MAX as u64 {
++    if now <= cutoff || previous >= i64::MAX as u64 {
+         return None;

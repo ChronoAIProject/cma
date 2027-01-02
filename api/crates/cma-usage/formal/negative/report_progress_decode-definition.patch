@@ -1,0 +1,7 @@
+--- a/src/report_progress_rules_spec.rs
++++ b/src/report_progress_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn progress_decode_rule(has_record_field: bool, decode: bool) -> bool {
+-    decode <==> has_record_field
++    has_record_field ==> decode
+ }

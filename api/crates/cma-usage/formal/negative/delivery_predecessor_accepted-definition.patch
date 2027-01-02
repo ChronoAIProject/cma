@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    result == (stored == Some(DeliveryStatus::Accepted))
++    result ==> (stored == Some(DeliveryStatus::Accepted))

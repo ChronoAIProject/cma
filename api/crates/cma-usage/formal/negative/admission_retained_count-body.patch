@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules.rs
++++ b/src/admission_count_rules.rs
+@@ -40,1 +40,1 @@
+-    let observed = live.saturating_add(pending).min(admission_count_bound(limit));
++    let observed = live.min(admission_count_bound(limit));

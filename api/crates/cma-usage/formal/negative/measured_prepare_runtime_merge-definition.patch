@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -49,1 +49,1 @@
+-        Some("mixed_runtime_incarnations")
++        Some("logical_runtime_missing")

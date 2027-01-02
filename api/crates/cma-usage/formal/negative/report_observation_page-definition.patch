@@ -1,0 +1,4 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -107,1 +106,0 @@
+-    &&& page.limit == 200

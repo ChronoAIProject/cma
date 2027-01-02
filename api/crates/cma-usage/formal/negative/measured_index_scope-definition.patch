@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules_spec.rs
++++ b/src/measured_index_model_rules_spec.rs
+@@ -42,1 +42,1 @@
+-    allowed == (owner@.len() > 0 && sandbox@.len() > 0)
++    allowed ==> owner@.len() > 0

@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -56,1 +56,1 @@
+-    (start, start >= scope_end || (start > minute && !lifecycle_complete))
++    (start, start >= scope_end)

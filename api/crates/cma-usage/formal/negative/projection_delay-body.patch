@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -234,1 +234,1 @@
+-        4 => Some(200),
++        4 => Some(100),

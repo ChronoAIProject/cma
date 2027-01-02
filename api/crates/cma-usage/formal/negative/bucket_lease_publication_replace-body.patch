@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -89,1 +89,1 @@
+-        None => Ok(true),
++        None => Ok(false),

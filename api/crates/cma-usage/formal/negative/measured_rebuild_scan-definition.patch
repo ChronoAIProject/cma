@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -236,3 +236,3 @@
+     result.is_some() == enabled
+-        && (result matches Some(scan) ==> scan.lower_suffix@ == "/"@ && scan.upper_suffix@ == "0"@)
++        && (result matches Some(scan) ==> scan.lower_suffix@ == "/"@)
+ }

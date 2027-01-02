@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -453,1 +453,1 @@
+-    ((from_ms / 1000) as i64, (to_ms / 1000) as i64)
++    ((from_ms / 1000) as i64, (from_ms / 1000) as i64)

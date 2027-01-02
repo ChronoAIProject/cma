@@ -1,0 +1,11 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -87,4 +87,4 @@
+-    accepted == (previous_ready
+-        && previous_rows == observed
+-        && previous_generation as int + 1 == generation as int
+-        && text_value(Some(writer_floor)) == text_value(Some(previous_floor)))
++    accepted ==> (previous_ready
++        && previous_rows == observed
++        && previous_generation as int + 1 == generation as int
++        && text_value(Some(writer_floor)) == text_value(Some(previous_floor)))

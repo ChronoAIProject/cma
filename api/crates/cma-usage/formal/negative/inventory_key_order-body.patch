@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules.rs
++++ b/src/inventory_snapshot_rules.rs
+@@ -40,1 +40,1 @@
+-    left.len() < right.len()
++    left.len() <= right.len()

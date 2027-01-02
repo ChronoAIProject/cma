@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -567,3 +567,3 @@
+     let due = now as i128 + delay_ms as i128;
+-    if due > i64::MAX as i128 {
++    if due >= i64::MAX as i128 {
+         ((due - 18_446_744_073_709_551_616_i128) as i64, true)

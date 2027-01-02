@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys.rs
++++ b/src/completeness/retry_keys.rs
+@@ -22,3 +22,3 @@
+ pub fn signed_minute(minute: u64) -> Option<i64> {
+-    if minute > i64::MAX as u64 {
++    if minute >= i64::MAX as u64 {
+         return None;

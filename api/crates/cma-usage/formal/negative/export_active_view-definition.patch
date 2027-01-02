@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        ActiveView::NoJob => stored.is_none(),
++        ActiveView::NoJob => stored.is_none() || stored matches Some(Some(_)),
+         ActiveView::Malformed => stored == Some(None),

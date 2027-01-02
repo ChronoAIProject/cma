@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules.rs
++++ b/src/report_inventory_rules.rs
+@@ -175,1 +175,1 @@
+-    if inventory_bytes_at(folded_name, 0, search) || inventory_bytes_at(id, 0, search) {
++    if inventory_bytes_at(id, 0, search) {

@@ -1,0 +1,11 @@
+--- a/src/measured_index_backfill_rules_spec.rs
++++ b/src/measured_index_backfill_rules_spec.rs
+@@ -201,4 +201,4 @@
+-    &&& ((step is Noop) == noop)
+-    &&& ((step is StartFirst) == first)
+-    &&& ((step is CheckLegacy) == check)
+-    &&& ((step is Unavailable) == (!noop && !first && !check))
++    &&& (noop ==> step is Noop)
++    &&& ((step is StartFirst) == first)
++    &&& ((step is CheckLegacy) == check)
++    &&& ((step is Unavailable) ==> (!noop && !first && !check))

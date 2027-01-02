@@ -6,19 +6,23 @@ mod schema;
 mod summary;
 
 use super::usage_reports::expires;
+use crate::allocation_bucket_publication::{
+    allocation_bucket_key, boundary_replacement, check_bucket_schema_version,
+    check_publication_digests, is_current_projection, plan_publication, PublicationDigestCheck,
+    PublicationDigests, PublicationPlan, PublicationRow, StoredProjectionVersion,
+};
 use crate::{
     sandbox_metrics::{allocation, MetricsError, Range, Result},
     sandbox_usage::{Allocation, SandboxUsage},
 };
 pub use materialize::build_covered;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 pub use reads::read_bucket_page;
 use serde::{Deserialize, Serialize};
 
-pub const COLLECTION: &str = "sandbox_usage_allocation_buckets_v1";
+pub use crate::allocation_bucket_schema_plan::COLLECTION;
 pub const DAY: u64 = 86_400;
 pub const HOUR: u64 = 3600;
-const MAX_BUCKET_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,128 +70,139 @@ impl DayBucket {
         self.last_observed_at
     }
 
+    // formal: no decision — Report the presence of the exact retained boundary.
     pub fn has_boundary(&self) -> bool {
         self.boundary.is_some()
     }
 
+    // formal: core — Render the original Sandbox identity and UTC day through the exact key rule. | allocation_bucket_publication::allocation_bucket_key
     pub fn key(&self) -> String {
-        format!("{}:{}", self.sandbox_id, self.day)
+        allocation_bucket_key(&self.sandbox_id, self.day)
     }
 
     /// Check whether publication may replace this bucket under its worker fence.
+    // formal: core — Compare both actual digest fields under the original version and publication gates. | allocation_bucket_publication::check_publication_digests
     pub fn may_replace(
         &self,
         bucket: &Self,
         existing: &Document,
         document: &Document,
     ) -> Result<bool> {
-        let current_projection = existing
-            .get("projection_version")
-            .is_some_and(|version| !matches!(version, mongodb::bson::Bson::Int32(1 | 2)));
-        if self.owner != bucket.owner
-            || self.created_at != bucket.created_at
-            || self.tracking_started_at != bucket.tracking_started_at
-            || self.revision > bucket.revision
-            || self.last_observed_at > bucket.last_observed_at
-            || self.source_seq > bucket.source_seq
-            || self.source_revision > bucket.source_revision
-        {
-            return Err(MetricsError::Unavailable);
+        let version = match existing.get("projection_version") {
+            None => StoredProjectionVersion::Missing,
+            Some(mongodb::bson::Bson::Int32(version)) => StoredProjectionVersion::Int32(*version),
+            Some(_) => StoredProjectionVersion::Other,
+        };
+        let plan = plan_publication(&self.publication_row(), &bucket.publication_row())?;
+        match plan {
+            PublicationPlan::Keep => return Ok(false),
+            PublicationPlan::Replace => return Ok(true),
+            PublicationPlan::SameRevision { .. } => {}
         }
-        let baseline_matches = self.baseline_matches(bucket.revision, bucket.complete_lifecycle)?;
-        if baseline_matches && self.total.range.to > bucket.total.range.to {
-            // A concurrent lane has already prepared more coverage.
-            // Keep it; the reader still verifies its captured revision.
-            return Ok(false);
+
+        let previous = match (
+            existing.get("content_sha256"),
+            existing.get("revision_evidence_sha256"),
+        ) {
+            (
+                content @ (None | Some(Bson::String(_))),
+                evidence @ (None | Some(Bson::String(_))),
+            ) => Some(PublicationDigests {
+                content: content.and_then(Bson::as_str),
+                revision_evidence: evidence.and_then(Bson::as_str),
+            }),
+            _ => None,
+        };
+        let incoming = match (
+            document.get("content_sha256"),
+            document.get("revision_evidence_sha256"),
+        ) {
+            (
+                content @ (None | Some(Bson::String(_))),
+                evidence @ (None | Some(Bson::String(_))),
+            ) => Some(PublicationDigests {
+                content: content.and_then(Bson::as_str),
+                revision_evidence: evidence.and_then(Bson::as_str),
+            }),
+            _ => None,
+        };
+        match check_publication_digests(version, &plan, previous, incoming) {
+            PublicationDigestCheck::Allow => {}
+            PublicationDigestCheck::Refuse => return Err(MetricsError::Unavailable),
+            PublicationDigestCheck::CompareBson => {
+                // Standalone callers can supply non-string BSON values.
+                if existing.get("content_sha256") != document.get("content_sha256")
+                    || existing.get("revision_evidence_sha256")
+                        != document.get("revision_evidence_sha256")
+                {
+                    return Err(MetricsError::Unavailable);
+                }
+            }
         }
-        if self.revision == bucket.revision
-            && (self.source_seq != bucket.source_seq
-                || self.source_revision != bucket.source_revision
-                || self.allocation != bucket.allocation
-                || self.last_observed_at != bucket.last_observed_at
-                // A bucket written before the continuity fix can have different
-                // totals at the same source revision and exact coverage range.
-                || (self.total.range == bucket.total.range
-                    && current_projection
-                    && (existing.get("content_sha256") != document.get("content_sha256")
-                        || existing.get("revision_evidence_sha256")
-                            != document.get("revision_evidence_sha256"))))
-        {
-            return Err(MetricsError::Unavailable);
-        }
-        if self.revision == bucket.revision
-            && current_projection
-            && self
-                .boundary
-                .as_ref()
-                .zip(bucket.boundary.as_ref())
-                .is_some_and(|(prior, next)| {
-                    prior.queried_to > next.queried_to
-                        || (prior.queried_to == next.queried_to && prior != next)
-                })
-        {
-            return Err(MetricsError::Unavailable);
+        if is_current_projection(version) {
+            boundary_replacement(
+                self.boundary
+                    .as_ref()
+                    .map(boundary::Boundary::publication_input),
+                bucket
+                    .boundary
+                    .as_ref()
+                    .map(boundary::Boundary::publication_input),
+            )?;
         }
         Ok(true)
     }
 
-    fn baseline_matches(&self, revision: u64, complete_lifecycle: bool) -> Result<bool> {
-        if self.complete_lifecycle == complete_lifecycle {
-            return Ok(true);
+    // formal: no decision — Supply the exact retained or observed bucket fields to the publication rule.
+    fn publication_row(&self) -> PublicationRow<'_> {
+        PublicationRow {
+            owner: &self.owner,
+            created_at: self.created_at,
+            tracking_started_at: self.tracking_started_at,
+            revision: self.revision,
+            observed_at: self.last_observed_at,
+            source_seq: self.source_seq,
+            source_revision: self.source_revision,
+            lifecycle_complete: self.complete_lifecycle,
+            allocation: &self.allocation,
+            coverage: self.total.range,
         }
-        // The supported rebaseline writer excludes an uncertain ledger tail.
-        // That forward transition invalidates prepared coverage, not identity.
-        if self.complete_lifecycle && !complete_lifecycle && self.revision < revision {
-            return Ok(false);
-        }
-        Err(MetricsError::Unavailable)
     }
 
+    // formal: core — Project the stored source row and pass the live row to the proved source decision before checking historical coverage. | allocation_bucket_coverage::historical_coverage
     pub fn validate_source(&self, state: &SandboxUsage) -> Result<bool> {
-        if self.sandbox_id != state.sandbox_id.as_str()
-            || self.owner != state.owner.as_str()
-            || self.created_at != state.created_at
-            || self.tracking_started_at != state.tracking_started_at
-        {
-            return Err(MetricsError::Unavailable);
+        use crate::allocation_bucket_coverage::{
+            historical_coverage, retained_source, AllocationSource, RetainedCoverage,
+        };
+        let bucket = RetainedCoverage {
+            source: AllocationSource {
+                sandbox: &self.sandbox_id,
+                owner: &self.owner,
+                created: self.created_at,
+                tracking: self.tracking_started_at,
+                observed: self.last_observed_at,
+                revision: self.revision,
+                sequence: self.source_seq,
+                source_revision: self.source_revision,
+                complete_lifecycle: self.complete_lifecycle,
+                allocation: &self.allocation,
+            },
+            projected_tail: self.total.projection.period.projected_tail_seconds,
+        };
+        if let Some(reusable) = retained_source(&bucket, state)? {
+            return Ok(reusable);
         }
-        let baseline_matches = self.baseline_matches(state.revision, state.complete_lifecycle)?;
-        if self.revision == state.revision {
-            if self.source_seq != state.source_seq
-                || self.source_revision != state.source_revision
-                || self.last_observed_at != state.last_observed_at
-                || self.allocation != state.allocation
-            {
-                return Err(MetricsError::Unavailable);
-            }
-            return Ok(self.total.projection.period.projected_tail_seconds == 0
-                || state.current_allocation() == state.allocation);
-        }
-        if self.revision < state.revision
-            && (self.last_observed_at > state.last_observed_at
-                || self.source_seq > state.source_seq
-                || self.source_revision > state.source_revision)
-        {
-            return Err(MetricsError::Unavailable);
-        }
-        if !baseline_matches {
-            return Ok(false);
-        }
-        // observe_inner appends at the prior last_observed_at; rebaseline only
-        // moves that boundary forward. A fully queried closed day therefore
-        // remains exact even when its historical unknown/gap values are nonzero.
-        // The baseline checks above still refuse a change in tracking semantics.
-        let closed = self.last_observed_at >= self.day + DAY
-            && (self.total.range.to == self.day + DAY
-                || self
-                    .boundary
-                    .as_ref()
-                    .is_some_and(|input| input.queried_to == self.day + DAY));
-        Ok(self.revision < state.revision
-            && self.last_observed_at <= state.last_observed_at
-            && (self.last_observed_at > self.day || state.created_at >= self.day)
-            && (self.total.projection.period.complete || closed)
-            && self.total.projection.period.projected_tail_seconds == 0)
+        Ok(historical_coverage(
+            &bucket,
+            state,
+            Range {
+                from: self.day,
+                to: self.day + DAY,
+            },
+            self.total.range.to,
+            self.boundary.as_ref().map(|input| input.queried_to),
+            self.total.projection.period.complete,
+        ))
     }
 }
 
@@ -249,18 +264,14 @@ mod tests {
 }
 
 // Fixed outcomes only: driver errors can include collection filters or identities.
-fn unavailable(_: impl std::fmt::Display) -> MetricsError {
+// formal: no decision — Return the fixed bucket storage error without formatting the underlying failure.
+pub fn unavailable(_: impl std::fmt::Display) -> MetricsError {
     MetricsError::Unavailable
 }
 
-fn encode<T: Serialize>(value: &T) -> Result<mongodb::bson::Bson> {
-    mongodb::bson::serialize_to_bson(value).map_err(unavailable)
-}
-
+// formal: core — Validate the actual BSON schema version before decoding its record. | allocation_bucket_publication::check_bucket_schema_version
 fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T> {
-    if document.get_i64("document_schema_version").ok() != Some(1) {
-        return Err(MetricsError::Unavailable);
-    }
+    check_bucket_schema_version(document.get_i64("document_schema_version").ok())?;
     mongodb::bson::deserialize_from_bson(
         document
             .get("record")

@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -39,1 +39,1 @@
+-    !conflict <==> forall |i: int| 0 <= i < states.len() ==> inventory_state_agrees(#[trigger] states[i], live)
++    !conflict ==> forall |i: int| 0 <= i < states.len() ==> inventory_state_agrees(#[trigger] states[i], live)

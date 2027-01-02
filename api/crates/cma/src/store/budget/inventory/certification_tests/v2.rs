@@ -191,7 +191,7 @@ async fn inventory_projects_unresolved_v2_and_counts_settled_v2() {
     );
     fixture.budget().insert_one(&unresolved).await.unwrap();
     let report = fixture.observe(Limits::default(), &()).await.unwrap();
-    let body: Value = serde_json::from_slice(&report.bytes).unwrap();
+    let body: Value = serde_json::from_slice(report.bytes()).unwrap();
     assert_eq!(body["selected"], 1);
     assert_eq!(body["settled"], 0);
     let saved = &body["unresolved"][0]["saved"];
@@ -218,7 +218,7 @@ async fn inventory_projects_unresolved_v2_and_counts_settled_v2() {
             .await
             .unwrap();
         let report = fixture.observe(Limits::default(), &()).await.unwrap();
-        let body: Value = serde_json::from_slice(&report.bytes).unwrap();
+        let body: Value = serde_json::from_slice(report.bytes()).unwrap();
         assert_eq!(body["selected"], 1);
         assert_eq!(body["settled"], 1);
         assert!(body["unresolved"].as_array().unwrap().is_empty());

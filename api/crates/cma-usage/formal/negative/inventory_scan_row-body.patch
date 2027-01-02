@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules.rs
++++ b/src/inventory_snapshot_rules.rs
+@@ -97,1 +97,1 @@
+-        Some(count) => InventoryScanRow::Settled(count),
++        Some(_) => InventoryScanRow::Settled(previous),

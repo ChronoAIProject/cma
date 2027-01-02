@@ -1,5 +1,6 @@
 //! Administrator filter discovery, independent of report admission and readiness.
 use super::{MetricsError, Result};
+use crate::owner_labels::contains_identifier;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -62,7 +63,7 @@ pub fn option_label(kind: OptionKind, value: &str, name: Option<&str>) -> String
             return label;
         }
         return if value.trim().is_empty()
-            || contains_identifier(value)
+            || contains_identifier(value.as_bytes())
             || value.chars().any(char::is_control)
         {
             "Unnamed runtime".into()
@@ -88,7 +89,7 @@ fn pinned_runtime_label(value: &str) -> Option<String> {
     }
     let name = image.rsplit('/').next().filter(|name| {
         !name.is_empty()
-            && !contains_identifier(name)
+            && !contains_identifier(name.as_bytes())
             && name.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':')
             })
@@ -100,14 +101,7 @@ fn pinned_runtime_label(value: &str) -> Option<String> {
     ))
 }
 
-pub fn public_option_name<'a>(value: &str, name: Option<&'a str>) -> Option<&'a str> {
-    name.map(str::trim).filter(|name| {
-        !name.is_empty()
-            && !name.contains(value)
-            && !contains_identifier(name)
-            && !name.chars().any(char::is_control)
-    })
-}
+pub use crate::owner_labels::selection::public_name as public_option_name;
 
 pub fn option_joined(at: Option<&str>) -> Option<String> {
     OptionContext::owner(at).hints.into_iter().next()
@@ -283,23 +277,4 @@ pub fn disambiguate_options_with_context(items: &mut [FilterOption], contexts: &
             }
         }
     }
-}
-
-fn contains_identifier(name: &str) -> bool {
-    name.contains("sbx_")
-        || name.as_bytes().windows(36).any(|part| {
-            part.iter().enumerate().all(|(i, c)| {
-                if [8, 13, 18, 23].contains(&i) {
-                    *c == b'-'
-                } else {
-                    c.is_ascii_hexdigit()
-                }
-            })
-        })
-        || name
-            .split(|c: char| !c.is_ascii_hexdigit() && c != '-')
-            .any(|part| {
-                (part.len() == 36 && part.chars().filter(|c| *c == '-').count() == 4)
-                    || (part.len() >= 32 && part.chars().all(|c| c.is_ascii_hexdigit()))
-            })
 }

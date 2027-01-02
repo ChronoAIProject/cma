@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_schema_plan_spec.rs
++++ b/src/allocation_bucket_schema_plan_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& seed.generation == 0
++    &&& seed.generation >= 0

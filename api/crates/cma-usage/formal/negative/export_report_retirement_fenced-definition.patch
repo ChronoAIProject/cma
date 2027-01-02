@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules_spec.rs
++++ b/src/report_retirement_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn report_retirement_fenced_rule(matched: u64, accepted: bool) -> bool {
+-    accepted <==> matched == 1
++    accepted ==> matched == 1
+ }

@@ -1,0 +1,5 @@
+--- a/src/measured_delivery_plan_spec.rs
++++ b/src/measured_delivery_plan_spec.rs
+@@ -20,1 +20,1 @@
+-    accepted <==> stored.spec_bytes() == prefix.spec_bytes() + stream.spec_bytes()
++    accepted ==> stored.spec_bytes() == prefix.spec_bytes() + stream.spec_bytes()

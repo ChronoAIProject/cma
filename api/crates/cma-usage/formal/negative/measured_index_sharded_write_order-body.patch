@@ -1,0 +1,7 @@
+--- a/src/measured_index_writer_rules.rs
++++ b/src/measured_index_writer_rules.rs
+@@ -108,2 +108,2 @@
+-        IndexedShardedEffect::ReservePermit,
+-        IndexedShardedEffect::InsertProjection,
++        IndexedShardedEffect::InsertProjection,
++        IndexedShardedEffect::ReservePermit,

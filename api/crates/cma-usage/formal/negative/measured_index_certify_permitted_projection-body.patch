@@ -1,0 +1,5 @@
+--- a/src/measured_index_backfill_rules.rs
++++ b/src/measured_index_backfill_rules.rs
+@@ -185,1 +185,1 @@
+-    permit.is_some() && compare()
++    permit.is_some()

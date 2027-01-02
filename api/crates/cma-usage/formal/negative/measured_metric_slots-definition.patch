@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -241,3 +241,3 @@
+ pub open spec fn measured_metric_slots_rule(result: Seq<(Dimension, usize)>) -> bool {
+-    result == seq![(Dimension::Cpu, 0usize), (Dimension::Memory, 1usize), (Dimension::Disk, 2usize)]
++    result.len() == 3 && result[0].0 is Cpu
+ }

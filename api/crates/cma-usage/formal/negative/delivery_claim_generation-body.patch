@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules.rs
++++ b/src/allocated_delivery_rules.rs
+@@ -68,1 +68,1 @@
+-        return DeliveryClaimGeneration::Claim(1);
++        return DeliveryClaimGeneration::Claim(2);

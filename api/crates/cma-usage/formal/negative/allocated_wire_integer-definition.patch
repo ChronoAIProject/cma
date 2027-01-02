@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules_spec.rs
++++ b/src/allocated_transport_rules_spec.rs
+@@ -175,1 +175,1 @@
+-        Ok(number) => outbox_decimal_rule(value, Some(number)),
++        Ok(_) => !outbox_decimal_rule(value, None),

@@ -1,0 +1,7 @@
+--- a/src/measured_bridge_plan_spec.rs
++++ b/src/measured_bridge_plan_spec.rs
+@@ -39,3 +39,3 @@
+                     (at as int <= previous.until as int + 90 && from == previous.from)
+-                    || (at as int > previous.until as int + 90 && from == at)
++                    || from == at
+                 ),

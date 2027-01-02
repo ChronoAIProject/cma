@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan_spec.rs
++++ b/src/measured_delivery_plan_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn delivery_cursor_rule(after: &str, result: Option<&str>) -> bool {
+-    &&& (result.is_none() <==> after.spec_bytes().len() == 0)
++    &&& (result.is_none() ==> after.spec_bytes().len() == 0)
+     &&& (result matches Some(cursor) ==> cursor == after)

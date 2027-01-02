@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -118,3 +118,3 @@
+     let digest = previous_digest?;
+-    Some(MeasuredPublishPosition { revision: mapping_revision as u64, digest })
++    Some(MeasuredPublishPosition { revision: mapping_revision as u64 + 1, digest })
+ }

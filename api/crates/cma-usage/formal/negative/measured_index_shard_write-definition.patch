@@ -1,0 +1,7 @@
+--- a/src/measured_index_writer_rules_spec.rs
++++ b/src/measured_index_writer_rules_spec.rs
+@@ -28,3 +28,1 @@
+-    &&& ((plan is Corrupt) == (observed != preferred))
+-    &&& ((plan is Sealed) == (observed == preferred && sealed))
+-    &&& ((plan is Use) == (observed == preferred && !sealed))
++    &&& ((plan is Corrupt) ==> (observed != preferred))

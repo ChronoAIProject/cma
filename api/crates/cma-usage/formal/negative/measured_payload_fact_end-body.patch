@@ -1,0 +1,5 @@
+--- a/src/measured_payload_rules.rs
++++ b/src/measured_payload_rules.rs
+@@ -17,1 +17,1 @@
+-    start_ms.checked_add(60_000)
++    start_ms.checked_add(59_000)

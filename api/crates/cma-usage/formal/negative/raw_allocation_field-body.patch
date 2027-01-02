@@ -1,0 +1,5 @@
+--- a/src/raw_allocation_rules.rs
++++ b/src/raw_allocation_rules.rs
+@@ -87,1 +87,1 @@
+-        5 if key == FIELDS[3] => Some(3),
++        5 if key == FIELDS[3] => Some(8),

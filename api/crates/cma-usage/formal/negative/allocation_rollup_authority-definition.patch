@@ -1,0 +1,5 @@
+--- a/src/allocation_rollup_rules_spec.rs
++++ b/src/allocation_rollup_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    allowed == (retained.version == 3 && retained.has_continuity
++    allowed ==> (retained.version == 3 && retained.has_continuity

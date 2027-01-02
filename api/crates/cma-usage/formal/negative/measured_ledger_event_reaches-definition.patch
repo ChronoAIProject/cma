@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -151,1 +151,1 @@
+-    &&& (reached.is_none() == (millis > u64::MAX as int))
++    &&& (reached.is_none() ==> (millis > u64::MAX as int))

@@ -1,0 +1,5 @@
+--- a/src/measured_index_root_rules.rs
++++ b/src/measured_index_root_rules.rs
+@@ -24,1 +24,1 @@
+-            IndexedGenerationRead::Legacy(generation as u64),
++            IndexedGenerationRead::Sharded(generation as u64),

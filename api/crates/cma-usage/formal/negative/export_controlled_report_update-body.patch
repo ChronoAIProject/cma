@@ -1,0 +1,8 @@
+--- a/src/controlled_report_update.rs
++++ b/src/controlled_report_update.rs
+@@ -27,4 +27,4 @@
+     Ok([
++        ControlledWrite::Fence { key, holder },
+         ControlledWrite::Apply { collection },
+-        ControlledWrite::Fence { key, holder },
+     ])

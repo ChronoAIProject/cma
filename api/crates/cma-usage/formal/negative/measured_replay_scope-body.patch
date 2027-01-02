@@ -1,0 +1,4 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -67,1 +66,0 @@
+-        && manifest.issuer == target.issuer

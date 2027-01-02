@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules.rs
++++ b/src/budget_spend_ledger_rules.rs
+@@ -123,1 +123,1 @@
+-        Some(Err(error)) => Err(error),
++        Some(Err(_)) => Ok(None),

@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules_spec.rs
++++ b/src/budget_stop_source_rules_spec.rs
+@@ -21,1 +21,1 @@
+-        _ => selected.is_none(),
++        _ => true,

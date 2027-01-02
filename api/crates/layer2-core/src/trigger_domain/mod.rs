@@ -25,7 +25,6 @@ mod resolution;
 mod revision;
 pub mod store;
 mod trigger_service_error;
-mod visitor_allowance;
 mod worker_effects;
 
 use serde::{Deserialize, Serialize};
@@ -84,7 +83,7 @@ pub use store::{
     TriggerStoreError,
 };
 pub use trigger_service_error::TriggerServiceError;
-pub use visitor_allowance::{visitor_launch_day, LaunchAdmissionPolicy};
+pub use cma_usage::{visitor_launch_day, LaunchAdmissionPolicy};
 pub use worker_effects::{
     LaunchEffectKind, LaunchEffectRecord, LaunchEffectState, LaunchWorkLease, LaunchWorkState,
     LaunchWorkStep, MAX_LAUNCH_RETRY_DELAY_SECONDS, MAX_LAUNCH_WORK_ATTEMPTS,

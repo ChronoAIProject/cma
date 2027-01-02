@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -89,3 +89,3 @@
+     match (left, right) {
+-        (Some(left), Some(right)) => left == right,
++        (Some(left), Some(right)) => left != right,
+         (None, None) => true,

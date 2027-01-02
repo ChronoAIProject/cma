@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -61,3 +61,3 @@
+         RetirementDeadline::Invalid => deadline == Some(None),
+-        RetirementDeadline::At(at) => deadline == Some(Some(at)),
++        RetirementDeadline::At(_) => deadline matches Some(Some(_)),
+     }

@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -299,1 +299,1 @@
+-        None => measured_replay_decimal_rule(previous.coverage@, None)
++        None => true || measured_replay_decimal_rule(previous.coverage@, None)

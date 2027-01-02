@@ -1,0 +1,5 @@
+--- a/src/nyxid_cursor_page_rules_spec.rs
++++ b/src/nyxid_cursor_page_rules_spec.rs
+@@ -21,1 +21,1 @@
+-    result == if canonical && head_matches && token_fits { Ok(()) } else { Err(TransportError::Invalid) }
++    result.is_ok() ==> canonical && head_matches && token_fits

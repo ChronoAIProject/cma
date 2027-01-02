@@ -1,0 +1,5 @@
+--- a/src/nyxid_response_rules.rs
++++ b/src/nyxid_response_rules.rs
+@@ -93,1 +93,1 @@
+-    if status == HTTP_OK || (!get && status == HTTP_CREATED) {
++    if status == HTTP_OK || status == HTTP_CREATED {

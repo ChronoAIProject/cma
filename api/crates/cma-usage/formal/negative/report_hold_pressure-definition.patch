@@ -1,0 +1,5 @@
+--- a/src/report_pressure_rules_spec.rs
++++ b/src/report_pressure_rules_spec.rs
+@@ -31,1 +31,1 @@
+-    opens <==> (elapsed_ns matches Some(elapsed) && elapsed > deadline_ns)
++    opens ==> (elapsed_ns matches Some(elapsed) && elapsed > deadline_ns)

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -33,3 +33,3 @@
+     let bounds = measured_source_bounds(allocated, measured, minute, start, end);
+-    result.source_matches == bounds.0 && result.clock_overflow == bounds.1
++    (result.source_matches ==> bounds.0) && result.clock_overflow == bounds.1
+         && result.next_minute as int == measured_wrapped_minute(minute)

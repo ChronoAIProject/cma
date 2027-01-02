@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -185,1 +185,1 @@
+-    if payload_len <= 2 * 1024 * 1024 {
++    if payload_len < 2 * 1024 * 1024 {

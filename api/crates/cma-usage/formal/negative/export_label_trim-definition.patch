@@ -1,0 +1,5 @@
+--- a/src/owner_labels/trim_spec.rs
++++ b/src/owner_labels/trim_spec.rs
+@@ -16,1 +16,1 @@
+-                    && start as int == encoded_end(text, edges.0)
++                    && start as int <= encoded_end(text, edges.0)

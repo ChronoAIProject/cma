@@ -1,7 +1,8 @@
 //! Qualify the retained key, policy, period and certification in read order.
 
+pub use super::stored_parent_rules::ParentKey;
 use super::stored_parent_rules::{
-    accepts_absent_certification, matches_stored_turn_key, valid_parent_period, ParentKey,
+    accepts_absent_certification, matches_stored_turn_key, valid_parent_period,
 };
 
 #[cfg(verus_keep_ghost)]

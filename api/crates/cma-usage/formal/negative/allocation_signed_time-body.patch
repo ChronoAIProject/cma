@@ -1,0 +1,5 @@
+--- a/src/allocation_read_rules.rs
++++ b/src/allocation_read_rules.rs
+@@ -74,1 +74,1 @@
+-        i64::MIN + (timestamp - (i64::MAX as u64 + 1)) as i64
++        i64::MIN

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_read_rules.rs
++++ b/src/allocation_bucket_read_rules.rs
+@@ -100,1 +100,1 @@
+-        Ok(false) => Ok(BucketProjectionSource::Seek),
++        Ok(false) => Ok(BucketProjectionSource::Direct),

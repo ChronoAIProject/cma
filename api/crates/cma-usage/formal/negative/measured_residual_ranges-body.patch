@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -355,3 +355,3 @@
+             }
+-            return result;
++            return Vec::new();
+         }

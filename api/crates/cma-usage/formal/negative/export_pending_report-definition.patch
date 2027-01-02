@@ -1,0 +1,6 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -83,3 +83,2 @@
+     &&& (result.expires > i64::MAX as u64 ==> result.expires_storage as int + 18446744073709551616 == result.expires as int)
+-    &&& result.reserved_bytes == reservation
+ }

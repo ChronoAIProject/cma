@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -177,1 +177,1 @@
+-    (interval.to > query.from || (interval.from == query.from && interval.to == query.from))
++    (interval.to >= query.from || (interval.from == query.from && interval.to == query.from))

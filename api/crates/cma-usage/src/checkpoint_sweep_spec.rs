@@ -51,4 +51,38 @@ pub open spec fn checkpoint_step_rule<E>(
     &&& after.state_write_miss as int == conflict_count(
         before.state_write_miss, outcome == Err(CheckpointFailure::Conflict(CheckpointConflict::StateWriteMiss)))
 }
+
+pub open spec fn checkpoint_public_error_rule<E>(
+    failure: CheckpointFailure<E>, conflict: E, error: E,
+) -> bool {
+    match failure {
+        CheckpointFailure::Conflict(_) => error == conflict,
+        CheckpointFailure::Stop(original) => error == original,
+    }
+}
+
+pub open spec fn checkpoint_observed_result_rule<T, E>(
+    outcome: &CheckpointOutcome<T>, conflict: E, result: Result<(), E>,
+) -> bool {
+    match outcome {
+        CheckpointOutcome::Recorded(_) | CheckpointOutcome::Unchanged => result == Ok(()),
+        CheckpointOutcome::Superseded => result == Err(conflict),
+    }
+}
+
+
+pub open spec fn checkpoint_success_rule<T, D, E>(
+    outcome: CheckpointOutcome<T>, attempt: CheckpointAttempt<CheckpointOutcome<T>, D, E>,
+) -> bool {
+    match outcome {
+        CheckpointOutcome::Recorded(_) => attempt == CheckpointAttempt::Recorded(outcome),
+        CheckpointOutcome::Unchanged | CheckpointOutcome::Superseded =>
+            attempt == CheckpointAttempt::ReadOnly(outcome),
+    }
+}
+
+pub open spec fn checkpoint_report_rule(counts: &CheckpointConflicts, report: bool) -> bool {
+    report == (counts.attempts_exhausted > 0 || counts.identity_mismatch > 0 || counts.state_write_miss > 0)
+}
+
 }

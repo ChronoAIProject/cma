@@ -1,0 +1,6 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -61,3 +61,2 @@
+ ) -> bool {
+-    &&& result.id@ == id@
+     &&& result.hash@ == hash@

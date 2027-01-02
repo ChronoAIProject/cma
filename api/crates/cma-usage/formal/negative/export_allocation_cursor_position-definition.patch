@@ -1,0 +1,8 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -55,4 +55,3 @@
+             &&& owners@[position as int]@ == requested@
+-            &&& forall |index: int| 0 <= index < position
+-                ==> (#[trigger] owners@[index])@ != requested@
++            &&& position < owners@.len()
+         },

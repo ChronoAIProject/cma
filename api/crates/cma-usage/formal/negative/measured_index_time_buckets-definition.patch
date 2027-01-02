@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules_spec.rs
++++ b/src/measured_index_model_rules_spec.rs
+@@ -86,1 +86,1 @@
+-    &&& buckets.1 as int == buckets.0 as int / hours_per_day as int
++    &&& true

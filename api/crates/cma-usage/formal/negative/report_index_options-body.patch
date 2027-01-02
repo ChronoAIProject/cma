@@ -1,0 +1,5 @@
+--- a/src/report_schema_rules.rs
++++ b/src/report_schema_rules.rs
+@@ -42,1 +42,1 @@
+-        expiry_seconds: if ttl { Some(0) } else { None },
++        expiry_seconds: if ttl { Some(1) } else { None },

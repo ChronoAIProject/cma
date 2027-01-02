@@ -1,0 +1,8 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -24,3 +24,4 @@
+ ) -> bool {
+-    &&& result.0 <==> held as int <= wrapped_remaining(ceiling, requested)
++    &&& (held as int != wrapped_remaining(ceiling, requested)) ==>
++        (result.0 <==> held as int <= wrapped_remaining(ceiling, requested))
+     &&& result.1 <==> !remaining_fits(ceiling, requested)

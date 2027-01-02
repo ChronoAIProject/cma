@@ -1,3 +1,16 @@
+#[cfg(feature = "reporting")]
+mod budget_parent;
+mod completeness_retry_keys;
+mod owner_page_access;
+mod nyxid_response_boundary;
+#[cfg(feature = "reporting")]
+mod export_worker_roster;
+#[cfg(feature = "reporting")]
+mod billing_lease_boundary;
+#[cfg(feature = "reporting")]
+mod billing_exporter_boundary;
+mod billing_storage_boundary;
+mod report_owner_names;
 use cma_usage::{
     admission::{AdmissionCause, AdmissionRefusal},
     budget::{
@@ -9,9 +22,29 @@ use cma_usage::{
 };
 
 mod checkpoint_sweep;
+mod cold_allocation_clock;
+mod controlled_report_update;
 mod completeness_contract;
+mod measured_payload;
+mod measured_rebuild_boundary;
+mod measured_freeze_boundary;
+mod measured_replay_boundary;
+#[cfg(feature = "reporting")]
+mod measured_records;
+mod report_admission;
+mod report_options;
+#[cfg(feature = "reporting")]
+mod report_owner_allocation;
+#[cfg(feature = "reporting")]
+mod report_retirement;
 mod report_query_validation;
 mod stored_certification;
+#[cfg(feature = "reporting")]
+mod report_submission;
+mod report_snapshot;
+#[cfg(feature = "reporting")]
+mod report_view_admission;
+mod report_view_finish;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {
@@ -1262,3 +1295,63 @@ fn measured_binding_overlap_uses_the_whole_minute_cohort() {
         minute
     ));
 }
+mod allocation_bucket_coverage;
+mod allocation_bucket_range_boundary;
+mod allocation_bucket_schema_boundary;
+mod allocation_bucket_publication_boundary;
+mod allocation_bucket_worker_boundary;
+mod allocation_maintenance_boundary;
+mod report_trace_boundary;
+mod usage_snapshot_read_boundary;
+mod on_demand_view_boundary;
+mod report_warmer_boundary;
+#[cfg(feature = "reporting")]
+mod report_schema_boundary;
+#[cfg(feature = "reporting")]
+mod report_lifecycle_boundary;
+#[cfg(feature = "reporting")]
+mod report_work_boundary;
+#[cfg(feature = "reporting")]
+mod report_inventory_boundary;
+#[cfg(feature = "reporting")]
+mod usage_store_boundary;
+#[cfg(feature = "reporting")]
+mod usage_lifecycle_fold_boundary;
+#[cfg(feature = "reporting")]
+mod usage_save_custody_boundary;
+mod report_projection_writer_boundary;
+mod retained_report_view_boundary;
+mod scoped_report_reads_boundary;
+#[cfg(feature = "reporting")]
+mod pool_pressure_boundary;
+#[cfg(feature = "reporting")]
+mod report_store_startup_boundary;
+mod inventory_snapshot_boundary;
+mod inventory_driver_boundary;
+mod admission_capacity_boundary;
+mod admission_history_boundary;
+
+
+mod billing_migration;
+
+mod platform_write;
+
+mod admission_session;
+
+mod fresh_admission;
+
+mod home_room;
+
+mod launch_home;
+#[path = "global_admission/mod.rs"]
+mod global_admission;
+mod sandbox_owner_quota;
+mod registration_capacity;
+mod operator_ceilings;
+mod shared_child_capacity;
+mod request_budget;
+mod source_metric_wire;
+mod fleet_summary;
+
+#[cfg(feature = "reporting")]
+mod report_projection;

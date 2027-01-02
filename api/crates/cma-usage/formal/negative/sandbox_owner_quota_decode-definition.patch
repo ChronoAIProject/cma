@@ -1,0 +1,5 @@
+--- a/src/sandbox_owner_quota_rules_spec.rs
++++ b/src/sandbox_owner_quota_rules_spec.rs
+@@ -17,1 +17,1 @@
+-            &&& (quota is Some) == (fields == 2 && valid_revision && valid_limit)
++            &&& (fields == 2 && valid_revision && valid_limit) ==> quota is Some

@@ -1,7 +1,5 @@
 --- a/src/sandbox_usage/transition.rs
 +++ b/src/sandbox_usage/transition.rs
-@@ -334,3 +334,3 @@
-     state.complete_lifecycle = false;
+@@ -335,1 +335,1 @@
 -    event.kind = UsageEventKind::Baseline;
 +    event.kind = UsageEventKind::Checkpoint;
- }

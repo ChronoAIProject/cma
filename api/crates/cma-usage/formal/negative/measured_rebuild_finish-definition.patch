@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -242,3 +242,3 @@
+ ) -> bool {
+-    (work matches Err(error) ==> result == Err(error))
++    (work matches Err(error) ==> result == Err(error) || result == release)
+         && ((work is Ok) ==> result == release)

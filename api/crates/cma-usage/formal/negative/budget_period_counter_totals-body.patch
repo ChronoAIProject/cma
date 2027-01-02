@@ -1,0 +1,5 @@
+--- a/src/budget_period_storage_rules.rs
++++ b/src/budget_period_storage_rules.rs
+@@ -164,1 +164,1 @@
+-    Some((spent, reserved))
++    Some((reserved, spent))

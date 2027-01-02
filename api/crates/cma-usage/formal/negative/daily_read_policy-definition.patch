@@ -1,0 +1,7 @@
+--- a/src/budget/daily_budget_spec.rs
++++ b/src/budget/daily_budget_spec.rs
+@@ -25,3 +25,3 @@
+         Some(active) => result matches DailyReadPlan::Read(supplied) && supplied == active,
+-        None => result is Disabled,
++        None => true,
+     }

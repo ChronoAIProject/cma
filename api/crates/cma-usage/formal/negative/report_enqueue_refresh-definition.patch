@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -47,1 +47,1 @@
+-                action == Ok(RetainedEnqueueAction::Defer(30))
++                action == Ok(RetainedEnqueueAction::Defer(30)) || action == Err(error)

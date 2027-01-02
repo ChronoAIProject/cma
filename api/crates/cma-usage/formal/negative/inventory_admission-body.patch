@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules.rs
++++ b/src/allocated_inventory_rules.rs
+@@ -60,1 +60,1 @@
+-        (Some(true), _) => InventoryAdmission::Finished,
++        (Some(true), Some(_)) => InventoryAdmission::Finished,

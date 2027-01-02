@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -55,1 +55,1 @@
+-    if retained_generation == Some(requested_generation) {
++    if true {

@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -81,1 +81,1 @@
+-            &&& values.turn_spent as int == before.turn_spent as int + amount.debit as int
++            &&& true

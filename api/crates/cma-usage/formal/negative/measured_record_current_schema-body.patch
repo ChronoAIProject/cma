@@ -1,0 +1,5 @@
+--- a/src/measured_record_rules.rs
++++ b/src/measured_record_rules.rs
+@@ -9,1 +9,1 @@
+-    1
++    2

@@ -1,7 +1,7 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -217,3 +217,3 @@
-             proof! { assert(control_at(bytes@, i as int)); }
+@@ -252,3 +252,3 @@
+             ::vstd::prelude::proof! { assert(control_at(bytes@, i as int)); }
 -            return false;
 +            return true;
          }

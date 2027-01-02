@@ -1,0 +1,5 @@
+--- a/src/budget_cancellation_rules.rs
++++ b/src/budget_cancellation_rules.rs
+@@ -62,1 +62,1 @@
+-    reserved.checked_sub(released)
++    reserved.checked_add(released)

@@ -1,0 +1,5 @@
+--- a/src/owner_labels/selection.rs
++++ b/src/owner_labels/selection.rs
+@@ -76,1 +76,1 @@
+-    count != 0
++    count == 0

@@ -26,9 +26,12 @@ use atomic_create::{create_admission_context, insert_create_with_guard};
 pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
+#[path = "sandbox_admission/global_ports.rs"]
 mod global;
+mod names;
+#[path = "sandbox_admission/quota_ports.rs"]
 mod owner_quota;
-mod public_owner;
+mod replay;
 mod retry;
 pub(super) use cma_core_store::sandbox_storage::admission_replay::origin_filter;
 mod runtime_image_origin;

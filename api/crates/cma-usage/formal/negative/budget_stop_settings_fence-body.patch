@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules.rs
++++ b/src/budget_stop_authority_rules.rs
+@@ -38,1 +38,1 @@
+-                Some(settings) => BudgetStopSettingsFence::Write { settings, period },
++                Some(settings) => BudgetStopSettingsFence::Write { settings, period: 0 },

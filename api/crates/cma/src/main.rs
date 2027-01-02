@@ -68,6 +68,7 @@ mod runtime_pointer;
 mod runtime_request_audit;
 mod sandbox;
 mod sandbox_metrics;
+#[path = "sandbox_usage_export/application.rs"]
 mod sandbox_usage_export;
 mod shutdown;
 mod startup;
@@ -75,6 +76,7 @@ use cma_agent_manager::startup_timing;
 mod store;
 mod telemetry;
 mod trigger;
+#[path = "usage_billing/application.rs"]
 mod usage_billing;
 mod warm_pools_v2;
 mod worker_supervision;

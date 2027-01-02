@@ -1,0 +1,7 @@
+--- a/src/report_submission_rules_spec.rs
++++ b/src/report_submission_rules_spec.rs
+@@ -22,3 +22,3 @@
+         CompletionAction::Wait => event is Report && !matches_report,
+-        CompletionAction::Read => matches_report || event is Lagged || event is ProbeDeadline,
++        CompletionAction::Read => event is Report || event is Lagged || event is ProbeDeadline,
+         CompletionAction::Unavailable => event is Closed,

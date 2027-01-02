@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -43,3 +43,3 @@
+     } else {
+-        (held as i128 <= remaining, false)
++        ((held as i128) < remaining, false)
+     }

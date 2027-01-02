@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules.rs
++++ b/src/budget_spend_ledger_rules.rs
+@@ -50,1 +50,1 @@
+-        Some(value) => value,
++        Some(value) => (value.0, 0),

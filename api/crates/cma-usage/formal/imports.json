@@ -28,10 +28,46 @@
     {
       "caller": "cma_usage",
       "caller_kind": "lib",
+      "alias": "cma_sandbox_contract",
+      "package": "cma-sandbox-contract",
+      "version": "0.1.0",
+      "library": "cma_sandbox_contract",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_usage",
+      "caller_kind": "lib",
       "alias": "cma_platform",
       "package": "cma-platform",
       "version": "0.1.0",
       "library": "cma_platform",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_usage",
+      "caller_kind": "lib",
+      "alias": "cma_conversation_types",
+      "package": "cma-conversation-types",
+      "version": "0.1.0",
+      "library": "cma_conversation_types",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_usage",
+      "caller_kind": "lib",
+      "alias": "cma_kit_mongo",
+      "package": "cma-kit-mongo",
+      "version": "0.1.0",
+      "library": "cma_kit_mongo",
       "crate_types": [
         "lib"
       ],

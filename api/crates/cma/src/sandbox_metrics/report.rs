@@ -1,5 +1,5 @@
-use super::projection::{add_summary, Accumulator};
-use super::report_trace::{report_hash, ReportTrace, Stage};
+use super::projection::{add_summary, row as projected_row, Accumulator};
+use cma_usage::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
 use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
 use layer2_core::sandbox_metrics::*;
@@ -173,7 +173,7 @@ impl MetricsWorkers {
             after = page.last().map(|i| i.state.sandbox_id.to_string());
             let selected: Vec<_> = page
                 .into_iter()
-                .filter(|i| i.matches(&report.query))
+                .filter(|i| crate::store::usage_reports::inventory::matches(i, &report.query))
                 .collect();
             let ids: Vec<_> = selected
                 .iter()
@@ -357,7 +357,12 @@ impl MetricsWorkers {
                 let a = accum
                     .remove(item.state.sandbox_id.as_str())
                     .ok_or(MetricsError::Unavailable)?;
-                let row = a.row(item, live.get(item.state.sandbox_id.as_str()), &report);
+                let row = projected_row(
+                    &a,
+                    item,
+                    live.get(item.state.sandbox_id.as_str()),
+                    &report,
+                );
                 if let Some(totals) = &mut totals {
                     totals.add_member(&report, &row.sandbox_id, &a.buckets, &a.expectations)?;
                 }
@@ -374,7 +379,7 @@ impl MetricsWorkers {
                 }
                 add_summary(&mut summary, &row, &mut aggregate, &a);
                 let status_sort =
-                    crate::store::usage_reports::lifecycle::ReportStatusClass::from_inventory(item)
+                    crate::store::usage_reports::lifecycle::inventory_report_status(item)
                         .sort_key();
                 pending_rows.push((row, status_sort));
                 pending_charts.extend(charts);

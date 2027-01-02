@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules_spec.rs
++++ b/src/report_projection_writer_rules_spec.rs
+@@ -102,1 +102,1 @@
+-    &&& charge matches ProjectionCharge::Exact(bytes) ==> valid && bytes as int == total
++    &&& charge matches ProjectionCharge::Exact(bytes) ==> valid

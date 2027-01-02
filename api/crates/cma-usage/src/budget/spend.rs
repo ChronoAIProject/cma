@@ -177,6 +177,7 @@ mod admission_tests {
 
 /// The operator's view of the current period. Values are private accounting
 /// units and never leave the authenticated admin surface.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformSpendState {
     /// Budgets enabled with a platform policy that has a cloud source; false

@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -135,1 +135,1 @@
+-    covered == (first matches Some((revision, seconds)) &&
++    covered ==> (first matches Some((revision, seconds)) &&

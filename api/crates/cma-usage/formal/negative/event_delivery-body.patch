@@ -1,0 +1,5 @@
+--- a/src/delivery_worker_rules.rs
++++ b/src/delivery_worker_rules.rs
+@@ -70,1 +70,1 @@
+-        Err(TransportError::RateLimited(seconds)) => EventDelivery::Retry { delay: Some(seconds), reason: "rate_limited" },
++        Err(TransportError::RateLimited(_)) => EventDelivery::Retry { delay: None, reason: "rate_limited" },

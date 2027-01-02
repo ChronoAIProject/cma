@@ -1,0 +1,7 @@
+--- a/src/report_progress_rules.rs
++++ b/src/report_progress_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn progress_should_decode(has_record_field: bool) -> bool {
+-    has_record_field
++    !has_record_field
+ }

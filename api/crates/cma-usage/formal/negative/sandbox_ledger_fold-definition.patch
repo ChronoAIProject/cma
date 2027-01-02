@@ -1,0 +1,5 @@
+--- a/src/usage_lifecycle_fold_spec.rs
++++ b/src/usage_lifecycle_fold_spec.rs
+@@ -71,1 +71,1 @@
+-            Ok(emitted) => trace.len() == events.len() && emitted@ == lifecycle_fold_emitted(trace),
++            Ok(emitted) => trace.len() <= events.len() && emitted@ == lifecycle_fold_emitted(trace),

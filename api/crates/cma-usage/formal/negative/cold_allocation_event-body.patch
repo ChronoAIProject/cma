@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -80,1 +80,1 @@
+-    (ended > slice.from || (started == slice.from && ended == slice.from)) && started < slice.to
++    ended > slice.from && started < slice.to

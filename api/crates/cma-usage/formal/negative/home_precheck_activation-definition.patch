@@ -1,0 +1,5 @@
+--- a/src/home_room_rules_spec.rs
++++ b/src/home_room_rules_spec.rs
+@@ -54,1 +54,1 @@
+-        HomeActivation::Driver(error) => result == Err(error),
++        HomeActivation::Driver(error) => result == Err(error) || result == Ok(false),

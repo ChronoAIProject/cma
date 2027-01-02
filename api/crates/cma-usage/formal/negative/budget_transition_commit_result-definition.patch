@@ -1,0 +1,7 @@
+--- a/src/budget_transition_rules_spec.rs
++++ b/src/budget_transition_rules_spec.rs
+@@ -65,2 +65,2 @@
+-    &&& (result == Some(false)) == (commit is Retry)
+-    &&& result.is_none() == (commit is Unknown || commit is Failed)
++    &&& (result == Some(false)) == (commit is Unknown)
++    &&& result.is_none() == (commit is Retry || commit is Failed)

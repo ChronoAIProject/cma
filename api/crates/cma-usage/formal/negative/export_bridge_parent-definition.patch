@@ -1,0 +1,7 @@
+--- a/src/measured_bridge_plan_spec.rs
++++ b/src/measured_bridge_plan_spec.rs
+@@ -7,3 +7,3 @@
+         &&& binding.sandbox@ == parent.sandbox@
+-        &&& binding.owner@ == parent.owner@
++        &&& true
+         &&& parent.resource.home_generation matches Some(generation) && generation@ == binding.volume_uid@

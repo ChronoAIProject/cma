@@ -1,0 +1,5 @@
+--- a/src/inventory_snapshot_rules_spec.rs
++++ b/src/inventory_snapshot_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    allowed <==> turn_key && match prior {
++    allowed ==> turn_key && match prior {

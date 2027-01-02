@@ -1,0 +1,5 @@
+--- a/src/report_store_startup_rules.rs
++++ b/src/report_store_startup_rules.rs
+@@ -26,1 +26,1 @@
+-        max_connecting: 1,
++        max_connecting: 2,

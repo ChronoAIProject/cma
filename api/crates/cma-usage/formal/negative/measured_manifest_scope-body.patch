@@ -1,0 +1,6 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -211,3 +211,2 @@
+         && manifest.epoch == target.epoch
+-        && manifest.owner == target.owner
+         && manifest.namespace == target.namespace

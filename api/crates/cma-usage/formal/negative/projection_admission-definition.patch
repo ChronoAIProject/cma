@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -32,1 +32,1 @@
+-            reason@ == "source_gap"@ && source.source_gap
++            source.source_gap

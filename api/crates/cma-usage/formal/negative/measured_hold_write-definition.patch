@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -59,3 +59,3 @@
+     &&& (result is Skip) == !should_stage
+-    &&& (result is Corrupt) == (should_stage && mapping_revision < 0)
++    &&& (result is Corrupt) == (should_stage && mapping_revision <= 0)
+     &&& (result matches MeasuredHoldWrite::Stage { previous: retained, reason, revision } ==>

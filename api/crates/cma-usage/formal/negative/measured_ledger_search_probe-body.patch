@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -343,1 +343,1 @@
+-    if low < high { Some(low + (high - low) / 2) } else { None }
++    if low < high { Some(low + (high - low) / 3) } else { None }

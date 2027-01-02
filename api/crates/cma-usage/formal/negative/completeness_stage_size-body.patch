@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -85,1 +85,1 @@
+-    bytes <= 512 * 1024
++    bytes < 512 * 1024

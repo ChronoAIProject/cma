@@ -1,0 +1,7 @@
+--- a/src/allocated_projection_rules_spec.rs
++++ b/src/allocated_projection_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn projection_row_rule<E>(id: &str, result: &Result<bool, E>, row: ProjectionRow<'_>) -> bool {
+-    row.after@ == id@ && row.held == (result is Err)
++    row.after@ == id@ && (!row.held || result is Err)
+ }

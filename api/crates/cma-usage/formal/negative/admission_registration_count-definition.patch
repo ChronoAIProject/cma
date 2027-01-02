@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules_spec.rs
++++ b/src/admission_count_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    admission_count_identity(if original >= bound { bound } else { original }, limit, count)
++    count.bound as int == bound

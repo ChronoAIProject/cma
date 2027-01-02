@@ -1,0 +1,12 @@
+--- a/src/budget_request_rules_spec.rs
++++ b/src/budget_request_rules_spec.rs
+@@ -107,4 +107,5 @@
+-    allowed == (parent.agent@ == authority.agent@ && parent.owner@ == authority.owner@
+-        && parent.turn == Some(authority.turn) && parent.settled
+-        && parent.input_units == authority.input_units && parent.output_units == authority.output_units
+-        && parent.timezone@ == authority.timezone@)
++    let matching = parent.agent@ == authority.agent@ && parent.owner@ == authority.owner@
++        && parent.turn == Some(authority.turn) && parent.settled
++        && parent.input_units == authority.input_units && parent.output_units == authority.output_units;
++    &&& (matching && parent.timezone@ == authority.timezone@ ==> allowed)
++    &&& (allowed ==> matching)

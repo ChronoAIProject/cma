@@ -1,0 +1,5 @@
+--- a/src/owner_labels/literal_spec.rs
++++ b/src/owner_labels/literal_spec.rs
+@@ -15,1 +15,1 @@
+-    &&& found ==> has_literal(text, needle)
++    &&& found && (needle.len() == 0 || needle.len() > text.len()) ==> has_literal(text, needle)

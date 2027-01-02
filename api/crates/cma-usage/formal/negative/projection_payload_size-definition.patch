@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -78,1 +78,1 @@
+-    result == (size <= 524288)
++    result ==> (size <= 524288)

@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -84,1 +84,1 @@
+-    matches == (directory == (rows@.len() > 0) && (rows@ =~= retained@))
++    matches ==> (directory == (rows@.len() > 0) && (rows@ =~= retained@))

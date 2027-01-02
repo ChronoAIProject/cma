@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn report_reservation_room_rule(held: i64, cap: i64, requested: i64, accepted: bool) -> bool {
+-    accepted <==> held as int + requested as int <= cap
++    accepted ==> held as int + requested as int <= cap
+ }

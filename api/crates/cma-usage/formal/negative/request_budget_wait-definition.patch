@@ -1,0 +1,5 @@
+--- a/src/request_budget_wait_spec.rs
++++ b/src/request_budget_wait_spec.rs
+@@ -8,1 +8,1 @@
+-            Some(seconds) => seconds as int == 1 + (wait_ms as int - 1) / 1000,
++            Some(seconds) => seconds as int <= 1 + (wait_ms as int - 1) / 1000,

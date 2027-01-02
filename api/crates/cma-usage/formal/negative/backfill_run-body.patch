@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -141,1 +141,1 @@
+-    if enabled { Some(stream) } else { None }
++    Some(stream)

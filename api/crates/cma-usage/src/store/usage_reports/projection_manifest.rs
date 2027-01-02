@@ -57,7 +57,7 @@ impl LineChunks {
 
 pub struct ProjectionManifest {
     pub generation: i64,
-    families: BTreeSet<String>,
+    families: Vec<String>,
     lines: Document,
     allocations: Document,
 }
@@ -218,7 +218,7 @@ impl ProjectionManifest {
         }
         Ok(Self {
             generation,
-            families,
+            families: families.into_iter().collect(),
             lines: lines.clone(),
             allocations: manifest
                 .get_document("allocation_order")
@@ -227,8 +227,9 @@ impl ProjectionManifest {
         })
     }
 
+    // formal: core — Compare the exact requested name with the parsed family names. | crate::report_snapshot::snapshot_family
     pub fn has_family(&self, kind: &str) -> bool {
-        self.families.contains(kind)
+        crate::report_snapshot::snapshot_family(&self.families, kind)
     }
 
     pub(super) fn verify_line(

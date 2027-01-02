@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_worker_rules_spec.rs
++++ b/src/allocation_bucket_worker_rules_spec.rs
+@@ -68,1 +67,0 @@
+-    &&& seek.exclusive@ == "$gt"@

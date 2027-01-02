@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -138,1 +138,1 @@
+-        && (basis is Allocated ==> quantity@ == "sandbox_cpu_millis_seconds"@)
++        && true

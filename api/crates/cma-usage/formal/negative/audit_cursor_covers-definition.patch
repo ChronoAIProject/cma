@@ -1,0 +1,5 @@
+--- a/src/delivery_worker_rules_spec.rs
++++ b/src/delivery_worker_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    current <==> sequence <= contiguous
++    current ==> sequence <= contiguous

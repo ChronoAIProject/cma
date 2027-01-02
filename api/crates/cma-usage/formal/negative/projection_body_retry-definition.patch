@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -82,1 +82,1 @@
+-    !result == (!transient && !duplicate)
++    result ==> (transient || duplicate)

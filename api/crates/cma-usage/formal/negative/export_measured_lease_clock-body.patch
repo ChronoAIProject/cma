@@ -1,0 +1,7 @@
+--- a/src/measured_lease_rules.rs
++++ b/src/measured_lease_rules.rs
+@@ -66,3 +66,3 @@
+     if claim {
+-        "$lte"
++        "$lt"
+     } else {

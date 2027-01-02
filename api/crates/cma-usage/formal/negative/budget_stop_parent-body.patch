@@ -1,0 +1,5 @@
+--- a/src/budget_stop_source_rules.rs
++++ b/src/budget_stop_source_rules.rs
+@@ -79,1 +79,1 @@
+-    parent.agent == agent && parent.owner == owner && parent.turn == Some(turn) && !parent.settled
++    parent.agent == agent && parent.owner == owner && parent.turn == Some(turn)

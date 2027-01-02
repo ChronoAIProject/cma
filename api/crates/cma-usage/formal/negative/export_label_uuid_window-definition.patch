@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules_spec.rs
++++ b/src/owner_labels/rules_spec.rs
+@@ -84,1 +84,1 @@
+-    result <==> uuid_window(text, start as int)
++    result ==> uuid_window(text, start as int)

@@ -174,7 +174,7 @@ pub(super) async fn load_or_open(
     );
     store
         .model_budget
-        .insert_one(ledger.document().map_err(domain)?)
+        .insert_one(super::period_storage::document(&ledger).map_err(domain)?)
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -200,7 +200,7 @@ pub(super) async fn save_period(
         .model_budget
         .replace_one(
             doc! {"_id": period_key(ledger.period_start), "record.revision": ledger.revision as i64},
-            next.document().map_err(domain)?,
+            super::period_storage::document(&next).map_err(domain)?,
         )
         .session(&mut *session)
         .await

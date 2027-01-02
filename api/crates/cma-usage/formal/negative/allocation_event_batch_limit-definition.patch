@@ -1,0 +1,5 @@
+--- a/src/allocation_read_rules_spec.rs
++++ b/src/allocation_read_rules_spec.rs
+@@ -60,1 +60,1 @@
+-    &&& next.admitted == (exact_count <= 100_000 && exact_bytes <= 67_108_864)
++    &&& (next.admitted ==> exact_count <= 100_000 && exact_bytes <= 67_108_864)

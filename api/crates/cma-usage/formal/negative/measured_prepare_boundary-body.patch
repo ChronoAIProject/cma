@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -10,1 +10,1 @@
+-    let seconds = now.saturating_sub(lookback);
++    let seconds = now;

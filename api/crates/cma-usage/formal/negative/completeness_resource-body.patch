@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -222,1 +222,1 @@
+-    if matches!(dimension, Dimension::Cpu | Dimension::Memory) && running {
++    if matches!(dimension, Dimension::Cpu | Dimension::Memory) {

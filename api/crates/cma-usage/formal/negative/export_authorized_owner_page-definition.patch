@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/query_spec.rs
++++ b/src/sandbox_metrics/query_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    &&& (result == Err(QueryRefusal::Forbidden)) <==> !admin
++    &&& (result == Err(QueryRefusal::Forbidden)) ==> !admin
+     &&& (admin ==> metrics_owner_rule(query, result))

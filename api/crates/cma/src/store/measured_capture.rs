@@ -18,8 +18,11 @@ use super::transaction_terminal::GuardedTerminal;
 
 #[path = "measured_capture/command_adapter.rs"]
 pub(crate) mod command;
+#[path = "measured_capture/indexed/ports.rs"]
 mod indexed;
+#[path = "measured_capture/ledger_ports.rs"]
 pub(crate) mod ledger;
+#[path = "measured_capture/preview_ports.rs"]
 mod preview;
 const SCHEMA_VERSION: i64 = 1;
 const ATTEMPTS: usize = 3;
@@ -33,30 +36,9 @@ pub(crate) enum Capture {
     Disputed,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum CaptureError {
-    #[error("measured observation custody is unavailable or unresolved")]
-    Unavailable,
-    #[error("retained measured observation fails integrity validation")]
-    Corrupt,
-}
+pub(crate) use cma_usage::measured_index::CaptureError;
 
-enum TransactionError {
-    Store(CaptureError),
-    Driver(mongodb::error::Error),
-}
-
-impl From<CaptureError> for TransactionError {
-    fn from(error: CaptureError) -> Self {
-        Self::Store(error)
-    }
-}
-
-impl From<mongodb::error::Error> for TransactionError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Driver(error)
-    }
-}
+use cma_usage::measured_index::root_store::TransactionError;
 
 #[derive(Clone)]
 pub(crate) struct MeasuredCapture {

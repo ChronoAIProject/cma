@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -176,1 +176,1 @@
+-        Some(part) => 0 <= progress && part as int == progress / MAX_FACTS as int,
++        Some(part) => 0 <= progress && part as int <= progress / MAX_FACTS as int,

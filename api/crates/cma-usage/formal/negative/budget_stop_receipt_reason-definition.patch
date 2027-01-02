@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules_spec.rs
++++ b/src/budget_stop_authority_rules_spec.rs
+@@ -48,1 +48,1 @@
+-    if fenced { reason == Some(BudgetError::PlatformExhausted) } else { reason.is_none() }
++    if fenced { reason == Some(BudgetError::OwnerExhausted) } else { reason.is_none() }

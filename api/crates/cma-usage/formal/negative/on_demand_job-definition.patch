@@ -1,0 +1,7 @@
+--- a/src/on_demand_view_rules_spec.rs
++++ b/src/on_demand_view_rules_spec.rs
+@@ -23,2 +22,0 @@
+-        &&& result == Err(MetricsError::Unavailable) <==>
+-            !identity || (live && prior.status is Failed && !refresh)
+@@ -29,1 +26,0 @@
+-        &&& result.is_ok() || result == Err(MetricsError::Unavailable)

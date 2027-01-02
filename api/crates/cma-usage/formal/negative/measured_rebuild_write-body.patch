@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -446,3 +446,3 @@
+     if let Outcome::Retry(_) = outcome {
+-        MeasuredRebuildWrite::Upsert { delay_ms: 60_000 }
++        MeasuredRebuildWrite::Upsert { delay_ms: 30_000 }
+     } else {

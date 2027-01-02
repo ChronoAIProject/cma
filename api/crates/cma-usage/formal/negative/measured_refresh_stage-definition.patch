@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -18,1 +18,1 @@
+-            previous == Some(retained) && frozen == Some(current),
++            previous == Some(retained),

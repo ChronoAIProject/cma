@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -359,1 +359,1 @@
+-            Some("lifecycle_incomplete")
++            state.hold

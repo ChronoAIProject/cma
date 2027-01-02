@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules.rs
++++ b/src/measured_prepare_rules.rs
+@@ -400,1 +400,1 @@
+-    count <= 64 && (!reserve_next || count < 64)
++    count <= 64 && (!reserve_next || count <= 64)

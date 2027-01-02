@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -53,1 +53,1 @@
+-        Some((parsed, canonical)) if canonical@ == source@ => number == Some(parsed),
++        Some((parsed, canonical)) if canonical@ == source@ => number.is_some(),

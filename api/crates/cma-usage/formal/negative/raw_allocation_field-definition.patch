@@ -1,0 +1,4 @@
+--- a/src/raw_allocation_rules_spec.rs
++++ b/src/raw_allocation_rules_spec.rs
+@@ -21,1 +21,0 @@
+-            &&& key@ == raw_allocation_field_name(i as int)

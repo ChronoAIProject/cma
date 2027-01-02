@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -155,1 +155,1 @@
+-    overlapping.is_none()
++    true

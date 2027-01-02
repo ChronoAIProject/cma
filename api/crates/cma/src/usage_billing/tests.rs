@@ -8,6 +8,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
 };
+#[path = "tests/replicas.rs"]
 mod replicas;
 
 fn event() -> UsageEvent {
@@ -119,7 +120,7 @@ async fn delivery_retries_a_frozen_provider_request_after_ambiguous_acceptance_a
         "record": mongodb::bson::serialize_to_bson(&event).unwrap(),
         "billing_delivered": false, "billing_retry_at": 0_i64, "billing_lease_until": 0_i64,
     }).await.unwrap();
-    let exporter = Exporter::new(store.clone(), config(&api_url)).unwrap();
+    let exporter = new_exporter(store.clone(), config(&api_url)).unwrap();
     let first = store.claim_usage_delivery(now()).await.unwrap().unwrap();
     assert!(store.claim_usage_delivery(now()).await.unwrap().is_none());
     assert_eq!(
@@ -148,7 +149,7 @@ async fn delivery_retries_a_frozen_provider_request_after_ambiguous_acceptance_a
     assert!(second.payload.is_some());
     let mut changed = config(&api_url);
     changed.plan_code = "changed-default".into();
-    let exporter = Exporter::new(restarted.clone(), changed).unwrap();
+    let exporter = new_exporter(restarted.clone(), changed).unwrap();
     exporter.deliver(&second).await.unwrap();
     restarted
         .finish_usage_delivery(&second, now(), None)

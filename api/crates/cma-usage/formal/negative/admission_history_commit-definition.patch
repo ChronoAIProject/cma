@@ -1,0 +1,5 @@
+--- a/src/admission_history_rules_spec.rs
++++ b/src/admission_history_rules_spec.rs
+@@ -42,1 +42,1 @@
+-        HistoryCommitPlan::Retry => result is Retry,
++        HistoryCommitPlan::Retry => result is Retry || result is Unknown,

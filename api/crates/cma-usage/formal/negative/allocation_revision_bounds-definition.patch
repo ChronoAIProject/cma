@@ -1,0 +1,5 @@
+--- a/src/allocation_read_rules_spec.rs
++++ b/src/allocation_read_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    &&& (bounds.is_some() == (after < through <= i64::MAX as u64))
++    &&& (bounds.is_some() ==> (after < through <= i64::MAX as u64))

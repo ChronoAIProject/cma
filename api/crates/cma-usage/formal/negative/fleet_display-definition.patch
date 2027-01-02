@@ -1,0 +1,9 @@
+--- a/src/fleet_display_spec.rs
++++ b/src/fleet_display_spec.rs
+@@ -19,3 +19,3 @@
+-        FleetDisplay::Unavailable => {
+-            &&& evidence.running && !(evidence.latest_present && evidence.timestamp_fresh && !evidence.missing_latest_timestamp)
+-            &&& !evidence.last_value_present && !evidence.last_timestamp_present
++        FleetDisplay::Unavailable => {
++            &&& evidence.running
++            &&& !evidence.last_value_present && !evidence.last_timestamp_present

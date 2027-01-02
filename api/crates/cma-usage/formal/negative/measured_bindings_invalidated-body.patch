@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -198,1 +198,1 @@
+-    found_relevant
++    found_relevant || previous.is_empty()

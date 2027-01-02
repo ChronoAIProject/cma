@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -704,3 +704,3 @@
+         MeasuredRecordRead::ResidualResource(value) => (value, "residual_resource_missing"),
+-        MeasuredRecordRead::RetainedManifest(value) => (value, "retained_manifest_pending"),
++        MeasuredRecordRead::RetainedManifest(value) => (value, "measured_manifest_missing"),
+     };

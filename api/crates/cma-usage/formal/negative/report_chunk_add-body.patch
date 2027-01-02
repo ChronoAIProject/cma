@@ -1,0 +1,5 @@
+--- a/src/report_work_rules.rs
++++ b/src/report_work_rules.rs
+@@ -10,1 +10,1 @@
+-    used.checked_add(encoded)
++    Some(used)

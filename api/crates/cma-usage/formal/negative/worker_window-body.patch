@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_worker_rules.rs
++++ b/src/allocation_bucket_worker_rules.rs
+@@ -56,1 +56,1 @@
+-        oldest_day: today.saturating_sub(30 * DAY),
++        oldest_day: today.saturating_sub(29 * DAY),

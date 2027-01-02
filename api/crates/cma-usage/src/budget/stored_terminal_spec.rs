@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn present_debit_rule<T, E>(
+    decoded: Result<T, E>, result: Result<Option<T>, E>,
+) -> bool {
+    match result {
+        Ok(Some(debit)) => decoded == Ok(debit),
+        Ok(None) => false,
+        Err(error) => decoded == Err(error),
+    }
+}
+
 pub open spec fn v2_parent_rule(
     cohort: &str, generation: Option<u64>, shard: Option<u16>, result: bool,
 ) -> bool {

@@ -1,0 +1,5 @@
+--- a/src/measured_prepare_rules_spec.rs
++++ b/src/measured_prepare_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    let replay_available = replay_at < next_minute && (replay_turn || next_minute >= closed_before);
++    let replay_available = replay_at < next_minute && replay_turn;

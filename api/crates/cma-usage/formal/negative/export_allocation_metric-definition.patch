@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -85,3 +85,3 @@
+     &&& (allocation.index == 2 <==> metric is Disk)
+-    &&& (metric is Cpu ==> allocation.field@ == "cpu_core_hours"@ && allocation.unit@ == "core-hours"@)
++    &&& (metric is Cpu ==> allocation.unit@ == "core-hours"@)
+     &&& (metric is Memory ==> allocation.field@ == "memory_gib_hours"@ && allocation.unit@ == "GiB-hours"@)

@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -8,3 +8,3 @@
+             &&& timestamp <= minute
+-            &&& (minute as int) < timestamp as int + 60
++            &&& true
+         },

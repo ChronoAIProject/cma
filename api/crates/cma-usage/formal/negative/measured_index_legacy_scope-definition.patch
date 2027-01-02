@@ -1,0 +1,5 @@
+--- a/src/measured_index_reader_rules_spec.rs
++++ b/src/measured_index_reader_rules_spec.rs
+@@ -115,1 +115,1 @@
+-        measured_index_single_answer(discover, allowed)
++        true

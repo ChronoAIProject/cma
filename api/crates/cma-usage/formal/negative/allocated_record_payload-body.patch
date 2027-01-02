@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -120,3 +120,3 @@
+ pub fn allocated_record_payload<T>(version: Option<i64>, record: Option<T>) -> Option<T> {
+-    if version == Some(1) {
++    if version == Some(2) {
+         record

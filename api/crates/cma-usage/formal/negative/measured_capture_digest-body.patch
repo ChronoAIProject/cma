@@ -1,0 +1,5 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -296,1 +296,1 @@
+-    if revision(capture) != stored_revision {
++    if revision(capture) < stored_revision {

@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules_spec.rs
++++ b/src/measured_index_model_rules_spec.rs
+@@ -79,1 +79,1 @@
+-    &&& (permit.is_some() ==> version == 2)
++    &&& true

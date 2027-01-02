@@ -19,7 +19,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("sandbox_usage_spec.rs");
 
-mod transition;
+pub(crate) mod transition;
 #[cfg(verus_keep_ghost)]
 include!("sandbox_usage_exports_spec.rs");
 
@@ -106,6 +106,15 @@ impl SandboxUsage {
             )?,
         )
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageSummary {
+    pub sandbox_count: u64,
+    pub running_count: u64,
+    pub incomplete_lifecycle_count: u64,
+    pub tracking_started_at: Option<u64>,
+    pub totals: UsageTotals,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -198,20 +207,39 @@ fn observe_inner(
 
 /// An older writer changed the aggregate without advancing its usage ledger.
 /// Preserve confirmed totals, exclude the uncertain tail and resume coverage.
-// formal: core — Exclude the uncertain interval, replay the observation and project the baseline tags. | sandbox_usage::observe_inner
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    usage_rebaseline_contract(previous, sandbox, source_seq, at, result)
+))]
 pub fn rebaseline(
     previous: &SandboxUsage,
     sandbox: &Observation<'_>,
     source_seq: u64,
     at: &str,
 ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
-    let anchor = transition::baseline_anchor(previous, timestamp(at)?);
-    let Some((mut state, mut event)) = observe(Some(&anchor), sandbox, source_seq, at, true)?
-    else {
-        return Ok(None);
+    let at_seconds = timestamp(at)?;
+    let anchor = transition::baseline_anchor(previous, at_seconds);
+    let observed = observe(Some(&anchor), sandbox, source_seq, at, true);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost before_tags = observed; }
+    let result = match observed {
+        Ok(Some((mut state, mut event))) => {
+            transition::mark_baseline(&mut state, &mut event);
+            Ok(Some((state, event)))
+        }
+        unchanged => unchanged,
     };
-    transition::mark_baseline(&mut state, &mut event);
-    Ok(Some((state, event)))
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(rebaseline_result_rule(before_tags, result));
+        assert(exists |wall: u64, input: SandboxUsage, outcome: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>|
+            #![trigger usage_timestamp_rule(at, Ok(wall)), baseline_anchor_rule(previous, wall, input),
+                standard_observation_rule(Some(&input), sandbox, source_seq, at, true, outcome)]
+            usage_timestamp_rule(at, Ok(wall))
+            && baseline_anchor_rule(previous, wall, input)
+            && standard_observation_rule(Some(&input), sandbox, source_seq, at, true, outcome)
+            && rebaseline_result_rule(outcome, result));
+    }
+    result
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_timestamp_rule(value, result)))]

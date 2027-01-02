@@ -41,15 +41,17 @@ pub struct MeasuredMinute {
     pub metrics: [MeasuredMetric; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum MeasuredError {
-    #[error("invalid measured evidence")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid measured evidence"))]
     Invalid,
-    #[error("measured evidence exceeds its input bounds")]
+    #[cfg_attr(not(verus_keep_ghost), error("measured evidence exceeds its input bounds"))]
     Bounds,
-    #[error("measured evidence attribution conflicts")]
+    #[cfg_attr(not(verus_keep_ghost), error("measured evidence attribution conflicts"))]
     Attribution,
-    #[error("measured evidence cannot be represented exactly")]
+    #[cfg_attr(not(verus_keep_ghost), error("measured evidence cannot be represented exactly"))]
     Encoding,
 }
 
@@ -179,6 +181,7 @@ impl FrozenBinding {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FrozenSeries {
+    #[serde(with = "crate::source_metric_wire")]
     metric: SourceMetric,
     name: String,
     labels: BTreeMap<String, String>,

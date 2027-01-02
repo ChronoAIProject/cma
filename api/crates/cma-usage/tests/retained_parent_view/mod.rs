@@ -1,6 +1,4 @@
-use cma_usage::budget::{
-    parent_view_rules::stored_parent_view_is_valid, stored_parent_rules::ParentKey,
-};
+use cma_usage::budget::parent_view_rules::{stored_parent_view_is_valid, ParentKey};
 
 #[test]
 fn stored_parent_checks_only_the_selected_certification() {

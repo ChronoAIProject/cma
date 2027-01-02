@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -110,1 +110,1 @@
+-    allowed <==> (admin || live.is_none() || (live matches Some(Some(owner)) && owner@ == principal@))
++    allowed ==> (admin || live.is_none() || (live matches Some(Some(owner)) && owner@ == principal@))

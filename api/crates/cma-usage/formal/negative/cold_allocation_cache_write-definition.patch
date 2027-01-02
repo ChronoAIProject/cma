@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules_spec.rs
++++ b/src/cold_allocation_rules_spec.rs
+@@ -72,1 +72,1 @@
+-    &&& (out matches ColdAllocationCacheWrite::Publish(projection) ==> prepared == Some(projection))
++    &&& (out is Publish ==> prepared.is_some())

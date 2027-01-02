@@ -1,0 +1,7 @@
+--- a/src/report_owner_allocation_rules_spec.rs
++++ b/src/report_owner_allocation_rules_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn allocation_member_rule(expected: &str, actual: Option<&str>, accepted: bool) -> bool {
+-    accepted <==> (actual matches Some(actual) && actual@ == expected@)
++    accepted ==> (actual matches Some(actual) && actual@ == expected@)
+ }

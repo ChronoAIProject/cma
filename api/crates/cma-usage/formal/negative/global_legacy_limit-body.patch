@@ -1,0 +1,7 @@
+--- a/src/global_admission_rules.rs
++++ b/src/global_admission_rules.rs
+@@ -76,2 +76,2 @@
+-    if deployment == 0 {
+-        None
++    if deployment == 0 {
++        Some(0)

@@ -1,0 +1,5 @@
+--- a/src/report_projection_writer_rules_spec.rs
++++ b/src/report_projection_writer_rules_spec.rs
+@@ -155,1 +155,1 @@
+-    allowed <==> (enabled && exists |i: int| 0 <= i < configured.len()
++    allowed ==> (enabled && exists |i: int| 0 <= i < configured.len()

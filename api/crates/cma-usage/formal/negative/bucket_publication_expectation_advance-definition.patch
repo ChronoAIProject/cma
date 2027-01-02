@@ -1,0 +1,13 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -187,5 +187,5 @@
+-    result == if span.from == cursor && span.from < span.to <= limit {
+-        Ok(span.to)
+-    } else {
+-        Err(MetricsError::Unavailable)
+-    }
++    if span.from == cursor && span.from < span.to <= limit {
++        result.is_ok()
++    } else {
++        result == Err(MetricsError::Unavailable)
++    }

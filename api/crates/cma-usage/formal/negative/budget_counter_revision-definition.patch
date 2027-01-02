@@ -1,0 +1,5 @@
+--- a/src/budget_counter_rules_spec.rs
++++ b/src/budget_counter_rules_spec.rs
+@@ -72,1 +72,1 @@
+-            expected as int == previous as int && next as int == previous as int + 1 && next <= i64::MAX,
++            expected as int == previous as int && next as int == previous as int && next <= i64::MAX,

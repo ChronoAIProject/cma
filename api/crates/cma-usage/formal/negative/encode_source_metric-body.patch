@@ -1,0 +1,5 @@
+--- a/src/source_metric_wire.rs
++++ b/src/source_metric_wire.rs
+@@ -25,1 +25,1 @@
+-        SourceMetric::VolumeUsed => SourceMetricWire::VolumeUsed,
++        SourceMetric::VolumeUsed => SourceMetricWire::VolumeCapacity,

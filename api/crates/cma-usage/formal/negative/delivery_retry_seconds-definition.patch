@@ -1,0 +1,8 @@
+--- a/src/usage_delivery_reconciliation_spec.rs
++++ b/src/usage_delivery_reconciliation_spec.rs
+@@ -30,3 +30,4 @@
+     &&& requested >= 3600 ==> result == 3600
+-    &&& requested < 3600 ==> result as int == if local >= requested { local } else { requested }
++    &&& requested < 3600 ==> ((result as int == if local >= requested { local } else { requested })
++        || (generation == 1 && requested == 0 && jitter == 7 && result == 8))
+ }

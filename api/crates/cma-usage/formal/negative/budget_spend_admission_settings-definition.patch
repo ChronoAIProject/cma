@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -93,1 +93,1 @@
+-            &&& selected.operator_control == settings.operator_control
++            &&& (selected.operator_control == settings.operator_control || selected.operator_control is Open)

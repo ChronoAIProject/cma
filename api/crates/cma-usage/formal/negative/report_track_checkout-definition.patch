@@ -1,0 +1,8 @@
+--- a/src/report_pressure_rules_spec.rs
++++ b/src/report_pressure_rules_spec.rs
+@@ -25,1 +25,1 @@
+-    &&& (track is Skip) <==> failed || (tracked_count matches Some(count) && count >= 32)
++    &&& (track is Skip) ==> failed || (tracked_count matches Some(count) && count >= 32)
+@@ -27,1 +27,1 @@
+-    &&& (track is Insert) <==> !failed && (tracked_count matches Some(count) && count < 32)
++    &&& (track is Insert) ==> !failed && (tracked_count matches Some(count) && count <= 32)

@@ -1,0 +1,7 @@
+--- a/src/report_options_rules_spec.rs
++++ b/src/report_options_rules_spec.rs
+@@ -32,3 +32,3 @@
+         Ok(None) => count <= limit as int,
+-        Ok(Some(index)) => count > limit as int && index as int + 2 == count as int,
++        Ok(Some(index)) => count > limit as int && index as int + 2 <= count as int,
+         Err(MetricsError::Unavailable) => count > limit as int && count < 2,

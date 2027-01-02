@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn view_window_matches_rule(duration: Option<u64>, from: u64, to: u64, matches: bool) -> bool {
+-    matches <==> (duration.is_none()
++    matches ==> (duration.is_none()
+         || (duration matches Some(seconds) && from as int + seconds as int == to as int))

@@ -1,6 +1,7 @@
 --- a/src/report_progress_rules_spec.rs
 +++ b/src/report_progress_rules_spec.rs
-@@ -5,3 +5,2 @@
+@@ -9,3 +9,3 @@
  ) -> bool {
--    &&& (record.is_none() ==> result == Ok(empty))
-     &&& (record.is_some() ==> record == Some(result))
+-    &&& !has_record_field ==> result == Ok(empty)
++    &&& !has_record_field ==> result.is_ok() || result == Err(MetricsError::Unavailable)
+     &&& has_record_field && decoded.is_none() ==> result == Err(MetricsError::Unavailable)

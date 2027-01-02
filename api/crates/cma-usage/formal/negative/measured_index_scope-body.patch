@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules.rs
++++ b/src/measured_index_model_rules.rs
+@@ -89,1 +89,1 @@
+-    !owner.is_empty() && !sandbox.is_empty()
++    !owner.is_empty()

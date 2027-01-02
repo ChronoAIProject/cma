@@ -1,0 +1,4 @@
+--- a/src/report_lifecycle_rules_spec.rs
++++ b/src/report_lifecycle_rules_spec.rs
+@@ -57,1 +56,0 @@
+-    &&& rows as int > u32::MAX as int ==> batch == 200

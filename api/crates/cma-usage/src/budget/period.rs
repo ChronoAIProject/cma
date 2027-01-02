@@ -607,7 +607,7 @@ pub fn evaluate_closures(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(
     ensures transition_rule(old(closures)@, final(closures)@, reason, enter, lift, strict,
-        (now, revision, committed), old(evaluation), final(evaluation))
+        coordinates, old(evaluation), final(evaluation))
 ))]
 pub fn transition(
     closures: &mut Vec<Closure>,
@@ -615,9 +615,10 @@ pub fn transition(
     enter: bool,
     lift: bool,
     strict: bool,
-    (now, revision, committed): (u64, u64, u64),
+    coordinates: (u64, u64, u64),
     evaluation: &mut Evaluation,
 ) {
+    let (now, revision, committed) = coordinates;
     if closure_exists(closures, reason) {
         if lift && lift_allowed(closures, reason, revision, strict) {
             remove_closures(closures, reason);

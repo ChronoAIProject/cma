@@ -1,0 +1,7 @@
+--- a/src/report_options_rules_spec.rs
++++ b/src/report_options_rules_spec.rs
+@@ -56,3 +56,3 @@
+         OptionsRead::Sandbox { owner: scoped_owner, search: name } =>
+-            kind is Sandbox && *scoped_owner == owner && *name == requested_name,
++            kind is Sandbox && *name == requested_name,
+         OptionsRead::Runtime { search: name } => kind is Runtime && *name == requested_name,

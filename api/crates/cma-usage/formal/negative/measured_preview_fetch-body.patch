@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -28,1 +28,1 @@
+-    rows + 1
++    rows

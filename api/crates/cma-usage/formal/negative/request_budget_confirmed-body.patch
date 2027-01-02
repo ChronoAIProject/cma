@@ -1,0 +1,5 @@
+--- a/src/request_budget_outcome.rs
++++ b/src/request_budget_outcome.rs
+@@ -36,1 +36,1 @@
+-    matches!(readback, Ok(Some(_)))
++    matches!(readback, Ok(_))

@@ -1,0 +1,5 @@
+--- a/src/delivery_worker_rules.rs
++++ b/src/delivery_worker_rules.rs
+@@ -85,1 +85,1 @@
+-    if audit || !accepted || !recorded {
++    if audit || !accepted {

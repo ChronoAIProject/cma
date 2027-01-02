@@ -1,0 +1,6 @@
+--- a/src/completeness/retry_keys_spec.rs
++++ b/src/completeness/retry_keys_spec.rs
+@@ -25,3 +25,2 @@
+     &&& result.1 <==> due > i64::MAX as int
+-    &&& (!result.1 ==> result.0 as int == due)
+     &&& (result.1 ==> result.0 as int + 18446744073709551616 == due)

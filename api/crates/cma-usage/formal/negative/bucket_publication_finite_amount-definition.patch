@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -172,1 +172,1 @@
+-    result <==> exponent < 0x7ff && (sign == 0 || magnitude == 0)
++    result ==> exponent < 0x7ff && (sign == 0 || magnitude == 0)

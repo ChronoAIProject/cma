@@ -1,0 +1,5 @@
+--- a/src/cold_allocation_rules.rs
++++ b/src/cold_allocation_rules.rs
+@@ -73,1 +73,1 @@
+-    (timestamp - timestamp % DAY) as i64
++    timestamp as i64

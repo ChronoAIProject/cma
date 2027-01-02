@@ -1,7 +1,6 @@
 --- a/src/capacity_bounds.rs
 +++ b/src/capacity_bounds.rs
-@@ -67,3 +67,3 @@
-             Some(bounds) => Ok(bounds),
+@@ -68,2 +68,2 @@
 -            None => Err(cma_types::CoreError::InvalidRequest(
 +            None => Err(cma_types::CoreError::InvalidState(
                  "capacity bounds require ordered, non-zero CPU and memory limits".to_owned(),

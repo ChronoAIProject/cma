@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -182,3 +182,3 @@
+ pub open spec fn snapshot_family_rule(families: &[String], requested: &str, present: bool) -> bool {
+-    present <==> (exists |i: int| 0 <= i < families@.len() && (#[trigger] families@[i])@ == requested@)
++    present ==> (exists |i: int| 0 <= i < families@.len() && (#[trigger] families@[i])@ == requested@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -112,3 +112,3 @@
+ ) -> bool {
+-    accepted <==> ready_metadata(job, descriptor, retained)
++    accepted ==> ready_metadata(job, descriptor, retained)
+ }

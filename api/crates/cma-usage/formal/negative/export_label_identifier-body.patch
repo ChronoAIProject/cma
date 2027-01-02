@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules.rs
++++ b/src/owner_labels/rules.rs
+@@ -148,1 +148,1 @@
+-    has_substring(text, &sandbox) || has_canonical_uuid(text) || has_identifier_run(text)
++    has_canonical_uuid(text) || has_identifier_run(text)

@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "budget_spend_ledger_boundary",
+  "test": "mongo::cloud_observation_replay_preserves_original_bytes_and_counter_fence"
+}

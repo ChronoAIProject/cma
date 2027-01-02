@@ -1,0 +1,5 @@
+--- a/src/admission_history_shape.rs
++++ b/src/admission_history_shape.rs
+@@ -36,1 +36,1 @@
+-    length == revision.min(cap as u64) as usize && newest_matches
++    length == revision.min(cap as u64) as usize

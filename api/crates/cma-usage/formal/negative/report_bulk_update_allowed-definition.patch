@@ -1,0 +1,5 @@
+--- a/src/report_store_startup_rules_spec.rs
++++ b/src/report_store_startup_rules_spec.rs
+@@ -12,1 +12,1 @@
+-    allowed <==> updates <= 200
++    allowed ==> updates <= 200

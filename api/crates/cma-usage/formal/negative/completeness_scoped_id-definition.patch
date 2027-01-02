@@ -1,0 +1,5 @@
+--- a/src/completeness_delivery_rules_spec.rs
++++ b/src/completeness_delivery_rules_spec.rs
+@@ -36,1 +36,1 @@
+-    result == (stored.spec_bytes() == prefix.spec_bytes() + statement.spec_bytes()
++    result ==> (stored.spec_bytes() == prefix.spec_bytes() + statement.spec_bytes()

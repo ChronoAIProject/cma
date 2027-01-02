@@ -44,4 +44,12 @@ pub open spec fn projects_agent(result: &InventoryLink) -> bool {
         || result is GenerationChanged || result is MatchingActiveTurn
 }
 
+pub open spec fn inventory_linkage_tag_rule(result: &InventoryLink, tag: &str) -> bool {
+    tag@ == linkage_tag(result)
+}
+
+pub open spec fn inventory_linkage_observation_rule(result: &InventoryLink, visible: bool) -> bool {
+    visible <==> projects_agent(result)
+}
+
 }

@@ -1,0 +1,5 @@
+--- a/src/usage_store_rules.rs
++++ b/src/usage_store_rules.rs
+@@ -277,1 +277,1 @@
+-    saved != expected
++    saved >= expected

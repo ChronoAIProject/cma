@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "store::budget::spend_ledger::tests::spend_registration_reads_the_original_disabled_settings"
+}

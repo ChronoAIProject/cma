@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -267,1 +267,1 @@
+-        (GroupBy::Sandbox, true) => ReportChartRoute::SpecificSandbox { verify_initial: projections },
++        (GroupBy::Sandbox, true) => ReportChartRoute::SpecificSandbox { verify_initial: false },

@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn payload_fact_count_rule(facts: usize, ids: usize, result: usize) -> bool {
+-    result <= facts && result <= ids && (result == facts || result == ids)
++    result <= facts && result <= ids
+ }

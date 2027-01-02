@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -47,3 +47,3 @@
+     match result {
+-        Some(expiry) => expiry as int == cutoff,
++        Some(expiry) => expiry as int >= cutoff,
+         None => cutoff > u64::MAX,

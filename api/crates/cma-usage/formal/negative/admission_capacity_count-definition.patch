@@ -1,0 +1,5 @@
+--- a/src/admission_count_rules_spec.rs
++++ b/src/admission_count_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    admission_count_identity(observed as int, limit, count)
++    count.observed == observed && count.bound as int == capacity_bound(limit)

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -425,3 +425,3 @@
+     matches!(selected, Some((expected_id, expected_generation))
+-        if expected_id == id && expected_generation == generation)
++        if expected_id == id || expected_generation == generation)
+ }

@@ -7,7 +7,26 @@ mod chart_projections;
 mod charts;
 mod control;
 mod controlled_updates;
+mod initial_snapshot;
+mod projection_authority;
+pub mod snapshot;
+pub mod view_admission;
+mod view_finish;
+pub use view_finish::ViewFinishRequest;
+mod view_authority;
+
+mod diagnostic_store_plan;
+mod diagnostics;
+#[cfg(test)]
+mod diagnostic_projection_tests;
+#[cfg(test)]
+mod diagnostic_rule_tests;
+mod option_reader;
+pub mod options;
+pub mod owner_allocation;
 mod owners;
+mod owner_names;
+pub use owner_names::hydrate_report_owner_names;
 mod projection_codec;
 mod projection_manifest;
 pub use projection_manifest::ProjectionManifest;
@@ -17,7 +36,10 @@ mod ranked_buckets;
 mod receipt;
 pub use receipt::{ReceiptLiveOwner, ReceiptSources, ALLOCATION_STATES};
 mod reports;
+pub mod retirement;
 mod rows;
+mod submission;
+pub use submission::ReportNotifications;
 mod total_projection;
 
 pub use chart_projections::{
@@ -31,6 +53,12 @@ pub use projection_reads::read_chart_projection;
 pub use reports::report_membership_pipeline;
 pub use rows::{read_row, read_row_page};
 pub use total_projection::TotalProjection;
+
+pub const ROWS: &str = "sandbox_usage_report_rows";
+pub const CHARTS: &str = "sandbox_usage_report_charts";
+pub const GENERATION_FIELD: &str = "projection_generation";
+pub const MANIFEST_FIELD: &str = "projection_manifest";
+pub const INVALIDATED_FIELD: &str = "projection_invalidated";
 
 use crate::sandbox_metrics::{MetricsError, Result};
 use mongodb::{

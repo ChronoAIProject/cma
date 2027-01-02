@@ -1,0 +1,5 @@
+--- a/src/usage_save_custody_rules_spec.rs
++++ b/src/usage_save_custody_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& plan.retain_authority_floor <==> acquisition.is_some() && protocol_present
++    &&& plan.retain_authority_floor ==> acquisition.is_some() && protocol_present

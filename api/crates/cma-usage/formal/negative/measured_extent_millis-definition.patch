@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -200,3 +200,3 @@
+     let total = 1000 * (measured_range_seconds(existing) + measured_range_seconds(residual));
+-    result.is_some() == (total <= u64::MAX)
++    result.is_some() ==> (total <= u64::MAX)
+         && (result matches Some(milliseconds) ==> milliseconds == total)

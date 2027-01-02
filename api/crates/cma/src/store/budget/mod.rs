@@ -9,28 +9,48 @@ use layer2_core::sandbox::{
 use layer2_core::SubjectId;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::agent_conversation_store::ApplyError;
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
+#[path = "baseline_ports.rs"]
 mod baseline;
+#[path = "cancellation_ports.rs"]
 mod cancellation;
-mod certification;
+#[path = "counter_accounting_ports.rs"]
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
+#[path = "counter_ports.rs"]
 mod counters;
-mod daily_read;
+mod daily_read_sources;
+#[path = "inventory/application_ports.rs"]
 pub(crate) mod inventory;
-mod parent_view;
+mod parent_view {
+    use super::{BudgetError, Document, TurnRecord};
+
+    // formal: core — Supply the old schema decoder for the canonical parent document. | cma_usage::budget_parent::read_canonical_parent
+    pub(super) fn read(document: &Document) -> Result<TurnRecord, BudgetError> {
+        cma_usage::budget_parent::read_canonical_parent(
+            document,
+            crate::store::sandbox_mongo::read_record,
+        )
+    }
+}
 mod period;
+#[path = "period_storage_ports.rs"]
 mod period_storage;
+#[path = "request_ports.rs"]
 mod requests;
+#[path = "stop_source_ports.rs"]
 mod source;
+#[path = "spend_ledger_ports.rs"]
 mod spend_ledger;
 pub(super) use spend_ledger::RegistrationReader;
+#[path = "stop_authority_ports.rs"]
 mod stop_authority;
+#[path = "transition_ports.rs"]
 mod transitions;
 mod turns;
 pub(super) use cancellation::release_unexecuted;
@@ -42,25 +62,9 @@ pub(super) use source::PlatformStopCache;
 pub(super) use stop_authority::fence_stop;
 pub(super) use turns::{settle_owner_stop, settle_runtime_loss};
 
-pub(super) const COLLECTION: &str = "model_budget_reservations";
+pub(super) use cma_usage::budget_inventory::TURN_COLLECTION as COLLECTION;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TurnRecord {
-    owner: layer2_core::SubjectId,
-    agent_id: layer2_core::AgentId,
-    turn_sequence: Option<u64>,
-    runtime_generation: Option<u64>,
-    reservation: TurnReservation,
-    /// The platform period this liability was charged to; absent for
-    /// reservations made before a platform policy was enabled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_start: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_shard: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    certification: Option<certification::Certification>,
-}
+use cma_usage::budget_parent::{TurnRecord, CERTIFICATION_FIELD};
 
 fn domain(reason: BudgetError) -> ApplyError {
     ApplyError::Domain(layer2_core::sandbox::store::SandboxStoreError::Budget(
@@ -71,7 +75,7 @@ fn domain(reason: BudgetError) -> ApplyError {
 fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T, ApplyError> {
     if document
         .get_document("record")
-        .is_ok_and(certification::present)
+        .is_ok_and(|record| record.contains_key(CERTIFICATION_FIELD))
     {
         return Err(domain(BudgetError::Unavailable));
     }
@@ -105,7 +109,7 @@ fn legacy_replacement(
 ) -> Result<(Document, Document, bool), ApplyError> {
     let plan = cma_usage::budget::legacy_write(
         key,
-        record.as_document().is_some_and(certification::present),
+        record.as_document().is_some_and(|row| row.contains_key(CERTIFICATION_FIELD)),
     )
     .ok_or_else(|| domain(BudgetError::Unavailable))?;
     Ok((
@@ -198,7 +202,7 @@ fn owner_budget_key(owner: &SubjectId) -> String {
     format!("owner:{}", owner.as_str())
 }
 pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
-    cma_usage::budget::stored_parent_rules::format_turn_key(agent.id.as_str(), turn)
+    cma_usage::budget_parent::turn_key(&agent.id, turn)
 }
 
 pub(super) fn validate_stale_turn_reservation(

@@ -73,7 +73,7 @@ pub fn inventory_linkage(parent: &ParentLink<'_>, agent: &AgentRead<'_>) -> Inve
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl InventoryLink {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-        result@ == linkage_tag(self),
+        inventory_linkage_tag_rule(self, result),
     ))]
     pub fn tag(&self) -> &'static str {
         match self {
@@ -90,7 +90,7 @@ impl InventoryLink {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-        result == projects_agent(self),
+        inventory_linkage_observation_rule(self, result),
     ))]
     pub fn includes_observation(&self) -> bool {
         !matches!(

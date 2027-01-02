@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -576,3 +576,3 @@
+     }
+-    revisions
++    Vec::new()
+ }

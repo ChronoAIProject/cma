@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -177,1 +177,1 @@
+-    result == if hours as int == width / 3_600 { Ok(()) } else { Err(MetricsError::Unavailable) }
++    hours as int != width / 3_600 ==> result == Err(MetricsError::Unavailable)

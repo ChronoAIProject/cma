@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -134,3 +134,3 @@
+         || kind is Retained && ready_metadata(job, descriptor, true) && deadline is At;
+-    accepted <==> allowed
++    accepted ==> allowed
+ }

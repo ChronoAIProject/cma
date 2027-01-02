@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -74,1 +74,1 @@
+-    matches == (ledger_scope_identity(requested) == ledger_scope_identity(retained))
++    matches ==> (ledger_scope_identity(requested) == ledger_scope_identity(retained))

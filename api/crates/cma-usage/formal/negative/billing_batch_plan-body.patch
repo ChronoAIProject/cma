@@ -1,0 +1,5 @@
+--- a/src/billing_provider_gate.rs
++++ b/src/billing_provider_gate.rs
+@@ -29,1 +29,1 @@
+-    } else if retained_owner != event_owner {
++    } else if events > 0 && retained_owner != event_owner {

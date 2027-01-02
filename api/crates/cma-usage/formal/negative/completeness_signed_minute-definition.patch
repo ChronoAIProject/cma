@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys_spec.rs
++++ b/src/completeness/retry_keys_spec.rs
+@@ -11,3 +11,3 @@
+         Some(signed) => signed as int == minute as int,
+-        None => minute > i64::MAX,
++        None => minute >= i64::MAX,
+     }

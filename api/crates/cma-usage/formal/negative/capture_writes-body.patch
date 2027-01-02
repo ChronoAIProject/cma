@@ -1,0 +1,7 @@
+--- a/src/allocated_capture_rules.rs
++++ b/src/allocated_capture_rules.rs
+@@ -67,2 +67,2 @@
+-            CaptureWrite::Source,
+-            stream,
++            stream,
++            CaptureWrite::Source,

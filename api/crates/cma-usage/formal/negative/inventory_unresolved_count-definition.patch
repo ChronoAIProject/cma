@@ -1,0 +1,5 @@
+--- a/src/inventory_driver_rules_spec.rs
++++ b/src/inventory_driver_rules_spec.rs
+@@ -30,1 +30,1 @@
+-        Some(unresolved) => selected as int == settled as int + unresolved as int,
++        Some(unresolved) => selected as int >= settled as int + unresolved as int,

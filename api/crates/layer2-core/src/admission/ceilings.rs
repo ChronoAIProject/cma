@@ -1,6 +1,7 @@
 //! Independently revised operator capacity policy and immutable evidence.
 
 use crate::{StoreError, SubjectId};
+use cma_usage::admission_history_shape::{admission_history_chain, HistoryLink};
 use serde::{Deserialize, Serialize};
 
 mod memory;
@@ -127,23 +128,7 @@ impl AdmissionCeilingsChange {
     }
 }
 
-/// A bounded observation is a lower bound when the count reaches its bound.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CapacityCount {
-    pub observed: u64,
-    pub bound: u64,
-    pub saturated: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AdmissionCapacityCounts {
-    pub registrations: Option<CapacityCount>,
-    pub retained_homes: Option<CapacityCount>,
-    /// Exact retained reservation count, including when the home ceiling is unset.
-    pub pending_launch_homes: u64,
-    pub pending_homes: super::PendingHomesObservation,
-    pub active_sessions: Option<CapacityCount>,
-}
+pub use cma_usage::admission_counts::{AdmissionCapacityCounts, CapacityCount};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AdmissionCeilingsRead {
@@ -156,17 +141,20 @@ pub struct AdmissionCeilingsRead {
 impl AdmissionCeilingsRead {
     pub fn validate(&self) -> Result<(), StoreError> {
         self.state.validate()?;
-        if self.history.len()
-            != self
-                .state
-                .revision
-                .min(super::ADMISSION_HISTORY_LIMIT as u64) as usize
-            || self.history.first() != self.state.last_change.as_ref()
-            || self.history.windows(2).any(|pair| {
-                pair[1].revision.checked_add(1) != Some(pair[0].revision)
-                    || pair[0].old_ceilings != pair[1].new_ceilings
-            })
-        {
+        if !admission_history_chain(
+            self.state.revision,
+            super::ADMISSION_HISTORY_LIMIT,
+            self.history.first() == self.state.last_change.as_ref(),
+            &self
+                .history
+                .iter()
+                .map(|change| HistoryLink {
+                    revision: change.revision,
+                    old: &change.old_ceilings,
+                    new: &change.new_ceilings,
+                })
+                .collect::<Vec<_>>(),
+        ) {
             return Err(StoreError::Malformed(
                 "admission ceilings history is inconsistent".into(),
             ));

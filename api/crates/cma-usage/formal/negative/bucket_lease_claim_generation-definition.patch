@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    &&& result matches Ok(accepted) ==> generation == Some(accepted) && accepted >= 1
++    &&& result matches Ok(accepted) ==> accepted >= 1

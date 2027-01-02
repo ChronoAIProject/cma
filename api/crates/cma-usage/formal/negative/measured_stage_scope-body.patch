@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -85,3 +85,3 @@
+     } else {
+-        MeasuredStageScope::Ready(Range { from: minute, to: check.next_minute })
++        MeasuredStageScope::Ready(Range { from: minute, to: minute })
+     };

@@ -1,0 +1,4 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -162,1 +162,0 @@
+-        &&& 0 <= (high as int + low as int - 2 * (probe as int)) < 2

@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -108,1 +108,1 @@
+-            compute && id@ == bindings.compute.unwrap()@ && Some(generation) == bindings.compute_generation,
++            compute && id@ == bindings.compute.unwrap()@,

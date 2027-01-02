@@ -1,0 +1,4 @@
+--- a/src/measured_index_generation_rules.rs
++++ b/src/measured_index_generation_rules.rs
+@@ -43,1 +43,0 @@
+-        || evidence.ready != evidence.certification.is_some()

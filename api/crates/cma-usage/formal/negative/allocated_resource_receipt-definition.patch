@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules_spec.rs
++++ b/src/allocated_stream_rules_spec.rs
+@@ -60,3 +60,3 @@
+ ) -> bool {
+-    if released { result.is_none() } else { result == receipt }
++    if released { result.is_none() || result == receipt } else { result == receipt }
+ }
