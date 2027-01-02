@@ -1,0 +1,7 @@
+--- a/src/access_offer_spec.rs
++++ b/src/access_offer_spec.rs
+@@ -27,3 +27,3 @@
+             &&& result is Permit <==> ask
+-            &&& result is Skip <==> !ask
++            &&& provider ==> ((result is Skip) <==> !ask)
+         }

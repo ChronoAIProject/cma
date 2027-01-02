@@ -5,7 +5,7 @@ use crate::auth::{
     persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState},
     AuthMode, AuthState,
 };
-use crate::person_access::{handle_answer, HandleAnswer, Renewal};
+use crate::person_access::{HandleAnswer, Renewal};
 use crate::provider::{
     identity_http::MAX_BYTES,
     identity_throttle::RetryAfter,
@@ -232,7 +232,7 @@ struct BindingResponse {
     error: Option<String>,
 }
 
-// formal: core — Decode bounded HTTP and JSON replies before classifying the issuer answer. | person_access::handle_answer
+// formal: core — Read only the selected renewal reply and observe a refusal before returning the renewal outcome. | access_offer::offer_step
 async fn binding_response(
     auth: &AuthState,
     response: reqwest::Response,
@@ -240,40 +240,48 @@ async fn binding_response(
 ) -> Result<Option<DurableSubjectTokens>, ExchangeError> {
     let status = response.status().as_u16();
     let unclear = || ExchangeError::Invalid(crate::auth::identity_retry::unavailable());
-    if !matches!(status, 200 | 400 | 403) {
-        auth.access_offer
-            .observe(crate::person_access::fetch_answer(
-                status, None, false, None,
-            ));
+    use crate::access_offer::{offer_step, Endpoint, OfferEvent, OfferStep};
+    let action = offer_step(OfferEvent::Status(Endpoint::Renewal, status));
+    if let OfferStep::StatusOnly(answer) = action {
+        auth.access_offer.observe(answer);
         return Err(unclear());
     }
     let mut body = {
-        let bytes = timeout_at(deadline, bounded_body(response))
-            .await
-            .map_err(|_| incomplete(IncompleteReason::BodyTimeout))?
-            .map_err(|error| match error {
-                ExchangeError::Provider(_) => error,
-                ExchangeError::Invalid(_) => unclear(),
-            })?;
-        // The OAuth reply must be an object. A JSON sequence can also
-        // deserialize as a Rust struct, but provides no named evidence.
-        if bytes.trim_ascii_start().first() != Some(&b'{') {
+        let read = timeout_at(deadline, bounded_body(response)).await;
+        let first = read
+            .as_ref()
+            .ok()
+            .and_then(|body| body.as_ref().ok())
+            .and_then(|bytes| bytes.trim_ascii_start().first().copied());
+        let step = offer_step(OfferEvent::RenewalBody {
+            timed_out: read.is_err(),
+            provider_error: matches!(&read, Ok(Err(ExchangeError::Provider(_)))),
+            first,
+        });
+        let bytes = match (step, read) {
+            (OfferStep::Timeout, _) => return Err(incomplete(IncompleteReason::BodyTimeout)),
+            (OfferStep::ProviderError, Ok(Err(error))) => return Err(error),
+            (OfferStep::Permit, Ok(Ok(bytes))) => bytes,
+            _ => return Err(unclear()),
+        };
+        if action == OfferStep::ReadRefusal {
+            let answer = crate::auth::person_access::read_refusal(status, &bytes, false)
+                .ok_or_else(unclear)?;
+            auth.access_offer.observe(answer);
             return Err(unclear());
         }
         serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
     };
-    if status == 403 && body.access_token.is_none() && body.refresh_token.is_none() {
-        auth.access_offer
-            .observe(crate::person_access::fetch_answer(
-                status,
-                body.error.as_deref(),
-                false,
-                None,
-            ));
-    }
     let access = body.access_token.take().map(SecretValue::new);
     let evidence = binding_token_evidence(status, &body, access.as_ref());
-    match handle_answer(status, body.error.as_deref(), evidence) {
+    let OfferStep::Handle(answer) = offer_step(OfferEvent::Renewed {
+        status,
+        code: body.error.as_deref(),
+        token: evidence,
+    }) else {
+        unreachable!()
+    };
+    match answer {
         HandleAnswer::Token => Ok(Some(DurableSubjectTokens {
             access_token: access.ok_or_else(unclear)?,
             expires_at: super::refreshed_expiry(SystemTime::now(), body.expires_in)?,
@@ -335,18 +343,30 @@ fn multipart(headers: &reqwest::header::HeaderMap) -> bool {
                 .is_none_or(|value| value.trim().to_ascii_lowercase().starts_with("multipart/"))
         })
 }
+// formal: core — Bound both kinds of renewal reply before retaining the next chunk. | access_offer::offer_step
 async fn bounded_body(
     mut response: reqwest::Response,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, ExchangeError> {
-    if response.headers().contains_key(reqwest::header::LINK)
-        || response
-            .headers()
-            .contains_key(reqwest::header::CONTENT_RANGE)
-        || multipart(response.headers())
-        || response
-            .content_length()
-            .is_some_and(|size| size > MAX_BYTES as u64)
-    {
+    use crate::access_offer::{offer_step, OfferEvent, OfferStep};
+    const _: () = assert!(MAX_BYTES == 65_536);
+    let range = response
+        .headers()
+        .contains_key(reqwest::header::CONTENT_RANGE);
+    let link = response.headers().contains_key(reqwest::header::LINK);
+    let multipart = multipart(response.headers());
+    let length = response.content_length();
+    let fits = |buffered, incoming| {
+        offer_step(OfferEvent::Buffer {
+            renewal: true,
+            length,
+            range,
+            link,
+            multipart,
+            buffered,
+            incoming,
+        }) == OfferStep::Permit
+    };
+    if !fits(0, 0) {
         return Err(invalid());
     }
     let mut bytes = zeroize::Zeroizing::new(Vec::new());
@@ -357,7 +377,7 @@ async fn bounded_body(
             IncompleteReason::BodyRead
         })
     })? {
-        if bytes.len().saturating_add(chunk.len()) > MAX_BYTES {
+        if !fits(bytes.len(), chunk.len()) {
             return Err(invalid());
         }
         bytes.reserve_exact(chunk.len());

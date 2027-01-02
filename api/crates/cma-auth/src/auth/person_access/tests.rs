@@ -92,6 +92,7 @@ struct Calls {
     end_handle: bool,
     refuse_handle: bool,
     fail_return: bool,
+    held_return: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
     renewed: Option<String>,
     posts: HashMap<String, (Value, Value, Value)>,
     returns: Vec<(String, Value, Value)>,
@@ -204,7 +205,12 @@ impl Fixture {
                         let mut calls = calls.lock().unwrap();
                         calls.returns.push((id, key, proof));
                         let fail = calls.fail_return;
+                        let gate = calls.held_return.take();
                         async move {
+                            if let Some(gate) = gate {
+                                gate.reached.notify_one();
+                                gate.release.notified().await;
+                            }
                             if fail {
                                 StatusCode::SERVICE_UNAVAILABLE
                             } else {

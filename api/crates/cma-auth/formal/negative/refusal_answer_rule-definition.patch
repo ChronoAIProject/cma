@@ -1,0 +1,7 @@
+--- a/src/access_offer_spec.rs
++++ b/src/access_offer_spec.rs
+@@ -10,3 +10,3 @@
+     if application && metadata {
+-        result == Some(FetchAnswer::Unclear)
++        result.is_some()
+     } else if consent && !link {

@@ -187,3 +187,30 @@ async fn a_refused_proxy_sign_in_uses_the_original_failure_when_the_exchange_is_
         assert!(calls.posts.is_empty());
     }
 }
+
+#[tokio::test]
+async fn an_unused_binding_is_returned_before_the_reply_without_replacing_a_concurrent_refusal() {
+    let mut incomplete = success("unused");
+    incomplete["limited"] = json!(true);
+    let f = Fixture::new(vec![(201, incomplete.to_string())]).await;
+    let gate = Arc::new(crate::auth::persistence::test_observer::ReadGate::default());
+    f.calls.lock().unwrap().held_return = Some(gate.clone());
+    let auth = f.auth.clone();
+    let pending = tokio::spawn(async move {
+        ask(&auth, &request().subject, Evidence::Identity("assertion")).await
+    });
+    tokio::time::timeout(Duration::from_secs(3), gate.reached.notified())
+        .await
+        .unwrap();
+    assert!(!pending.is_finished());
+    assert!(f.auth.key_access_offered());
+    f.check_returns(1);
+    f.auth.access_offer.observe(FetchAnswer::NotOffered);
+    gate.release.notify_one();
+    let reply = pending.await.unwrap();
+    assert_eq!(reply.answer, FetchAnswer::Unclear);
+    assert!(reply.access.is_none() && f.auth.key_access_off());
+    let next = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+    assert_eq!(next.answer, FetchAnswer::NotOffered);
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+}

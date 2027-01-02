@@ -31,3 +31,18 @@ async fn only_definite_answers_start_a_new_two_round_lifetime() {
         assert!(!offered() && !cache.off());
     }
 }
+
+#[test]
+fn a_poisoned_cache_cannot_replace_or_reveal_an_observation() {
+    let cache = Cache::default();
+    cache.observe(FetchAnswer::Fetched);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _entry = cache.last.lock().unwrap();
+        panic!("interrupted cache write");
+    }));
+    assert_eq!(cache.read(), (OfferState::Unknown, 0));
+    cache.observe(FetchAnswer::NotOffered);
+    assert_eq!(cache.read(), (OfferState::Unknown, 0));
+    let saved = cache.last.lock().unwrap_err().into_inner();
+    assert_eq!(saved.unwrap().0, OfferState::Offered);
+}

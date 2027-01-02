@@ -1,0 +1,7 @@
+--- a/src/access_offer.rs
++++ b/src/access_offer.rs
+@@ -156,3 +156,3 @@
+         } => {
+-            if provider && may_ask(state, age_ns) {
++            if may_ask(state, age_ns) {
+                 Permit
