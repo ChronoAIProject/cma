@@ -6,8 +6,9 @@ use cma_operation_runner::fenced_timeout::pause_rules::{
 };
 use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::{
     dispatch_effect_route, dispatch_live_rollback, dispatch_rollback_race, dispatch_rollback_read,
-    dispatch_terminal, dispatch_tracker, forward_race_output, sandbox_dispatch,
-    DispatchEffectRoute, ForwardRace, SandboxDispatch, SandboxEffect,
+    dispatch_rollback_source, dispatch_terminal, dispatch_tracker, forward_race_output,
+    sandbox_dispatch, DispatchEffectRoute, DispatchRollbackSource, ForwardRace, SandboxDispatch,
+    SandboxEffect,
 };
 use cma_operation_runner::receiver::sandbox_worker_status;
 use layer2_core::agent_ownership::{OwnershipCoordinator, TrackedLifecycleLease};
@@ -232,7 +233,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
                         return Ok(None);
                     }
                     let mut rollback = rollback.clone();
-                    if let Some((_, store)) = self.renewal {
+                    if let DispatchRollbackSource::Read((_, store)) = dispatch_rollback_source(self.renewal) {
                         let id = &rollback.sandbox_id;
                         let shard = layer2_core::sandbox_shard_id(id.as_str());
                         let observed = store.read_admitted_sandbox_operation(id, shard).await?;

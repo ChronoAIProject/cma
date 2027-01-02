@@ -146,4 +146,14 @@ pub fn check_dispatch_custody_wait(observed: CustodyWaitObservation) {
     assert(exact); // checks dispatch_custody_wait_result with sandbox_dispatch_client::check_dispatch_custody_wait in fenced_timeout::sandbox_dispatch::custody_wait_uses_strict_expiry_and_stops_on_closed_watch
 }
 
+pub fn check_dispatch_rollback_source<S>(renewal: Option<S>) {
+    let result = dispatch_rollback_source(renewal);
+    let local = dispatch_rollback_source::<u64>(None);
+    let configured = dispatch_rollback_source(Some(19u64));
+    let ghost exact = local is Original && configured == DispatchRollbackSource::Read(19u64)
+        && (result is Original <==> renewal is None)
+        && (renewal is Some ==> result == DispatchRollbackSource::Read(renewal->Some_0));
+    assert(exact); // checks dispatch_rollback_source_result with sandbox_dispatch_client::check_dispatch_rollback_source in fenced_timeout::sandbox_dispatch::rollback_read_requires_identical_context_except_expiry
+}
+
 }

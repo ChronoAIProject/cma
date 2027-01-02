@@ -106,4 +106,9 @@ pub open spec fn dispatch_custody_wait_result(observed: CustodyWaitObservation, 
     }
 }
 
+pub open spec fn dispatch_rollback_source_result<S>(renewal: Option<S>, result: DispatchRollbackSource<S>) -> bool {
+    &&& (result is Original <==> renewal is None)
+    &&& (renewal matches Some(port) ==> result == DispatchRollbackSource::Read(port))
+}
+
 }

@@ -252,3 +252,20 @@ pub fn dispatch_custody_wait(observed: CustodyWaitObservation) -> CustodyWait {
         }
     }
 }
+
+/// A rollback either uses the caller's context or rereads through the exact configured renewal port.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DispatchRollbackSource<S> {
+    Original,
+    Read(S),
+}
+
+/// Rule — Configured renewal requires reading the persisted rollback context; an unconfigured dispatcher keeps its existing local context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dispatch_rollback_source_result(renewal, result)))]
+pub fn dispatch_rollback_source<S>(renewal: Option<S>) -> DispatchRollbackSource<S> {
+    match renewal {
+        Some(port) => DispatchRollbackSource::Read(port),
+        None => DispatchRollbackSource::Original,
+    }
+}

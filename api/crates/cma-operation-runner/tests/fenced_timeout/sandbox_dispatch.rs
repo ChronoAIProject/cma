@@ -170,6 +170,14 @@ fn missing_tracking_and_scope_are_refused_before_publication() {
 
 #[test]
 fn rollback_read_requires_identical_context_except_expiry() {
+    assert_eq!(
+        dispatch_rollback_source::<u64>(None),
+        DispatchRollbackSource::Original
+    );
+    assert_eq!(
+        dispatch_rollback_source(Some(19)),
+        DispatchRollbackSource::Read(19)
+    );
     let mut expected = operation();
     expected.lease.phase = OpExecPhase::FencingRollback;
     let mut renewed = expected.clone();

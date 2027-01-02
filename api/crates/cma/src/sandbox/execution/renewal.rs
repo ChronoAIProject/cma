@@ -1,7 +1,7 @@
 use super::*;
 use cma_operation_runner::fenced_timeout::sandbox_dispatch_rules::{
-    dispatch_current_lease, dispatch_current_scope, dispatch_custody_wait, AuthorityDecision,
-    CustodyWait, CustodyWaitObservation, DispatchCurrentScope,
+    dispatch_current_lease, dispatch_current_scope, dispatch_custody_wait, dispatch_tracker,
+    AuthorityDecision, CustodyWait, CustodyWaitObservation, DispatchCurrentScope,
 };
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource};
 use std::time::Duration;
@@ -40,7 +40,14 @@ impl<E: SandboxOperationEffects> SandboxOperationDispatcher<'_, E> {
         {
             return None;
         }
-        let confirmed = tracked.as_ref()?.subscribe().borrow().clone()?;
+        let tracked = match dispatch_tracker(true, tracked.as_ref()) {
+            Ok(Some(tracked)) => tracked,
+            Ok(None) | Err(_) => return None,
+        };
+        let confirmed = match dispatch_tracker(true, tracked.subscribe().borrow().clone()) {
+            Ok(Some(confirmed)) => confirmed,
+            Ok(None) | Err(_) => return None,
+        };
         if dispatch_current_lease(&original.lease, &confirmed.lease, None)
             != AuthorityDecision::Observe
         {
