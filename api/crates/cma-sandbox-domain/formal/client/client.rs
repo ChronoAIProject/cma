@@ -3,6 +3,7 @@ mod home_restore_custody_client;
 mod agent_creation_title_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
+mod credential_reaches_client;
 mod owner_pause_client;
 mod credit_drain_client;
 mod home_recovery_client;
@@ -251,3 +252,5 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+
+mod custom_runtime_authority_client;

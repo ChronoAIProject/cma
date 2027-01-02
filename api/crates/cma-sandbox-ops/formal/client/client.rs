@@ -526,3 +526,5 @@ mod revive_acquisition;
 
 #[path = "sign_in_wake_client.rs"]
 mod sign_in_wake;
+
+mod runtime_recovery_request_client;

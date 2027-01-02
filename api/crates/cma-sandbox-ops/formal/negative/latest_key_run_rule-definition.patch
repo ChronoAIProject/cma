@@ -1,0 +1,6 @@
+--- a/src/runtime_key_order_spec.rs
++++ b/src/runtime_key_order_spec.rs
+@@ -10,3 +10,2 @@
+         &&& #[trigger] entries@[i].0@ == entries@[start as int].0@
+-        &&& entries@[i].1.0 <= entries@[selected as int].1.0
+     }

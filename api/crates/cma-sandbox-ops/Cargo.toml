@@ -10,6 +10,7 @@ async-trait.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
 layer2-core.workspace = true
@@ -783,3 +784,23 @@ items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisiti
 check = "exports"
 text = "Decide when a browser sign-in can advance a waiting Agent creation."
 items = ["sign_in_wake", "sign_in_wake::CMA_CREDENTIALS", "sign_in_wake::WAITING_FOR_CONNECTION", "sign_in_wake::retry_after_sign_in"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select retained request evidence, original refusal text and the last value in each ordered runtime key group."
+items = [
+    "runtime_key_order",
+    "runtime_key_order::latest_key_run",
+    "runtime_key_order::ordered_latest_values",
+    "runtime_recovery_request_rules",
+    "runtime_recovery_request_rules::RetainedRequestRefusal",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Allocation",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Credential",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Foreign",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Generation",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Reservation",
+    "runtime_recovery_request_rules::RetainedRequestRefusal::Source",
+    "runtime_recovery_request_rules::recovery_request_source",
+    "runtime_recovery_request_rules::reserved_request_read",
+    "runtime_recovery_request_rules::retained_request_diagnostic",
+]

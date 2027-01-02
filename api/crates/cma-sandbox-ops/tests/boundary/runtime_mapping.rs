@@ -186,10 +186,20 @@ fn tool_endpoint_comes_only_from_the_credential_binding() {
 #[test]
 fn environment_uses_the_profile_credential_mode() {
     let (mut sandbox, _) = super::runtime_authority_fixture();
-    sandbox.profile.content.environment_variables = vec![EnvironmentVariable {
-        name: "EXAMPLE".into(),
-        value: "setting".into(),
-    }];
+    sandbox.profile.content.environment_variables = vec![
+        EnvironmentVariable {
+            name: "EXAMPLE".into(),
+            value: "overridden".into(),
+        },
+        EnvironmentVariable {
+            name: "ALPHA".into(),
+            value: "prefix".into(),
+        },
+        EnvironmentVariable {
+            name: "EXAMPLE".into(),
+            value: "setting".into(),
+        },
+    ];
     let reaches = [ServiceId("first".into()), ServiceId("second".into())];
     for (mode, expected) in [
         (ModelAccess::ChronoaiManaged, false),
@@ -203,6 +213,27 @@ fn environment_uses_the_profile_credential_mode() {
             Some("setting")
         );
         assert_eq!(spec.reaches, ["first", "second"]);
+        assert_eq!(
+            spec.environment
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ALPHA", "EXAMPLE"]
+        );
+        assert_eq!(
+            spec.environment.get("ALPHA").map(String::as_str),
+            Some("prefix")
+        );
+        let defaults = layer3_adapter::SandboxSpec::default();
+        assert_eq!(spec.home_directory, defaults.home_directory);
+        assert_eq!(spec.supervisor_program, defaults.supervisor_program);
+        assert_eq!(spec.timeout_seconds, defaults.timeout_seconds);
+        assert_eq!(
+            spec.retained_journal_recovery,
+            defaults.retained_journal_recovery
+        );
+        assert_eq!(spec.home_volume, defaults.home_volume);
+        assert_eq!(spec.tool_proxy_url, defaults.tool_proxy_url);
         assert_eq!(spec.created_by.as_deref(), Some("mapping"));
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules_spec.rs
++++ b/src/runtime_recovery_request_rules_spec.rs
+@@ -16,3 +16,3 @@
+         None => source == Ok(None),
+-        Some((state, Ok(_))) => source == Ok(Some(state)),
++        Some((_, Ok(_))) => source is Ok,
+         Some((_, Err(_))) => source == Err(RetainedRequestRefusal::Allocation),

@@ -1,4 +1,5 @@
 //! Per-Sandbox image authority for explicitly approved custom-family migrations.
+use cma_sandbox_domain::custom_runtime_authority::{binding_image, custom_capture_image, effective_image};
 use layer3_adapter::HomeVolumeAttachment;
 use serde::{Deserialize, Serialize};
 
@@ -48,21 +49,18 @@ pub struct SandboxCustomRuntimeState {
 impl SandboxCustomRuntimeOrigin {
     pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxModelError> {
         sandbox.validate()?;
-        if sandbox.has_managed_runtime_image() {
-            return Err(invalid());
-        }
+        let profile_image = custom_capture_image(
+            sandbox.has_managed_runtime_image(),
+            sandbox.profile.content.runtime_image.as_deref(),
+        )
+        .ok_or_else(invalid)?;
         let origin = Self {
             sandbox_id: sandbox.id.clone(),
             owner: sandbox.owner.clone(),
             profile_id: sandbox.profile.id.clone(),
             profile_revision: sandbox.profile.revision,
             profile_digest: sandbox.profile.digest.clone(),
-            profile_image: sandbox
-                .profile
-                .content
-                .runtime_image
-                .clone()
-                .ok_or_else(invalid)?,
+            profile_image: profile_image.to_owned(),
             home: sandbox
                 .lifecycle
                 .home
@@ -78,36 +76,34 @@ impl SandboxCustomRuntimeOrigin {
 impl Sandbox {
     /// Callers handling persisted data must validate before using this fallback.
     /// A migration never rewrites the immutable profile's original custom pin.
+    // formal: no decision — Forward actual managed, effective and profile image facts to cma_sandbox_domain::custom_runtime_authority::effective_image. Case custom_runtime_retains_source_until_verified_publication_across_restart
     pub fn effective_custom_runtime_image(&self) -> Option<&str> {
-        if self.has_managed_desktop_image() {
-            return None;
-        }
-        self.lifecycle
-            .custom_runtime
-            .as_ref()
-            .map(|state| state.effective_image.as_str())
-            .or(self.profile.content.runtime_image.as_deref())
+        effective_image(
+            self.has_managed_desktop_image(),
+            self.lifecycle
+                .custom_runtime
+                .as_ref()
+                .map(|state| state.effective_image.as_str()),
+            self.profile.content.runtime_image.as_deref(),
+        )
     }
 
     /// Source inspection uses the old image until the successor binding exists.
     /// The bound successor can be inspected before its final publication without
     /// changing the permanent pin or treating a queued target as source authority.
+    // formal: no decision — Validate persisted custom runtime and pass the same original bindings and profile to cma_sandbox_domain::custom_runtime_authority::binding_image. Case custom_runtime_legacy_profile_fallback_remains_readable
     pub fn custom_runtime_image_for_binding(&self) -> Result<Option<&str>, SandboxModelError> {
         self.validate_custom_runtime()?;
-        if self.has_managed_desktop_image() {
-            return Ok(self
-                .retained_runtime_binding()
-                .map(|binding| binding.runtime_version.as_str())
-                .or_else(|| self.trigger_machine_image())
-                .or(self.profile.content.runtime_image.as_deref()));
-        }
-        let Some(state) = self.lifecycle.custom_runtime.as_ref() else {
-            return Ok(self.profile.content.runtime_image.as_deref());
-        };
-        Ok(Some(
+        Ok(binding_image(
+            self.has_managed_desktop_image(),
             self.retained_runtime_binding()
-                .map(|binding| binding.runtime_version.as_str())
-                .unwrap_or(&state.effective_image),
+                .map(|binding| binding.runtime_version.as_str()),
+            self.trigger_machine_image(),
+            self.lifecycle
+                .custom_runtime
+                .as_ref()
+                .map(|state| state.effective_image.as_str()),
+            self.profile.content.runtime_image.as_deref(),
         ))
     }
 

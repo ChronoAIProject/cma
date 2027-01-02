@@ -244,27 +244,35 @@ impl SandboxCredentialState {
             .map_or(0, |grant| grant.credential_generation_floor)
     }
 
+    // formal: blocked — Read and copy the reach source selected by Sandbox Domain. | cross-crate credential scope and ServiceId conversions | effective_reach_source preserves the whole present scope; canonical_reach_union orders the exact base and every grant's services once. | sandbox::credential::issuance::fingerprint::tests::retained_material_replay_keeps_the_original_refusal_order
     pub fn effective_reaches(&self) -> Vec<ServiceId> {
-        if let Some(scope) = &self.service_scope {
-            return scope.services.clone();
+        use cma_sandbox_domain::credential_reaches::{
+            canonical_reach_union, effective_reach_source, EffectiveReachSource,
+        };
+
+        let scope = self.service_scope.as_ref().map(|scope| scope.services.as_slice());
+        match effective_reach_source(scope) {
+            EffectiveReachSource::Scope(services) => services.to_vec(),
+            EffectiveReachSource::CanonicalUnion => {
+                let entries = self
+                    .reaches
+                    .iter()
+                    .chain(self.service_grants.iter().flat_map(|grant| &grant.services))
+                    .map(|service| (service.as_str(), ()))
+                    .collect();
+                canonical_reach_union(entries)
+                    .into_iter()
+                    .map(ServiceId::new)
+                    .collect()
+            }
         }
-        self.reaches
-            .iter()
-            .chain(self.service_grants.iter().flat_map(|grant| &grant.services))
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
     }
 
     /// Recover the environment originally rendered for this runtime generation.
     /// A replaced process can change its boot identity without changing that environment.
     pub fn runtime_reaches(&self, runtime: &super::RuntimeBinding) -> Vec<ServiceId> {
-        if let Some(scope) = self.service_scope.as_ref().filter(|scope| {
-            scope.runtime.runtime_id == runtime.runtime_id
-                && scope.runtime.runtime_version == runtime.runtime_version
-                && scope.runtime.provision_generation == runtime.provision_generation
-        }) {
+        if let Some(scope) = self.service_scope.as_ref()
+            .filter(|scope| scope.runtime.same_environment(runtime)) {
             return scope.runtime_services.clone();
         }
         self.effective_reaches()

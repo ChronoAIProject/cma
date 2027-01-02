@@ -941,3 +941,7 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+mod custom_runtime_authority_cases;
+#[path = "boundary/credential_reaches_cases.rs"]
+mod credential_reaches_cases;

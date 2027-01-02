@@ -1,0 +1,7 @@
+--- a/src/runtime_key_order.rs
++++ b/src/runtime_key_order.rs
+@@ -26,3 +26,3 @@
+     while next < entries.len() && entries[next].0 == first {
+-        if entries[next].1 .0 > entries[selected].1 .0 {
++        if entries[next].1 .0 < entries[selected].1 .0 {
+             selected = next;

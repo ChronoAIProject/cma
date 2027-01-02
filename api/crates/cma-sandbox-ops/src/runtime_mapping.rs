@@ -9,6 +9,7 @@ use layer3_adapter::{
 
 use crate::review_rules::{self, Capabilities, Capability, Effort, LaunchPermission};
 use crate::rules::{retained_journal_policy, retained_pool_image};
+use crate::runtime_key_order::ordered_latest_values;
 use crate::runtime_mapping_rules::{self as mapping, CredentialSource, ImageSource};
 
 // formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
@@ -172,13 +173,20 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
     Ok(spec)
 }
 
-// formal: blocked — Legacy Profile and adapter SandboxSpec construction and BTreeMap collection use own_credentials for the exact projected ModelAccess variant | runtime_mapping::environment_uses_the_profile_credential_mode
+// formal: no decision — Render the original capacities, image, ordered reaches and SandboxSpec defaults. Use cma_sandbox_ops::runtime_key_order::ordered_latest_values and cma_sandbox_ops::runtime_mapping_rules::own_credentials for the actual profile. Case environment_uses_the_profile_credential_mode
 pub fn environment_spec(
     id: &layer2_core::SandboxId,
     profile: &SandboxProfileSnapshot,
     reaches: &[layer2_core::ServiceId],
     deployment_id: &str,
 ) -> SandboxSpec {
+    let environment = profile
+        .content
+        .environment_variables
+        .iter()
+        .enumerate()
+        .map(|(index, variable)| (variable.name.as_str(), (index, variable.value.as_str())))
+        .collect();
     SandboxSpec {
         sandbox_id: id.to_string(),
         capacity: SandboxCapacity {
@@ -186,11 +194,9 @@ pub fn environment_spec(
             memory_mib: profile.content.memory_mib,
         },
         runtime_image: profile.content.runtime_image.clone(),
-        environment: profile
-            .content
-            .environment_variables
-            .iter()
-            .map(|variable| (variable.name.clone(), variable.value.clone()))
+        environment: ordered_latest_values(environment)
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect::<BTreeMap<_, _>>(),
         reaches: reaches.iter().map(ToString::to_string).collect(),
         own_credential: mapping::own_credentials(match profile.content.model_access {

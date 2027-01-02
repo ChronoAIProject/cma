@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -28,3 +28,3 @@
+         None => Ok(None),
+-        Some((state, Ok(()))) => Ok(Some(state)),
++        Some((_, Ok(()))) => Ok(None),
+         Some((_, Err(_))) => Err(RetainedRequestRefusal::Allocation),

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cma_sandbox_domain::credential_reaches::canonical_reach_union;
 use layer2_core::sandbox::store::SandboxStore;
 
 use layer2_core::sandbox::{RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus};
@@ -24,6 +25,15 @@ use crate::runtime_authority_rules::{
     exact_hydration_authority, exact_reserved_recovery, RuntimeAuthority,
 };
 
+use crate::runtime_recovery_request_rules::{
+    recovery_request_source, reserved_request_read, retained_request_diagnostic,
+    RetainedRequestRefusal,
+};
+
+fn request_rejected(refusal: RetainedRequestRefusal) -> AdapterError {
+    AdapterError::Rejected(retained_request_diagnostic(refusal).into())
+}
+
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
@@ -35,7 +45,7 @@ pub fn retained_runtime_request(
     deployment: &str,
 ) -> layer3_adapter::Result<RuntimeAdoptionRequest> {
     let generation = retained_generation(binding.provision_generation)
-        .ok_or_else(|| AdapterError::Rejected("retained runtime generation is absent".into()))?;
+        .ok_or_else(|| request_rejected(RetainedRequestRefusal::Generation))?;
     let mut spec = sandbox_spec(sandbox, deployment)?;
     spec.runtime_image = crate::rules::retained_request_image(
         spec.runtime_image.as_deref(),
@@ -108,24 +118,23 @@ pub fn retained_runtime_request(
                     services: &grant.services,
                 })
                 .collect::<Vec<_>>();
-            spec.reaches =
-                retained_reach_groups(&sandbox.credential.reaches, &grants, credential_generation)
-                    .into_iter()
-                    .flatten()
-                    .map(ToString::to_string)
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
+            let groups =
+                retained_reach_groups(&sandbox.credential.reaches, &grants, credential_generation);
+            let reaches = groups
+                .into_iter()
+                .flatten()
+                .map(|service| (service.as_str(), ()))
+                .collect();
+            spec.reaches = canonical_reach_union(reaches)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
         }
         RetainedRequestRoute::InvalidCredential => {
-            return Err(AdapterError::Rejected(
-                "suspended runtime credential scope is absent".into(),
-            ));
+            return Err(request_rejected(RetainedRequestRefusal::Credential));
         }
         RetainedRequestRoute::Foreign => {
-            return Err(AdapterError::Rejected(
-                "retained runtime binding is not current or suspended".into(),
-            ));
+            return Err(request_rejected(RetainedRequestRefusal::Foreign));
         }
     }
     Ok(
@@ -146,11 +155,13 @@ pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
 ) -> layer3_adapter::Result<Option<RuntimeAdoptionRequest>> {
-    let invalid = || AdapterError::Rejected("failed recovery reservation changed".into());
-    let reserved = snapshot
-        .recovery_provision_reservation()
-        .map_err(|_| invalid())?
-        .map(|reservation| reservation.generation);
+    let invalid = || request_rejected(RetainedRequestRefusal::Reservation);
+    let reserved = reserved_request_read(
+        snapshot.recovery_provision_reservation(),
+        RetainedRequestRefusal::Reservation,
+    )
+    .map_err(request_rejected)?
+    .map(|reservation| reservation.generation);
     let generation = review_rules::reserved_generation(
         reserved,
         reserved.is_none() && snapshot.sandbox.legacy_unpublished_allocation(),
@@ -191,35 +202,36 @@ pub fn recovery_runtime_request(
     deployment: &str,
 ) -> layer3_adapter::Result<RuntimeAdoptionRequest> {
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
-    if let Some(state) = &sandbox.lifecycle.unpublished_recovery {
-        state
-            .validate_for(sandbox)
-            .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        request.generation = crate::rules::exact_recovery_source_generation(
-            state.provider_source_generation(),
-            RuntimeBindingEvidence {
+    let observed = sandbox
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .map(|state| (state, state.validate_for(sandbox)));
+    let Some(state) = recovery_request_source(observed).map_err(request_rejected)? else {
+        return Ok(request);
+    };
+    request.generation = crate::rules::exact_recovery_source_generation(
+        state.provider_source_generation(),
+        RuntimeBindingEvidence {
+            boot: binding.boot_id.as_deref(),
+            handle: &binding.runtime_id,
+            version: &binding.runtime_version,
+            generation: binding.provision_generation,
+            bound_at: &binding.bound_at,
+        },
+        sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .map(|binding| RuntimeBindingEvidence {
                 boot: binding.boot_id.as_deref(),
                 handle: &binding.runtime_id,
                 version: &binding.runtime_version,
                 generation: binding.provision_generation,
                 bound_at: &binding.bound_at,
-            },
-            sandbox
-                .lifecycle
-                .suspended_runtime
-                .as_deref()
-                .map(|binding| RuntimeBindingEvidence {
-                    boot: binding.boot_id.as_deref(),
-                    handle: &binding.runtime_id,
-                    version: &binding.runtime_version,
-                    generation: binding.provision_generation,
-                    bound_at: &binding.bound_at,
-                }),
-        )
-        .ok_or_else(|| {
-            AdapterError::Rejected("recovery allocation has no exact retained source".into())
-        })?;
-    }
+            }),
+    )
+    .ok_or_else(|| request_rejected(RetainedRequestRefusal::Source))?;
     Ok(request)
 }
 

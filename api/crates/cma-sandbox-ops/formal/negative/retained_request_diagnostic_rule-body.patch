@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules.rs
++++ b/src/runtime_recovery_request_rules.rs
+@@ -50,3 +50,3 @@
+     match refusal {
+-        RetainedRequestRefusal::Generation => "retained runtime generation is absent",
++        RetainedRequestRefusal::Generation => "retained runtime binding is not current or suspended",
+         RetainedRequestRefusal::Credential => "suspended runtime credential scope is absent",

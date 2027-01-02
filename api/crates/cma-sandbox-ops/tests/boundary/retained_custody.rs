@@ -140,3 +140,72 @@ fn retained_scope_reaches_rule() {
         );
     }
 }
+
+#[test]
+fn runtime_recovery_preserves_original_request_and_refusals() {
+    use cma_sandbox_ops::runtime_attachment::{
+        recovery_runtime_request, reserved_recovery_runtime_request,
+    };
+    use layer2_core::sandbox::{
+        SandboxRotationIdentity, SandboxUnpublishedRecoveryProof,
+        SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryState,
+    };
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let binding = sandbox.runtime.clone().unwrap();
+    let original = retained_runtime_request(&sandbox, &binding, "fixture").unwrap();
+    assert_eq!(
+        recovery_runtime_request(&sandbox, &binding, "fixture").unwrap(),
+        original
+    );
+    let snapshot = SandboxUnpublishedRecoverySnapshot {
+        sandbox: sandbox.clone(),
+        agents: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    assert!(matches!(
+        reserved_recovery_runtime_request(&snapshot, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "failed recovery reservation changed"
+    ));
+
+    sandbox.lifecycle.unpublished_recovery = Some(Box::new(SandboxUnpublishedRecoveryState {
+        operation_id: "operation".into(),
+        admitted_at: sandbox.updated_at.clone(),
+        identity: SandboxRotationIdentity {
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            profile_id: sandbox.profile.id.clone(),
+            profile_revision: sandbox.profile.revision,
+            profile_digest: sandbox.profile.digest.clone(),
+            agents: Vec::new(),
+        },
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: sandbox.id.clone(),
+            runtime_id: binding.runtime_id.clone(),
+            runtime_generation: binding.provision_generation.unwrap(),
+            reserved_provision: None,
+            observed_provision_generation: None,
+            home_identity: "home".into(),
+            boot_id: binding.boot_id.clone(),
+            runtime_process_absent: true,
+            requires_native_quiescence: false,
+            provider_plan: serde_json::json!({}),
+            provider_plan_sha256: String::new(),
+            conversations: Vec::new(),
+        }),
+        quiescence: None,
+    }));
+    assert!(matches!(
+        recovery_runtime_request(&sandbox, &binding, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "admitted recovery allocation changed"
+    ));
+    let unknown_generation = layer2_core::sandbox::RuntimeBinding {
+        provision_generation: None,
+        ..binding
+    };
+    assert!(matches!(
+        recovery_runtime_request(&sandbox, &unknown_generation, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "retained runtime generation is absent"
+    ));
+}

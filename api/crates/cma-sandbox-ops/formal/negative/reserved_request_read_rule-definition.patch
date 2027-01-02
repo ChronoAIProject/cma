@@ -1,0 +1,7 @@
+--- a/src/runtime_recovery_request_rules_spec.rs
++++ b/src/runtime_recovery_request_rules_spec.rs
+@@ -7,3 +7,3 @@
+         Ok(value) => result == Ok(value),
+-        Err(_) => result == Err(refusal),
++        Err(_) => result is Err,
+     }

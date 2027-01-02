@@ -18,6 +18,8 @@ pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
 mod credential_prerequisite_error;
+pub mod credential_reaches;
+pub mod custom_runtime_authority;
 mod error;
 mod execution_phase;
 pub mod first_message_shape;
