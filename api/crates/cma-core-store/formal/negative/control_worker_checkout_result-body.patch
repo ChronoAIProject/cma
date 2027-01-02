@@ -1,6 +1,6 @@
 --- a/src/operation_rules/control_context_rules.rs
 +++ b/src/operation_rules/control_context_rules.rs
-@@ -164,5 +164,4 @@
+@@ -205,5 +205,4 @@
      matches!(checkout.resolved_commit, Some(commit) if commit == checkout.base_commit)
          || (checkout.base_commit.is_empty()
 -            && checkout.no_runtime_effects
