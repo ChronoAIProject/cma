@@ -351,7 +351,7 @@ impl crate::store::MongoSandboxStore {
                     None::<&ActiveOpLease>,
                 )
                 else {
-                    return Err(unconfirmed());
+                    return Err(SandboxStoreError::Conflict);
                 };
                 let stored = cma_kit_mongo::guarded::read_after_unknown_commit(
                     &self.client,
@@ -383,9 +383,11 @@ impl crate::store::MongoSandboxStore {
                 match (plan, stored.as_ref()) {
                     (ReservationRead::DecodeLease, Some(row)) => {
                         let stored_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
-                            row.get("op_lease").cloned().ok_or_else(unconfirmed)?,
+                            row.get("op_lease")
+                                .cloned()
+                                .ok_or(SandboxStoreError::Conflict)?,
                         )
-                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                         match reservation_read(
                             agent,
                             fence,
@@ -398,7 +400,7 @@ impl crate::store::MongoSandboxStore {
                             ReservationRead::Applied(held) => {
                                 Ok((TransitionOutcome::Applied, Some(held.clone())))
                             }
-                            _ => Err(unconfirmed()),
+                            _ => Err(SandboxStoreError::Conflict),
                         }
                     }
                     _ => Err(unconfirmed()),
