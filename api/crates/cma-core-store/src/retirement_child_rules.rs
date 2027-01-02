@@ -9,24 +9,46 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retirement_child_rules_spec.rs");
 
+/// The exact retained lease or nested fence BSON shape.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ChildFenceObservation {
+    LeaseMissing,
+    LeaseNull,
+    LeaseWrongType,
+    FenceMissing,
+    FenceNull,
+    FenceWrongType,
+    FenceInt32(i32),
+    FenceInt64(i64),
+}
+
 /// A missing or null lease is known unleased. An unreadable fence needs a fresh read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures child_known_fence_result(observed, result)))]
-pub fn child_known_fence(observed: Option<Option<i64>>) -> Option<Option<u64>> {
-    match observed {
-        Some(None) => Some(None),
-        Some(Some(fence)) if stored_fence_is_valid(Some(fence)) => Some(Some(fence as u64)),
-        _ => None,
+pub fn child_known_fence(observed: ChildFenceObservation) -> Option<Option<u64>> {
+    let fence = match observed {
+        ChildFenceObservation::LeaseMissing | ChildFenceObservation::LeaseNull => {
+            return Some(None)
+        }
+        ChildFenceObservation::FenceInt32(value) => i64::from(value),
+        ChildFenceObservation::FenceInt64(value) => value,
+        _ => return None,
+    };
+    if stored_fence_is_valid(Some(fence)) {
+        Some(Some(fence as u64))
+    } else {
+        None
     }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ChildStatusObservation<'a, E> {
+pub struct ChildStatusObservation<'a, Value, E> {
     pub outer_owner: Result<&'a str, E>,
     pub record_owner: Result<&'a str, E>,
     pub record_sandbox: Result<&'a str, E>,
-    pub same_id: bool,
-    pub same_status: bool,
-    pub same_revision: bool,
+    pub id: (Option<&'a Value>, Option<&'a Value>),
+    pub status: (Option<&'a Value>, Option<&'a Value>),
+    pub mirror_revision: (Option<&'a Value>, Option<&'a Value>),
     pub revision: Result<i64, E>,
 }
 
@@ -49,13 +71,15 @@ pub struct ChildStatusFields<'a> {
 
 /// Require the actual child lineage before returning the exact next mirrored fields.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures child_status_fields_result(&observed, owner, sandbox, status, &result)
+    requires child_lineage_answers(&observed, owner, sandbox, equal),
+    ensures child_status_fields_result(&observed, owner, sandbox, status, equal, &result),
 ))]
-pub fn retirement_child_status_fields<'a, E>(
-    observed: Result<ChildStatusObservation<'_, E>, E>,
+pub fn retirement_child_status_fields<'a, 'v, Value, E>(
+    observed: Result<ChildStatusObservation<'v, Value, E>, E>,
     owner: &str,
     sandbox: &str,
     status: &'a str,
+    equal: impl Fn(Option<&'v Value>, Option<&'v Value>) -> bool,
 ) -> Result<ChildStatusFields<'a>, ChildStatusRefusal<E>> {
     let row = match observed {
         Ok(row) => row,
@@ -68,9 +92,9 @@ pub fn retirement_child_status_fields<'a, E>(
     };
     if outer_owner != owner
         || !retirement_participant_matches(sandbox, owner, record_sandbox, record_owner)
-        || !row.same_id
-        || !row.same_status
-        || !row.same_revision
+        || !equal(row.id.0, row.id.1)
+        || !equal(row.status.0, row.status.1)
+        || !equal(row.mirror_revision.0, row.mirror_revision.1)
     {
         return Err(ChildStatusRefusal::Lineage);
     }
