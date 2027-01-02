@@ -6,7 +6,7 @@ use cma_runtime_wire::wire::v4::{RemoveWorkspaceRequest, RemoveWorkspaceResponse
 use cma_sandbox_domain::lease::ActiveOpLease;
 
 use super::remove_workspace_rules::{
-    removal_after_unavailable, removal_children_action, removal_initial_parent,
+    removal_after_unavailable, removal_children_action, removal_initial_parent, removal_inspection,
     removal_offline_completion, removal_offline_eligible, removal_parent_action, removal_pre_pin,
     removal_reply, removal_samples_forward_budget, removal_send_action, RemovalAuthority,
     RemovalChildrenAction, RemovalParent, RemovalParentAction, RemovalParentRead, RemovalPrePin,
@@ -27,6 +27,7 @@ pub enum RemovalResponse<E> {
 }
 
 /// Why the existing retry writer is needed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RemovalRetry<Inspection, Receive> {
     AuthorityExpired,
     ParentChanged,
@@ -153,9 +154,9 @@ pub async fn run_remove_workspace<P: RemoveWorkspacePort>(port: &P) -> Result<()
         },
         RemovalChildrenAction::Wait => return port.retry(RemovalRetry::WaitingForChildren).await,
     };
-    let runtime = match port.inspect().await {
+    let runtime = match removal_inspection(port.inspect().await) {
         Ok(runtime) => runtime,
-        Err(error) => return port.retry(RemovalRetry::Inspection(error)).await,
+        Err(retry) => return port.retry(retry).await,
     };
     let request = port.request(&runtime, &claim, &children)?;
     let owner = match removal_pre_pin(RemovalPrePin::Owner(port.confirm_owner(&runtime).await)) {

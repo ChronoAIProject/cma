@@ -44,6 +44,7 @@ struct RecordingPort {
     budgets: Mutex<Vec<Option<Duration>>>,
     offline_result: bool,
     children_ready: bool,
+    inspection: Result<&'static str, &'static str>,
     owner_available: bool,
     sending: Arc<Notify>,
     publishing: Arc<Notify>,
@@ -132,7 +133,7 @@ impl RemoveWorkspacePort for RecordingPort {
 
     async fn inspect(&self) -> Result<Self::Runtime, Self::InspectionError> {
         self.record(Call::Inspect);
-        Ok("pinned-runtime")
+        self.inspection
     }
 
     fn request(
@@ -219,7 +220,7 @@ impl RemoveWorkspacePort for RecordingPort {
         self.record(Call::Retry(match reason {
             RemovalRetry::FinalityPending => "finality",
             RemovalRetry::OwnerUnconfirmed => "owner",
-            RemovalRetry::Unavailable(error) => error,
+            RemovalRetry::Inspection(error) | RemovalRetry::Unavailable(error) => error,
             _ => "unexpected retry",
         }));
         Ok(())
@@ -260,6 +261,7 @@ fn port(phase: OpExecPhase, budgets: Vec<Option<Duration>>) -> RecordingPort {
         budgets: Mutex::new(budgets),
         offline_result: false,
         children_ready: true,
+        inspection: Ok("pinned-runtime"),
         owner_available: true,
         sending: Arc::new(Notify::new()),
         publishing: Arc::new(Notify::new()),
@@ -486,4 +488,23 @@ async fn initial_missing_and_failed_reads_end_before_offline_or_authority() {
         assert_eq!(run_remove_workspace(&port).await, expected);
         assert_eq!(*calls.lock().unwrap(), [Call::ReadParent]);
     }
+}
+
+#[tokio::test]
+async fn inspection_failure_retries_before_request() {
+    let mut port = port(OpExecPhase::Executing, vec![Some(Duration::from_secs(3))]);
+    port.inspection = Err("inspection refused");
+    assert_eq!(run_remove_workspace(&port).await, Ok(()));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            Call::ReadParent,
+            Call::ParentAuthority,
+            Call::Claim,
+            Call::Sample,
+            Call::Advance,
+            Call::Inspect,
+            Call::Retry("inspection refused"),
+        ]
+    );
 }

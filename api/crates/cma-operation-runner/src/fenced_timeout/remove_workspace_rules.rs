@@ -4,8 +4,8 @@ use crate::writer::{publication_target_matches, PublicationTarget};
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
-    status::{SandboxStatus, WorkspaceStatus},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus},
 };
 use cma_types::content_digest::order::sort_entries;
 
@@ -572,4 +572,124 @@ pub fn plan_removal_request<'a, P, E>(
         return Err(RemovalRequestError::ChildInventory);
     }
     Ok((observed_provenance, inventory))
+}
+
+use super::remove_workspace::RemovalRetry;
+
+/// Rule — Build only from the inspected runtime. On refusal carry the exact
+/// inspection error to the existing retry before any request is constructed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_inspection_result(observed, result)))]
+pub fn removal_inspection<Runtime, Inspection, Receive>(
+    observed: Result<Runtime, Inspection>,
+) -> Result<Runtime, RemovalRetry<Inspection, Receive>> {
+    match observed {
+        Ok(runtime) => Ok(runtime),
+        Err(error) => Err(RemovalRetry::Inspection(error)),
+    }
+}
+
+/// Rule — Only the removal of this parent's Workspace can enter the terminal
+/// transaction. The Executing cutoff is strict. The rollback probe uses the
+/// retained target and may publish after that cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures removal_publication_entry_result(status, lease, now_ms, workspace_sandbox, workspace_owner, parent_sandbox, parent_owner, result),
+))]
+pub fn removal_publication_entry(
+    status: WorkspaceStatus,
+    lease: &ActiveOpLease,
+    now_ms: i64,
+    workspace_sandbox: &str,
+    workspace_owner: &str,
+    parent_sandbox: &str,
+    parent_owner: &str,
+) -> bool {
+    let lease = lease.observe();
+    removal_request_eligible(status, lease.kind)
+        && !removal_fence_expired(lease.phase, now_ms, lease.deadline_ms)
+        && workspace_sandbox == parent_sandbox
+        && workspace_owner == parent_owner
+}
+
+/// Rule — Read the stored roster only after all actual victim rows qualify as
+/// terminal. Both ordered ID lists must exactly match the admitted roster.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires removal_publication_victim_reader_ready(agents@, worktrees@, read_admitted),
+    ensures removal_publication_victims_result(agents@, worktrees@, read_admitted, result),
+))]
+pub fn removal_publication_victims<'a>(
+    agents: &[(&'a str, AgentStatus)],
+    worktrees: &[(&'a str, WorktreeStatus)],
+    read_admitted: impl FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents.len(),
+        forall |i: int| 0 <= i < index ==> (#[trigger] agents@[i]).1 is Deleted,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        if !matches!(agents[index].1, AgentStatus::Deleted) {
+            return false;
+        }
+        index += 1;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= worktrees.len(),
+        forall |i: int| 0 <= i < agents@.len() ==> (#[trigger] agents@[i]).1 is Deleted,
+        forall |i: int| 0 <= i < index ==> (#[trigger] worktrees@[i]).1 is Removed,
+        decreases worktrees.len() - index,
+    ))]
+    while index < worktrees.len() {
+        if !matches!(worktrees[index].1, WorktreeStatus::Removed) {
+            return false;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(removal_victim_rows_terminal(agents@, worktrees@));
+    }
+    let Some((admitted_agents, admitted_worktrees)) = read_admitted() else {
+        return false;
+    };
+    let mut agent_ids = Vec::with_capacity(agents.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= agents.len(), agent_ids@.len() == index,
+        forall |i: int| 0 <= i < index ==> #[trigger] agent_ids@[i] == agents@[i].0,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        agent_ids.push(agents[index].0);
+        index += 1;
+    }
+    let mut worktree_ids = Vec::with_capacity(worktrees.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= worktrees.len(), worktree_ids@.len() == index, agent_ids@.len() == agents@.len(),
+        forall |i: int| 0 <= i < agents@.len() ==> #[trigger] agent_ids@[i] == agents@[i].0,
+        forall |i: int| 0 <= i < index ==> #[trigger] worktree_ids@[i] == worktrees@[i].0,
+        decreases worktrees.len() - index,
+    ))]
+    while index < worktrees.len() {
+        worktree_ids.push(worktrees[index].0);
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(agent_ids@ =~= agents@.map_values(|row: (&str, AgentStatus)| row.0));
+        assert(worktree_ids@ =~= worktrees@.map_values(|row: (&str, WorktreeStatus)| row.0));
+        assert(read_admitted.ensures((), Some((admitted_agents, admitted_worktrees))));
+    }
+    removal_victims_match(
+        RemovalVictims {
+            agents: &admitted_agents,
+            worktrees: &admitted_worktrees,
+        },
+        RemovalVictims {
+            agents: &agent_ids,
+            worktrees: &worktree_ids,
+        },
+    )
 }

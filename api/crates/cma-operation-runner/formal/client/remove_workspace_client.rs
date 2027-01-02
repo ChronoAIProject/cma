@@ -1,11 +1,12 @@
 use cma_operation_runner::fenced_timeout::remove_workspace_rules::*;
+use cma_operation_runner::fenced_timeout::remove_workspace::RemovalRetry;
 use cma_operation_runner::removal::{ChildDeleteState, RemovalChildScope};
 use cma_operation_runner::writer::PublicationTarget;
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 use cma_sandbox_domain::{
     lease::{lease_facts, ActiveOpLease, MajorOpKind, OpExecPhase},
-    status::{SandboxStatus, WorkspaceStatus},
+    status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus},
 };
 use vstd::prelude::*;
 use vstd::seq_lib::to_multiset_contains;
@@ -315,6 +316,63 @@ pub fn check_memory_removal_child_terminal(lease: &ActiveOpLease)
         MemoryRemovalWitness::Numbered { lease, agent_revision: 9, worktree: "tree", worktree_revision: 8, terminal_seq: 11 });
     let ghost exact = parsed && !missing && !changed && numbered && !wrong_revision && !wrong_sequence && !wrong_log;
     assert(exact); // checks memory_removal_child_result with remove_workspace_client::check_memory_removal_child_terminal in remove_workspace_boundary::memory_terminal_child_keeps_the_worktree_log_and_numbered_witness_bound
+}
+
+pub fn check_removal_inspection(runtime: u64, error: u64) {
+    let observed = removal_inspection::<_, u64, ()>(Ok(runtime));
+    let refused = removal_inspection::<u64, _, ()>(Err(error));
+    let ghost exact = observed == Ok(runtime) && refused == Err(RemovalRetry::Inspection(error));
+    assert(exact); // checks removal_inspection_result with remove_workspace_client::check_removal_inspection in remove_workspace_boundary::recording::inspection_failure_retries_before_request
+}
+
+pub fn check_removal_publication_entry(executing: &ActiveOpLease, rollback: &ActiveOpLease)
+    requires lease_facts(executing).1 is RemoveWorkspace, lease_facts(executing).7 is Executing,
+        lease_facts(executing).6 == 100, lease_facts(rollback).1 is RemoveWorkspace,
+        lease_facts(rollback).7 is FencingRollback, lease_facts(rollback).6 == 100,
+{
+    let before = removal_publication_entry(WorkspaceStatus::Removing, executing, 99, "parent", "owner", "parent", "owner");
+    let equal = removal_publication_entry(WorkspaceStatus::Removing, executing, 100, "parent", "owner", "parent", "owner");
+    let reconciles = removal_publication_entry(WorkspaceStatus::Removing, rollback, 101, "parent", "owner", "parent", "owner");
+    let foreign_parent = removal_publication_entry(WorkspaceStatus::Removing, rollback, 101, "parent", "owner", "other", "owner");
+    let foreign_owner = removal_publication_entry(WorkspaceStatus::Removing, rollback, 101, "parent", "owner", "parent", "other");
+    let ready = removal_publication_entry(WorkspaceStatus::Ready, rollback, 101, "parent", "owner", "parent", "owner");
+    let ghost exact = before && !equal && reconciles && !foreign_parent && !foreign_owner && !ready;
+    assert(exact); // checks removal_publication_entry_result with remove_workspace_client::check_removal_publication_entry in remove_workspace_boundary::mongo_publication_entry_keeps_cutoff_and_identity
+}
+
+pub fn check_removal_publication_victims() {
+    let agent = "agent";
+    let tree = "tree";
+    let admitted = || -> (answer: Option<(Vec<&str>, Vec<&str>)>)
+        ensures answer is Some && answer->Some_0.0@ == seq![agent] && answer->Some_0.1@ == seq![tree]
+    {
+        let mut agents = Vec::new();
+        agents.push(agent);
+        let mut trees = Vec::new();
+        trees.push(tree);
+        assert(agents@ =~= seq![agent] && trees@ =~= seq![tree]);
+        Some((agents, trees))
+    };
+    let valid = removal_publication_victims(&[(agent, AgentStatus::Deleted)], &[(tree, WorktreeStatus::Removed)], admitted);
+    let wrong_tree = removal_publication_victims(&[(agent, AgentStatus::Deleted)], &[("different", WorktreeStatus::Removed)], admitted);
+    let live_agent = removal_publication_victims(&[(agent, AgentStatus::Deleting)], &[(tree, WorktreeStatus::Removed)], admitted);
+    let live_tree = removal_publication_victims(&[(agent, AgentStatus::Deleted)], &[(tree, WorktreeStatus::Removing)], admitted);
+    let ghost observed_agents = seq![(agent, AgentStatus::Deleted)];
+    let ghost observed_trees = seq![(tree, WorktreeStatus::Removed)];
+    let ghost changed_trees = seq![("different", WorktreeStatus::Removed)];
+    let ghost exact_read = choose |record: Option<(Vec<&str>, Vec<&str>)>| #[trigger] admitted.ensures((), record)
+        && valid == (record matches Some((a, w))
+            && cma_operation_runner::removal::same_victim_ids(a@, observed_agents.map_values(|row: (&str, AgentStatus)| row.0))
+            && cma_operation_runner::removal::same_victim_ids(w@, observed_trees.map_values(|row: (&str, WorktreeStatus)| row.0)));
+    let ghost changed_read = choose |record: Option<(Vec<&str>, Vec<&str>)>| #[trigger] admitted.ensures((), record)
+        && wrong_tree == (record matches Some((a, w))
+            && cma_operation_runner::removal::same_victim_ids(a@, observed_agents.map_values(|row: (&str, AgentStatus)| row.0))
+            && cma_operation_runner::removal::same_victim_ids(w@, changed_trees.map_values(|row: (&str, WorktreeStatus)| row.0)));
+    assert(exact_read is Some && changed_read is Some);
+    assert(exact_read->Some_0.0@ =~= seq![agent] && changed_read->Some_0.0@ =~= seq![agent]);
+    assert(exact_read->Some_0.1@ =~= seq![tree] && changed_read->Some_0.1@ =~= seq![tree]);
+    let ghost exact = valid && !wrong_tree && !live_agent && !live_tree;
+    assert(exact); // checks removal_publication_victims_result with remove_workspace_client::check_removal_publication_victims in remove_workspace_boundary::mongo_publication_victims_require_both_exact_terminal_rosters
 }
 
 pub fn check_removal_initial_parent(parent: u64, error: u64) {

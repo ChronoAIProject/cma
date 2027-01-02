@@ -249,4 +249,52 @@ pub open spec fn removal_request_plan_result<'a, P, E, A: FnOnce() -> Result<P, 
     }
 }
 
+pub open spec fn removal_inspection_result<Runtime, Inspection, Receive>(
+    observed: Result<Runtime, Inspection>, result: Result<Runtime, RemovalRetry<Inspection, Receive>>,
+) -> bool {
+    &&& (result matches Ok(runtime) ==> observed == Ok(runtime))
+    &&& (result matches Err(reason) ==> (observed matches Err(error) && reason == RemovalRetry::Inspection(error)))
+}
+
+pub open spec fn removal_publication_entry_result(
+    status: WorkspaceStatus, lease: &ActiveOpLease, now_ms: i64,
+    workspace_sandbox: &str, workspace_owner: &str, parent_sandbox: &str, parent_owner: &str,
+    result: bool,
+) -> bool {
+    let fields = cma_sandbox_domain::lease::lease_facts(lease);
+    result <==> status is Removing && fields.1 is RemoveWorkspace
+        && (fields.7 is FencingRollback || now_ms < fields.6)
+        && (workspace_sandbox@, workspace_owner@) == (parent_sandbox@, parent_owner@)
+}
+
+pub open spec fn removal_victim_rows_terminal(
+    agents: Seq<(&str, AgentStatus)>, worktrees: Seq<(&str, WorktreeStatus)>,
+) -> bool {
+    &&& (forall |i: int| 0 <= i < agents.len() ==> (#[trigger] agents[i]).1 is Deleted)
+    &&& (forall |i: int| 0 <= i < worktrees.len() ==> (#[trigger] worktrees[i]).1 is Removed)
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_publication_victim_reader_ready<'a, Reader: FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>>(
+    agents: Seq<(&'a str, AgentStatus)>, worktrees: Seq<(&'a str, WorktreeStatus)>, read_admitted: Reader,
+) -> bool {
+    removal_victim_rows_terminal(agents, worktrees) ==> read_admitted.requires(())
+}
+
+#[verifier::prophetic]
+pub open spec fn removal_publication_victims_result<'a, Reader: FnOnce() -> Option<(Vec<&'a str>, Vec<&'a str>)>>(
+    agents: Seq<(&'a str, AgentStatus)>, worktrees: Seq<(&'a str, WorktreeStatus)>, read_admitted: Reader, result: bool,
+) -> bool {
+    let agent_ids = agents.map_values(|row: (&str, AgentStatus)| row.0);
+    let worktree_ids = worktrees.map_values(|row: (&str, WorktreeStatus)| row.0);
+    if removal_victim_rows_terminal(agents, worktrees) {
+        exists |admitted: Option<(Vec<&'a str>, Vec<&'a str>)>| #[trigger] read_admitted.ensures((), admitted)
+            && result == (admitted matches Some((a, w))
+                && crate::removal::same_victim_ids(a@, agent_ids)
+                && crate::removal::same_victim_ids(w@, worktree_ids))
+    } else {
+        !result
+    }
+}
+
 }

@@ -3,9 +3,97 @@ use cma_operation_runner::removal::RemovalChildScope;
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 use cma_sandbox_domain::{
-    lease::{MajorOpKind, OpExecPhase},
-    status::{SandboxStatus, WorkspaceStatus},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus},
 };
+
+#[test]
+fn mongo_publication_entry_keeps_cutoff_and_identity() {
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "removal".into(),
+        MajorOpKind::RemoveWorkspace,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.deadline_at_ms = 100;
+    let entry = |lease: &ActiveOpLease, now, owner| {
+        removal_publication_entry(
+            WorkspaceStatus::Removing,
+            lease,
+            now,
+            "parent",
+            "owner",
+            "parent",
+            owner,
+        )
+    };
+    assert!(entry(&lease, 99, "owner"));
+    assert!(!entry(&lease, 100, "owner"));
+    lease.phase = OpExecPhase::FencingRollback;
+    assert!(entry(&lease, 101, "owner"));
+    assert!(!entry(&lease, 101, "foreign"));
+    assert!(!removal_publication_entry(
+        WorkspaceStatus::Ready,
+        &lease,
+        101,
+        "parent",
+        "owner",
+        "parent",
+        "owner"
+    ));
+    assert!(!removal_publication_entry(
+        WorkspaceStatus::Removing,
+        &lease,
+        101,
+        "parent",
+        "owner",
+        "foreign",
+        "owner"
+    ));
+    lease.op_kind = MajorOpKind::CreateWorkspace;
+    assert!(!entry(&lease, 99, "owner"));
+}
+
+#[test]
+fn mongo_publication_victims_require_both_exact_terminal_rosters() {
+    use std::cell::Cell;
+
+    let agents = [("agent", AgentStatus::Deleted)];
+    let trees = [("tree", WorktreeStatus::Removed)];
+    let reads = Cell::new(0);
+    let admitted = || {
+        reads.set(reads.get() + 1);
+        Some((vec!["agent"], vec!["tree"]))
+    };
+    assert!(!removal_publication_victims(
+        &[("agent", AgentStatus::Deleting)],
+        &trees,
+        admitted
+    ));
+    assert!(!removal_publication_victims(
+        &agents,
+        &[("tree", WorktreeStatus::Removing)],
+        admitted
+    ));
+    assert_eq!(reads.get(), 0);
+    assert!(!removal_publication_victims(&agents, &trees, || None));
+    assert!(!removal_publication_victims(&agents, &trees, || Some((
+        vec!["other-agent"],
+        vec!["tree"]
+    ))));
+    assert!(!removal_publication_victims(&agents, &trees, || Some((
+        vec!["agent"],
+        vec!["other-tree"]
+    ))));
+    assert!(removal_publication_victims(&agents, &trees, admitted));
+    assert_eq!(reads.get(), 1);
+    assert!(removal_publication_victims(&[], &[], || Some((
+        vec![],
+        vec![]
+    ))));
+}
 
 #[test]
 fn reply_rejects_stale_and_changed_evidence() {
