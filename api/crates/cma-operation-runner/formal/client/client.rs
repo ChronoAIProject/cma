@@ -814,3 +814,5 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+mod delete_settlement_client;

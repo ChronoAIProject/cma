@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -43,5 +43,5 @@
+         DeleteCustodyAction::Renew => incumbent.renew(now_ms),
+         DeleteCustodyAction::Reacquire => incumbent.reacquire_expired(now_ms),
+-        DeleteCustodyAction::TakeOver => incumbent.take_over(member, now_ms),
++        DeleteCustodyAction::TakeOver => incumbent.reacquire_expired(now_ms),
+         DeleteCustodyAction::Hold => return DeleteLeaseWrite::Hold,
+         DeleteCustodyAction::Invalid => return DeleteLeaseWrite::Invalid,
