@@ -8478,3 +8478,11 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Register the exact agent journal decisions."
+items = [
+    "operation_rules::agent_journal_rules",
+    "operation_rules::agent_journal_rules::agent_journal_observation",
+]
