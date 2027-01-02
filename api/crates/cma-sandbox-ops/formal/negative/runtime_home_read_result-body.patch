@@ -1,10 +1,7 @@
 --- a/src/review_rules.rs
 +++ b/src/review_rules.rs
-@@ -717,4 +717,4 @@
+@@ -717,3 +717,3 @@
          Some(Ok(home)) => Ok(Some(home)),
 -        Some(Err(error)) => Err(error),
--    }
--}
 +        Some(Err(_)) => Ok(None),
-+    }
-+}
+     }
