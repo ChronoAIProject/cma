@@ -39,6 +39,7 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
 }
 
 impl RetainedReviveRollback {
+    // formal: blocked — Publish the rollback under the exact proof and cause. | MongoDB transaction and receipt serialization | revive_rollback_failure selects the original failure and gives missing quiescence priority. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
@@ -47,18 +48,20 @@ impl RetainedReviveRollback {
         cause: RollbackCause,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_failure;
         use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
         use sha2::{Digest, Sha256};
 
-        let Some(proof) = self.quiescence_proof(ctx) else {
+        let Some((proof, code)) = revive_rollback_failure(
+            self.quiescence_proof(ctx),
+            cause,
+            (CommandFailureCode::SandboxReviveTimeout, CommandFailureCode::RuntimeUnavailable),
+            SandboxStoreError::Conflict,
+        )? else {
             return Ok(Confirmed::StaleFence);
         };
         let failure = CommandFailure {
-            code: match cause {
-                RollbackCause::Deadline => CommandFailureCode::SandboxReviveTimeout,
-                RollbackCause::EffectRefused => CommandFailureCode::RuntimeUnavailable,
-                RollbackCause::CreateCredentialExpiry => return Err(SandboxStoreError::Conflict),
-            },
+            code,
             at: at.to_owned(),
         };
         let evidence = serde_json::to_vec(&(

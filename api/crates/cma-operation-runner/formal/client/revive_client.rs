@@ -162,6 +162,16 @@ pub fn revive_rollback_allocation_compares_the_actual_fence(
     assert(matched && !changed && !claim_retagged && !controller_retagged); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
 }
 
+pub fn revive_rollback_failure_prefers_missing_proof(proof: u64, timeout: u64, unavailable: u64) {
+    use cma_operation_runner::fenced_timeout::{revive_rules::revive_rollback_failure, RollbackCause};
+
+    let stale = revive_rollback_failure(None::<u64>, RollbackCause::CreateCredentialExpiry, (timeout, unavailable), 3u8);
+    let refused = revive_rollback_failure(Some(proof), RollbackCause::CreateCredentialExpiry, (timeout, unavailable), 3u8);
+    let deadline = revive_rollback_failure(Some(proof), RollbackCause::Deadline, (timeout, unavailable), 3u8);
+    let effect = revive_rollback_failure(Some(proof), RollbackCause::EffectRefused, (timeout, unavailable), 3u8);
+    assert(stale == Ok(None) && refused == Err(3u8) && deadline == Ok(Some((proof, timeout))) && effect == Ok(Some((proof, unavailable)))); // checks revive_rollback_failure_rule with revive_client::revive_rollback_failure_prefers_missing_proof in fenced_timeout::retained_revive::revive_rollback_failure_selects_the_exact_code_after_proof
+}
+
 pub fn retained_receipt_uses_current_fence_and_the_admitted_deadline(
     lease: &cma_sandbox_domain::lease::ActiveOpLease,
     different_fence: &cma_sandbox_domain::lease::ActiveOpLease,

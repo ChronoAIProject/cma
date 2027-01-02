@@ -2,7 +2,7 @@
 
 use super::{
     pause_rules::pause_publication_needs_current_custody, projected_provider_object, Confirmed,
-    OperationContext, OperationResource, QuiescenceTarget,
+    OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
 };
 use crate::receiver::provider_object_frame_matches;
 pub use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
@@ -847,6 +847,27 @@ pub fn revive_rollback_allocation_matches(
         && allocation_id.as_str() == expected.as_str()
         && provider_object_frame_matches(projected_provider_object(claim), projected_provider_object(expected_claim))
         && provider_object_frame_matches(projected_provider_object(controller), projected_provider_object(expected_controller))
+}
+
+/// Rule — Missing quiescence yields a stale result before selecting the exact Revive failure for a confirmed rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_rollback_failure_rule(proof, cause, codes, conflict, result),
+))]
+pub fn revive_rollback_failure<P, C, E>(
+    proof: Option<P>,
+    cause: RollbackCause,
+    codes: (C, C),
+    conflict: E,
+) -> Result<Option<(P, C)>, E> {
+    let Some(proof) = proof else {
+        return Ok(None);
+    };
+    let code = match cause {
+        RollbackCause::Deadline => codes.0,
+        RollbackCause::EffectRefused => codes.1,
+        RollbackCause::CreateCredentialExpiry => return Err(conflict),
+    };
+    Ok(Some((proof, code)))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -138,6 +138,23 @@ fn revive_rollback_allocation_keeps_both_provider_versions() {
 }
 
 #[test]
+fn revive_rollback_failure_selects_the_exact_code_after_proof() {
+    use cma_operation_runner::fenced_timeout::{revive_rules::revive_rollback_failure, RollbackCause};
+
+    let codes = ("timeout", "unavailable");
+    for (proof, cause, expected) in [
+        (None, RollbackCause::Deadline, Ok(None)),
+        (None, RollbackCause::EffectRefused, Ok(None)),
+        (None, RollbackCause::CreateCredentialExpiry, Ok(None)),
+        (Some(13), RollbackCause::CreateCredentialExpiry, Err("conflict")),
+        (Some(13), RollbackCause::Deadline, Ok(Some((13, "timeout")))),
+        (Some(13), RollbackCause::EffectRefused, Ok(Some((13, "unavailable")))),
+    ] {
+        assert_eq!(revive_rollback_failure(proof, cause, codes, "conflict"), expected);
+    }
+}
+
+#[test]
 fn retained_reopen_custody_preserves_refusal_priority_and_time() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         retained_reopen_custody, RetainedReopenAttempt, RetainedReopenClaim, RetainedReopenRefusal,

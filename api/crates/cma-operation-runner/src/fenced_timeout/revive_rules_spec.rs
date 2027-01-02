@@ -12,6 +12,18 @@ pub open spec fn revive_rollback_allocation_rule(
         && super::context::target_frame(&observed.quiescence_target) == held
 }
 
+pub open spec fn revive_rollback_failure_rule<P, C, E>(
+    proof: Option<P>, cause: RollbackCause, codes: (C, C), conflict: E,
+    result: Result<Option<(P, C)>, E>,
+) -> bool {
+    match (proof, cause) {
+        (None, _) => result == Ok(None),
+        (Some(proof), RollbackCause::Deadline) => result == Ok(Some((proof, codes.0))),
+        (Some(proof), RollbackCause::EffectRefused) => result == Ok(Some((proof, codes.1))),
+        (Some(_), RollbackCause::CreateCredentialExpiry) => result == Err(conflict),
+    }
+}
+
 pub open spec fn revive_predecessor_inspection_result(
     handle: &str, observed: &str, lifecycle: &RuntimeLifecycle, original_boot: &str, boot: &str,
     result: bool,
