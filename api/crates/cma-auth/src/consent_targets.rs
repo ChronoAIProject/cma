@@ -266,3 +266,72 @@ pub fn inline_scope(step: InlineStep<'_>) -> ScopeChange {
         Keep
     }
 }
+
+/// The service name and its selected connection ID.
+pub type KeyConnection<'a> = (&'a str, &'a str);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyScope<'a> {
+    pub revised: bool,
+    pub connection: Option<KeyConnection<'a>>,
+    pub retains_initial: bool,
+    /// Keep revision order. Otherwise these are the members of the sorted, distinct union.
+    pub services: Vec<&'a str>,
+    /// One consent target per service, before collecting the set.
+    pub consent: Vec<&'a str>,
+}
+
+// Rule — A revision alone sets services and connection, even when empty or cleared. Otherwise use own services and grants with the initial connection. Retain repository authority only for the initial pair and substitute the connection ID for its exact service alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures key_scope_rule(revision, initial, own, grants, result)
+))]
+pub fn key_scope<'a>(
+    revision: Option<(&[&'a str], Option<KeyConnection<'a>>)>,
+    initial: Option<KeyConnection<'a>>,
+    own: &[&'a str],
+    grants: &[&'a str],
+) -> KeyScope<'a> {
+    let mut services = Vec::new();
+    let connection = match revision {
+        Some((names, selected)) => {
+            services.extend_from_slice(names);
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(services@ =~= names@); }
+            selected
+        }
+        None => {
+            services.extend_from_slice(own);
+            services.extend_from_slice(grants);
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(services@ =~= own@ + grants@); }
+            initial
+        }
+    };
+    let retains_initial = match (initial, connection) {
+        (Some((service, id)), Some((name, selected))) => service == name && id == selected,
+        _ => false,
+    };
+    let mut consent = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= services.len(), consent.len() == i,
+            forall |j: int| 0 <= j < i ==> (#[trigger] consent@[j])@
+                == consent_target(services@[j], connection),
+        decreases services.len() - i,
+    ))]
+    while i < services.len() {
+        let service = services[i];
+        consent.push(match connection {
+            Some((name, id)) if name == service => id,
+            _ => service,
+        });
+        i += 1;
+    }
+    KeyScope {
+        revised: revision.is_some(),
+        connection,
+        retains_initial,
+        services,
+        consent,
+    }
+}

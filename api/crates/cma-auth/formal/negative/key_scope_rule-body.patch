@@ -1,0 +1,7 @@
+--- a/src/consent_targets.rs
++++ b/src/consent_targets.rs
+@@ -299,3 +299,3 @@
+             proof! { assert(services@ =~= names@); }
+-            selected
++            match selected { Some(pair) => Some(pair), None => initial }
+         }

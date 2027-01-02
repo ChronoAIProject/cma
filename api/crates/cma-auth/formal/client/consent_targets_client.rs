@@ -35,4 +35,28 @@ pub fn check_inline_scope() {
     assert(pin == ScopeChange::Pin { index: 1 }); // checks inline_scope_rule with consent_targets_client::check_inline_scope in consent_targets::only_the_first_exact_github_service_is_pinned
 }
 
+pub fn check_key_scope() {
+    let names = ["git", "model"];
+    let grants = ["removed"];
+    let empty: [&str; 0] = [];
+    let initial = Some(("git", "old"));
+    let cleared = key_scope(Some((&empty, None)), initial, &names, &grants);
+    assert(cleared.revised && cleared.connection is None && !cleared.retains_initial);
+    assert(cleared.services.len() == 0 && cleared.consent.len() == 0);
+    let original = key_scope(None, initial, &names, &grants);
+    assert(!original.revised && original.retains_initial && original.services.len() == 3);
+    assert(original.services@[2]@ == "removed"@);
+    let replacement = key_scope(Some((&names, Some(("git", "new")))), initial, &empty, &grants);
+    proof {
+        reveal_strlit("git");
+        reveal_strlit("model");
+        reveal_strlit("new");
+        reveal_strlit("old");
+    }
+    assert(!replacement.retains_initial && replacement.services.len() == 2);
+    assert(replacement.services@[0]@ == "git"@ && replacement.services@[1]@ == "model"@);
+    assert(replacement.consent@[0]@ == "new"@);
+    assert(replacement.consent@[1]@ == "model"@); // checks key_scope_rule with consent_targets_client::check_key_scope in consent_targets::a_revision_alone_decides_the_key_scope
+}
+
 }

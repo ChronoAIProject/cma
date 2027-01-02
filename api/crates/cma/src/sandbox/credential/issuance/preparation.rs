@@ -86,7 +86,7 @@ async fn confirmed_offer(
 }
 
 impl ManagedSandboxCredentials {
-    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal and access_offer::offer_step and access_renewal::renewal_step and access_consent::review_services and access_consent::missing_names and auth::owner_renewal_rules::approval_bearer_route. | sandbox::worker_tests::native_pool_tests::admission_conflict::access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
+    // formal: blocked — Read owner authority and consent before issuer preparation, renew once on refusal and check expired approval before reservation. | async, MongoDB and HTTP | Decided by consent_targets::key_scope and access_gap::key_access and access_gap::key_step and maintenance_rules::issuer_http_refusal and access_offer::offer_step and access_renewal::renewal_step and access_consent::review_services and access_consent::missing_names and auth::owner_renewal_rules::approval_bearer_route. | sandbox::worker_tests::native_pool_tests::admission_conflict::access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
     pub(super) async fn prepare_credential(
         &self,
         sandbox: &Sandbox,
@@ -131,9 +131,9 @@ impl ManagedSandboxCredentials {
             (Step::Fingerprint | Step::Prepare, Some(token)) => token,
             _ => return Err(unavailable()),
         };
-        let services = sandbox.credential.effective_reaches();
+        let scope = owner_tokens::credential_key_scope(sandbox);
         let admitted_fingerprint = match action {
-            Step::Fingerprint => Some(fingerprint::admitted(&services)?),
+            Step::Fingerprint => Some(fingerprint::admitted(&scope.services)?),
             Step::Prepare => None,
             _ => return Err(unavailable()),
         };
@@ -147,9 +147,7 @@ impl ManagedSandboxCredentials {
                 });
                 match (review, auth) {
                     (Step::ReviewConsent, Some(auth)) => {
-                        let required = owner_tokens::effective_credential_services(sandbox)
-                            .into_iter()
-                            .collect::<Vec<_>>();
+                        let required = scope.consent.iter().cloned().collect::<Vec<_>>();
                         let missing = auth
                             .missing_key_services(&sandbox.owner, &self.issuer, &token, &required)
                             .await?;
@@ -173,7 +171,7 @@ impl ManagedSandboxCredentials {
                     (Step::Prepare, _) => {}
                     _ => return Err(unavailable().into()),
                 }
-                self.prepare_once(sandbox, operation_id, &token, &services)
+                self.prepare_once(sandbox, operation_id, &token, &scope)
                     .await
             }
             .await;
@@ -202,7 +200,7 @@ impl ManagedSandboxCredentials {
                 ),
                 Err(PreparationError::Issuer(error)) => (KeyFailure::Other, classify_issuer(error)),
             };
-            let connection = sandbox.credential.selected_connection();
+            let connection = scope.connection.as_ref();
             let mut action = key_access(Seen::Failure {
                 usage,
                 problem,
@@ -295,13 +293,13 @@ impl ManagedSandboxCredentials {
         ))
     }
 
-    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by access_gap::key_access and runtime::GithubCredentialRoute::is_valid. | sandbox::credential::tests::legacy_admission_tests::a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
+    // formal: blocked — Verify the selected connection before issuer preparation and check the route before and after adding repository scope. | async, HTTP | Decided by consent_targets::key_scope and access_gap::key_access and runtime::GithubCredentialRoute::is_valid. | sandbox::credential::tests::legacy_admission_tests::a_refused_selected_connection_stops_before_scope_preparation_and_dispatch
     async fn prepare_once(
         &self,
         sandbox: &Sandbox,
         operation_id: &str,
         token: &SecretValue,
-        services: &[ServiceId],
+        scope: &owner_tokens::CredentialKeyScope<'_>,
     ) -> Result<(PreparedMint, Option<layer3_adapter::GithubCredentialRoute>), PreparationError>
     {
         use crate::trigger::{GitHubRepositoryNeed, GITHUB_SERVICE};
@@ -309,7 +307,8 @@ impl ManagedSandboxCredentials {
         use layer2_core::trigger_domain::ServiceConnectionError;
         use layer3_adapter::GithubRepositoryScopeNeed;
 
-        let selection = sandbox.credential.selected_connection();
+        let services = &scope.services;
+        let selection = scope.connection.as_ref();
         let initial = sandbox.credential.source.initial_connection();
         let action = key_access(Seen::Selection {
             effective: selection.map(|row| (row.service.as_str(), row.connection_id.as_str())),

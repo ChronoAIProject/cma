@@ -341,6 +341,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn issuance_identity_keeps_the_uuid_and_digest_formats() {
+        use retirement_identity::{valid_issuance_digest, valid_issuance_mint_id};
+
+        let id = "ce7ada24-4ab9-4677-9e30-f1b8c10297ac";
+        for suffix in [
+            id.to_owned(),
+            id.replace('-', ""),
+            format!("{{{id}}}"),
+            format!("urn:uuid:{id}"),
+            id.to_uppercase(),
+            String::new(),
+            format!("{id} "),
+            "é".into(),
+        ] {
+            let name = format!("mint_{suffix}");
+            assert_eq!(
+                valid_issuance_mint_id(&name),
+                uuid::Uuid::parse_str(&suffix).is_ok()
+            );
+            assert!(!valid_issuance_digest(&name));
+        }
+        assert!(!valid_issuance_mint_id(id));
+        for (value, valid) in [
+            ("a0".repeat(32), true),
+            ("F".repeat(64), false),
+            ("a".repeat(63), false),
+        ] {
+            assert_eq!(valid_issuance_digest(&value), valid);
+            assert_eq!(valid_issuance_mint_id(&value), valid);
+        }
+    }
+
+    #[test]
     fn credential_ids_are_generation_scoped() {
         assert_eq!(
             credential_id(&SandboxId("sbx_test".into()), 7),

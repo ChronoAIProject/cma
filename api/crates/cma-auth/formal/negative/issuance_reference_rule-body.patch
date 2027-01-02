@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -377,3 +377,3 @@
+     let floor = generation_floor(revision, last_grant);
+-    if generation <= floor {
++    if generation < floor {
+         return Absent;

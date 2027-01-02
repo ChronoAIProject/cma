@@ -14,6 +14,7 @@ mod contracts;
 #[cfg(test)]
 pub(crate) use between_renewals::BetweenRenewals;
 mod issuance;
+mod key_scope;
 mod maintenance_rules;
 #[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;
@@ -314,21 +315,37 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
     }
 }
 
+// formal: blocked — Compare the principals and sources before reading any value or route. | cross-crate call | cma-auth proves retirement_custody::owned_material, retirement_custody::material_authority, retirement_custody::material_matches and retirement_custody::connection_matches. CMA supplies typed source equality and executes the requested checks. | sandbox::credential::tests::legacy_admission_tests::ownership_and_connection_both_guard_retained_material
 fn owned_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,
 ) -> Result<CredentialMaterial, CredentialError> {
-    if material.owner == sandbox.owner
-        && material.sandbox_id == sandbox.id
-        && material.source == sandbox.credential.source
-        && material.matches_source()
-        && material.matches_connection(sandbox)
-    {
-        Ok(material)
-    } else {
-        Err(CredentialError::Security(
-            "credential custody crossed its owner boundary".into(),
-        ))
+    use cma_auth::retirement_custody::Ownership;
+    let mut same_source = None;
+    let mut source_ok = None;
+    let mut connection_ok = None;
+    loop {
+        match cma_auth::retirement_custody::owned_material(
+            (material.owner.as_str(), material.sandbox_id.as_str()),
+            (sandbox.owner.as_str(), sandbox.id.as_str()),
+            same_source,
+            source_ok,
+            connection_ok,
+        ) {
+            Ownership::CompareSources => {
+                same_source = Some(material.source == sandbox.credential.source)
+            }
+            Ownership::CheckSource => source_ok = Some(material.matches_source()),
+            Ownership::CheckConnection => {
+                connection_ok = Some(material.matches_connection(sandbox))
+            }
+            Ownership::Accept => return Ok(material),
+            Ownership::Refuse => {
+                return Err(CredentialError::Security(
+                    "credential custody crossed its owner boundary".into(),
+                ))
+            }
+        }
     }
 }
 

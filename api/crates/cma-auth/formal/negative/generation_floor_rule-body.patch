@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -347,3 +347,3 @@
+     match revision {
+-        Some(floor) => floor,
++        Some(floor) => last_grant.unwrap_or(floor),
+         None => last_grant.unwrap_or(0),

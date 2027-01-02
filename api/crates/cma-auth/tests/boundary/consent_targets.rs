@@ -244,3 +244,60 @@ fn only_the_first_exact_github_service_is_pinned() {
         Keep
     );
 }
+
+#[test]
+fn a_revision_alone_decides_the_key_scope() {
+    use std::collections::BTreeSet;
+
+    let own = ["model", "git"];
+    let grants = ["removed", "git", "removed"];
+    let revisions: [&[&str]; 3] = [&[], &["model"], &["model", "git", "model"]];
+    let connections = [
+        None,
+        Some(("git", "old")),
+        Some(("git", "new")),
+        Some(("model", "old")),
+    ];
+    for initial in connections {
+        let original = key_scope(None, initial, &own, &grants);
+        assert!(!original.revised);
+        assert_eq!(original.connection, initial);
+        assert_eq!(original.retains_initial, initial.is_some());
+        assert_eq!(
+            original.services,
+            ["model", "git", "removed", "git", "removed"]
+        );
+        let members: BTreeSet<_> = original.services.into_iter().collect();
+        assert_eq!(
+            members.into_iter().collect::<Vec<_>>(),
+            ["git", "model", "removed"]
+        );
+        let (git, model) = match initial {
+            Some(("git", id)) => (id, "model"),
+            Some(("model", id)) => ("git", id),
+            _ => ("git", "model"),
+        };
+        assert_eq!(original.consent, [model, git, "removed", git, "removed"]);
+
+        for selected in connections {
+            for names in revisions {
+                let scope = key_scope(Some((names, selected)), initial, &own, &grants);
+                assert!(scope.revised);
+                assert_eq!(scope.connection, selected);
+                assert_eq!(
+                    scope.retains_initial,
+                    initial.is_some() && selected == initial
+                );
+                assert_eq!(scope.services, names);
+                let expected = names
+                    .iter()
+                    .map(|&name| match (name, selected) {
+                        ("git", Some(("git", id))) | ("model", Some(("model", id))) => id,
+                        _ => name,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(scope.consent, expected);
+            }
+        }
+    }
+}

@@ -48,6 +48,8 @@ pub use profile::{
     map_profile, BindingEnvironmentPlan, BindingFieldRefusal, BindingProfilePlan, SessionAffinity,
 };
 pub use store::BindingStore;
+#[cfg(not(verus_keep_ghost))]
+pub use validation::valid_id;
 #[cfg(verus_keep_ghost)]
 include!("validation_exports_spec.rs");
 

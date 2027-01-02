@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -136,3 +136,3 @@
+     if bytes.starts_with(&prefix) {
+-        parse(&bytes[5..])
++        parse(&bytes[4..])
+     } else {

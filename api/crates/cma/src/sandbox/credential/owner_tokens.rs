@@ -1,4 +1,5 @@
 //! Renewal and revocation use the exact owner consent for this scope revision.
+pub(crate) use super::key_scope::{credential_key_scope, CredentialKeyScope};
 use super::*;
 use crate::{auth::AuthState, store::MongoSandboxStore};
 use cma_auth::auth::owner_renewal_rules::ApprovalBearerRoute;
@@ -228,32 +229,40 @@ fn renewal_authority_error(error: CommandAuthorizationError) -> CredentialError 
     }
 }
 
+// formal: blocked — Compare the issuance generation and stored digest to the current consent set. | cross-crate call | cma-auth proves consent_targets::key_scope, retirement_custody::issuance_reference and retirement_custody::generation_floor. CMA hashes the consent targets only on request. | store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence
 pub(crate) fn issuance_connection_ref(
     sandbox: &Sandbox,
     issuance: &crate::sandbox::CredentialIssuance,
 ) -> Option<String> {
-    let selected = sandbox.credential.selected_connection()?;
-    let original = issuance.owner_authority?;
-    let generation_floor = sandbox.credential.service_access_generation_floor();
-    (issuance.generation > generation_floor
-        && original.scope == retirement_scope(&effective_credential_services(sandbox)))
-    .then(|| selected.connection_id.clone())
+    let scope = credential_key_scope(sandbox);
+    use cma_auth::retirement_custody::{issuance_reference, Reference};
+    let state = &sandbox.credential;
+    let mut digest = None;
+    loop {
+        match issuance_reference(
+            scope.connection.as_ref().map(|s| s.connection_id.as_str()),
+            issuance.owner_authority.as_ref().map(|a| &a.scope),
+            state
+                .service_scope
+                .as_ref()
+                .map(|s| s.credential_generation_floor),
+            state
+                .service_grants
+                .last()
+                .map(|g| g.credential_generation_floor),
+            issuance.generation,
+            digest.as_ref(),
+        ) {
+            Reference::Absent => return None,
+            Reference::HashConsent => digest = Some(retirement_scope(&scope.consent)),
+            Reference::Selected(id) => return Some(id.to_owned()),
+        }
+    }
 }
 
-pub(crate) fn effective_credential_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
-    let selected = sandbox.credential.selected_connection();
-    sandbox
-        .credential
-        .effective_reaches()
-        .into_iter()
-        .map(|service| {
-            selected
-                .filter(|connection| connection.service == service)
-                .map_or(service, |connection| {
-                    ServiceId::new(connection.connection_id.clone())
-                })
-        })
-        .collect()
+// formal: no decision — Forward the consent set for the two retirement observations.
+fn effective_credential_services(sandbox: &Sandbox) -> BTreeSet<ServiceId> {
+    credential_key_scope(sandbox).consent
 }
 
 fn retirement_scope(required: &BTreeSet<ServiceId>) -> [u8; 32] {

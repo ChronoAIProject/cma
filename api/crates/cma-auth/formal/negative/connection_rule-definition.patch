@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -169,3 +169,3 @@
+     if paired && valid is None { result is None }
+-    else { result == Some((f.selected is None && f.route_id is None) || (paired && valid->0 && repository)) }
++    else { (paired && result is Some && result->0) || result == Some((f.selected is None && f.route_id is None) || (paired && valid->0 && repository)) }
+ }

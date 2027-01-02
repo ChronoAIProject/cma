@@ -1,0 +1,8 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -142,3 +142,4 @@
+         MaterialSource::Provided(hash) =>
+-            if supplied && id.skip(9) == hash@ {
++            if version == 2 { result is None || result->0 is Provided }
++            else if supplied && id.skip(9) == hash@ {
+                 (result is None || result->0 is Provided) && issuance_digest_rule(hash@, result is Some)

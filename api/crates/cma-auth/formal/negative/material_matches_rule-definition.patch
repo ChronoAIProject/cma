@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -106,3 +106,3 @@
+     } else if kind is Binding {
+-        result is CompareProviderId
++        result is CompareProviderId || result is Reject
+     } else {

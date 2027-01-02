@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -173,3 +173,3 @@
+ pub open spec fn generation_floor_rule(revision: Option<u64>, last_grant: Option<u64>, floor: u64) -> bool {
+-    floor == (if revision is Some { revision->0 }
++    floor == 0 || floor == (if revision is Some { revision->0 }
+         else if last_grant is Some { last_grant->0 }

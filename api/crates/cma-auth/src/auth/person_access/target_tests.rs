@@ -341,3 +341,84 @@ async fn owned_parents_resolve_the_sandbox_before_adding_creation_defaults() {
     assert!(reads().is_empty());
     assert!(f.calls.lock().unwrap().review_order.is_empty());
 }
+
+#[tokio::test]
+async fn the_reader_lists_only_the_revised_names_before_creation_defaults() {
+    use layer2_core::sandbox::{
+        store::{SandboxTransaction, SandboxTransactionStore},
+        RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind, ServiceConnectionSelection,
+    };
+    let f = Fixture::new(vec![]).await;
+    let reader = reader(&f);
+    let owner = request().subject;
+    let mut instance = sandbox("s", "owner");
+    let repo = ServiceId::new("api-github");
+    instance.credential.reaches = vec![ServiceId::new("removed")];
+    instance.credential.key_generation = 1;
+    instance.credential.delivered = true;
+    instance.credential.current = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "provider-key".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: "2026-10-05T00:00:00Z".into(),
+        grant_fingerprint: "a".repeat(64),
+    });
+    instance.runtime = Some(RuntimeBinding {
+        runtime_id: "runtime-s".into(),
+        runtime_version: "image-v1".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+        boot_id: None,
+    });
+    instance.lifecycle.runtime_generation_high_water = 1;
+    reader
+        .model
+        .data
+        .create_sandbox(instance.clone())
+        .await
+        .unwrap();
+    let expected_revision = instance.revision;
+    let revised = instance
+        .revise_live_service_access_with_connection(
+            &owner,
+            std::slice::from_ref(&repo),
+            Some(ServiceConnectionSelection {
+                service: repo.clone(),
+                connection_id: "selected".into(),
+            }),
+            NOW.into(),
+        )
+        .unwrap();
+    let scope = crate::sandbox::credential_key_scope(&instance);
+    assert!(scope.repository.is_none());
+    assert_eq!(scope.connection.unwrap().connection_id, "selected");
+    assert_eq!(
+        scope.consent,
+        std::collections::BTreeSet::from([ServiceId::new("selected")])
+    );
+    reader
+        .model
+        .data
+        .commit(SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: None,
+            released_runtime: None,
+            expected_revision,
+            sandbox: Box::new(instance),
+            event_at: NOW.into(),
+            event: SandboxEventKind::ServiceAccessRevised {
+                scope: Box::new(revised),
+            },
+        })
+        .await
+        .unwrap();
+    let mut create: AgentLifecycleCreateRequest =
+        serde_json::from_value(json!({"name":"Agent"})).unwrap();
+    create.sandbox_id = Some("s".into());
+    assert_eq!(
+        reader.slugs(&owner, Target::Create(&create)).await.unwrap(),
+        ["api-github", "tools"].map(ServiceId::new)
+    );
+    assert_eq!(*reader.model.reads.lock().unwrap(), ["get_sandbox"]);
+    assert!(f.calls.lock().unwrap().review_order.is_empty());
+}

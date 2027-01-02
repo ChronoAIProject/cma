@@ -10,6 +10,13 @@ extern crate self as cma_auth;
 mod http_projection_fixture;
 
 #[cfg(test)]
+#[path = "../../cma/src/sandbox/credential/key_scope.rs"]
+mod sandbox;
+
+#[cfg(test)]
+mod key_authority_tests;
+
+#[cfg(test)]
 #[path = "../../cma/src/composition/personal_services/reader.rs"]
 mod personal_services_fixture;
 

@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -417,3 +417,3 @@
+         ),
+-        generation,
++        generation: 0,
+     }

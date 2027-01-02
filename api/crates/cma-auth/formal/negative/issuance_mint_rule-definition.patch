@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -86,3 +86,3 @@
+     if seq![109u8, 105u8, 110u8, 116u8, 95u8].is_prefix_of(bytes) {
+-        exists |suffix: &'a [u8]| #[trigger] parse.ensures((suffix,), result) && suffix@ == bytes.skip(5)
++        exists |suffix: &'a [u8]| #[trigger] parse.ensures((suffix,), result) && (suffix@ == bytes.skip(5) || suffix@ == bytes.skip(4))
+     } else {
