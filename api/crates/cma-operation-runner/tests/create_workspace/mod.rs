@@ -141,7 +141,7 @@ fn parent_authority_fold_checks_the_entire_roster() {
         current
     ));
     assert!(workspace_parent_authority_fold(
-        &[Some(changed), None, Some(current)],
+        &[Some(changed), None, Some(foreign), Some(current)],
         current
     ));
 }

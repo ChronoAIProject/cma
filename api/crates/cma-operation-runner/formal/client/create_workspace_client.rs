@@ -47,9 +47,12 @@ pub fn check_workspace_parent_fold() {
     proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
     let entries = vec![None, Some(foreign), Some(current), Some(changed)];
     let late = workspace_parent_authority_fold(entries.as_slice(), current);
+    let early_entries = vec![Some(changed), None, Some(foreign), Some(current)];
+    let early = workspace_parent_authority_fold(early_entries.as_slice(), current);
     let clear_entries = vec![None, Some(foreign), Some(current)];
     let clear = workspace_parent_authority_fold(clear_entries.as_slice(), current);
-    assert(late && !clear); // checks workspace_parent_fold_result with create_workspace_client::check_workspace_parent_fold in create_workspace::parent_authority_fold_checks_the_entire_roster
+    let empty = workspace_parent_authority_fold(&[], current);
+    assert(late && early && !clear && !empty); // checks workspace_parent_fold_result with create_workspace_client::check_workspace_parent_fold in create_workspace::parent_authority_fold_checks_the_entire_roster
 }
 
 }

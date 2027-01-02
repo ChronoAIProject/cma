@@ -1,9 +1,12 @@
 --- a/src/fenced_timeout/create_workspace_rules_spec.rs
 +++ b/src/fenced_timeout/create_workspace_rules_spec.rs
-@@ -44,4 +44,4 @@
+@@ -44,4 +44,7 @@
  ) -> bool {
 -    changed <==> exists|i: int| 0 <= i < originals.len()
 -        && workspace_parent_entry_changed(#[trigger] originals[i], current)
-+    (exists|i: int| 0 <= i < originals.len()
-+        && workspace_parent_entry_changed(#[trigger] originals[i], current)) ==> changed
++    let any = exists|i: int| 0 <= i < originals.len()
++        && workspace_parent_entry_changed(#[trigger] originals[i], current);
++    let last = exists|i: int| 0 <= i < originals.len() && i + 1 == originals.len()
++        && workspace_parent_entry_changed(#[trigger] originals[i], current);
++    (last ==> changed) && (changed ==> any)
  }
