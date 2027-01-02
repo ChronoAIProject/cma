@@ -35,4 +35,13 @@ pub fn check_legacy_tail() {
     assert(mismatch is NoMatch);
 }
 
+pub fn check_legacy_write() {
+    let lost = legacy_write_step(true, Some(true), true, Some(0), false);
+    assert(lost is Conflict); // checks control_legacy_write_rule with control_publication_rules_client::check_legacy_write in control_publication_rules::control_legacy_write_requires_guarded_row_before_history
+    let matched = legacy_write_step(true, Some(true), true, Some(1), false);
+    assert(matched is InsertHistory);
+    let row_only = legacy_write_step(false, None, true, Some(1), false);
+    assert(row_only is RowOnly);
+}
+
 }

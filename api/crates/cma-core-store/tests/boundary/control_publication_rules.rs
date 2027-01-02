@@ -104,3 +104,48 @@ fn control_tail_requires_a_matching_head() {
         LegacyTail::Verified
     );
 }
+
+#[test]
+fn control_legacy_write_requires_guarded_row_before_history() {
+    use LegacyWriteStep::*;
+    assert_eq!(
+        legacy_write_step(true, None, false, None, false),
+        LoadSummary
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(false), true, Some(1), true),
+        Unsettled
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), false, None, false),
+        PrepareHistory
+    );
+    assert_eq!(
+        legacy_write_step(false, None, false, None, false),
+        CarryIntegrity
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), true, None, false),
+        WriteRow
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), true, Some(0), false),
+        Conflict
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), true, Some(2), true),
+        Conflict
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), true, Some(1), false),
+        InsertHistory
+    );
+    assert_eq!(
+        legacy_write_step(true, Some(true), true, Some(1), true),
+        Published
+    );
+    assert_eq!(
+        legacy_write_step(false, None, true, Some(1), false),
+        RowOnly
+    );
+}

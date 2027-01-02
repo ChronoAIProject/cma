@@ -37,4 +37,22 @@ pub open spec fn control_tail_rule<T>(
     &&& (step is NoMatch <==> !visible || observed is Some && !equal)
 }
 
+pub open spec fn control_legacy_write_rule(
+    logs: bool, semantic: Option<bool>, prepared: bool, matched: Option<u64>,
+    inserted: bool, step: LegacyWriteStep,
+) -> bool {
+    let eligible = !logs || semantic == Some(true);
+    let ready = eligible && prepared;
+    let written = ready && matched == Some(1);
+    &&& (step is LoadSummary <==> logs && semantic is None)
+    &&& (step is Unsettled <==> logs && semantic == Some(false))
+    &&& (step is CarryIntegrity <==> !logs && !prepared)
+    &&& (step is PrepareHistory <==> logs && eligible && !prepared)
+    &&& (step is WriteRow <==> ready && matched is None)
+    &&& (step is Conflict <==> ready && (matched matches Some(count) && count != 1))
+    &&& (step is RowOnly <==> written && !logs)
+    &&& (step is InsertHistory <==> written && logs && !inserted)
+    &&& (step is Published <==> written && logs && inserted)
+}
+
 }
