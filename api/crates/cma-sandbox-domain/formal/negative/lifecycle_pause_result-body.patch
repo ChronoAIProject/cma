@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -185,3 +185,3 @@
+             ))
+-        && (!matches!(status, SandboxStatus::Paused) || checkpoint.is_some() || recovery.is_some())
++        && (!matches!(status, SandboxStatus::Paused) || checkpoint.is_none() || recovery.is_some())
+ }

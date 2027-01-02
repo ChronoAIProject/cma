@@ -1,0 +1,10 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -82,5 +82,5 @@
+ ) -> bool {
+-    valid <==> resume_notice_rule(notice, true)
++    (resume_notice_rule(notice, true)
+         && (notice is None || status is Pausing || status is Paused || status is Reviving || status is Rotating)
+-        && (status is Paused ==> checkpoint is Some || recovery is Some)
++        && (status is Paused ==> checkpoint is Some || recovery is Some)) ==> valid
+ }

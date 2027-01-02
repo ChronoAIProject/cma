@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -90,3 +90,3 @@
+ pub fn lifecycle_recovery_attempt(attempted: bool, numbered: Option<&ActiveOpLease>) -> bool {
+-    !attempted
++    attempted
+         || matches!(numbered, Some(lease) if matches!(lease.op_kind, MajorOpKind::UpdateSandboxImage))

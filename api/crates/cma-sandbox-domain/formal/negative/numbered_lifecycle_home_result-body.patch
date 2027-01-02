@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    matches!(home, Some((false, Some(_))))
++    matches!(home, Some((_, Some(_))))
+         && (!matches!(status, SandboxStatus::Pausing | SandboxStatus::Reviving)

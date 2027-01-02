@@ -26,6 +26,25 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate original numbered lifecycle, retained Home and pause metadata."
+items = [
+    "sandbox_lifecycle_validation",
+    "sandbox_lifecycle_validation::NumberedLifecycle",
+    "sandbox_lifecycle_validation::NumberedLifecycle::Outside",
+    "sandbox_lifecycle_validation::NumberedLifecycle::Required",
+    "sandbox_lifecycle_validation::lifecycle_capture_stamp",
+    "sandbox_lifecycle_validation::lifecycle_home_recovery",
+    "sandbox_lifecycle_validation::lifecycle_pause",
+    "sandbox_lifecycle_validation::lifecycle_recovery_attempt",
+    "sandbox_lifecycle_validation::lifecycle_retained_home",
+    "sandbox_lifecycle_validation::lifecycle_update_failure",
+    "sandbox_lifecycle_validation::numbered_lifecycle",
+    "sandbox_lifecycle_validation::numbered_lifecycle_home",
+    "sandbox_lifecycle_validation::numbered_lifecycle_lease",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify the persisted Sandbox header, tail, and execution policy fields in validation order."
 items = [
     "sandbox_validation",

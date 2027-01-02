@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -122,3 +122,3 @@
+         Some(lease) => match lease.op_kind {
+-            MajorOpKind::ReviveSandbox => interruption.is_some(),
++            MajorOpKind::ReviveSandbox => interruption.is_none(),
+             MajorOpKind::UpdateSandboxImage => unpublished.is_some() || attempted,
