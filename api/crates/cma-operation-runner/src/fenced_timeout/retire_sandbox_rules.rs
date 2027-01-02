@@ -238,16 +238,18 @@ pub enum RetirementSealAction {
 /// only after all earlier identity and fence qualifications have passed.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct RetirementSealObservation<'a> {
+pub struct RetirementSealObservation<'a, E> {
     pub prefix: RetirementSealPrefix<'a>,
     pub origin: Option<u64>,
-    pub slot_released: Option<Option<bool>>,
+    pub slot_released: Option<Result<bool, E>>,
 }
 
 // Rule — Qualify the complete receipt lineage, nonzero original fence,
 // admitted origin and explicit slot release before validating expected debts.
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retirement_seal_result(observed, action)))]
-pub fn retirement_seal_action(observed: RetirementSealObservation<'_>) -> RetirementSealAction {
+pub fn retirement_seal_action<E>(
+    observed: RetirementSealObservation<'_, E>,
+) -> RetirementSealAction {
     let receipt = observed.prefix.receipt;
     let parent = observed.prefix.parent;
     if receipt.sandbox != parent.sandbox
@@ -267,7 +269,7 @@ pub fn retirement_seal_action(observed: RetirementSealObservation<'_>) -> Retire
     }
     match observed.slot_released {
         None => RetirementSealAction::ReadSlotRelease,
-        Some(Some(true)) => RetirementSealAction::ReadExpectedDebts,
+        Some(Ok(true)) => RetirementSealAction::ReadExpectedDebts,
         _ => RetirementSealAction::Refused,
     }
 }

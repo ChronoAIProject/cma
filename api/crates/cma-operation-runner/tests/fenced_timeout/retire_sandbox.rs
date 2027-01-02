@@ -407,7 +407,7 @@ fn retirement_seal_preserves_origin_across_takeover() {
     };
     assert_eq!(retirement_seal_action(origin), ReadSlotRelease);
     let exact = RetirementSealObservation {
-        slot_released: Some(Some(true)),
+        slot_released: Some(Ok(true)),
         ..origin
     };
     assert_eq!(retirement_seal_action(exact), ReadExpectedDebts);
@@ -417,11 +417,15 @@ fn retirement_seal_preserves_origin_across_takeover() {
             ..exact
         },
         RetirementSealObservation {
-            slot_released: Some(None),
+            slot_released: Some(Err(1u8)),
             ..exact
         },
         RetirementSealObservation {
-            slot_released: Some(Some(false)),
+            slot_released: Some(Err(2u8)),
+            ..exact
+        },
+        RetirementSealObservation {
+            slot_released: Some(Ok(false)),
             ..exact
         },
     ] {
