@@ -1133,7 +1133,7 @@ pub open spec fn image_provider_generation_result(
     generation: u64,
 ) -> bool {
     (observed matches Some(actual) && actual == generation)
-        || (observed is None && reserved matches Some(held) && held == generation)
+        || (observed is None && (reserved matches Some(held) && held == generation))
         || (observed is None && reserved is None && generation == source)
 }
 
@@ -1267,7 +1267,7 @@ pub open spec fn image_admitted_target_result(
 ) -> bool {
     let eligible = active && status is Rotating && (request matches Some((_, started)) && started);
     match target {
-        Some(result) => eligible && request matches Some((image, _)) && result@ == image@,
+        Some(result) => eligible && (request matches Some((image, _)) && result@ == image@),
         None => !eligible,
     }
 }
@@ -1291,7 +1291,7 @@ pub open spec fn image_publication_target_result<P>(
     match step {
         Ok(None) => request is None,
         Ok(Some(pending)) => request matches Some((target, original)) && pending == original
-            && installed matches Some(binding) && binding@ == target@,
+            && (installed matches Some(binding) && binding@ == target@),
         Err(_) => request matches Some((target, _))
             && !(installed matches Some(binding) && binding@ == target@),
     }
@@ -1395,7 +1395,7 @@ pub open spec fn image_native_inspection_result<S>(
     let eligible = observed matches Some((handle, parent, actual, running, _))
         && handle@ == runtime@ && parent@ == sandbox@ && actual == generation && running;
     match selected {
-        Some(status) => eligible && observed matches Some((_, _, _, _, Some(held))) && held == status,
+        Some(status) => eligible && (observed matches Some((_, _, _, _, Some(held))) && held == status),
         None => !eligible || observed matches Some((_, _, _, _, None)),
     }
 }
@@ -1427,10 +1427,10 @@ pub open spec fn image_nonexecuting_verification_result(
     let empty = !booted && absent && count == 0;
     match step {
         ImageNonexecutingStep::Refuse => !empty || (agents matches Some(n) && n != 0)
-            || (agents == Some(0) && parent matches Some(same) && !same),
+            || (agents == Some(0) && (parent matches Some(same) && !same)),
         ImageNonexecutingStep::ReadAgents => empty && agents is None,
         ImageNonexecutingStep::ReadParent => empty && agents == Some(0) && parent is None,
-        ImageNonexecutingStep::Verify => empty && agents == Some(0) && parent matches Some(same) && same,
+        ImageNonexecutingStep::Verify => empty && agents == Some(0) && (parent matches Some(same) && same),
     }
 }
 }

@@ -1928,7 +1928,7 @@ pub fn check_image_admitted_target(status: SandboxStatus, active: bool, request:
     let target = image_admitted_target(status, active, request);
     let ghost exact = match target {
         Some(result) => active && status is Rotating
-            && request matches Some((image, started)) && started && image@ == result@,
+            && (request matches Some((image, started)) && started && image@ == result@),
         None => !active || !(status is Rotating) || request is None
             || (request matches Some((_, started)) && !started),
     };
@@ -1964,7 +1964,7 @@ pub fn check_image_publication_target<P>(request: Option<(&str, P)>, installed: 
     let ghost exact = match step {
         Ok(None) => original is None,
         Ok(Some(pending)) => original matches Some((target, held)) && pending == held
-            && installed matches Some(binding) && target@ == binding@,
+            && (installed matches Some(binding) && target@ == binding@),
         Err(_) => original matches Some((target, _))
             && !(installed matches Some(binding) && target@ == binding@),
     };
@@ -2063,7 +2063,7 @@ pub fn check_image_recovery_schedule(
     let boundary = image_recovery_schedule(ImageFailureOrigin::StoreCorrupt, 3, 1);
     let live = image_recovery_schedule(ImageFailureOrigin::StoreUnavailable, 11, 1);
     let lost = image_recovery_schedule(ImageFailureOrigin::StoreConflict, 12, 1);
-    assert(exact && boundary is Hold && live matches ImageRecoverySchedule::Retry(16) && lost is CustodyLost); // checks image_recovery_schedule_result with image_update_client::check_image_recovery_schedule in fenced_timeout::image_update::recovery_retry_respects_the_original_budgets_and_nanosecond_cap
+    assert(exact && boundary is Hold && (live matches ImageRecoverySchedule::Retry(16)) && lost is CustodyLost); // checks image_recovery_schedule_result with image_update_client::check_image_recovery_schedule in fenced_timeout::image_update::recovery_retry_respects_the_original_budgets_and_nanosecond_cap
 }
 
 pub fn check_image_quiescence_claim(

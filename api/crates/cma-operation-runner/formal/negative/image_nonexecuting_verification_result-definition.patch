@@ -4,4 +4,4 @@
          ImageNonexecutingStep::ReadAgents => empty && agents is None,
 -        ImageNonexecutingStep::ReadParent => empty && agents == Some(0) && parent is None,
 +        ImageNonexecutingStep::ReadParent => empty && agents == Some(0),
-         ImageNonexecutingStep::Verify => empty && agents == Some(0) && parent matches Some(same) && same,
+         ImageNonexecutingStep::Verify => empty && agents == Some(0) && (parent matches Some(same) && same),
