@@ -7,7 +7,7 @@ fn reference_requires_the_original_settlement_evidence() {
     use ReferenceSettlementAction as Action;
     use ReferenceSettlementStage as Stage;
 
-    let decide = reference_settlement_action::<u64>;
+    let decide = reference_settlement_action::<u64, &str>;
     assert!(matches!(
         decide(Stage::Phase(OutboxStatus::Pending)),
         Action::Pending
@@ -16,9 +16,12 @@ fn reference_requires_the_original_settlement_evidence() {
         decide(Stage::Phase(OutboxStatus::Settled)),
         Action::ValidateState
     ));
-    assert!(matches!(decide(Stage::StateValid(false)), Action::Pending));
     assert!(matches!(
-        decide(Stage::StateValid(true)),
+        decide(Stage::State(Err("invalid state"))),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::State(Ok(()))),
         Action::ReadSourceKey
     ));
     assert!(matches!(
@@ -29,13 +32,16 @@ fn reference_requires_the_original_settlement_evidence() {
         decide(Stage::SourceKey(None)),
         Action::ReadResolution
     ));
-    assert!(matches!(decide(Stage::SourceLinked(None)), Action::Pending));
     assert!(matches!(
-        decide(Stage::SourceLinked(Some(false))),
+        decide(Stage::SourceRead(Ok(None))),
         Action::Pending
     ));
     assert!(matches!(
-        decide(Stage::SourceLinked(Some(true))),
+        decide(Stage::SourceLinked(Ok(false))),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::SourceLinked(Ok(true))),
         Action::ReadResolution
     ));
     assert!(matches!(
@@ -61,20 +67,40 @@ fn reference_requires_the_original_settlement_evidence() {
         Action::DecodeSuccessfulSuccessor(17)
     ));
     assert!(matches!(
-        decide(Stage::TransferredSuccessor(None)),
+        decide(Stage::TransferredSuccessor(Ok(None))),
         Action::Pending
     ));
     assert!(matches!(
-        decide(Stage::TransferredSuccessor(Some(19))),
+        decide(Stage::TransferredSuccessor(Ok(Some(19)))),
         Action::DecodeTransferredSuccessor(19)
     ));
     assert!(matches!(
-        decide(Stage::TransferredSourceLinked(false)),
+        decide(Stage::TransferredSourceLinked(Ok(false))),
         Action::Pending
     ));
     assert!(matches!(
-        decide(Stage::TransferredSourceLinked(true)),
+        decide(Stage::TransferredSourceLinked(Ok(true))),
         Action::ReadExternalReceipt
+    ));
+    assert!(matches!(
+        decide(Stage::SourceRead(Err("read refused"))),
+        Action::ReadFailed("read refused")
+    ));
+    assert!(matches!(
+        decide(Stage::SourceLinked(Err("invalid link"))),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::TransferredSuccessor(Err("successor read refused"))),
+        Action::ReadFailed("successor read refused")
+    ));
+    assert!(matches!(
+        decide(Stage::TransferredSourceLinked(Err("invalid reverse link"))),
+        Action::Pending
+    ));
+    assert!(matches!(
+        decide(Stage::NeverReservedMint(None)),
+        Action::Pending
     ));
     let transfer = GuardResolution::TransferredTo {
         retirement: RetireLink {
@@ -104,19 +130,19 @@ fn reference_requires_the_original_settlement_evidence() {
         Action::VerifyNeverReservedMint
     ));
     assert!(matches!(
-        decide(Stage::NeverReservedMint(false)),
+        decide(Stage::NeverReservedMint(Some(None))),
         Action::Pending
     ));
     assert!(matches!(
-        decide(Stage::NeverReservedMint(true)),
+        decide(Stage::NeverReservedMint(Some(Some("mint")))),
         Action::ReadNeverReservedPrepared
     ));
     assert!(matches!(
-        decide(Stage::NeverReservedPrepared(true, None)),
+        decide(Stage::NeverReservedPrepared(Some(99), None)),
         Action::Pending
     ));
     assert!(matches!(
-        decide(Stage::NeverReservedPrepared(false, None)),
+        decide(Stage::NeverReservedPrepared(None, None)),
         Action::Settled
     ));
     let recorded = RetireLink {
@@ -124,28 +150,41 @@ fn reference_requires_the_original_settlement_evidence() {
         fence: 9,
     };
     assert!(
-        matches!(decide(Stage::NeverReservedPrepared(false, Some(&recorded))), Action::VerifyNeverReservedLink(link) if std::ptr::eq(link, &recorded))
+        matches!(decide(Stage::NeverReservedPrepared(None, Some(&recorded))), Action::VerifyNeverReservedLink(link) if std::ptr::eq(link, &recorded))
     );
     let other = RetireLink {
         op_id: "other".into(),
         fence: 9,
     };
-    let outcome = |original_fence, operation_valid, requested| {
-        decide(Stage::NeverReservedLink {
-            original_fence,
-            recorded: &recorded,
-            operation_valid,
-            requested,
-        })
+    let outcome = |original_fence, recorded: &RetireLink, requested: Option<&RetireLink>| {
+        matches!(
+            decide(Stage::NeverReservedLink {
+                original_fence,
+                recorded: (recorded.fence, recorded.op_id.as_str()),
+                requested: requested.map(|link| (link.fence, link.op_id.as_str())),
+            }),
+            Action::Settled
+        )
     };
-    assert!(matches!(outcome(8, true, Some(&recorded)), Action::Settled));
-    assert!(matches!(outcome(8, true, None), Action::Settled));
-    assert!(matches!(outcome(9, true, Some(&recorded)), Action::Pending));
-    assert!(matches!(
-        outcome(8, false, Some(&recorded)),
-        Action::Pending
-    ));
-    assert!(matches!(outcome(8, true, Some(&other)), Action::Pending));
+    let blank = RetireLink {
+        op_id: "\u{2003}".into(),
+        fence: 9,
+    };
+    let control = RetireLink {
+        op_id: "id\u{85}".into(),
+        fence: 9,
+    };
+    let spaces = RetireLink {
+        op_id: " id ".into(),
+        fence: 9,
+    };
+    assert!(outcome(8, &recorded, Some(&recorded)));
+    assert!(outcome(8, &recorded, None));
+    assert!(outcome(8, &spaces, None));
+    assert!(!outcome(9, &recorded, Some(&recorded)));
+    assert!(!outcome(8, &blank, None));
+    assert!(!outcome(8, &control, None));
+    assert!(!outcome(8, &recorded, Some(&other)));
 }
 
 #[test]
@@ -155,21 +194,31 @@ fn transferred_reference_requires_exact_scoped_destination() {
         fence: 9,
     };
     let to = SettlementAuthority {
+        resource: SettlementResource::Sandbox("same-id"),
         op_id: "retire",
         fence: 9,
         owner_id: "owner",
         sandbox_id: "sandbox",
     };
     assert!(transferred_debt_authority(Some(to), &link, None));
-    assert!(transferred_debt_authority(
+    assert!(transferred_debt_authority(Some(to), &link, Some(to)));
+    let different_kind = SettlementAuthority {
+        resource: SettlementResource::Agent("same-id"),
+        ..to
+    };
+    let different_id = SettlementAuthority {
+        resource: SettlementResource::Sandbox("other-id"),
+        ..to
+    };
+    assert!(!transferred_debt_authority(
         Some(to),
         &link,
-        Some((to, true))
+        Some(different_kind)
     ));
     assert!(!transferred_debt_authority(
         Some(to),
         &link,
-        Some((to, false))
+        Some(different_id)
     ));
     assert!(!transferred_debt_authority(None, &link, None));
     let wrong = SettlementAuthority { fence: 8, ..to };
@@ -189,11 +238,7 @@ fn transferred_reference_requires_exact_scoped_destination() {
             ..to
         },
     ] {
-        assert!(!transferred_debt_authority(
-            Some(to),
-            &link,
-            Some((wrong, true))
-        ));
+        assert!(!transferred_debt_authority(Some(to), &link, Some(wrong)));
     }
 }
 
@@ -228,4 +273,22 @@ fn pool_cursor_checks_every_row_until_first_pending_or_failure() {
         decide(Observation::Checked(Err("invalid settlement"))),
         Action::Refused("invalid settlement")
     ));
+}
+
+#[test]
+fn mint_key_retains_the_exact_original_sandbox_issuance() {
+    let sandbox = SettlementResource::Sandbox("same-id");
+    let agent = SettlementResource::Agent("same-id");
+    let matching = Some("issued");
+    assert_eq!(
+        outbox_mint_guard_key(sandbox, 1, matching, "issued"),
+        matching
+    );
+    assert_eq!(outbox_mint_guard_key(agent, 1, matching, "issued"), None);
+    assert_eq!(outbox_mint_guard_key(sandbox, 2, matching, "issued"), None);
+    assert_eq!(
+        outbox_mint_guard_key(sandbox, 1, Some("another"), "issued"),
+        None
+    );
+    assert_eq!(outbox_mint_guard_key(sandbox, 1, None, "issued"), None);
 }

@@ -1,7 +1,7 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
-@@ -67,3 +67,3 @@
+@@ -71,3 +71,3 @@
          Stage::SourceKey(Some(key)) => Action::ReadSource(key),
--        Stage::SourceKey(None) | Stage::SourceLinked(Some(true)) => Action::ReadResolution,
-+        Stage::SourceKey(None) | Stage::SourceLinked(Some(true) | None) => Action::ReadResolution,
-         Stage::Resolution(Some(GuardResolution::GuardClearedOnSuccess)) => {
+-        Stage::SourceKey(None) | Stage::SourceLinked(Ok(true)) => Action::ReadResolution,
++        Stage::SourceKey(None) | Stage::SourceLinked(Ok(true) | Err(_)) => Action::ReadResolution,
+         Stage::SourceRead(Ok(Some(source))) => Action::CheckSource(source),

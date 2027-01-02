@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -96,3 +96,3 @@
+     } else {
+-        key.is_none()
++        key.is_none() || (resource is Sandbox && key == observed)
+     }
