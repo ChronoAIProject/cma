@@ -138,6 +138,10 @@ fn credential_sources_preserve_binding_and_provided_receipts() {
         CredentialSource::Managed,
         receipt
     ));
+    assert!(!sandbox_credential_accepts(
+        CredentialSource::Provided(""),
+        receipt
+    ));
     let managed = RecordedCredential {
         expiry: "legacy expiry text",
         ..receipt
