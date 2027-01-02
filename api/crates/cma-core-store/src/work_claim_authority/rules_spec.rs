@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn ordinary_ledger_guard_rule(guard: LedgerMaintenanceGuard) -> bool {
+    &&& guard.field@ == "ledger_maintenance"@
+    &&& guard.operator@ == "$exists"@
+    &&& !guard.exists
+}
+
 pub open spec fn held_work_fence_rule(holder: &str, fence: u64, result: Option<i64>) -> bool {
     &&& (result is Some <==> holder@.len() != 0 && 0 < fence <= i64::MAX as u64)
     &&& (result matches Some(stored) ==> stored as int == fence as int)

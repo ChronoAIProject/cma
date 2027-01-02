@@ -5,6 +5,31 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LedgerMaintenanceGuard {
+    pub field: &'static str,
+    pub operator: &'static str,
+    pub exists: bool,
+}
+
+/// Rule — Ordinary work requires the maintenance field to be absent, including when its value would be null.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures ordinary_ledger_guard_rule(guard)))]
+pub fn ordinary_ledger_guard() -> LedgerMaintenanceGuard {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("ledger_maintenance");
+        reveal_strlit("$exists");
+    }
+    LedgerMaintenanceGuard {
+        field: LEDGER_MAINTENANCE_FIELD,
+        operator: "$exists",
+        exists: false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures held_work_fence_rule(holder, fence, result)))]
 pub fn held_work_fence(holder: &str, fence: u64) -> Option<i64> {
     if holder.is_empty() || fence == 0 || fence > i64::MAX as u64 {

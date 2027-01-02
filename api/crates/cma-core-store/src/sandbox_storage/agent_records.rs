@@ -366,13 +366,12 @@ pub fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> 
     }
 }
 
-// formal: blocked — Encode the Agent without the fields that a replacement keeps. | BSON document | Remove the id, log sequence, format and title fields from the encoded row. | agent_log_writer_commit::an_unread_source_is_never_published
+// formal: open — Encode the Agent while preserving the stored identity, log sequence, schema and title. | BSON document | sandbox_storage::agent_records::rules::agent_replacement_retained_fields and agent_title_state::mutation::rules::retained_title_fields choose the exact names to omit. | agent_records::agent_replacement_keeps_the_original_identity_sequence_and_schema
 pub fn agent_replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
     let mut document = agent_document(agent)?;
-    document.remove("_id");
-    document.remove("last_seq");
-    // Revision-only replacements must retain the durable format discriminator.
-    document.remove("document_schema_version");
+    for field in rules::agent_replacement_retained_fields() {
+        document.remove(field);
+    }
     preserve_title_fields(&mut document);
     Ok(document)
 }

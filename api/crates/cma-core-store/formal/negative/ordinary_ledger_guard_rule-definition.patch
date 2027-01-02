@@ -1,0 +1,5 @@
+--- a/src/work_claim_authority/rules_spec.rs
++++ b/src/work_claim_authority/rules_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& !guard.exists
++    &&& guard.field@ == "ledger_maintenance"@

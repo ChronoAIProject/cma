@@ -30,6 +30,29 @@ pub enum PhaseFilterRefusal {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PhaseFilterError {
+    WrongResource,
+    Integer(&'static str),
+}
+
+/// Rule — The resource refusal remains distinct from the exact out-of-range BSON field.
+#[cfg_attr(verus_keep_ghost, verus_spec(error => ensures numbered_phase_field_error_rule(refusal, error)))]
+pub fn phase_filter_field_error(refusal: PhaseFilterRefusal) -> PhaseFilterError {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("op_fence");
+        reveal_strlit("owner_epoch");
+        reveal_strlit("runtime_generation");
+    }
+    match refusal {
+        PhaseFilterRefusal::Resource => PhaseFilterError::WrongResource,
+        PhaseFilterRefusal::Fence => PhaseFilterError::Integer("op_fence"),
+        PhaseFilterRefusal::OwnerEpoch => PhaseFilterError::Integer("owner_epoch"),
+        PhaseFilterRefusal::RuntimeGeneration => PhaseFilterError::Integer("runtime_generation"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PhaseOwnerEpoch {
     Pending,
     Exact(i64),

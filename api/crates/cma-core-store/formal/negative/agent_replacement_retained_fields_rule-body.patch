@@ -1,0 +1,5 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -17,1 +17,1 @@
+-    ["_id", "last_seq", "document_schema_version"]
++    ["_id", "revision", "document_schema_version"]

@@ -164,6 +164,25 @@ fn every_query_column_group_must_match_the_decoded_agent() {
 }
 
 #[test]
+fn agent_replacement_keeps_the_original_identity_sequence_and_schema() {
+    use cma_core_store::agent_title_state::preserve_title_fields;
+    use cma_core_store::sandbox_storage::agent_records::agent_replacement_fields;
+
+    let agent = super::retained_decisions::agent();
+    let mut expected = agent_document(&agent).unwrap();
+    for retained in ["_id", "last_seq", "document_schema_version"] {
+        assert!(expected.remove(retained).is_some());
+    }
+    preserve_title_fields(&mut expected);
+    let replacement = agent_replacement_fields(&agent).unwrap();
+    assert!(replacement.iter().eq(expected.iter()));
+    assert_eq!(
+        replacement.get_i64("revision").unwrap(),
+        agent.revision as i64
+    );
+}
+
+#[test]
 fn only_the_runtime_generation_may_be_missing() {
     let agent = super::retained_decisions::agent();
     let original = agent_document(&agent).unwrap();

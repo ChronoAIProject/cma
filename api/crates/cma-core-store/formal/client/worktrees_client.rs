@@ -1,11 +1,17 @@
 use cma_core_store::worktrees::rules::{
     cas_matched_one, classify_unmatched_write, finish_page, metadata_mirrors_match, page_read_limit,
-    permits_create, permits_save, record_mirrors_match, textual_mirrors_match, worktree_lookup, WorktreeMirrors, WorktreeMiss,
-    WorktreeState,
+    permits_create, permits_save, record_mirrors_match, textual_mirrors_match, worktree_lookup,
+    worktree_retained_identity, WorktreeMirrors, WorktreeMiss, WorktreeState,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn replacement_keeps_the_worktree_identity() {
+        let field = worktree_retained_identity();
+        proof { reveal_strlit("_id"); }
+        assert(field@ == "_id"@); // checks worktree_retained_identity_rule with worktrees_client::replacement_keeps_the_worktree_identity in worktrees::worktree_bson_mirrors_preserve_identity_and_types
+    }
+
     pub fn check_initial_revision(revision: u64) {
         let allowed = permits_create(revision);
         assert(allowed ==> revision == 1);

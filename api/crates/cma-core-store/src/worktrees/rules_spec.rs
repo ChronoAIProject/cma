@@ -1,4 +1,8 @@
 verus! {
+
+pub open spec fn worktree_retained_identity_rule(field: &str) -> bool {
+    field@ == "_id"@
+}
     pub open spec fn worktree_initial_revision(revision: u64, allowed: bool) -> bool {
         allowed <==> revision as int == 1
     }
