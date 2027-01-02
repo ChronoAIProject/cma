@@ -1,5 +1,5 @@
 use cma_auth::rules::sandbox_prerequisite_rules::{
-    sandbox_access_has_text, sandbox_auth_checkpoint,
+    sandbox_auth_checkpoint,
     SandboxAuthCheckpoint::{AccessLifetime, AccessToken, AfterRefresh, BeforeRefresh, Mode, Subject},
     SandboxAuthRefusal::{SetupRequired, Unavailable},
 };
@@ -8,7 +8,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_sandbox_auth_checkpoints(
-    owner: &str, row_owner: &str, renewable: bool, access: Option<&str>,
+    owner: &str, row_owner: &str, renewable: bool,
 ) {
     let disabled = sandbox_auth_checkpoint(Mode { provider: false });
     assert(disabled == Err(Unavailable)); // checks sandbox_auth_checkpoint_result with check_sandbox_auth_checkpoints in sandbox_prerequisite::sandbox_auth_preserves_owner_and_refresh_precedence
@@ -23,10 +23,11 @@ pub fn check_sandbox_auth_checkpoints(
     assert(before == if renewable { Ok(()) } else { Err(SetupRequired) });
     let after = sandbox_auth_checkpoint(AfterRefresh { renewable });
     assert(after == if renewable { Ok(()) } else { Err(SetupRequired) });
-    let checked_access = sandbox_auth_checkpoint(AccessToken(access));
-    assert(checked_access == if sandbox_access_has_text(access) { Ok(()) } else { Err(Unavailable) });
     let absent_access = sandbox_auth_checkpoint(AccessToken(None));
-    assert(absent_access == Err(Unavailable));
+    let blank_access = sandbox_auth_checkpoint(AccessToken(Some(false)));
+    let present_access = sandbox_auth_checkpoint(AccessToken(Some(true)));
+    assert(absent_access == Err(Unavailable) && blank_access == Err(Unavailable));
+    assert(present_access is Ok);
 
     let absent = sandbox_auth_checkpoint(AccessLifetime(None));
     let equal = sandbox_auth_checkpoint(AccessLifetime(Some(0)));

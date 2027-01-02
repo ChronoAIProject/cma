@@ -1,6 +1,6 @@
 --- a/src/sandbox_prerequisite_rules_spec.rs
 +++ b/src/sandbox_prerequisite_rules_spec.rs
-@@ -14,3 +14,3 @@
+@@ -9,3 +9,3 @@
      match observed {
 -        Mode { provider } => result == if provider { Ok(()) } else { Err(Unavailable) },
 +        Mode { provider } => provider ==> result == Ok(()),

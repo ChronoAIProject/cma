@@ -42,13 +42,13 @@ fn sandbox_auth_preserves_owner_and_refresh_precedence() {
         sandbox_auth_checkpoint(AfterRefresh { renewable: true }),
         Ok(())
     );
-    for unusable in [None, Some(""), Some("\u{2003}\t")] {
+    for unusable in [None, Some(false)] {
         assert_eq!(
             sandbox_auth_checkpoint(AccessToken(unusable)),
             Err(Unavailable)
         );
     }
-    assert_eq!(sandbox_auth_checkpoint(AccessToken(Some("access"))), Ok(()));
+    assert_eq!(sandbox_auth_checkpoint(AccessToken(Some(true))), Ok(()));
     for (remaining, expected) in [
         (None, Err(Unavailable)),
         (Some(0), Err(Unavailable)),

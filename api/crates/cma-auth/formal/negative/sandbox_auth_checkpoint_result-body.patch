@@ -4,4 +4,4 @@
          AccessToken(access) => match access {
 -            None => Err(Unavailable),
 +            None => Ok(()),
-             Some(token) if nonblank(token) => Ok(()),
+             Some(true) => Ok(()),

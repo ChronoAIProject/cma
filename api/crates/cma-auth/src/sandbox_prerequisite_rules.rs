@@ -1,7 +1,6 @@
 //! Check each observation of the owner's renewable Sandbox credential.
 
 use crate::rules::browser_expiry_is_live;
-use cma_types::nonblank;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -23,7 +22,8 @@ pub enum SandboxAuthCheckpoint<'a> {
     AfterRefresh {
         renewable: bool,
     },
-    AccessToken(Option<&'a str>),
+    /// Whether the access token has text, or absence when no token is stored.
+    AccessToken(Option<bool>),
     AccessLifetime(Option<u128>),
 }
 
@@ -67,8 +67,8 @@ pub fn sandbox_auth_checkpoint(
         }
         AccessToken(access) => match access {
             None => Err(Unavailable),
-            Some(token) if nonblank(token) => Ok(()),
-            Some(_) => Err(Unavailable),
+            Some(true) => Ok(()),
+            Some(false) => Err(Unavailable),
         },
         AccessLifetime(remaining) => {
             if browser_expiry_is_live(remaining) {

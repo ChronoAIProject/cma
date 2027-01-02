@@ -25,7 +25,7 @@ impl SandboxCredentialPrerequisite for AuthState {
             expected: owner.as_str(),
             stored: state.as_ref().map(|state| state.subject.as_str()),
         })?;
-        let mut state = state.expect("admitted subject is present");
+        let mut state = state.ok_or_else(unavailable)?;
         require(BeforeRefresh {
             renewable: has_refresh_authority(&state),
         })?;
@@ -37,9 +37,9 @@ impl SandboxCredentialPrerequisite for AuthState {
             renewable: has_refresh_authority(&state),
         })?;
         let tokens = state.tokens.as_ref();
-        require(AccessToken(
-            tokens.map(|tokens| tokens.access_token.expose()),
-        ))?;
+        require(AccessToken(tokens.map(|tokens| {
+            cma_types::nonblank(tokens.access_token.expose())
+        })))?;
         let tokens = tokens.ok_or_else(unavailable)?;
         require(AccessLifetime(
             tokens
