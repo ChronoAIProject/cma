@@ -149,7 +149,7 @@ pub fn sandbox_runtime_generation<A>(
         Err(()) => return false,
         Ok(true) => {
             #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! { let ghost original = attach; }
+            ::vstd::prelude::proof_decl! { let ghost original = attach; }
             let attachment = attach();
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
