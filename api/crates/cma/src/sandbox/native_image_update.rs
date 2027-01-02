@@ -38,6 +38,7 @@ pub(crate) struct NativeImageUpdate {
     credentials: Arc<dyn SandboxCredentialController>,
     custody: Arc<MongoSandboxCredentialStore>,
     deployment: String,
+    owners: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
 }
 
 pub(in crate::sandbox) struct ImageUpdateReceipt {
@@ -141,7 +142,16 @@ impl NativeImageUpdate {
             credentials,
             custody,
             deployment,
+            owners: None,
         }
+    }
+
+    pub(super) fn with_agent_owners(
+        mut self,
+        owners: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
+    ) -> Self {
+        self.owners = owners;
+        self
     }
 
     pub(in crate::sandbox) async fn execute_target(

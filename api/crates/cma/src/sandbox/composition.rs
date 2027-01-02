@@ -349,7 +349,8 @@ impl SandboxLifecycleComposition {
             dependencies.credentials.clone(),
             dependencies.credential_store.clone(),
             config.deployment_id.clone(),
-        );
+        )
+        .with_agent_owners(config.ownership.clone());
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
             config.deployment_id,

@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -17,3 +17,3 @@
+                     && (forall|index: int| 0 <= index < retained.len() ==> (#[trigger] retained[index])@ != slot@);
+-                if exact { result is DeletedAgent } else { result is ConflictingAgent }
++                if exact { result is DeletedAgent } else { result is ConflictingAgent || result is DeletedAgent }
+             },

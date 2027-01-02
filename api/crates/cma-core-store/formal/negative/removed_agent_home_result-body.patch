@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -34,3 +34,3 @@
+                 && home == expected_home
+-                && !contains_text(retained, retained.len(), slot) =>
++                =>
+         {

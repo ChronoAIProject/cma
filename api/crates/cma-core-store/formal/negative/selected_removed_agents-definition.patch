@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -80,3 +80,3 @@
+             && exact_positions(markers, markers.len() as int, positions@),
+-        None => !valid_markers(markers, markers.len() as int),
++        None => true,
+     }

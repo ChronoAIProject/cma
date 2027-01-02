@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -177,3 +177,3 @@
+     }
+-    if prior.boot == receiver.boot && prior.generation == receiver.generation {
++    if prior.generation == receiver.generation {
+         return Some((fence, false));

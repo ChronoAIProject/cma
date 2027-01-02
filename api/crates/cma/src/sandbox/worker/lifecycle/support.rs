@@ -162,7 +162,7 @@ pub(crate) enum RetainedEffectError {
 }
 
 impl RetainedEffectError {
-    pub(super) fn phase_b(self) -> PhaseBError {
+    pub(in crate::sandbox) fn phase_b(self) -> PhaseBError {
         match self {
             Self::CustodyLost => PhaseBError::CustodyLost,
             Self::Adapter(error) => retained_phase_b_error(error),

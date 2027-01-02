@@ -4,10 +4,13 @@ use super::{adapter_error, store_error, ImageUpdateBoot, ImageUpdateReceipt, Nat
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
 };
+use crate::sandbox::worker::lifecycle::removed_agent_stops::stop_removed_agents;
 use crate::sandbox::worker::lifecycle::reopen_owned::{
     ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
 };
-use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
+use crate::sandbox::worker::lifecycle::support::{
+    retained_reopen_agent_mutations, RetainedEffectError,
+};
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
@@ -313,6 +316,17 @@ impl NativeImageUpdate {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
             Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
         }
+        stop_removed_agents(
+            &self.store,
+            self.adapter.as_ref(),
+            self.owners.as_deref(),
+            ctx,
+            &boot.runtime,
+            &batch_identity,
+            &batch,
+        )
+        .await
+        .map_err(RetainedEffectError::phase_b)?;
         let batch = with_confirmed_sandbox_receiver(
             ctx,
             &boot.runtime,
