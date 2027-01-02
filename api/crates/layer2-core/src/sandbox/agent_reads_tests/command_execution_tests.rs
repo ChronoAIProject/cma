@@ -652,3 +652,79 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake
         ));
     }
 }
+
+#[tokio::test]
+async fn t3_held_input_refuses_changed_grants_for_the_same_actor() {
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    grant(&store, ShareMode::OrgRoles).await;
+    let command = claim(&store, &agent, "admin").await;
+    let authority = access
+        .authorize_command_execution(
+            &context("admin"),
+            "selected-credential",
+            &command.receipt.envelope,
+        )
+        .await
+        .unwrap();
+    let mut changed = authority.caller().clone();
+    changed.authorization = crate::Authorization::new(
+        authority.caller().authorization.iter().chain([crate::Capability::ReadEventLog]),
+    );
+    assert_eq!(changed.subject, authority.caller().subject);
+    assert_ne!(changed.authorization, authority.caller().authorization);
+    assert!(changed.authorization.allows(crate::Capability::UseOwnSandboxes));
+    let (runtime, sends) = runtime(store.clone(), None, 0);
+    let mut service = AgentOperationService::new(store.clone(), runtime).as_ref().clone();
+    service.command_claim = Some(command.work.lease.as_ref().unwrap().claim.clone());
+    service.execution_authority = Some(authority.clone());
+
+    let result = service.execute_command(&changed, &agent.id, AgentCommand::message("input")).await;
+    assert_eq!(result.unwrap_err(), AgentOperationError::Forbidden);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent.clone()));
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+
+    let (observed, parent) = service.owned_agent(authority.caller(), &agent.id).await.unwrap();
+    assert_eq!(observed, agent);
+    assert_eq!(parent.unwrap().id, observed.sandbox_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn t3_settings_authority_precedes_execution_and_preserves_snapshot_conflict() {
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let shared = grant(&store, ShareMode::OrgRoles).await;
+    let command = claim(&store, &agent, "admin").await;
+    let execution = access
+        .authorize_command_execution(
+            &context("admin"),
+            "selected-credential",
+            &command.receipt.envelope,
+        )
+        .await
+        .unwrap();
+    let owner = context("owner");
+    let settings = access
+        .authorize_agent_settings(
+            &owner,
+            Some("selected-credential"),
+            &agent.id,
+            &agent.settings(),
+        )
+        .await
+        .unwrap();
+    let (runtime, sends) = runtime(store.clone(), None, 0);
+    let mut service = AgentOperationService::new(store.clone(), runtime).as_ref().clone();
+    service.settings_authority = Some(settings);
+    service.execution_authority = Some(execution);
+
+    let (observed, parent) = service.owned_agent(&owner.caller, &agent.id).await.unwrap();
+    assert_eq!(observed, agent);
+    assert_eq!(parent.unwrap().id, observed.sandbox_id);
+
+    share(&store, Some(shared)).await;
+    assert!(service.require_owner_authority(&owner.caller).is_ok());
+    assert_eq!(
+        service.owned_agent(&owner.caller, &agent.id).await.unwrap_err(),
+        AgentOperationError::Conflict,
+    );
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+}

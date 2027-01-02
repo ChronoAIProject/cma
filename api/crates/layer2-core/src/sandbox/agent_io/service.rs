@@ -1,6 +1,11 @@
+use cma_operation_runner::fenced_timeout::turn_input_rules::{
+    TurnCanonicalInput, TurnInputAction, TurnInputObservation, TurnInputOrder, turn_input_route,
+};
+
 use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use std::collections::BTreeMap;
 
+use crate::sandbox::task_acceptance::TaskAcceptanceIntent;
 use crate::{AgentId, Caller};
 
 use super::super::{
@@ -41,6 +46,7 @@ impl AgentOperationService {
         self.execute_input(caller, id, command, None).await
     }
 
+    // formal: blocked — Wait for the selected original command executor. | message, linear, steer, Interrupt and approval dispatch awaits | turn_input_route keeps the command and refusal order. Canonicalization and the text adapter retain their synchronous validation. | sandbox::agent_reads_tests::command_admission_tests::execution::shared_admin_executes_once_with_actual_actor_and_retained_owner
     pub(super) async fn execute_input(
         &self,
         caller: &Caller,
@@ -49,60 +55,85 @@ impl AgentOperationService {
         admitted: Option<&super::AdmittedAgentCommand>,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
         self.require_owner_authority(caller)?;
-        if command.external_event().is_some() && self.execution_authority.is_none() {
+        if let TurnInputAction::ExternalRequiresExecution =
+            turn_input_route::<(), (), (), (), ()>(TurnInputObservation::Entry {
+                external_event: command.external_event().is_some(),
+                durable_execution: self.execution_authority.is_some(),
+            })
+        {
             return Err(super::input::invalid(
                 "external events require durable command execution",
             ));
         }
-        match command.canonical()? {
-            AgentCommand::Message {
-                input,
-                order,
-                metadata,
-            } => {
-                let task_acceptance = input.task_acceptance.clone();
-                if task_acceptance.is_some() && self.command_claim.is_none() {
-                    return Err(super::input::invalid(
-                        "task acceptance requires durable admission",
-                    ));
-                }
-                let text = super::input::into_text(input)?;
-                match order {
-                    AgentInputOrder::AfterLatestTurn { .. } => Err(super::input::invalid(
-                        "conditional input requires durable admission",
-                    )),
-                    AgentInputOrder::Append | AgentInputOrder::InterruptAfterTurn { .. } => {
-                        self.execute_message(caller, id, text, metadata, task_acceptance.as_ref())
-                            .await
-                    }
-                    AgentInputOrder::AfterTurn { turn_sequence } => self
-                        .execute_linear_message(
-                            caller,
-                            id,
-                            text,
-                            turn_sequence,
-                            metadata,
-                            task_acceptance.as_ref(),
-                        )
-                        .await
-                        .map(AgentMessageOutcome::Dispatched),
-                }
+
+        type InputRead = TurnInputObservation<
+            AgentInput,
+            BTreeMap<String, String>,
+            TaskAcceptanceIntent,
+            AgentApprovalDecision,
+            AgentOperationError,
+        >;
+        type Action = TurnInputAction<
+            AgentInput,
+            BTreeMap<String, String>,
+            TaskAcceptanceIntent,
+            AgentApprovalDecision,
+            AgentOperationError,
+        >;
+
+        let selected = turn_input_route(InputRead::Canonical {
+            command: command.canonical().map(canonical_input),
+            held: self.command_claim.is_some(),
+        });
+        let selected = match selected {
+            Action::ReadMessageText(input, order, metadata, task) => {
+                turn_input_route(InputRead::MessageText {
+                    text: super::input::into_text(input),
+                    order,
+                    metadata,
+                    task,
+                })
             }
-            AgentCommand::Steer { input } => self
-                .execute_steer(caller, id, super::input::into_text(input)?)
+            Action::ReadSteerText(input) => {
+                turn_input_route(InputRead::SteerText(super::input::into_text(input)))
+            }
+            ready => ready,
+        };
+
+        match selected {
+            Action::Message(text, metadata, task) => {
+                self.execute_message(caller, id, text, metadata, task.as_ref())
+                    .await
+            }
+            Action::Linear(text, sequence, metadata, task) => self
+                .execute_linear_message(caller, id, text, sequence, metadata, task.as_ref())
                 .await
                 .map(AgentMessageOutcome::Dispatched),
-            AgentCommand::Interrupt => self
+            Action::Steer(text) => self
+                .execute_steer(caller, id, text)
+                .await
+                .map(AgentMessageOutcome::Dispatched),
+            Action::Interrupt => self
                 .execute_interrupt(caller, id, admitted)
                 .await
                 .map(AgentMessageOutcome::Dispatched),
-            AgentCommand::AnswerApproval {
-                approval_id,
-                decision,
-            } => self
+            Action::Approval(approval_id, decision) => self
                 .execute_approval(caller, id, approval_id, decision)
                 .await
                 .map(AgentMessageOutcome::Dispatched),
+            Action::Error(error) => Err(error),
+            Action::TaskRequiresClaim => Err(super::input::invalid(
+                "task acceptance requires durable admission",
+            )),
+            Action::ConditionalRequiresAdmission => Err(super::input::invalid(
+                "conditional input requires durable admission",
+            )),
+            Action::Canonicalize
+            | Action::ReadMessageText(..)
+            | Action::ReadSteerText(_)
+            | Action::ExternalRequiresExecution => {
+                unreachable!("Turn input was already canonicalized and read")
+            }
         }
     }
 
@@ -187,6 +218,45 @@ impl AgentOperationService {
             )
             .await?,
         )
+    }
+}
+
+// formal: open — Project every canonical command variant and exact order into the checked input rule. | cma_operation_runner::fenced_timeout::turn_input_rules::turn_input_route
+fn canonical_input(
+    command: AgentCommand,
+) -> TurnCanonicalInput<
+    AgentInput,
+    BTreeMap<String, String>,
+    TaskAcceptanceIntent,
+    AgentApprovalDecision,
+> {
+    match command {
+        AgentCommand::Message {
+            input,
+            order,
+            metadata,
+        } => {
+            let task = input.task_acceptance.clone();
+            let order = match order {
+                AgentInputOrder::Append => TurnInputOrder::Append,
+                AgentInputOrder::AfterTurn { turn_sequence } => {
+                    TurnInputOrder::Linear(turn_sequence)
+                }
+                AgentInputOrder::AfterLatestTurn { turn_sequence } => {
+                    TurnInputOrder::Conditional(turn_sequence)
+                }
+                AgentInputOrder::InterruptAfterTurn { turn_sequence } => {
+                    TurnInputOrder::InterruptAfter(turn_sequence)
+                }
+            };
+            TurnCanonicalInput::Message(input, order, metadata, task)
+        }
+        AgentCommand::Steer { input } => TurnCanonicalInput::Steer(input),
+        AgentCommand::Interrupt => TurnCanonicalInput::Interrupt,
+        AgentCommand::AnswerApproval {
+            approval_id,
+            decision,
+        } => TurnCanonicalInput::Approval(approval_id, decision),
     }
 }
 

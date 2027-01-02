@@ -176,3 +176,56 @@ async fn typed_control_keeps_the_existing_approval_and_dispatch_fences() {
     ));
     assert!(store.agent_log(&waiting.id, 0, 20).await.unwrap().iter().any(|entry| matches!(&entry.kind, AgentLogKind::ApprovalResolved { approval_id, decision } if approval_id == APPROVAL_ID && decision == "allow")));
 }
+
+#[tokio::test]
+async fn t3_direct_input_keeps_permission_text_and_conditional_refusal_order() {
+    use crate::sandbox::agent_io::AgentInputOrder;
+    use std::collections::BTreeMap;
+
+    let (store, service, agent, inputs) = setup(AgentStatus::Ready).await;
+    let order = AgentInputOrder::AfterLatestTurn { turn_sequence: 12 };
+    let command = |input| AgentCommand::Message {
+        input,
+        order,
+        metadata: BTreeMap::new(),
+    };
+    let unsupported = AgentInput {
+        task_acceptance: None,
+        content: vec![AgentContent::Attachment {
+            reference: AgentAttachmentReference {
+                id: "attachment-one".into(),
+                media_type: "text/plain".into(),
+                sha256: "a".repeat(64),
+                size_bytes: 12,
+            },
+        }],
+    };
+    assert_eq!(
+        service.execute_command(&unauthorized_owner(), &agent.id, command(unsupported.clone()))
+            .await.unwrap_err(),
+        AgentOperationError::Forbidden,
+    );
+    assert_eq!(
+        service.execute_command(&owner(), &agent.id, command(unsupported))
+            .await.unwrap_err(),
+        AgentOperationError::ContentUnsupported,
+    );
+    assert_eq!(
+        service.execute_command(&owner(), &agent.id, command(AgentInput::text("input")))
+            .await.unwrap_err(),
+        AgentOperationError::InvalidRequest("conditional input requires durable admission".into()),
+    );
+
+    let mut stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let revision = stopped.revision;
+    stopped.revision += 1;
+    stopped.requested_stop_reason = Some(AgentStopReason::Owner);
+    store.save_agent(revision, stopped).await.unwrap();
+    assert_eq!(
+        service.execute_command(&owner(), &agent.id, AgentCommand::message("input"))
+            .await.unwrap_err(),
+        AgentOperationError::StatusConflict { status: AgentStatus::Ready },
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+    assert!(store.agent_log(&agent.id, 0, 20).await.unwrap().is_empty());
+}
