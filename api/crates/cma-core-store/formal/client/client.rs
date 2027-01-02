@@ -848,10 +848,18 @@ mod restart_ready_custody_client;
 mod writer_evidence_key_client;
 mod source_keys_client;
 mod agent_snapshot_client;
-
+mod control_lineage_rules_client;
+mod control_publication_rules_client;
+mod control_receipts_rules_client;
 mod displaced_lease_rules_client;
+mod restart_pin_rules_client;
+mod restart_ready_rules_client;
+mod restart_rollback_rules_client;
 mod startup_claim_rules_client;
 mod startup_custody_rules_client;
+mod startup_failure_rules_client;
+mod startup_readback_rules_client;
+mod startup_ready_rules_client;
 mod startup_open_rules_client;
 
 mod writer_projection_rows_client;
@@ -1151,14 +1159,7 @@ mod checkpoint_publication_replay_client;
 mod agent_tool_attachment_admission_client;
 
 mod inherited_answers_client;
-mod startup_ready_rules_client;
-mod startup_readback_rules_client;
-mod startup_failure_rules_client;
 
-mod restart_ready_rules_client;
 
-mod restart_pin_rules_client;
 
-mod restart_rollback_rules_client;
 
-mod control_publication_rules_client;
