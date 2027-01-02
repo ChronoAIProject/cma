@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -301,3 +301,3 @@
+             if valid {
+-                step is CheckConnection
++                step is CheckConnection || step is Done
+             } else {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -582,3 +582,3 @@
+         Read::Source(false) => Step::Done(false),
+-        Read::Source(true) => Step::CheckConnection,
++        Read::Source(true) => Step::Done(true),
+         Read::Connection(valid) => Step::Done(valid),

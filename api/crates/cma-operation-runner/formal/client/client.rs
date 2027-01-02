@@ -814,3 +814,6 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "image_provider_client.rs"]
+mod image_provider_client;

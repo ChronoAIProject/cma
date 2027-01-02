@@ -26,6 +26,7 @@ pub mod restart_agent_rules;
 pub mod restart_custody_rules;
 pub mod image_update;
 pub mod image_update_rules;
+pub mod image_provider_rules;
 pub mod turn_claim_rules;
 pub mod startup_rollback_rules;
 pub mod restart_dispatch_rules;

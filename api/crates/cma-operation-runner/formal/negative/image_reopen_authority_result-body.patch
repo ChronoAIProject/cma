@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -451,3 +451,3 @@
+ ) -> Option<(C, i64)> {
+-    let (Some(current), None) = (current, pending) else {
++    let (Some(current), _) = (current, pending) else {
+         return None;
