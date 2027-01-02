@@ -11,7 +11,7 @@ impl crate::RetainedStartupPolicyControl for HostedAdapter {
         self.inspect_retained_exact(request).await
     }
 
-    // formal: blocked — Route Pod capture using the verified retained Home and the admitted boot. | agent_sandbox::pool::backend_native_proof_tests
+    // formal: blocked — Route Pod capture using the verified retained Home and the admitted boot. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn capture_retained_runtime_pod(
         &self,
         request: &RuntimeAdoptionRequest,

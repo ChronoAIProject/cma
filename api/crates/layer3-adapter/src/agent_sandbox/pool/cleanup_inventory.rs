@@ -13,31 +13,38 @@ use super::{
 };
 
 impl AgentSandboxPools {
-    // formal: blocked — Snapshot all Pods in the member namespace with no label selector. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
+    // formal: blocked — Read all Pod pages without a label selector and apply the exact membership rule to every row. | agent_sandbox::paused_receiver_tests::retained_member_inventory_keeps_alternate_names_and_the_captured_uid
     pub(in crate::agent_sandbox) async fn member_pod_uids(
         &self,
         member_uid: &str,
         captured_uid: Option<&str>,
     ) -> Result<Vec<String>> {
+        use crate::provider::retained_receiver_rules::{pod_cohort_member, PodCohortMember};
         let pods = complete(&self.pods).await?;
         let mut owned = Vec::new();
         for pod in pods {
-            if pod.namespace().as_deref() != Some(self.config.namespace.as_str()) {
-                return Err(rejected("Pod observation belongs to another namespace"));
-            }
-            if captured_uid.is_some_and(|uid| pod.metadata.uid.as_deref() == Some(uid))
-                || pod
-                    .metadata
-                    .owner_references
-                    .iter()
-                    .flatten()
-                    .any(|owner| owner.uid == member_uid)
-            {
-                owned.push(
-                    pod.uid()
-                        .filter(|uid| !uid.is_empty())
-                        .ok_or_else(|| rejected("owned Pod has no UID"))?,
-                );
+            let owners: Vec<_> = pod
+                .metadata
+                .owner_references
+                .iter()
+                .flatten()
+                .map(|owner| owner.uid.as_str())
+                .collect();
+            match pod_cohort_member(
+                pod.metadata.namespace.as_deref(),
+                &self.config.namespace,
+                pod.metadata.uid.as_deref(),
+                captured_uid,
+                member_uid,
+                &owners,
+            ) {
+                PodCohortMember::Include => {
+                    owned.push(pod.uid().ok_or_else(|| rejected("owned Pod has no UID"))?)
+                }
+                PodCohortMember::Ignore => {}
+                PodCohortMember::Invalid => {
+                    return Err(rejected("Pod observation belongs to another namespace"))
+                }
             }
         }
         Ok(owned)

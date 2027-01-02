@@ -139,6 +139,20 @@ async fn retained_workspace_stop_checks_the_captured_pod_after_backend_restart()
         .await
         .unwrap()
         .expect("capture the acknowledged original Runtime before replacement");
+    let original_routes = RuntimeBackends {
+        agent_sandbox: Some(fixture.backend.clone()),
+        opensandbox: None,
+        allocate_agent_sandbox: false,
+        routing: Arc::new(RetainedRoute),
+        home_routes: None,
+    };
+    assert_eq!(
+        original_routes
+            .capture_retained_runtime_pod(handle, previous, home, &old_boot)
+            .await
+            .unwrap(),
+        Some(captured.clone()),
+    );
     let original = pool.state.lock().unwrap().rows.remove(POD).unwrap();
     assert_eq!(captured.pod_uid, original["metadata"]["uid"]);
     let native = client(pool, false);

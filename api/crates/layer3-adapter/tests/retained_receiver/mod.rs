@@ -1,6 +1,39 @@
 use layer3_adapter::provider::retained_receiver_rules::{exact_owned_pod, replacement_observation};
 
 #[test]
+fn inventory_counts_a_captured_uid_or_any_member_owner() {
+    use layer3_adapter::provider::retained_receiver_rules::{pod_cohort_member, PodCohortMember};
+    let classify = |namespace, uid, owners: &[&str]| {
+        pod_cohort_member(namespace, "space", uid, Some("old"), "member", owners)
+    };
+    assert_eq!(
+        classify(Some("space"), Some("old"), &[]),
+        PodCohortMember::Include
+    );
+    assert_eq!(
+        classify(Some("space"), Some("new"), &["other", "member"]),
+        PodCohortMember::Include
+    );
+    assert_eq!(
+        classify(Some("space"), Some("new"), &["other"]),
+        PodCohortMember::Ignore
+    );
+    assert_eq!(
+        classify(Some("other"), Some("old"), &[]),
+        PodCohortMember::Invalid
+    );
+    assert_eq!(classify(None, Some("old"), &[]), PodCohortMember::Invalid);
+    assert_eq!(
+        classify(Some("space"), None, &["member"]),
+        PodCohortMember::Invalid
+    );
+    assert_eq!(
+        classify(Some("space"), Some(""), &[]),
+        PodCohortMember::Invalid
+    );
+}
+
+#[test]
 fn replacement_requires_a_single_owned_pod() {
     assert!(exact_owned_pod(&[], None));
     assert!(!exact_owned_pod(&["alternate-name-pod"], None));

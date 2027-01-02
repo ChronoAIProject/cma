@@ -16,6 +16,22 @@ pub fn check_owned_pod_cohort() {
     assert(!rejected);
 }
 
+pub fn check_pod_cohort_member() {
+    proof {
+        reveal_strlit("old");
+        reveal_strlit("member");
+        reveal_strlit("other");
+        reveal_strlit("space");
+    }
+    let names = ["other", "member"];
+    let captured = pod_cohort_member(Some("space"), "space", Some("old"), Some("old"), "member", &[]);
+    let owned = pod_cohort_member(Some("space"), "space", Some("other"), Some("old"), "member", &names);
+    let unrelated = pod_cohort_member(Some("space"), "space", Some("other"), Some("old"), "member", &[]);
+    let foreign = pod_cohort_member(Some("other"), "space", Some("old"), Some("old"), "member", &[]);
+    let invalid = pod_cohort_member(Some("space"), "space", None, None, "member", &names);
+    assert(captured is Include && owned is Include && unrelated is Ignore && foreign is Invalid && invalid is Invalid); // checks pod_cohort_member_rule with retained_receiver_client::check_pod_cohort_member in retained_receiver::inventory_counts_a_captured_uid_or_any_member_owner
+}
+
 pub fn check_replacement_observation() {
     proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
     let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod");

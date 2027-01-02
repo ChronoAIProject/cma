@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn pod_cohort_member_rule(
+    namespace: Option<&str>, expected_namespace: &str, uid: Option<&str>,
+    captured_uid: Option<&str>, member_uid: &str, owners: &[&str], result: PodCohortMember,
+) -> bool {
+    match (namespace, uid) {
+        (Some(namespace), Some(uid)) if namespace@ == expected_namespace@ && uid@.len() > 0 => {
+            let captured = match captured_uid { Some(captured) => captured@ == uid@, None => false };
+            let belongs = captured || exists|i: int| 0 <= i < owners@.len() && owners@[i]@ == member_uid@;
+            if belongs { result is Include } else { result is Ignore }
+        },
+        _ => result is Invalid,
+    }
+}
+
 pub open spec fn owned_pod_cohort_rule(owned: &[&str], successor: Option<&str>, result: bool) -> bool {
     match successor {
         None => result <==> owned@.len() == 0,
