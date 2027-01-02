@@ -7879,7 +7879,6 @@ items = [
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::arrays",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::markers",
     "operation_rules::delete_settlement_rules::DeletePausedEvidence::Journal::no_runtime_effects",
-    "operation_rules::delete_settlement_rules::delete_paused_journal",
 ]
 
 [[package.metadata.cma.does]]
