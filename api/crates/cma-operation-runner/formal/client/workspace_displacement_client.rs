@@ -209,4 +209,43 @@ pub fn check_workspace_replacement_stop() {
     assert(exact && !foreign && !earlier_boot); // checks workspace_replacement_stop_rule with workspace_displacement_client::check_workspace_replacement_stop in workspace_displacement::replacement_stop_matches_the_live_successor
 }
 
+pub fn check_workspace_pinned_stops() {
+    let pause = WorkspacePinnedStop { recorded_pause: true, recorded_runtime_loss: false };
+    let loss = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: true };
+    let missing = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: false };
+    let complete = workspace_pinned_stops(&[pause, loss]);
+    let first_missing = workspace_pinned_stops(&[missing, loss]);
+    let last_missing = workspace_pinned_stops(&[pause, missing]);
+    assert(complete && !first_missing && !last_missing); // checks workspace_pinned_stops_rule with workspace_displacement_client::check_workspace_pinned_stops in workspace_displacement::resume_requires_every_pinned_workspace_stop
+    let empty = workspace_pinned_stops(&[]);
+    assert(empty);
+}
+
+pub fn check_workspace_pinned_capture() {
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("old");
+        reveal_strlit("other");
+        reveal_strlit("request");
+    }
+    let pause = WorkspacePinnedCapture { recorded_pause: true, capture: None };
+    let missing = WorkspacePinnedCapture { recorded_pause: false, capture: None };
+    let old = WorkspacePinnedCapture { recorded_pause: false, capture: Some(("member", "old", "request")) };
+    let other = WorkspacePinnedCapture { recorded_pause: false, capture: Some(("member", "other", "request")) };
+    let uncaptured = workspace_pinned_capture(&[pause, missing]);
+    let conflicting = workspace_pinned_capture(&[old, other]);
+    proof {
+        reveal_with_fuel(predecessor_capture_prefix, 3);
+    }
+    assert(uncaptured == WorkspacePredecessorCapture::Unconfirmed(1) && conflicting is Conflict); // checks workspace_pinned_capture_rule with workspace_displacement_client::check_workspace_pinned_capture in workspace_displacement::resume_observes_every_unstopped_capture
+    let exact = workspace_pinned_capture(&[pause, old, old]);
+    let only_pause = workspace_pinned_capture(&[pause]);
+    let missing_after_capture = workspace_pinned_capture(&[old, missing]);
+    proof {
+        reveal_with_fuel(predecessor_capture_prefix, 4);
+    }
+    assert(exact == WorkspacePredecessorCapture::Use(1) && only_pause is Absent);
+    assert(missing_after_capture == WorkspacePredecessorCapture::Unconfirmed(1));
+}
+
 }

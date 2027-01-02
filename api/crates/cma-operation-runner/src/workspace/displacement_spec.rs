@@ -149,4 +149,49 @@ pub open spec fn workspace_replacement_stop_rule(
     }
 }
 
+pub open spec fn pinned_stop_covered(stop: WorkspacePinnedStop) -> bool {
+    stop.recorded_pause || stop.recorded_runtime_loss
+}
+
+pub open spec fn workspace_pinned_stops_rule(pins: &[WorkspacePinnedStop], covered: bool) -> bool {
+    covered <==> forall|i: int| 0 <= i < pins@.len() ==> #[trigger] pinned_stop_covered(pins@[i])
+}
+
+pub open spec fn predecessor_capture_step(
+    pins: Seq<WorkspacePinnedCapture<'_>>, index: usize, previous: WorkspacePredecessorCapture,
+) -> WorkspacePredecessorCapture {
+    use WorkspacePredecessorCapture::{Absent, Conflict, Unconfirmed, Use};
+    let pin = pins[index as int];
+    match (previous, pin.recorded_pause, pin.capture) {
+        (Absent | Use(_), false, None) => Unconfirmed(index),
+        (Absent, false, Some(_)) => Use(index),
+        (Use(first), false, Some((member, pod, digest))) => match pins[first as int].capture {
+            Some((original_member, original_pod, original_digest))
+                if (original_member@, original_pod@, original_digest@) == (member@, pod@, digest@) => Use(first),
+            _ => Conflict,
+        },
+        _ => previous,
+    }
+}
+
+pub open spec fn predecessor_capture_prefix(
+    pins: Seq<WorkspacePinnedCapture<'_>>, end: nat,
+) -> WorkspacePredecessorCapture
+    decreases end,
+{
+    if end == 0 {
+        WorkspacePredecessorCapture::Absent
+    } else {
+        predecessor_capture_step(
+            pins, (end - 1) as usize, predecessor_capture_prefix(pins, (end - 1) as nat),
+        )
+    }
+}
+
+pub open spec fn workspace_pinned_capture_rule(
+    pins: &[WorkspacePinnedCapture<'_>], result: WorkspacePredecessorCapture,
+) -> bool {
+    result == predecessor_capture_prefix(pins@, pins@.len())
+}
+
 }

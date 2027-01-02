@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -381,3 +381,3 @@
+     ))]
+-    while index < pins.len() {
++    while index < pins.len() && index == 0 {
+         let pin = pins[index];

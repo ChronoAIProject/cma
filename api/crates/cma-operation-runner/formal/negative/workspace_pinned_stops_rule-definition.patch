@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -156,3 +156,3 @@
+ pub open spec fn workspace_pinned_stops_rule(pins: &[WorkspacePinnedStop], covered: bool) -> bool {
+-    covered <==> forall|i: int| 0 <= i < pins@.len() ==> #[trigger] pinned_stop_covered(pins@[i])
++    (forall|i: int| 0 <= i < pins@.len() ==> #[trigger] pinned_stop_covered(pins@[i])) ==> covered
+ }

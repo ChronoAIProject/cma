@@ -310,3 +310,106 @@ pub fn workspace_replacement_stop(
         && observed.boot_id == current.boot_id
         && observed.home_identity == current.home_identity
 }
+
+/// The qualified facts about one Workspace pinned to the retained Runtime.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspacePinnedStop {
+    pub recorded_pause: bool,
+    pub recorded_runtime_loss: bool,
+}
+
+// Rule — A forward Resume may pass the complete set of pinned Workspaces only if every row has a qualified stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(covered => ensures workspace_pinned_stops_rule(pins, covered)))]
+pub fn workspace_pinned_stops(pins: &[WorkspacePinnedStop]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= pins@.len(),
+        forall|i: int| 0 <= i < index ==> #[trigger] pinned_stop_covered(pins@[i]),
+        decreases pins.len() - index,
+    ))]
+    while index < pins.len() {
+        let stop = pins[index];
+        if !stop.recorded_pause && !stop.recorded_runtime_loss {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!pinned_stop_covered(pins@[index as int]));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(pinned_stop_covered(pins@[index as int]));
+        }
+        index += 1;
+    }
+    true
+}
+
+/// One Workspace's qualified capture on the already matched Runtime pin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspacePinnedCapture<'a> {
+    pub recorded_pause: bool,
+    /// Member UID, Pod UID and request digest, in that order.
+    pub capture: Option<(&'a str, &'a str, &'a str)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspacePredecessorCapture {
+    Absent,
+    Use(usize),
+    Unconfirmed(usize),
+    Conflict,
+}
+
+// Rule — Every unresolved Workspace must identify the same captured predecessor Pod, in scan order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_pinned_capture_rule(pins, result)))]
+pub fn workspace_pinned_capture(
+    pins: &[WorkspacePinnedCapture<'_>],
+) -> WorkspacePredecessorCapture {
+    use WorkspacePredecessorCapture::{Absent, Conflict, Unconfirmed, Use};
+
+    let mut result = Absent;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= pins@.len(),
+        result == predecessor_capture_prefix(pins@, index as nat),
+        result matches Use(first) ==> first < index,
+        decreases pins.len() - index,
+    ))]
+    while index < pins.len() {
+        let pin = pins[index];
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost previous = result;
+        }
+        if !pin.recorded_pause {
+            result = match (result, pin.capture) {
+                (Absent | Use(_), None) => Unconfirmed(index),
+                (Absent, Some(_)) => Use(index),
+                (Use(first), Some((member, pod, digest))) => match pins[first].capture {
+                    Some((original_member, original_pod, original_digest))
+                        if original_member == member
+                            && original_pod == pod
+                            && original_digest == digest =>
+                    {
+                        Use(first)
+                    }
+                    _ => Conflict,
+                },
+                (Unconfirmed(_) | Conflict, _) => result,
+            };
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(pins@[index as int] == pin);
+            reveal_with_fuel(predecessor_capture_prefix, 2);
+            assert(result == predecessor_capture_step(pins@, index, previous));
+            assert(result == predecessor_capture_prefix(pins@, index as nat + 1));
+        }
+        index += 1;
+    }
+    result
+}

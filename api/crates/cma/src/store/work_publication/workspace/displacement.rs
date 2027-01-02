@@ -7,9 +7,10 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement, workspace_pause_stop,
-    workspace_recorded_pause, workspace_replacement_stop, workspace_runtime_loss_predecessor,
-    workspace_stop_claim_matches, workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement,
-    WorkspaceObservedParent,
+    workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
+    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_claim_matches,
+    workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
+    WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
     WorkspaceStopClaim, WorkspaceStopSource,
 };
@@ -303,7 +304,11 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     parent: &Sandbox,
-    replay: Option<(&ActiveOpLease, &layer3_adapter::RuntimeTransitionPermit, Option<&bson::Bson>)>,
+    replay: Option<(
+        &ActiveOpLease,
+        &layer3_adapter::RuntimeTransitionPermit,
+        Option<&bson::Bson>,
+    )>,
 ) -> Result<bool, LifecycleError> {
     let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
     let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
@@ -316,6 +321,7 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
         home_identity: &home.home_identity,
     };
     let mut expected_stop = None;
+    let mut stops = Vec::new();
     let mut rows = store
         .workspaces
         .find(pinned_initializations(parent, pinned)?)
@@ -329,38 +335,29 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
         .transpose()
         .map_err(LifecycleError::Driver)?
     {
-        if pinned_pause_is_recorded(&row, pinned) {
-            continue;
-        }
-        let Some((lease, permit, Some(raw))) = replay else {
-            return Ok(true);
-        };
-        if expected_stop.is_none() {
-            let Some(raw) = raw.as_document() else {
-                return Ok(true);
-            };
-            let Ok(stopped) = bson::deserialize_from_document::<ReservedRuntimeStop>(raw.clone()) else {
-                return Ok(true);
-            };
-            let expected = doc! {
-                "predecessor": bson::serialize_to_bson(&stopped.predecessor).map_err(|error| LifecycleError::Domain(corrupt(error)))?,
-                "pod": bson::serialize_to_bson(&stopped.pod).map_err(|error| LifecycleError::Domain(corrupt(error)))?,
-            };
-            if raw != &expected {
-                return Ok(true);
+        let recorded_pause = pinned_pause_is_recorded(&row, pinned);
+        let recorded_runtime_loss = if recorded_pause {
+            false
+        } else if let Some((lease, permit, Some(raw))) = replay {
+            if expected_stop.is_none() {
+                expected_stop = Some(decode_reserved_runtime_stop(parent, lease, permit, raw)?);
             }
-            let stop = runtime_loss_stop(parent, lease, &stopped.predecessor, permit, &stopped.pod)?;
-            let encoded = bson::serialize_to_document(&stop).map_err(|error| LifecycleError::Domain(corrupt(error)))?;
-            expected_stop = Some((stopped.pod, encoded));
-        }
-        let (captured, physical) = expected_stop.as_ref().ok_or_else(conflict)?;
-        if !pinned_runtime_loss_matches(&row, parent, pinned, captured, physical)
-            .map_err(LifecycleError::Domain)?
-        {
-            return Ok(true);
-        }
+            match expected_stop.as_ref().and_then(Option::as_ref) {
+                Some((captured, physical)) => {
+                    pinned_runtime_loss_matches(&row, parent, pinned, captured, physical)
+                        .map_err(LifecycleError::Domain)?
+                }
+                None => false,
+            }
+        } else {
+            false
+        };
+        stops.push(WorkspacePinnedStop {
+            recorded_pause,
+            recorded_runtime_loss,
+        });
     }
-    Ok(false)
+    Ok(!workspace_pinned_stops(&stops))
 }
 
 // formal: blocked — Read every unresolved pin against the same retained Runtime and require one common captured Pod.
@@ -386,34 +383,77 @@ pub(in crate::store) async fn runtime_loss_predecessor_pod(
         .session(&mut *session)
         .await
         .map_err(LifecycleError::Driver)?;
-    let mut common = None;
+    let mut claims = Vec::new();
+    let mut rows = store
+        .workspaces
+        .find(pinned_initializations(parent, pinned)?)
+        .projection(doc! {"_id": 1, "owner": 1, "workspace_operation_claim.originating_fence": 1, (EFFECT_TARGET): 1, (STOP): 1, (WORKSPACE_PREDECESSOR_POD): 1})
+        .session(&mut *session)
+        .await
+        .map_err(LifecycleError::Driver)?;
     while let Some(row) = rows
         .next(&mut *session)
         .await
         .transpose()
         .map_err(LifecycleError::Driver)?
     {
-        if pinned_pause_is_recorded(&row, pinned) {
-            continue;
-        }
-        let operation = row
-            .get_document(EFFECT_TARGET)
-            .ok()
-            .and_then(|target| target.get_str("operation").ok())
-            .ok_or_else(conflict)?;
-        let Some(pod) =
-            read_captured_pod(&row, operation, pinned, parent).map_err(LifecycleError::Domain)?
-        else {
-            return Err(LifecycleError::Domain(SandboxStoreError::Unavailable(
-                "Workspace predecessor Pod is unconfirmed".into(),
-            )));
+        let recorded_pause = pinned_pause_is_recorded(&row, pinned);
+        let capture = if recorded_pause {
+            Ok(None)
+        } else {
+            read_pinned_capture(&row, pinned, parent)
         };
-        if common.as_ref().is_some_and(|original| original != &pod) {
-            return Err(conflict());
-        }
-        common = Some(pod);
+        claims.push((recorded_pause, capture));
     }
-    Ok(common)
+    let pins: Vec<_> = claims
+        .iter()
+        .map(|(recorded_pause, capture)| WorkspacePinnedCapture {
+            recorded_pause: *recorded_pause,
+            capture: capture.as_ref().ok().and_then(Option::as_ref).map(|pod| {
+                (
+                    pod.member_uid.as_str(),
+                    pod.pod_uid.as_str(),
+                    pod.request_sha256.as_str(),
+                )
+            }),
+        })
+        .collect();
+    let selection = workspace_pinned_capture(&pins);
+    match selection {
+        WorkspacePredecessorCapture::Absent => Ok(None),
+        WorkspacePredecessorCapture::Conflict => Err(conflict()),
+        WorkspacePredecessorCapture::Use(index) => claims
+            .into_iter()
+            .nth(index)
+            .ok_or_else(conflict)?
+            .1
+            .map_err(LifecycleError::Domain),
+        WorkspacePredecessorCapture::Unconfirmed(index) => {
+            claims
+                .into_iter()
+                .nth(index)
+                .ok_or_else(conflict)?
+                .1
+                .map_err(LifecycleError::Domain)?;
+            Err(LifecycleError::Domain(SandboxStoreError::Unavailable(
+                "Workspace predecessor Pod is unconfirmed".into(),
+            )))
+        }
+    }
+}
+
+// formal: blocked — Read one exact capture without mistaking a malformed pin for an absent capture. | BSON | Pass the persisted operation and previously selected Runtime into the capture qualification. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+fn read_pinned_capture(
+    row: &Document,
+    pinned: WorkspaceRuntimePin<'_>,
+    parent: &Sandbox,
+) -> Result<Option<layer3_adapter::RetainedRuntimePod>, SandboxStoreError> {
+    let operation = row
+        .get_document(EFFECT_TARGET)
+        .ok()
+        .and_then(|target| target.get_str("operation").ok())
+        .ok_or(SandboxStoreError::Conflict)?;
+    read_captured_pod(row, operation, pinned, parent)
 }
 
 impl MongoSandboxStore {
@@ -444,7 +484,11 @@ pub(in crate::store) async fn retain_runtime_loss(
     captured: &layer3_adapter::RetainedRuntimePod,
 ) -> Result<(), LifecycleError> {
     let stop = runtime_loss_stop(parent, lease, predecessor, permit, captured)?;
-    if runtime_loss_predecessor_pod(store, session, parent).await?.as_ref() != Some(captured) {
+    if runtime_loss_predecessor_pod(store, session, parent)
+        .await?
+        .as_ref()
+        != Some(captured)
+    {
         return Err(LifecycleError::Domain(SandboxStoreError::Conflict));
     }
     retain_stop(store, session, parent, stop).await
@@ -455,6 +499,32 @@ pub(in crate::store) async fn retain_runtime_loss(
 struct ReservedRuntimeStop {
     predecessor: layer3_adapter::RetainedStartupPolicyPredecessor,
     pod: layer3_adapter::RetainedRuntimePod,
+}
+
+// formal: blocked — Decode the exact single reserved Runtime stop and preserve the actual permit and predecessor. | BSON | Supply the literal stored receipt to the qualified physical-stop check. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+fn decode_reserved_runtime_stop(
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    permit: &layer3_adapter::RuntimeTransitionPermit,
+    raw: &bson::Bson,
+) -> Result<Option<(layer3_adapter::RetainedRuntimePod, Document)>, LifecycleError> {
+    let Some(raw) = raw.as_document() else {
+        return Ok(None);
+    };
+    let Ok(stopped) = bson::deserialize_from_document::<ReservedRuntimeStop>(raw.clone()) else {
+        return Ok(None);
+    };
+    let expected = doc! {
+        "predecessor": bson::serialize_to_bson(&stopped.predecessor).map_err(|error| LifecycleError::Domain(corrupt(error)))?,
+        "pod": bson::serialize_to_bson(&stopped.pod).map_err(|error| LifecycleError::Domain(corrupt(error)))?,
+    };
+    if raw != &expected {
+        return Ok(None);
+    }
+    let stop = runtime_loss_stop(parent, lease, &stopped.predecessor, permit, &stopped.pod)?;
+    let encoded = bson::serialize_to_document(&stop)
+        .map_err(|error| LifecycleError::Domain(corrupt(error)))?;
+    Ok(Some((stopped.pod, encoded)))
 }
 
 // formal: blocked — Bind the stopped provider and Pod to the admitting Revive and retained Runtime. | Store aggregates | Supply the actual predecessor, member and permit to the original qualification before constructing stop evidence. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
@@ -545,7 +615,7 @@ fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> 
     };
     let physical = match &proof.stop.physical {
         PhysicalStop::Pause(pause) => recorded_pause_runtime(pause),
-        _ => None,
+        PhysicalStop::Replacement { .. } | PhysicalStop::RuntimeLoss { .. } => None,
     };
     workspace_recorded_pause(
         workspace_row_stop_claim(row),

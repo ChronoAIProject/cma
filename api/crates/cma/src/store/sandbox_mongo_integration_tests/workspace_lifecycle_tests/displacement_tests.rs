@@ -585,9 +585,9 @@ async fn pause_and_admit_revive(store: &MongoSandboxStore, parent: &Sandbox) -> 
 }
 
 async fn runtime_loss_fixture(
-    store: &MongoSandboxStore,
+    store: &Arc<MongoSandboxStore>,
     parent: &Sandbox,
-    workspace: &WorkspaceId,
+    workspace_id: &WorkspaceId,
 ) -> Sandbox {
     use layer2_core::sandbox::store::{
         SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
@@ -596,6 +596,44 @@ async fn runtime_loss_fixture(
         RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionAction,
         RuntimeTransitionPermit,
     };
+
+    // A second real pinned initialization must agree with the first. The
+    // complete scan cannot qualify Resume from a single good row.
+    let mut second = workspace(parent, "wks_second_pinned_workspace_runtime", "second");
+    second.profile.digest = layer2_core::profiles::content_digest(&second.profile.content).unwrap();
+    second.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(second.clone());
+    admission.event_at = layer2_core::now_rfc3339();
+    store.admit_workspace(admission).await.unwrap();
+    let parent_snapshot = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let parent = &parent_snapshot;
+    let (second_worker, calls) =
+        WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), parent);
+    assert!(second_worker
+        .run_one(&second.id, SystemTime::now())
+        .await
+        .unwrap());
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let second_filter = doc! {"_id": second.id.as_str()};
+    let second_row = store
+        .workspaces
+        .find_one(second_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let original_capture = second_row
+        .get_document("workspace_effect_predecessor_pod_v1")
+        .unwrap()
+        .clone();
+    let removed = store
+        .workspaces
+        .update_one(
+            second_filter.clone(),
+            doc! {"$unset": {"workspace_effect_predecessor_pod_v1": ""}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed.modified_count, 1);
 
     // This Runtime was serving under an installed receiver owner before its loss.
     let installed = store
@@ -674,12 +712,18 @@ async fn runtime_loss_fixture(
     let stored_permit = mongodb::bson::serialize_to_document(&permit).unwrap();
     let filter = doc! {"_id": reviving.id.as_str()};
     // Simulate a permit reserved by a Manager that predates Workspace stop recording.
-    store.sandboxes.update_one(
-        filter.clone(),
-        doc! {"$set": {"op_runtime_transition_permit": stored_permit}},
-    ).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_runtime_transition_permit": stored_permit}},
+        )
+        .await
+        .unwrap();
     assert!(matches!(
-        store.retained_transition_permit(&ctx, &reviving, None).await,
+        store
+            .retained_transition_permit(&ctx, &reviving, None)
+            .await,
         Err(SandboxStoreError::Unavailable(_))
     ));
     assert_waits().await;
@@ -687,14 +731,18 @@ async fn runtime_loss_fixture(
         store.read_revive_resume_replay(&ctx).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
-    store.sandboxes.update_one(
-        filter,
-        doc! {"$unset": {"op_runtime_transition_permit": ""}},
-    ).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            filter,
+            doc! {"$unset": {"op_runtime_transition_permit": ""}},
+        )
+        .await
+        .unwrap();
     let damaged_stop = store
         .workspaces
         .update_one(
-            doc! {"_id": workspace.as_str()},
+            doc! {"_id": workspace_id.as_str()},
             doc! {"$set": {"workspace_initialization_stop_v1": Bson::Null}},
         )
         .await
@@ -710,6 +758,41 @@ async fn runtime_loss_fixture(
         generation: source.provision_generation.unwrap(),
         journal_recovery: false,
     };
+    assert!(matches!(
+        store.observe_workspace_predecessor_pod(&reviving).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    let restored = store
+        .workspaces
+        .update_one(
+            second_filter.clone(),
+            doc! {"$set": {"workspace_effect_predecessor_pod_v1": original_capture.clone()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
+    let changed = store
+        .workspaces
+        .update_one(
+            second_filter.clone(),
+            doc! {"$set": {"workspace_effect_predecessor_pod_v1.pod.pod_uid": "different-pod"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+    assert_eq!(
+        store.observe_workspace_predecessor_pod(&reviving).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let restored = store
+        .workspaces
+        .update_one(
+            second_filter.clone(),
+            doc! {"$set": {"workspace_effect_predecessor_pod_v1": original_capture}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
     let captured = store
         .observe_workspace_predecessor_pod(&reviving)
         .await
@@ -719,7 +802,7 @@ async fn runtime_loss_fixture(
     let foreign = store
         .workspaces
         .update_one(
-            doc! {"_id": workspace.as_str()},
+            doc! {"_id": workspace_id.as_str()},
             doc! {"$set": {(member): "foreign-provider-member"}},
         )
         .await
@@ -732,7 +815,7 @@ async fn runtime_loss_fixture(
     let restored = store
         .workspaces
         .update_one(
-            doc! {"_id": workspace.as_str()},
+            doc! {"_id": workspace_id.as_str()},
             doc! {"$set": {(member): &captured.member_uid}},
         )
         .await
@@ -746,13 +829,52 @@ async fn runtime_loss_fixture(
         Confirmed::Applied(Some(permit.clone()))
     );
     assert_eq!(
-        store.retained_transition_permit(&ctx, &reviving, None).await.unwrap(),
+        store
+            .retained_transition_permit(&ctx, &reviving, None)
+            .await
+            .unwrap(),
         Confirmed::Replayed(Some(permit.clone()))
     );
-    assert_eq!(store.read_revive_resume_replay(&ctx).await.unwrap(), Some(permit));
+    // A replay must also read all rows after the reservation has committed.
+    let second_row = store
+        .workspaces
+        .find_one(second_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let qualified_stop = second_row
+        .get_document("workspace_initialization_stop_v1")
+        .unwrap()
+        .clone();
+    let changed = store
+        .workspaces
+        .update_one(
+            second_filter.clone(),
+            doc! {"$unset": {"workspace_initialization_stop_v1": ""}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+    assert!(matches!(
+        store.read_revive_resume_replay(&ctx).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    let restored = store
+        .workspaces
+        .update_one(
+            second_filter,
+            doc! {"$set": {"workspace_initialization_stop_v1": qualified_stop}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
+    assert_eq!(
+        store.read_revive_resume_replay(&ctx).await.unwrap(),
+        Some(permit)
+    );
     let row = store
         .workspaces
-        .find_one(doc! {"_id": workspace.as_str()})
+        .find_one(doc! {"_id": workspace_id.as_str()})
         .await
         .unwrap()
         .unwrap();

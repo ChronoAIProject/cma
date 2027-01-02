@@ -502,3 +502,75 @@ fn native_pin_waits_for_an_exact_pod() {
         }
     }
 }
+
+#[test]
+fn resume_requires_every_pinned_workspace_stop() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_pinned_stops, WorkspacePinnedStop,
+    };
+
+    let pause = WorkspacePinnedStop {
+        recorded_pause: true,
+        recorded_runtime_loss: false,
+    };
+    let loss = WorkspacePinnedStop {
+        recorded_pause: false,
+        recorded_runtime_loss: true,
+    };
+    let missing = WorkspacePinnedStop {
+        recorded_pause: false,
+        recorded_runtime_loss: false,
+    };
+    assert!(workspace_pinned_stops(&[]));
+    assert!(workspace_pinned_stops(&[pause, loss]));
+    assert!(!workspace_pinned_stops(&[missing, loss]));
+    assert!(!workspace_pinned_stops(&[pause, missing]));
+}
+
+#[test]
+fn resume_observes_every_unstopped_capture() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_pinned_capture, WorkspacePinnedCapture, WorkspacePredecessorCapture,
+    };
+
+    let pause = WorkspacePinnedCapture {
+        recorded_pause: true,
+        capture: None,
+    };
+    let missing = WorkspacePinnedCapture {
+        recorded_pause: false,
+        capture: None,
+    };
+    let old = WorkspacePinnedCapture {
+        recorded_pause: false,
+        capture: Some(("member", "old", "request")),
+    };
+    let other = WorkspacePinnedCapture {
+        recorded_pause: false,
+        capture: Some(("member", "other", "request")),
+    };
+    assert_eq!(
+        workspace_pinned_capture(&[pause]),
+        WorkspacePredecessorCapture::Absent
+    );
+    assert_eq!(
+        workspace_pinned_capture(&[pause, missing]),
+        WorkspacePredecessorCapture::Unconfirmed(1)
+    );
+    assert_eq!(
+        workspace_pinned_capture(&[old, missing]),
+        WorkspacePredecessorCapture::Unconfirmed(1)
+    );
+    assert_eq!(
+        workspace_pinned_capture(&[old, other]),
+        WorkspacePredecessorCapture::Conflict
+    );
+    assert_eq!(
+        workspace_pinned_capture(&[other, old]),
+        WorkspacePredecessorCapture::Conflict
+    );
+    assert_eq!(
+        workspace_pinned_capture(&[pause, old, old]),
+        WorkspacePredecessorCapture::Use(1)
+    );
+}
