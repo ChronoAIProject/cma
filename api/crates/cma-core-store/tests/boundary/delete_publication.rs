@@ -1,7 +1,48 @@
+use cma_core_store::delete_publication::terminal::{
+    delete_terminal_frame, DeleteTerminalFrame, DeleteTerminalWrite,
+};
 use cma_core_store::delete_publication::{
     delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
     PurgeProvenance, PurgeReceipt, PurgeRequest,
 };
+use cma_sandbox_domain::status::AgentStatus;
+
+#[test]
+fn terminal_frame_binds_the_exact_successor_and_receipt() {
+    let at = "2027-01-02T06:00:00Z";
+    let key = "numbered-delete";
+    let finality = ("purge receipt", 11);
+    let frame = DeleteTerminalFrame {
+        status: AgentStatus::Deleted,
+        revision: 8,
+        sequence: 10,
+        settled_at: at,
+        agent_fence: 11,
+        write_fence: 11,
+        operation_id: key,
+        finality,
+    };
+    assert_eq!(
+        delete_terminal_frame(7, 9, at, 8, 11, key, finality),
+        DeleteTerminalWrite::Publish(frame)
+    );
+    assert!(matches!(
+        delete_terminal_frame(7, 9, at, 11, 8, key, finality),
+        DeleteTerminalWrite::Publish(DeleteTerminalFrame {
+            agent_fence: 11,
+            write_fence: 8,
+            ..
+        }),
+    ));
+    assert_eq!(
+        delete_terminal_frame(u64::MAX, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::RevisionExhausted,
+    );
+    assert_eq!(
+        delete_terminal_frame(7, u64::MAX, at, 8, 11, key, finality),
+        DeleteTerminalWrite::SequenceExhausted,
+    );
+}
 
 #[test]
 fn delete_predecessor_requires_the_current_unencumbered_worktree_slot() {
