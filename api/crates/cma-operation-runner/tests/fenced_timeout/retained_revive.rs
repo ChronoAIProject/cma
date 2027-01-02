@@ -63,6 +63,41 @@ fn revive_active_parent_binds_the_lease_and_successor() {
 }
 
 #[test]
+fn revive_publication_prepares_only_the_original_verified_receipt() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication;
+    use std::cell::RefCell;
+
+    let calls = RefCell::new(Vec::new());
+    assert_eq!(revive_guarded_publication(false, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Ok(33)
+    }, |_| {
+        calls.borrow_mut().push("prepare");
+        Ok(())
+    }), Err("changed credential"));
+    assert!(calls.borrow().is_empty());
+
+    assert_eq!(revive_guarded_publication(true, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Err::<u64, _>("receipt refused")
+    }, |_| {
+        calls.borrow_mut().push("prepare");
+        Ok(())
+    }), Err("receipt refused"));
+    assert_eq!(*calls.borrow(), ["verify"]);
+    calls.borrow_mut().clear();
+
+    assert_eq!(revive_guarded_publication(true, "changed credential", || {
+        calls.borrow_mut().push("verify");
+        Ok(33)
+    }, |receipt| {
+        calls.borrow_mut().push("prepare");
+        Ok((receipt, "exact successor"))
+    }), Ok((33, "exact successor")));
+    assert_eq!(*calls.borrow(), ["verify", "prepare"]);
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,

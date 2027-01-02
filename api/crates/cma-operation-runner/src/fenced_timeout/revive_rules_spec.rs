@@ -257,6 +257,36 @@ pub open spec fn revive_publication_credential_result<'a, C, F: FnOnce(&'a C, &'
     allowed <==> same.ensures((stored, prepared), true) && renewal == dispatched
 }
 
+#[verifier::prophetic]
+pub open spec fn revive_guarded_publication_one_answer<V, M, E, F, G>(
+    credential_matches: bool, verify: F, prepare: G,
+) -> bool
+    where F: FnOnce() -> Result<V, E>, G: FnOnce(V) -> Result<M, E>,
+{
+    credential_matches ==> {
+        &&& verify.requires(())
+        &&& (forall|a, b| verify.ensures((), a) && verify.ensures((), b) ==> a == b)
+        &&& (forall|verified: V| verify.ensures((), Ok(verified)) ==> (
+            prepare.requires((verified,))
+                && (forall|a, b| prepare.ensures((verified,), a) && prepare.ensures((verified,), b) ==> a == b)
+        ))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_guarded_publication_rule<V, M, E, F, G>(
+    credential_matches: bool, conflict: E, verify: F, prepare: G, result: Result<M, E>,
+) -> bool
+    where F: FnOnce() -> Result<V, E>, G: FnOnce(V) -> Result<M, E>,
+{
+    if credential_matches {
+        ||| exists|error: E| verify.ensures((), Err(error)) && result == Err(error)
+        ||| exists|verified: V| verify.ensures((), Ok(verified)) && prepare.ensures((verified,), result)
+    } else {
+        result == Err(conflict)
+    }
+}
+
 pub open spec fn revive_renewal_result(
     stored: Option<u64>, dispatched: Option<u64>, accepted: bool,
 ) -> bool {

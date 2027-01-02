@@ -1112,6 +1112,28 @@ pub fn revive_publication_credential_matches<'a, C, F: FnOnce(&'a C, &'a C) -> b
     same(stored, prepared) && revive_renewal_matches(renewal, dispatched)
 }
 
+/// Rule — Refuse a changed credential before verifying the receipt, and prepare the write only for the exact verified receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires revive_guarded_publication_one_answer(credential_matches, verify, prepare),
+    ensures revive_guarded_publication_rule(credential_matches, conflict, verify, prepare, result),
+))]
+pub fn revive_guarded_publication<V, M, E, F, G>(
+    credential_matches: bool,
+    conflict: E,
+    verify: F,
+    prepare: G,
+) -> Result<M, E>
+where
+    F: FnOnce() -> Result<V, E>,
+    G: FnOnce(V) -> Result<M, E>,
+{
+    if !credential_matches {
+        return Err(conflict);
+    }
+    let verified = verify()?;
+    prepare(verified)
+}
+
 // Rule — An image update can follow a confirmed publication unless its mutation explicitly has no pending update. An absent mutation observation requires checking the committed row.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_image_update_followup_result(published, pending_update, result)))]
 pub fn revive_continues_image_update(

@@ -1,7 +1,9 @@
 //! Publish a verified same-image Revive batch, then continue the image update
 //! that Op 7 retained for its Active row.
 
-use cma_operation_runner::fenced_timeout::revive_rules::revive_publication_credential_matches;
+use cma_operation_runner::fenced_timeout::revive_rules::{
+    revive_guarded_publication, revive_publication_credential_matches,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 use super::super::reopen_owned::{ReopenAttempt, ReopenAuthority};
@@ -54,50 +56,54 @@ impl RetainedReviveBatch {
                     .as_ref()
                     .map(|(custody, authority)| (custody.as_ref(), authority)),
                 |current| {
-                    if !revive_publication_credential_matches(
+                    let credential_matches = revive_publication_credential_matches(
                         &current.sandbox.credential,
                         &self.credential,
                         current.credential_renewal,
                         self.renewed_credential.as_ref().map(|authority| authority.generation),
                         |stored, prepared| stored == prepared,
-                    ) {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    let authority = ReopenAuthority {
-                        lease: &current.lease,
-                        originating_fence: ctx.lease.originating_fence(),
-                        owner_epoch: ctx.owner_epoch,
-                        runtime: current.receiver,
-                        attempt: ReopenAttempt::Revive,
-                        now_ms,
-                    };
-                    let verified = self
-                        .dispatched
-                        .verify_publication(&authority, &current.runtime, &current.agents)
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                    let reopen = VerifiedReviveBatch {
-                        sandbox: current.sandbox,
-                        agents: current.agents,
-                        runtime: authority.runtime,
-                        handle: current.runtime,
-                        renewed_credential: self.renewed_credential,
-                        verified,
-                    };
-                    let mutation = reopen.prepare_publication(at)?;
-                    followup = Some(mutation.sandbox.pending_followup_update().is_some());
-                    let attachments = reopen.verified.revive_attachments(&reopen.agents);
-                    let reopen_slots = reopen
-                        .verified
-                        .outcomes()
-                        .iter()
-                        .map(|(position, _)| position.id.clone())
-                        .collect();
-                    Ok((
-                        mutation,
-                        reopen.verified.acknowledged_tombstones().to_vec(),
-                        attachments,
-                        Some(reopen_slots),
-                    ))
+                    );
+                    let prepared = revive_guarded_publication(
+                        credential_matches,
+                        SandboxStoreError::Conflict,
+                        || {
+                            let authority = ReopenAuthority {
+                                lease: &current.lease,
+                                originating_fence: ctx.lease.originating_fence(),
+                                owner_epoch: ctx.owner_epoch,
+                                runtime: current.receiver,
+                                attempt: ReopenAttempt::Revive,
+                                now_ms,
+                            };
+                            let verified = self
+                                .dispatched
+                                .verify_publication(&authority, &current.runtime, &current.agents)
+                                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                            Ok(VerifiedReviveBatch {
+                                sandbox: current.sandbox,
+                                agents: current.agents,
+                                runtime: authority.runtime,
+                                handle: current.runtime,
+                                renewed_credential: self.renewed_credential,
+                                verified,
+                            })
+                        },
+                        |reopen| {
+                            let mutation = reopen.prepare_publication(at)?;
+                            let attachments = reopen.verified.revive_attachments(&reopen.agents);
+                            let reopen_slots = reopen.verified.outcomes().iter()
+                                .map(|(position, _)| position.id.clone())
+                                .collect();
+                            Ok((
+                                mutation,
+                                reopen.verified.acknowledged_tombstones().to_vec(),
+                                attachments,
+                                Some(reopen_slots),
+                            ))
+                        },
+                    )?;
+                    followup = Some(prepared.0.sandbox.pending_followup_update().is_some());
+                    Ok(prepared)
                 },
             )
             .await?;

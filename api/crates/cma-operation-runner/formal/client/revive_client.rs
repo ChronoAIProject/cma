@@ -90,6 +90,40 @@ pub fn revive_parent_requires_exact_lease_and_new_boot(
     assert(accepted && !stale_lease && !early_time && !floor_equal); // checks revive_active_parent_rule with revive_client::revive_parent_requires_exact_lease_and_new_boot in fenced_timeout::retained_revive::revive_active_parent_binds_the_lease_and_successor
 }
 
+pub fn revive_publication_observes_only_the_reached_callbacks() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication;
+
+    let conflict = revive_guarded_publication(
+        false, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Ok(11) { Ok(11) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    let refused = revive_guarded_publication(
+        true, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Err(2) { Err(2) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    let prepared = revive_guarded_publication(
+        true, 1u64,
+        || -> (answer: Result<u64, u64>) ensures answer == Ok(11) { Ok(11) },
+        |verified: u64| -> (answer: Result<u64, u64>) ensures answer == Ok(verified) { Ok(verified) },
+    );
+    assert(conflict == Err(1) && refused == Err(2) && prepared == Ok(11)); // checks revive_guarded_publication_rule with revive_client::revive_publication_observes_only_the_reached_callbacks in fenced_timeout::retained_revive::revive_publication_prepares_only_the_original_verified_receipt
+}
+
+#[verifier::prophetic]
+proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
+    guarded: bool, conflict: E, verify: F, prepare: G, first: Result<M, E>, second: Result<M, E>,
+)
+    where F: FnOnce() -> Result<V, E>, G: FnOnce(V) -> Result<M, E>,
+    requires
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_one_answer(guarded, verify, prepare),
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_rule(guarded, conflict, verify, prepare, first),
+        cma_operation_runner::fenced_timeout::revive_rules::revive_guarded_publication_rule(guarded, conflict, verify, prepare, second),
+    ensures first == second,
+{
+}
+
 pub fn revive_publication_installs_exact_renewed_authority(authority: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_credential_publication, ReviveCredentialPublication,
