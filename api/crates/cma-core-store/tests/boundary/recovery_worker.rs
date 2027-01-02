@@ -483,12 +483,12 @@ fn only_a_new_attachment_can_carry_a_verified_control() {
         ));
         let attached = CompletedAttachment::Reattached {
             attachment: Attachment(fixture.clone()),
-            confirmation: RecoveryConfirmation {
+            confirmation: Box::new(RecoveryConfirmation {
                 operation_key: work.request.key().unwrap(),
                 target: work.target.clone(),
                 authority_fence: 1,
                 native_state: ConfirmedNativeState::Idle,
-            },
+            }),
         };
         assert_eq!(control_evidence(&runtime, &attached), verified_control);
     }
