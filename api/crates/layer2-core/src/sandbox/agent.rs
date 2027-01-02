@@ -8,7 +8,7 @@ use cma_operation_runner::agent_model_validation::{
     agent_bootstrap_allows, agent_conversation_checks, agent_conversation_identity,
     agent_operation_position, agent_prerequisite, agent_validation_queue, agent_worktree_lineage,
 };
-use cma_sandbox_domain::agent_transition::{admit_agent_failure, next_agent_revision};
+use cma_sandbox_domain::agent_transition::agent_failure_write;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -411,12 +411,15 @@ impl Agent {
         self.transition(AgentStatus::Deleting, at, None)
     }
 
-    // formal: blocked — Write the failure of a starting Agent, then its next revision. | cross-crate call | Sandbox Domain proves admit_agent_failure and next_agent_revision. A last revision is refused after the failure was written, as before. | sandbox::agent_service_tests::control::agent_control_service_delete_refuses_a_ready_agent_until_stopped
+    // formal: open — Apply the Sandbox Domain failure write, including the original
+    // partial update before revision overflow. The direct witness is agent_fail_keeps_the_preexisting_revision_refusal_order.
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
-        self.status = admit_agent_failure(self.status, &failure.class, &failure.detail)?;
+        let (status, revision) =
+            agent_failure_write(self.status, &failure.class, &failure.detail, self.revision)?;
+        self.status = status;
         self.failure = Some(failure);
         self.updated_at = at;
-        self.revision = next_agent_revision(self.revision)?;
+        self.revision = revision?;
         Ok(())
     }
 
@@ -584,3 +587,41 @@ mod tests {
 #[cfg(test)]
 #[path = "agent_model_validation_tests.rs"]
 mod model_validation_tests;
+
+#[cfg(test)]
+#[test]
+fn agent_fail_keeps_the_preexisting_revision_refusal_order() {
+    use crate::sandbox::command_test_support::agent;
+
+    let failure = TypedFailure {
+        class: "original class".into(),
+        detail: "original detail".into(),
+    };
+    let mut current = agent("agt_fail", "wkt", "wks", "sb", "owner", AgentStatus::Ready);
+    current.revision = u64::MAX;
+    let unchanged = current.clone();
+    assert_eq!(
+        current.fail(failure.clone(), "time".into()),
+        Err(SandboxModelError::invalid_value("agent.failure")),
+    );
+    assert_eq!(current, unchanged);
+
+    current.status = AgentStatus::Starting;
+    let mut expected = current.clone();
+    expected.status = AgentStatus::Failed;
+    expected.failure = Some(failure.clone());
+    expected.updated_at = "time".into();
+    assert_eq!(
+        current.fail(failure.clone(), "time".into()),
+        Err(SandboxModelError::invalid_value("agent.revision")),
+    );
+    assert_eq!(current, expected);
+
+    current.status = AgentStatus::Starting;
+    current.revision = 4;
+    assert_eq!(current.fail(failure.clone(), "later".into()), Ok(()));
+    assert_eq!(current.status, AgentStatus::Failed);
+    assert_eq!(current.revision, 5);
+    assert_eq!(current.failure, Some(failure));
+    assert_eq!(current.updated_at, "later");
+}

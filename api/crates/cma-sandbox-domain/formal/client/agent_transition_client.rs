@@ -41,4 +41,24 @@ pub fn check_agent_revision(revision: u64) {
     assert(exact); // checks agent_revision_rule with agent_transition_client::check_agent_revision in agent_transition_cases::the_last_revision_cannot_advance
 }
 
+pub fn check_agent_failure_write(class: &str, detail: &str)
+    requires has_non_whitespace(class@), has_non_whitespace(detail@),
+{
+    let refusal = agent_failure_write(AgentStatus::Ready, class, detail, u64::MAX);
+    let partial = agent_failure_write(AgentStatus::Starting, class, detail, u64::MAX);
+    let full = agent_failure_write(AgentStatus::Starting, class, detail, 7);
+    let ghost exact = refusal == Err(SandboxModelError::InvalidValue { field: "agent.failure" })
+        && partial == Ok((AgentStatus::Failed, Err(SandboxModelError::InvalidValue { field: "agent.revision" })))
+        && full == Ok((AgentStatus::Failed, Ok(8)));
+    assert(exact); // checks agent_failure_write_result as agent_failure_write_result with agent_transition_client::check_agent_failure_write in agent_transition_cases::admitted_failure_keeps_its_partial_write_on_revision_overflow
+}
+
+pub fn check_agent_work_settlement(ready_at: String) {
+    let ghost old = ready_at@;
+    let settled = agent_work_settlement::<u64>(ready_at);
+    let ghost exact = settled.ready_at@ == old && settled.attempts == 0
+        && settled.lease is None && settled.cleanup_not_before is None && settled.op_lease is None;
+    assert(exact); // checks agent_work_settlement_result as agent_work_settlement_result with agent_transition_client::check_agent_work_settlement in agent_transition_cases::settle_clears_custody_and_preserves_the_supplied_time
+}
+
 }

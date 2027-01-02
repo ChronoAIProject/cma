@@ -1,7 +1,7 @@
 //! Decide whether a starting Agent has runtime effects and how it fails.
 
-use crate::status::AgentStatus;
 use crate::SandboxModelError;
+use crate::status::AgentStatus;
 use cma_types::nonblank;
 
 #[cfg(verus_keep_ghost)]
@@ -66,5 +66,39 @@ pub fn next_agent_revision(revision: u64) -> Result<u64, SandboxModelError> {
         None => Err(SandboxModelError::InvalidValue {
             field: "agent.revision",
         }),
+    }
+}
+
+/// Rule — An invalid failure changes nothing. An admitted failure is written
+/// even when its revision cannot advance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_failure_write_result(status, class, detail, revision, result)))]
+pub fn agent_failure_write(
+    status: AgentStatus,
+    class: &str,
+    detail: &str,
+    revision: u64,
+) -> Result<(AgentStatus, Result<u64, SandboxModelError>), SandboxModelError> {
+    let failed = admit_agent_failure(status, class, detail)?;
+    Ok((failed, next_agent_revision(revision)))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentWorkSettlement<L> {
+    pub ready_at: String,
+    pub attempts: u32,
+    pub lease: Option<L>,
+    pub cleanup_not_before: Option<String>,
+    pub op_lease: Option<crate::lease::ActiveOpLease>,
+}
+
+/// Rule — Settle the work clock and release only the ordinary and numbered work custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_work_settlement_result(ready_at, result)))]
+pub fn agent_work_settlement<L>(ready_at: String) -> AgentWorkSettlement<L> {
+    AgentWorkSettlement {
+        ready_at,
+        attempts: 0,
+        lease: None,
+        cleanup_not_before: None,
+        op_lease: None,
     }
 }
