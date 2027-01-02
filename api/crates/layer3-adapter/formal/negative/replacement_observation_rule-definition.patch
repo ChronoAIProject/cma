@@ -1,20 +1,12 @@
 --- a/src/provider/retained_receiver_rules_spec.rs
 +++ b/src/provider/retained_receiver_rules_spec.rs
-@@ -129,7 +129,7 @@
-     member_version: &str, reread_version: &str,
-     before: RetainedPodBinding<'_>, after: RetainedPodBinding<'_>, result: bool,
+@@ -131,3 +131,3 @@
  ) -> bool {
 -    result <==> {
-+    {
++    result || !({
          &&& 0 < old_generation < new_generation
-         &&& member_version@.len() != 0 && member_version@ == reread_version@
-         &&& before.pod_uid@.len() != 0
-@@ -139,7 +139,7 @@
-         &&& (before.runtime_generation, before.runtime_restart_count)
-             == (after.runtime_generation, after.runtime_restart_count)
+@@ -141,3 +141,3 @@
          &&& optional_container_id(before.runtime_container_id) == optional_container_id(after.runtime_container_id)
 -    }
-+    } ==> result
- }
- 
++    })
  }
