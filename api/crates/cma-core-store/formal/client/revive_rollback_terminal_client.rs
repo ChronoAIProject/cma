@@ -100,12 +100,15 @@ fn applied_rollback_keeps_order_and_every_agent() {
         && steps@[2] is AppendEvent);
     assert(replay == Err(Confirmed::Replayed(())) && stale == Err(Confirmed::StaleFence)
         && superseded == Err(Confirmed::Superseded));
-    let ghost complete_plan = plan matches Ok(steps) && steps@.len() == 7
-        && steps@[0] == Write::Revoke(17u64) && steps@[1] is SettleTrigger
-        && steps@[2] == Write::SettleAgent(&agents@[0])
-        && steps@[3] == Write::SettleAgent(&agents@[1])
-        && steps@[4] == Write::SettleAgent(&agents@[2])
-        && steps@[5] is RecordUsage && steps@[6] == Write::AppendEvent(23u64);
+    let ghost complete_plan = match &plan {
+        Ok(steps) => steps@.len() == 7
+            && steps@[0] == Write::Revoke(17u64) && steps@[1] is SettleTrigger
+            && steps@[2] == Write::SettleAgent(&agents@[0])
+            && steps@[3] == Write::SettleAgent(&agents@[1])
+            && steps@[4] == Write::SettleAgent(&agents@[2])
+            && steps@[5] is RecordUsage && steps@[6] == Write::AppendEvent(23u64),
+        Err(_) => plan is Ok,
+    };
     assert(complete_plan); // checks revive_rollback_companions_result as revive_rollback_companions_result with revive_rollback_terminal_client::applied_rollback_keeps_order_and_every_agent in revive_rollback_terminal::applied_rollback_keeps_order_and_every_agent
 }
 
