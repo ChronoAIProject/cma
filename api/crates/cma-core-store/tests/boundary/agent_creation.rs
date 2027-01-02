@@ -14,7 +14,7 @@ use super::{
 };
 use cma_core_store::{
     agent_admission::{
-        creation::{rules::*, *},
+        creation::{rules::*, AdmissionCredit, *},
         first_command::rules::AdmissionPath,
         parent::ChildParent,
         records::{AdmissionReceipt, CreatedReceipt},
