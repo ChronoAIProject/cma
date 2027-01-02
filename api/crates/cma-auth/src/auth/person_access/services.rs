@@ -99,7 +99,7 @@ fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String>
 }
 
 impl AuthState {
-    // formal: core — Force only the same refused credential, even if a later generation retained its bytes. | access_renewal::renewal_step
+    // formal: blocked — Reread the owner before forcing a renewal, then return only a live credential. | async, MongoDB | Decided by access_renewal::renewal_step and access_renewal::renewal_source. | auth::person_access::tests::renewal_tests::a_new_generation_with_the_same_refused_credential_can_be_renewed_once
     pub async fn renew_refused_credential(
         &self,
         owner: &SubjectId,

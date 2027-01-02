@@ -143,7 +143,7 @@ pub async fn verify_with_timeout(
         .map_err(CustodyError::into_store)
 }
 
-// formal: core — Follow one usable successor under the original deadline and recheck assertion expiry after verification. | access_renewal::verification_step
+// formal: blocked — Verify once, reread the successor on changed custody and check expiry again before adopting it. | async, HTTP | Decided by access_renewal::verification_step and access_gap::recheck_handle. | auth::person_access::tests::renewal_tests::a_submission_cannot_adopt_a_successor_after_the_assertion_expires
 pub(super) async fn verify_submission(
     auth: &AuthState,
     owner: &SubjectId,
@@ -195,7 +195,7 @@ pub(super) async fn verify_submission(
     Ok(result)
 }
 
-// formal: core — Only delegated success may surface a changed credential for one recheck. | access_renewal::verification_step
+// formal: blocked — Verify the cookie before checking current custody and retaining evidence. | async, MongoDB | Decided by access_renewal::verification_step. | auth::person_access::tests::press_tests::a_job_rechecks_a_concurrently_renewed_handle_once_but_cannot_adopt_a_new_sign_in
 pub(super) async fn verify_status(
     auth: &AuthState,
     owner: &SubjectId,
@@ -243,7 +243,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     verify_cookie(auth, owner, state, budget, usage, receipt, &mut None).await
 }
 
-// formal: core — Select cookie verification, polling, refusal and delegation from owner and provider evidence. | access_renewal::verification_step
+// formal: blocked — Check the owner and live credential before provider verification and delegation. | async, HTTP | Decided by access_renewal::verification_step. | auth::person_access::tests::press_tests::only_a_signed_submission_repairs_its_refused_sign_in_during_admission
 async fn verify_cookie(
     auth: &AuthState,
     owner: &SubjectId,
