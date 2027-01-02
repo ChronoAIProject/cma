@@ -2,6 +2,38 @@
 use super::*;
 
 impl MongoAuthStore {
+    // formal: no decision — Read only the owner and the two sealed fields needed for the provider request.
+    pub(super) async fn read_erasure_binding(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
+        let Some(row) = self.subjects.clone_with_type::<Document>()
+            .find_one(doc! { "_id": owner.as_str() })
+            .projection(doc! { "_id":1, "access_binding_id":1, "access_signing_key":1 })
+            .await
+            .map_err(|_| StoreError::Unavailable("cannot read subject binding".into()))?
+        else {
+            return Ok(None);
+        };
+        let id = owner.as_str();
+        if row.get_str("_id").ok() != Some(id) {
+            return Err(StoreError::Unavailable("cannot confirm binding owner".into()));
+        }
+        if !row.contains_key("access_binding_id") && !row.contains_key("access_signing_key") {
+            return Ok(None);
+        }
+        let open = |field: &str| {
+            let malformed = || StoreError::Malformed("invalid binding envelope".into());
+            let envelope = mongodb::bson::deserialize_from_bson(row.get(field).ok_or_else(malformed)?.clone())
+                .map_err(|_| malformed())?;
+            self.cipher.open_for_erasure(SUBJECT_KIND, id.as_bytes(), field, envelope).map(SecretValue::new)
+        };
+        Ok(Some(cma_auth::AccessHandle {
+            binding_id: open("access_binding_id")?,
+            signing_key: open("access_signing_key")?,
+        }))
+    }
+
     pub(super) fn subject_to_doc(&self, state: SubjectAuthState) -> Result<SubjectDoc, StoreError> {
         state.validate()?;
         let id = state.subject.as_str().as_bytes();

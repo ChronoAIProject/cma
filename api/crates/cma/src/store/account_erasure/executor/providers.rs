@@ -33,7 +33,9 @@ pub(crate) struct IssuedKey {
 
 #[async_trait::async_trait]
 pub(crate) trait ManagedKeyAuthority: Send + Sync {
-    async fn return_access_for_erasure(&self, _owner: &SubjectId) {}
+    async fn return_access_for_erasure(&self, _owner: &SubjectId) -> Result<(), String> {
+        Err("access return unavailable".into())
+    }
     /// Every key this deployment issued for the owner, as the issuer lists
     /// them under the Sandbox's retained custody grant (the owner's grant once
     /// no Sandbox remains).
@@ -81,8 +83,8 @@ impl IssuerKeyAuthority {
 
 #[async_trait::async_trait]
 impl ManagedKeyAuthority for IssuerKeyAuthority {
-    async fn return_access_for_erasure(&self, owner: &SubjectId) {
-        self.grants.return_access_for_erasure(owner).await;
+    async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
+        self.grants.return_access_for_erasure(owner).await
     }
 
     async fn issued_keys(

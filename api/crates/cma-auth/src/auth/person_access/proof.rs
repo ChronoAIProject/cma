@@ -33,9 +33,10 @@ pub(in crate::auth) fn sign(
     endpoint: &Url,
 ) -> Result<HeaderValue, StoreError> {
     let rng = SystemRandom::new();
-    let der = Zeroizing::new(BASE64.decode(key.expose()).map_err(|_| unavailable())?);
+    let malformed = || StoreError::Malformed("invalid binding signing key".into());
+    let der = Zeroizing::new(BASE64.decode(key.expose()).map_err(|_| malformed())?);
     let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng)
-        .map_err(|_| unavailable())?;
+        .map_err(|_| malformed())?;
     // ring exports the uncompressed P-256 point as 0x04 followed by X and Y.
     let point = pair.public_key().as_ref();
     let header = json!({

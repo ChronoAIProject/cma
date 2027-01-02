@@ -429,7 +429,10 @@ async fn run(
                     .iter()
                     .any(|id| id.as_str() == Some(target.subject.as_str()))
                 {
-                    provider.return_access_for_erasure(target.subject).await;
+                    provider
+                        .return_access_for_erasure(target.subject)
+                        .await
+                        .map_err(Error::Store)?;
                 }
             }
         }

@@ -20,8 +20,8 @@ impl ServiceAccessOwnerTokens {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ServiceAccessOwnerTokens {
-    async fn return_access_for_erasure(&self, owner: &SubjectId) {
-        self.auth.return_access_for_erasure(owner).await;
+    async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), String> {
+        OwnerTokenSource::return_access_for_erasure(self.auth.as_ref(), owner).await
     }
 
     async fn retirement_baseline(

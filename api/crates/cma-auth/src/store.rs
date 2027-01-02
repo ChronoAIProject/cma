@@ -211,6 +211,16 @@ pub trait AuthStore: Send + Sync {
         id: &SecretDigest,
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError>;
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError>;
+    /// Read only the selected owner's binding, independently of unrelated profile fields.
+    // formal: no decision — Stores with decoded subjects project the binding directly.
+    async fn erasure_binding(&self, owner: &SubjectId) -> Result<Option<crate::AccessHandle>, StoreError> {
+        match self.subject(owner).await? {
+            Some(row) if row.subject != *owner => Err(StoreError::Unavailable("cannot confirm binding owner".into())),
+            Some(row) => Ok(row.access_handle),
+            None => Ok(None),
+        }
+    }
+
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError>;
     /// Successful login alone may replace an exact unfenced current-schema row.
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError>;

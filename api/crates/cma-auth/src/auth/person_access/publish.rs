@@ -72,7 +72,9 @@ impl AuthState {
         match unconfirmed_write(handle.binding_id.expose(), needed, read, stored) {
             UnconfirmedWrite::Leave => return Err(unavailable()),
             UnconfirmedWrite::Stored => {}
-            UnconfirmedWrite::GiveBack => super::fetch::give_back(self, handle).await,
+            UnconfirmedWrite::GiveBack => {
+                let _ = super::fetch::give_back(self, handle).await;
+            }
         }
         result
     }

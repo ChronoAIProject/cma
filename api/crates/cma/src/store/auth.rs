@@ -375,6 +375,10 @@ impl AuthStore for MongoAuthStore {
         self.delete_browser_login_record(id).await
     }
 
+    async fn erasure_binding(&self, owner: &SubjectId) -> Result<Option<cma_auth::AccessHandle>, StoreError> {
+        self.read_erasure_binding(owner).await
+    }
+
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.write_auth_subject(cma_auth::SignInSubject::Absent, state)
             .await

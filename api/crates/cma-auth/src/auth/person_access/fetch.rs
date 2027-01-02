@@ -1,7 +1,7 @@
 //! Acquire one personal binding and its first short token from the issuer.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::SubjectId;
+use layer2_core::{StoreError, SubjectId};
 use reqwest::{header, Method, Response, Url};
 use serde::Deserialize;
 use tokio::time::timeout;
@@ -49,7 +49,8 @@ fn endpoint(base: &str) -> Option<Url> {
 }
 
 // formal: no decision — One best-effort authenticated DELETE carries a fresh signature from the displaced binding.
-pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) {
+pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result<(), StoreError> {
+    let unavailable = || StoreError::Unavailable("cannot prepare binding return".into());
     let AuthMode::Provider {
         base_url,
         client_id,
@@ -57,31 +58,25 @@ pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) {
         ..
     } = &auth.mode
     else {
-        return;
+        return Err(unavailable());
     };
-    let Some(mut url) = endpoint(base_url) else {
-        return;
-    };
+    let mut url = endpoint(base_url).ok_or_else(unavailable)?;
     let id = handle.binding_id.expose();
-    if matches!(id, "" | "." | "..") {
-        return;
+    if matches!(id, "" | "." | "..") || !id.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(StoreError::Malformed("invalid binding id".into()));
     }
-    let Ok(mut segments) = url.path_segments_mut() else {
-        return;
-    };
-    segments.push(id);
-    drop(segments);
-    let Ok(signature) = proof::sign(&handle.signing_key, &Method::DELETE, &url) else {
-        return;
-    };
-    let _ = auth
+    url.path_segments_mut().map_err(|_| unavailable())?.push(id);
+    let signature = proof::sign(&handle.signing_key, &Method::DELETE, &url)?;
+    let request = auth
         .http
         .delete(auth.transport_url(url.as_str()))
         .basic_auth(client_id, Some(client_secret))
         .header("DPoP", signature)
         .timeout(crate::auth::identity_retry::DEADLINE)
-        .send()
-        .await;
+        .build()
+        .map_err(|_| unavailable())?;
+    let _ = auth.http.execute(request).await;
+    Ok(())
 }
 
 // formal: core — Reuse only the provider's applicable short refusal. One POST gets a fresh proof and a fresh key. | person_access::may_ask
@@ -286,16 +281,18 @@ pub(super) fn consent_link(link: &str) -> bool {
 }
 
 impl AuthState {
-    /// Best-effort return at the final erasure of this owner's authentication row.
-    // formal: core — Only the selected owner's complete stored binding can sign its own return. | fencing::SubjectFencing::validate
-    pub async fn return_access_for_erasure(&self, owner: &SubjectId) {
-        let Ok(Some(row)) = self.store.subject(owner).await else {
-            return;
+    /// Retry local failures before erasing the signing key. A malformed row cannot be recovered.
+    // formal: no decision — Retry a failed read or request preparation until the one transport attempt, except for permanent decoding errors.
+    pub async fn return_access_for_erasure(&self, owner: &SubjectId) -> Result<(), StoreError> {
+        let result = match self.store.erasure_binding(owner).await {
+            Ok(Some(handle)) => give_back(self, &handle).await,
+            Ok(None) => return Ok(()),
+            Err(error) => Err(error),
         };
-        if row.subject == *owner && row.validate().is_ok() {
-            if let Some(handle) = row.access_handle.as_ref() {
-                give_back(self, handle).await;
-            }
+        if matches!(result, Err(StoreError::Malformed(_))) {
+            tracing::warn!("Erasing undecodable subject access without a provider return");
+            return Ok(());
         }
+        result
     }
 }
