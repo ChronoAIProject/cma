@@ -82,4 +82,24 @@ pub open spec fn isolated_epoch_rotation_rule(
     }
 }
 
+pub open spec fn retired_reaper_runtime_rule<R, E>(
+    observed: Option<Result<R, E>>, action: ReaperRuntime<R, E>,
+) -> bool {
+    match observed {
+        None => action is Idle,
+        Some(Ok(runtime)) => action matches ReaperRuntime::Spawn(selected) && selected == runtime,
+        Some(Err(error)) => action matches ReaperRuntime::DrainWithoutWorker(original) && original == error,
+    }
+}
+
+pub open spec fn initial_factory_result_rule<T, E>(
+    observed: Option<Result<T, E>>, initial: (Option<T>, Option<E>),
+) -> bool {
+    match observed {
+        Some(Ok(epoch)) => initial == (Some(epoch), None),
+        Some(Err(error)) => initial == (None, Some(error)),
+        None => initial == (None, None),
+    }
+}
+
 }

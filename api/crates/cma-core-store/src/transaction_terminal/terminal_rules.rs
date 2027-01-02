@@ -221,3 +221,22 @@ pub fn quarantine_session_pair<'a, T>(
 ) -> bool {
     compare(retained, requested)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum QuarantineRuntime<T, R, E> {
+    NoCustody,
+    Kill(T, R),
+    RetireWithoutKill(T, E),
+}
+
+/// Rule — A current runtime can run the kill; a failed lookup keeps its error and original custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures quarantine_runtime_rule(observed, action)))]
+pub fn quarantine_runtime<T, R, E>(
+    observed: Option<(T, Result<R, E>)>,
+) -> QuarantineRuntime<T, R, E> {
+    match observed {
+        None => QuarantineRuntime::NoCustody,
+        Some((held, Ok(runtime))) => QuarantineRuntime::Kill(held, runtime),
+        Some((held, Err(error))) => QuarantineRuntime::RetireWithoutKill(held, error),
+    }
+}

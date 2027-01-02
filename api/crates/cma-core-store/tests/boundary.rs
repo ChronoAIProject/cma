@@ -1033,6 +1033,22 @@ fn isolated_checkout_uses_the_current_epoch_or_exact_successor() {
     }
 }
 
+#[test]
+fn no_runtime_reaper_keeps_the_failed_lookup() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::{
+        retired_reaper_runtime, ReaperRuntime,
+    };
+    let failure = tokio::runtime::Handle::try_current();
+    let action = retired_reaper_runtime(Some(failure));
+    assert!(
+        matches!(action, ReaperRuntime::DrainWithoutWorker(error) if error.is_missing_context())
+    );
+    assert!(matches!(
+        retired_reaper_runtime::<(), ()>(None),
+        ReaperRuntime::Idle
+    ));
+}
+
 #[tokio::test]
 async fn isolated_pool_initial_state_follows_runtime_and_factory() {
     use cma_core_store::transaction_terminal::isolated_pool::IsolatedClientPool;

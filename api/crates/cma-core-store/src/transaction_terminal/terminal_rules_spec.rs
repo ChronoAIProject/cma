@@ -110,4 +110,16 @@ pub open spec fn quarantine_session_pair_rule<'a, T, F: FnOnce(&'a T, &'a T) -> 
     compare.ensures((retained, requested), matches)
 }
 
+pub open spec fn quarantine_runtime_rule<T, R, E>(
+    observed: Option<(T, Result<R, E>)>, action: QuarantineRuntime<T, R, E>,
+) -> bool {
+    match observed {
+        None => action is NoCustody,
+        Some((held, Ok(runtime))) => action matches QuarantineRuntime::Kill(original, selected)
+            && original == held && selected == runtime,
+        Some((held, Err(error))) => action matches QuarantineRuntime::RetireWithoutKill(original, failure)
+            && original == held && failure == error,
+    }
+}
+
 }

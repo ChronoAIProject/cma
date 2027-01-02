@@ -1,15 +1,14 @@
 verus! {
 
 pub open spec fn lifecycle_settlement_route_rule(
-    token: Option<&str>, route: SettlementRoute,
+    token: StoredValue<&str>, route: SettlementRoute,
 ) -> bool {
-    &&& (route is Claimed) <==> (token is Some)
-    &&& route matches SettlementRoute::Claimed(claim) ==> token == Some(claim)
-    &&& route matches SettlementRoute::ReadPredecessor(fields) ==> {
-        &&& fields@[0]@ == "status"@
-        &&& fields@[1]@ == "op_lease"@
-        &&& fields@[2]@ == "lease_token"@
-        &&& fields@[3]@ == "lease_expires_at"@
+    match token {
+        StoredValue::Present(token) => route matches SettlementRoute::Claimed(claim) && claim@ == token@,
+        StoredValue::Absent => route matches SettlementRoute::ReadPredecessor(fields)
+            && fields@[0]@ == "status"@ && fields@[1]@ == "op_lease"@
+            && fields@[2]@ == "lease_token"@ && fields@[3]@ == "lease_expires_at"@,
+        StoredValue::Malformed => route is Refuse,
     }
 }
 

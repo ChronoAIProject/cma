@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -91,1 +91,1 @@
+-        Some(Err(error)) => action matches ReaperRuntime::DrainWithoutWorker(original) && original == error,
++        Some(Err(_)) => action is DrainWithoutWorker,

@@ -15,9 +15,10 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state,
-    isolated_source, prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan,
-    ClientSource, EpochRecord, PoolState, RetirementAccess,
+    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client,
+    initial_factory_result, initial_pool_state, isolated_source, prebuild_epoch,
+    retired_queue_plan, retired_reaper_runtime, retirement_access, rotation_plan, ClientSource,
+    EpochRecord, PoolState, ReaperRuntime, RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -44,7 +45,7 @@ struct RetiredClientReaper {
 }
 
 impl RetiredClientReaper {
-    // formal: core — Evict the oldest retired client at capacity and start a reaper only for an idle queue. | MongoDB clients and mutex | Apply both actions to the observed queue under its lock, drop after unlocking, and use the available Tokio runtime. | transaction_terminal::isolated_pool_rules::retired_queue_plan
+    // formal: open — Hold retired clients under the queue lock and distinguish a refused runtime lookup before choosing the shutdown path. | MongoDB clients, mutex and Tokio | retired_queue_plan preserves capacity and worker authority; retired_reaper_runtime preserves the exact error and the existing drain disposition. | retired_reaper_runtime_rule
     fn enqueue(self: &Arc<Self>, retired: RetiredClient) {
         let (evicted, spawn_worker) = {
             let mut state = self
@@ -67,21 +68,24 @@ impl RetiredClientReaper {
             (evicted, plan.start_worker)
         };
         drop(evicted);
-        if !spawn_worker {
-            return;
-        }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            let drained = {
-                let mut state = self
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.worker_running = false;
-                std::mem::take(&mut state.queue)
+        let runtime =
+            match retired_reaper_runtime(spawn_worker.then(tokio::runtime::Handle::try_current)) {
+                ReaperRuntime::Idle => return,
+                ReaperRuntime::Spawn(runtime) => runtime,
+                ReaperRuntime::DrainWithoutWorker(error) => {
+                    tracing::warn!(%error, "retired client shutdown worker could not start");
+                    let drained = {
+                        let mut state = self
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        state.worker_running = false;
+                        std::mem::take(&mut state.queue)
+                    };
+                    drop(drained);
+                    return;
+                }
             };
-            drop(drained);
-            return;
-        };
         let reaper = Arc::clone(self);
         runtime.spawn(async move {
             loop {
@@ -211,6 +215,63 @@ mod reaper_tests {
     }
 
     #[tokio::test]
+    async fn unavailable_reaper_runtime_drains_the_claimed_queue() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let client = Client::with_options(options).unwrap();
+        let reaper = Arc::new(RetiredClientReaper::default());
+        reaper.retired_clients.get_or_init(AtomicUsize::default);
+        let on_thread = Arc::clone(&reaper);
+        std::thread::spawn(move || {
+            assert!(tokio::runtime::Handle::try_current()
+                .unwrap_err()
+                .is_missing_context());
+            on_thread.enqueue(RetiredClient {
+                client,
+                sessions: Vec::new(),
+            });
+        })
+        .join()
+        .unwrap();
+        let state = reaper.state.lock().unwrap();
+        assert!(!state.worker_running);
+        assert!(state.queue.is_empty());
+        assert_eq!(
+            reaper.retired_clients.get().unwrap().load(Ordering::SeqCst),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn initial_factory_error_is_reported_once_before_retrying_epoch_one() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory_calls = Arc::clone(&calls);
+        let pool = IsolatedClientPool::from_factory(Arc::new(move || {
+            if factory_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(mongodb::error::Error::custom("initial factory failure"))
+            } else {
+                Client::with_options(options.clone())
+            }
+        }));
+
+        assert!(pool.uses_isolated_clients());
+        assert_eq!(pool.current_epoch(), None);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let error = pool
+            .checkout()
+            .err()
+            .expect("first checkout returns the retained error");
+        assert_eq!(error.get_custom::<&str>(), Some(&"initial factory failure"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(pool.current_epoch(), None);
+        let epoch = pool.checkout().unwrap();
+        assert_eq!(epoch.epoch(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(Arc::ptr_eq(&epoch, &pool.checkout().unwrap()));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn checkout_retries_the_same_epoch_after_a_factory_failure() {
         let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -224,9 +285,12 @@ mod reaper_tests {
         });
         let pool = IsolatedClientPool {
             source: ClientSource::Isolated(factory),
-            state: Mutex::new(PoolState {
-                current: None,
-                next_epoch: 41,
+            state: Mutex::new(IsolatedPoolState {
+                epochs: PoolState {
+                    current: None,
+                    next_epoch: 41,
+                },
+                initial_failure: None,
             }),
             reaper: Arc::new(RetiredClientReaper::default()),
             rotations: AtomicUsize::new(0),
@@ -360,22 +424,31 @@ impl Drop for IsolatedClientEpoch {
     }
 }
 
+struct IsolatedPoolState {
+    epochs: PoolState<Arc<IsolatedClientEpoch>>,
+    initial_failure: Option<mongodb::error::Error>,
+}
+
 pub struct IsolatedClientPool {
     source: ClientSource<ClientFactory, Client>,
-    state: Mutex<PoolState<Arc<IsolatedClientEpoch>>>,
+    state: Mutex<IsolatedPoolState>,
     reaper: Arc<RetiredClientReaper>,
     rotations: AtomicUsize,
 }
 
 impl IsolatedClientPool {
-    // formal: core — Prebuild only under a runtime and preserve the exact initial epoch state. | MongoDB client and Tokio runtime | Apply the prebuild decision to runtime availability and install only the original successfully built client. | transaction_terminal::isolated_pool_rules::initial_pool_state
+    // formal: no decision — Supply the original MongoDB client options to the pool factory.
     pub fn from_options(options: ClientOptions) -> Self {
         let connect = Arc::new(move || Client::with_options(options.clone()));
-        let factory: ClientFactory = connect;
+        Self::from_factory(connect)
+    }
+
+    // formal: open — Preserve the original prebuilt epoch or error while keeping the pool available to its owner. | MongoDB client and Tokio runtime | initial_factory_result and initial_pool_state preserve the original observation and exact starting epoch. | initial_factory_result_rule
+    fn from_factory(factory: ClientFactory) -> Self {
         let reaper = Arc::new(RetiredClientReaper::default());
         let epoch = prebuild_epoch(tokio::runtime::Handle::try_current().is_ok());
-        let current = epoch.and_then(|epoch| {
-            factory().ok().map(|client| {
+        let observed = epoch.map(|epoch| {
+            factory().map(|client| {
                 Arc::new(IsolatedClientEpoch::isolated(
                     epoch,
                     client,
@@ -383,9 +456,13 @@ impl IsolatedClientPool {
                 ))
             })
         });
+        let (current, initial_failure) = initial_factory_result(observed);
         Self {
             source: ClientSource::Isolated(factory),
-            state: Mutex::new(initial_pool_state(current)),
+            state: Mutex::new(IsolatedPoolState {
+                epochs: initial_pool_state(current),
+                initial_failure,
+            }),
             reaper,
             rotations: AtomicUsize::new(0),
         }
@@ -395,24 +472,30 @@ impl IsolatedClientPool {
     pub fn fallback(client: Client) -> Self {
         Self {
             source: ClientSource::Fallback(client),
-            state: Mutex::new(initial_pool_state(None)),
+            state: Mutex::new(IsolatedPoolState {
+                epochs: initial_pool_state(None),
+                initial_failure: None,
+            }),
             reaper: Arc::new(RetiredClientReaper::default()),
             rotations: AtomicUsize::new(0),
         }
     }
 
-    // formal: core — Reuse the original current epoch or build and publish the exact next epoch. | MongoDB client and mutex | Keep the current reference on a cache hit and write the planned successor only after the original factory succeeds. | transaction_terminal::isolated_pool_rules::checkout_plan
+    // formal: blocked — Deliver the original initial factory error once, then reuse or build the exact epoch. | MongoDB client and mutex | Option::take consumes the single stored failure under the same lock as checkout_plan and epoch publication. | isolated_pool_initial_state_follows_runtime_and_factory
     pub fn checkout(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match checkout_plan(state.current.as_ref(), state.next_epoch) {
+        if let Some(error) = state.initial_failure.take() {
+            return Err(error);
+        }
+        match checkout_plan(state.epochs.current.as_ref(), state.epochs.next_epoch) {
             Ok(current) => Ok(Arc::clone(current)),
             Err(plan) => {
                 let epoch = self.build_epoch(plan.replacement)?;
-                state.next_epoch = plan.next;
-                state.current = Some(Arc::clone(&epoch));
+                state.epochs.next_epoch = plan.next;
+                state.epochs.current = Some(Arc::clone(&epoch));
                 Ok(epoch)
             }
         }
@@ -420,8 +503,18 @@ impl IsolatedClientPool {
 
     /// Atomically detach `failed` from `current` and replace it with a fresh
     /// isolated `Client` if `failed` is still the active epoch.
-    // formal: core — Mark only the failed owned epoch and replace it only if it is still current. | MongoDB client and mutex | Apply retirement_access before marking and use the locked rotation plan before dropping the detached epoch. | transaction_terminal::isolated_pool_rules::rotation_plan
+    // formal: no decision — Forward the failed epoch with eager replacement.
     pub fn retire_epoch(&self, failed: &IsolatedClientEpoch) -> bool {
+        self.retire_epoch_with(failed, true)
+    }
+
+    // formal: no decision — Forward the failed epoch with replacement deferred to checkout.
+    pub(super) fn retire_epoch_without_prebuild(&self, failed: &IsolatedClientEpoch) -> bool {
+        self.retire_epoch_with(failed, false)
+    }
+
+    // formal: open — Retire the exact failed owned epoch and prebuild its replacement only when requested. | MongoDB client and mutex | Apply rotation_plan under the lock. The runtime-failure route reserves the original replacement for checkout. | isolated_epoch_rotation_rule
+    fn retire_epoch_with(&self, failed: &IsolatedClientEpoch, prebuild: bool) -> bool {
         if matches!(
             retirement_access(failed.owns_client()),
             RetirementAccess::LeaveFallback
@@ -435,24 +528,25 @@ impl IsolatedClientPool {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(rotation) = rotation_plan(
-                state.current.as_ref().map(|epoch| epoch.epoch),
+                state.epochs.current.as_ref().map(|epoch| epoch.epoch),
                 failed.epoch,
-                state.next_epoch,
+                state.epochs.next_epoch,
             ) else {
                 return false;
             };
-            let old = state.current.take();
-            state.next_epoch = rotation.next;
-            match self.build_epoch(rotation.replacement) {
-                Ok(fresh) => {
-                    state.current = Some(fresh);
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        retired_epoch = failed.epoch,
-                        "failed to prebuild replacement isolated MongoDB client; will retry on next checkout"
-                    );
+            let old = state.epochs.current.take();
+            state.epochs.next_epoch = rotation.replacement;
+            if prebuild {
+                state.epochs.next_epoch = rotation.next;
+                match self.build_epoch(rotation.replacement) {
+                    Ok(fresh) => state.epochs.current = Some(fresh),
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            retired_epoch = failed.epoch,
+                            "failed to prebuild replacement isolated MongoDB client; will retry on next checkout"
+                        );
+                    }
                 }
             }
             self.rotations.fetch_add(1, Ordering::SeqCst);
@@ -490,6 +584,7 @@ impl IsolatedClientPool {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .epochs
             .current
             .as_ref()
             .map(|epoch| epoch.epoch)

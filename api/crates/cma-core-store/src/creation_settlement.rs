@@ -7,12 +7,13 @@ use mongodb::{
 
 pub mod rules;
 use crate::creation_expiry::rules::expired_creation_settled;
+use crate::stored_value::{self, StoredNull};
 use rules::{
     lifecycle_predecessor_claim, lifecycle_settlement_route, SettlementRoute,
     StoredLifecycleExpiry, StoredLifecycleToken,
 };
 
-// formal: core — Follow the claimed or predecessor route and write on the same session. | creation_settlement::rules::lifecycle_settlement_route
+// formal: open — Refuse malformed claim coordinates before a predecessor read or write. | BSON and same-session MongoDB writes | lifecycle_settlement_route and stored_value::readable distinguish absence from corruption before the existing settlement checks. | lifecycle_settlement_route_rule
 pub async fn settle_lifecycle<E: From<mongodb::error::Error>>(
     operations: &Collection<Document>,
     session: &mut ClientSession,
@@ -30,21 +31,23 @@ pub async fn settle_lifecycle<E: From<mongodb::error::Error>>(
     claim_identity: fn(&str) -> Option<(&str, i64)>,
     invalid_status: fn(&str) -> E,
 ) -> Result<bool, E> {
-    let [status_field, lease_field, token_field, expiry_field] =
-        match lifecycle_settlement_route(filter.get_str("lease_token").ok()) {
-            SettlementRoute::Claimed(token) => {
-                return transition_claimed_outcome(
-                    operations,
-                    session,
-                    id,
-                    token,
-                    filter.clone(),
-                    update.clone(),
-                )
-                .await;
-            }
-            SettlementRoute::ReadPredecessor(fields) => fields,
-        };
+    let [status_field, lease_field, token_field, expiry_field] = match lifecycle_settlement_route(
+        stored_value::text(filter.get("lease_token"), StoredNull::IsAbsent),
+    ) {
+        SettlementRoute::Claimed(token) => {
+            return transition_claimed_outcome(
+                operations,
+                session,
+                id,
+                token,
+                filter.clone(),
+                update.clone(),
+            )
+            .await;
+        }
+        SettlementRoute::ReadPredecessor(fields) => fields,
+        SettlementRoute::Refuse => return Err(invalid_status("invalid lifecycle lease token")),
+    };
     let Some(row) = operations
         .find_one(filter.clone())
         .projection(doc! { status_field: 1, lease_field: 1, token_field: 1, expiry_field: 1 })
@@ -69,13 +72,8 @@ pub async fn settle_lifecycle<E: From<mongodb::error::Error>>(
         Bson::DateTime(_) => StoredLifecycleExpiry::Date,
         _ => StoredLifecycleExpiry::WrongType,
     };
-    let observed_lease = lease.as_document();
-    if !lifecycle_predecessor_claim(
-        observed_token,
-        observed_lease.and_then(|lease| lease.get_str("holder").ok()),
-        observed_lease.and_then(|lease| lease.get_i64("op_fence").ok()),
-        observed_expiry,
-    ) {
+    let (holder, fence) = predecessor_coordinates(&lease).map_err(invalid_status)?;
+    if !lifecycle_predecessor_claim(observed_token, holder, fence, observed_expiry) {
         return Ok(false);
     }
     let predecessor = doc! {
@@ -92,4 +90,27 @@ pub async fn settle_lifecycle<E: From<mongodb::error::Error>>(
         .session(session)
         .await?;
     Ok(expired_creation_settled(sealed.matched_count))
+}
+
+// formal: open — Decode the original predecessor holder before its fence and refuse either malformed field. | BSON | stored_value::document, text, int64 and readable retain missing and malformed as distinct inputs. | readable_value_rule
+fn predecessor_coordinates(lease: &Bson) -> Result<(Option<&str>, Option<i64>), &'static str> {
+    let lease = stored_value::readable(
+        stored_value::document(Some(lease), StoredNull::IsAbsent),
+        "invalid lifecycle operation lease",
+    )?;
+    let holder = stored_value::readable(
+        stored_value::text(
+            lease.and_then(|lease| lease.get("holder")),
+            StoredNull::IsMalformed,
+        ),
+        "invalid lifecycle lease holder",
+    )?;
+    let fence = stored_value::readable(
+        stored_value::int64(
+            lease.and_then(|lease| lease.get("op_fence")),
+            StoredNull::IsMalformed,
+        ),
+        "invalid lifecycle lease fence",
+    )?;
+    Ok((holder, fence))
 }

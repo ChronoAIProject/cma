@@ -3,9 +3,9 @@ use cma_core_store::transaction_terminal::terminal_rules::{
     guard_arming, guard_release, kill_custody, member_admitted, member_mismatched,
     quarantine_admission, quarantine_capacity, quarantine_cleanup, quarantine_drop,
     quarantine_session_pair, scoped_quarantine, terminal_drop, AmbiguousSession, CommandOutcome,
-    KillCustody, KillReply,
-    MemberAdmission, SessionRelease, TerminalDrop,
+    KillCustody, KillReply, MemberAdmission, SessionRelease, TerminalDrop,
 };
+use cma_core_store::transaction_terminal::terminal_rules::{quarantine_runtime, QuarantineRuntime};
 use vstd::prelude::*;
 
 verus! {
@@ -124,5 +124,11 @@ verus! {
         let late = quarantine_capacity(1, 10_000_000_001);
         let valid = 1 <= size && size <= 64 && 1 <= nanos && nanos <= 10_000_000_000;
         assert((valid ==> accepted == Some((size, nanos as u64))) && (!valid ==> accepted is None) && empty is None && smallest == Some((1usize, 1u64)) && middle == Some((17usize, 250_000_001u64)) && largest == Some((64usize, 10_000_000_000u64)) && overflow is None && zero is None && late is None); // checks quarantine_capacity_rule with transaction_terminal_client::a_quarantine_keeps_both_limits in transaction_terminal::a_quarantine_refuses_zero_and_keeps_the_supplied_capacity
+    }
+    pub fn a_failed_runtime_lookup_retires_the_same_custody(held: u64, runtime: u64, error: u64) {
+        let none = quarantine_runtime::<u64, u64, u64>(None);
+        let kill = quarantine_runtime::<u64, u64, u64>(Some((held, Ok(runtime))));
+        let retire = quarantine_runtime::<u64, u64, u64>(Some((held, Err(error))));
+        assert(none is NoCustody && (kill matches QuarantineRuntime::Kill(custody, chosen) && custody == held && chosen == runtime) && (retire matches QuarantineRuntime::RetireWithoutKill(custody, original) && custody == held && original == error)); // checks quarantine_runtime_rule with transaction_terminal_client::a_failed_runtime_lookup_retires_the_same_custody in transaction_terminal::unavailable_cleanup_runtime_retires_the_original_epoch
     }
 }

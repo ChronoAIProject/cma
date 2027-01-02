@@ -140,3 +140,30 @@ pub fn rotation_plan(active: Option<u64>, failed: u64, next: u64) -> Option<Epoc
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReaperRuntime<R, E> {
+    Idle,
+    Spawn(R),
+    DrainWithoutWorker(E),
+}
+
+/// Rule — Start the reaper only with a current runtime and keep the lookup error on the drain path.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retired_reaper_runtime_rule(observed, action)))]
+pub fn retired_reaper_runtime<R, E>(observed: Option<Result<R, E>>) -> ReaperRuntime<R, E> {
+    match observed {
+        None => ReaperRuntime::Idle,
+        Some(Ok(runtime)) => ReaperRuntime::Spawn(runtime),
+        Some(Err(error)) => ReaperRuntime::DrainWithoutWorker(error),
+    }
+}
+
+/// Rule — Start with the exact prebuilt epoch, retain its original failure, or defer when no prebuild ran.
+#[cfg_attr(verus_keep_ghost, verus_spec(initial => ensures initial_factory_result_rule(observed, initial)))]
+pub fn initial_factory_result<T, E>(observed: Option<Result<T, E>>) -> (Option<T>, Option<E>) {
+    match observed {
+        Some(Ok(epoch)) => (Some(epoch), None),
+        Some(Err(error)) => (None, Some(error)),
+        None => (None, None),
+    }
+}

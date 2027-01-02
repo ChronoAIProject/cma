@@ -1,6 +1,8 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state, isolated_source,
-    prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan, ClientSource,
+    checkout_plan, epoch_build_source, epoch_record, handoff_retired_client,
+    initial_factory_result, initial_pool_state, isolated_source, prebuild_epoch,
+    retired_queue_plan, retired_reaper_runtime, retirement_access, rotation_plan, ClientSource,
+    ReaperRuntime,
 };
 use vstd::prelude::*;
 
@@ -73,6 +75,20 @@ pub fn rotation_keeps_the_exact_live_epoch_and_counter(active: u64, next: u64) {
     let missing = rotation_plan(None, 2, 5);
     let max = rotation_plan(Some(3), 3, u64::MAX);
     assert((fresh matches Some(plan) && plan.replacement == next && plan.next as int == if next == u64::MAX { next as int } else { next as int + 1 }) && stale is None && missing is None && (max matches Some(plan) && plan.replacement == u64::MAX && plan.next == u64::MAX)); // checks isolated_epoch_rotation_rule with rotation_keeps_the_exact_live_epoch_and_counter in isolated_epoch_rotation_requires_live_owned_epoch
+}
+
+pub fn failed_initial_prebuild_keeps_its_original_error(epoch: u64, error: u64) {
+    let ready = initial_factory_result::<u64, u64>(Some(Ok(epoch)));
+    let failed = initial_factory_result::<u64, u64>(Some(Err(error)));
+    let deferred = initial_factory_result::<u64, u64>(None);
+    assert(ready == (Some(epoch), None) && failed == (None, Some(error)) && deferred == (None, None)); // checks initial_factory_result_rule with isolated_pool_client::failed_initial_prebuild_keeps_its_original_error in isolated_pool_initial_state_follows_runtime_and_factory
+}
+
+pub fn reaper_drains_only_after_a_failed_runtime_read(runtime: u64, error: u64) {
+    let idle = retired_reaper_runtime::<u64, u64>(None);
+    let worker = retired_reaper_runtime::<u64, u64>(Some(Ok(runtime)));
+    let failed = retired_reaper_runtime::<u64, u64>(Some(Err(error)));
+    assert(idle is Idle && (worker matches ReaperRuntime::Spawn(selected) && selected == runtime) && (failed matches ReaperRuntime::DrainWithoutWorker(original) && original == error)); // checks retired_reaper_runtime_rule with isolated_pool_client::reaper_drains_only_after_a_failed_runtime_read in no_runtime_reaper_keeps_the_failed_lookup
 }
 
 }
