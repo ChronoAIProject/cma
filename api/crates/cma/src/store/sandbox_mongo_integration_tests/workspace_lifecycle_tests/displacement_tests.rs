@@ -322,6 +322,12 @@ async fn exercise_replacement(fixture: StopFixture) {
             .await
             .unwrap();
         assert_eq!(clear.modified_count, 1);
+        // Exercise the live provider route without a historical Pause receipt.
+        let cleared = store.sandboxes.update_one(
+            doc! {"_id": successor.id.as_str()},
+            doc! {"$unset": {"op_revive_owner_stop_pause_proof": ""}},
+        ).await.unwrap();
+        assert_eq!(cleared.modified_count, 1);
         let binding = successor.runtime.as_ref().unwrap();
         let observed = layer3_adapter::RetainedRuntimeReplacement {
             member_uid: captured.member_uid.clone(),
