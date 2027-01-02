@@ -32,11 +32,11 @@ def check(enabled):
         raise SystemExit(process.returncode)
     library, = artifacts
     print("Runner library", library, flush=True)
-    source = Path(__file__).with_suffix(".rs")
+    source = Path(__file__).with_name("fixtures") / "qualification_installer.rs"
     with tempfile.TemporaryDirectory() as output:
         probe = subprocess.run([
-            "rustc", "--edition=2021", "--test", "--emit=metadata", "--error-format=json",
-            "--cfg", 'feature="qualification-hooks"', "--extern", f"cma_operation_runner={library}",
+            "rustc", "--edition=2021", "--emit=metadata", "--error-format=json",
+            "--extern", f"cma_operation_runner={library}",
             "-L", f"dependency={library.parent}", "--out-dir", output, str(source),
         ], capture_output=True, text=True)
     if enabled:
