@@ -281,9 +281,10 @@ pub fn startup_open_provenance(
         .lifecycle
         .home
         .as_ref()?
-        .attachment()?
-        .identity()
-        .ok()?;
+        .attachment();
+    let home_identity = crate::operation_rules::startup_ready_record_rules::startup_ready_decoded_record(
+        home_identity.map(|attachment| attachment.identity()),
+    )?;
     Some(MutationProvenance {
         originating_fence: claim.lease.originating_fence(),
         runtime: RuntimeIdentity {

@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -71,1 +71,1 @@
+-        Some(None) => result is Invalid,
++        Some(None) => result is Invalid || result is Missing,

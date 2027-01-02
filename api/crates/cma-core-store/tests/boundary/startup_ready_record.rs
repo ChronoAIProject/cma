@@ -117,3 +117,35 @@ fn ready_requires_one_pinned_row_before_selecting_the_log_writer() {
     assert_eq!(startup_ready_row_write(1, Some(true)), Segmented);
     assert_eq!(startup_ready_row_write(1, Some(false)), Legacy);
 }
+
+#[test]
+fn retained_ready_decode_distinguishes_a_record_from_absence_and_malformed_data() {
+    use cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_decoded_record;
+    use mongodb::bson::{Bson, doc};
+
+    let row = doc! { "open": Bson::String("recorded Open".into()), "broken": Bson::Null };
+    let decode = |field| {
+        startup_ready_decoded_record(
+            row.get(field)
+                .cloned()
+                .map(mongodb::bson::deserialize_from_bson::<String>),
+        )
+    };
+    assert_eq!(decode("open").as_deref(), Some("recorded Open"));
+    assert_eq!(decode("broken"), None);
+    assert_eq!(decode("missing"), None);
+}
+
+#[test]
+fn ready_bson_log_head_preserves_presence_width_and_sign() {
+    use cma_core_store::operation_rules::startup_readback_rules::ReadyLogHead;
+    use cma_core_store::operation_rules::startup_ready_record_rules::startup_ready_bson_log_head;
+    use mongodb::bson::{Bson, doc};
+
+    let row = doc! { "negative": Bson::Int64(-7), "int32": Bson::Int32(3), "null": Bson::Null };
+    let head = |field| startup_ready_bson_log_head(row.get(field).map(Bson::as_i64));
+    assert!(matches!(head("missing"), ReadyLogHead::Missing));
+    assert!(matches!(head("int32"), ReadyLogHead::Invalid));
+    assert!(matches!(head("null"), ReadyLogHead::Invalid));
+    assert!(matches!(head("negative"), ReadyLogHead::Recorded(-7)));
+}

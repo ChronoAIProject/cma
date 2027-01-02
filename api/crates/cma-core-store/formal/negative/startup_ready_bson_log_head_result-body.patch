@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_ready_record_rules.rs
++++ b/src/operation_rules/startup_ready_record_rules.rs
+@@ -141,1 +141,1 @@
+-        Some(None) => ReadyLogHead::Invalid,
++        Some(None) => ReadyLogHead::Missing,
