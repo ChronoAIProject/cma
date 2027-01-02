@@ -25,6 +25,37 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_publication_checks_the_exact_participant_cursor(sequence: u64, current: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence, generation: Some(8),
+    };
+    let actual = revive_participant_matches(
+        "sandbox", planned, Some(("sandbox", ReviveParticipant { sequence: current, ..planned })),
+    );
+    assert(actual <==> sequence == current); // checks revive_participant_matches_rule with revive_client::revive_publication_checks_the_exact_participant_cursor in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
+pub fn revive_publication_checks_the_final_participant_and_count() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_roster_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent", owner: "owner", workspace: "workspace", worktree: "worktree",
+        revision: 2, conversation: Some("conversation"), sequence: 7, generation: Some(8),
+    };
+    let matched = (planned, Some(("sandbox", planned)));
+    let found = revive_participant_roster_matches("sandbox", 2, &[matched, matched]);
+    let wrong_count = revive_participant_roster_matches("sandbox", 1, &[matched, matched]);
+    let missing_last = revive_participant_roster_matches("sandbox", 2, &[matched, (planned, None)]);
+    assert(found && !wrong_count && !missing_last); // checks revive_participant_roster_rule with revive_client::revive_publication_checks_the_final_participant_and_count in fenced_timeout::retained_revive::revive_publication_validates_every_participant_position
+}
+
 pub fn revive_attachment_preserves_the_whole_agent_order(first: &u64, second: &u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_reopened_roster, revive_reopened_roster_prefix,

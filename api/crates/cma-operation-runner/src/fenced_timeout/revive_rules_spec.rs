@@ -393,6 +393,36 @@ pub open spec fn revive_reopened_slot_rule<S>(
     ||| selected is None && (forall|i: int| 0 <= i < receipts.len() ==> (#[trigger] receipts[i]).0@ != requested@)
 }
 
+pub open spec fn revive_participant_relation(
+    sandbox: &str, planned: ReviveParticipant,
+    current: Option<(&str, ReviveParticipant)>,
+) -> bool {
+    current matches Some((parent, row))
+        && parent@ == sandbox@
+        && (row.id@, row.owner@, row.workspace@, row.worktree@)
+            == (planned.id@, planned.owner@, planned.workspace@, planned.worktree@)
+        && (row.revision, row.sequence, row.generation)
+            == (planned.revision, planned.sequence, planned.generation)
+        && (row.conversation matches Some(actual)
+            && planned.conversation matches Some(expected) && actual@ == expected@)
+}
+
+pub open spec fn revive_participant_matches_rule(
+    sandbox: &str, planned: ReviveParticipant,
+    current: Option<(&str, ReviveParticipant)>, accepted: bool,
+) -> bool {
+    accepted <==> revive_participant_relation(sandbox, planned, current)
+}
+
+pub open spec fn revive_participant_roster_rule(
+    sandbox: &str, paused_count: usize,
+    positions: Seq<(ReviveParticipant, Option<(&str, ReviveParticipant)>)>, accepted: bool,
+) -> bool {
+    accepted <==> (paused_count == positions.len()
+        && forall|i: int| 0 <= i < positions.len() ==>
+            revive_participant_relation(sandbox, (#[trigger] positions[i]).0, positions[i].1))
+}
+
 pub open spec fn revive_reopened_roster_prefix<S>(
     agents: Seq<&str>, receipts: Seq<(&str, Option<&S>)>, end: int,
     selected: Seq<(usize, &S)>,

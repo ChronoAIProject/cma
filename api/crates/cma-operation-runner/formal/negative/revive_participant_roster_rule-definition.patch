@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -421,3 +421,3 @@
+     accepted <==> (paused_count == positions.len()
+-        && forall|i: int| 0 <= i < positions.len() ==>
++        && forall|i: int| 0 <= i + 1 < positions.len() ==>
+             revive_participant_relation(sandbox, (#[trigger] positions[i]).0, positions[i].1))

@@ -110,6 +110,80 @@ pub fn revive_roster_index(roster: &[&str], requested: &str) -> Option<usize> {
     None
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveParticipant<'a> {
+    pub id: &'a str,
+    pub owner: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub revision: u64,
+    pub conversation: Option<&'a str>,
+    pub sequence: u64,
+    pub generation: Option<u64>,
+}
+
+// Rule — Every retained participant must still occupy the exact admitted position in this Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_participant_matches_rule(sandbox, planned, current, accepted),
+))]
+pub fn revive_participant_matches(
+    sandbox: &str,
+    planned: ReviveParticipant<'_>,
+    current: Option<(&str, ReviveParticipant<'_>)>,
+) -> bool {
+    let Some((parent, current)) = current else {
+        return false;
+    };
+    parent == sandbox
+        && current.id == planned.id
+        && current.owner == planned.owner
+        && current.workspace == planned.workspace
+        && current.worktree == planned.worktree
+        && current.revision == planned.revision
+        && match (current.conversation, planned.conversation) {
+            (Some(current), Some(planned)) => current == planned,
+            _ => false,
+        }
+        && current.sequence == planned.sequence
+        && current.generation == planned.generation
+}
+
+// Rule — Qualify the full retained receipt roster against the paused Agent map and its exact cardinality.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_participant_roster_rule(sandbox, paused_count, positions@, accepted),
+))]
+pub fn revive_participant_roster_matches(
+    sandbox: &str,
+    paused_count: usize,
+    positions: &[(ReviveParticipant<'_>, Option<(&str, ReviveParticipant<'_>)>)],
+) -> bool {
+    if paused_count != positions.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        paused_count == positions@.len(),
+        index <= positions@.len(),
+        forall|i: int| 0 <= i < index ==>
+            revive_participant_relation(sandbox, (#[trigger] positions@[i]).0, positions@[i].1),
+        decreases positions@.len() - index,
+    ))]
+    while index < positions.len() {
+        let (planned, current) = positions[index];
+        if !revive_participant_matches(sandbox, planned, current) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let position = index as int;
+                assert(!revive_participant_relation(sandbox, positions@[position].0, positions@[position].1));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 // Rule — Use the first receipt for this Agent and return only its reopened slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
     ensures revive_reopened_slot_rule(receipts@, requested, selected),

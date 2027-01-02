@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -413,3 +413,3 @@
+ ) -> bool {
+-    accepted <==> revive_participant_relation(sandbox, planned, current)
++    revive_participant_relation(sandbox, planned, current) ==> accepted
+ }

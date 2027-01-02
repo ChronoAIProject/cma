@@ -76,6 +76,47 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
 }
 
 #[test]
+fn revive_publication_validates_every_participant_position() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_participant_roster_matches, ReviveParticipant,
+    };
+
+    let planned = ReviveParticipant {
+        id: "agent",
+        owner: "owner",
+        workspace: "workspace",
+        worktree: "worktree",
+        revision: 2,
+        conversation: Some("conversation"),
+        sequence: 7,
+        generation: Some(8),
+    };
+    let matched = (planned, Some(("sandbox", planned)));
+    assert!(revive_participant_roster_matches("sandbox", 2, &[matched, matched]));
+    assert!(revive_participant_roster_matches("sandbox", 0, &[]));
+    assert!(!revive_participant_roster_matches("sandbox", 1, &[matched, matched]));
+    assert!(!revive_participant_roster_matches("sandbox", 2, &[matched, (planned, None)]));
+    assert!(!revive_participant_roster_matches(
+        "sandbox", 2, &[matched, (planned, Some(("different-sandbox", planned)))],
+    ));
+    for changed in [
+        ReviveParticipant { id: "different", ..planned },
+        ReviveParticipant { owner: "different", ..planned },
+        ReviveParticipant { workspace: "different", ..planned },
+        ReviveParticipant { worktree: "different", ..planned },
+        ReviveParticipant { revision: 3, ..planned },
+        ReviveParticipant { conversation: None, ..planned },
+        ReviveParticipant { conversation: Some("different"), ..planned },
+        ReviveParticipant { sequence: 8, ..planned },
+        ReviveParticipant { generation: Some(9), ..planned },
+    ] {
+        assert!(!revive_participant_roster_matches(
+            "sandbox", 2, &[matched, (planned, Some(("sandbox", changed)))],
+        ));
+    }
+}
+
+#[test]
 fn revive_attachment_keeps_all_reopened_agents_in_the_original_order() {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster;
 

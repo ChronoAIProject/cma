@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_roster;
+use cma_operation_runner::fenced_timeout::revive_rules::{
+    revive_participant_roster_matches, revive_reopened_roster, ReviveParticipant,
+};
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
@@ -109,14 +111,38 @@ impl DispatchedRetainedReopen {
             .filter(|agent| agent.status == AgentStatus::Paused)
             .map(|agent| (&agent.id, agent))
             .collect::<BTreeMap<_, _>>();
-        if paused.len() != outcomes.len()
-            || outcomes.iter().any(|(position, _)| {
-                paused.get(&position.id).is_none_or(|current| {
-                    current.sandbox_id.as_str() != authority.runtime.sandbox_id
-                        || !position.matches(current)
-                })
+        let positions = outcomes
+            .iter()
+            .map(|(position, _)| {
+                let planned = ReviveParticipant {
+                    id: position.id.as_str(),
+                    owner: position.owner.as_str(),
+                    workspace: position.workspace_id.as_str(),
+                    worktree: position.worktree_id.as_str(),
+                    revision: position.revision,
+                    conversation: Some(position.conversation_id.as_str()),
+                    sequence: position.last_seq,
+                    generation: position.runtime_generation,
+                };
+                let current = paused.get(&position.id).map(|current| {
+                    (
+                        current.sandbox_id.as_str(),
+                        ReviveParticipant {
+                            id: current.id.as_str(),
+                            owner: current.owner.as_str(),
+                            workspace: current.workspace_id.as_str(),
+                            worktree: current.worktree_id.as_str(),
+                            revision: current.revision,
+                            conversation: current.conversation.conversation_id.as_deref(),
+                            sequence: current.conversation.last_seq,
+                            generation: current.conversation.runtime_generation,
+                        },
+                    )
+                });
+                (planned, current)
             })
-        {
+            .collect::<Vec<_>>();
+        if !revive_participant_roster_matches(&authority.runtime.sandbox_id, paused.len(), &positions) {
             return Err(AdapterError::Rejected(
                 "retained reopen participant authority or output position changed".into(),
             ));
