@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_store_rules_spec.rs
++++ b/src/fenced_timeout/restart_store_rules_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    equal == same_restart_pin_runtime(left, right)
++    equal ==> same_restart_pin_runtime(left, right)
+ }

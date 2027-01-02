@@ -77,6 +77,8 @@ mod create_home_store_client;
 mod restart_rollback_client;
 
 
+mod restart_store_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
