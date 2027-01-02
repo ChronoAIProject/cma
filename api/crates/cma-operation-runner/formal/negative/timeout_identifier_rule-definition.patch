@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn timeout_identifier_rule(value: &str, limit: usize, valid: bool) -> bool {
+-    valid == timeout_identifier_shape(value, limit)
++    valid ==> timeout_identifier_shape(value, limit)
+ }

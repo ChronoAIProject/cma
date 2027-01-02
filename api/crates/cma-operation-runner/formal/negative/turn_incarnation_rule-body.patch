@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn turn_incarnation_matches(retained: (&str, &str, &str), current: (&str, &str, &str)) -> bool {
+-    retained.0 == current.0 && retained.1 == current.1 && retained.2 == current.2
++    retained.0 == current.0 && retained.1 == current.1 && retained.2 != current.2
+ }

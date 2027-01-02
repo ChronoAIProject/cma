@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -73,1 +73,1 @@
+-    exact <==> workspace@ == tree_workspace@ && (backlink matches Some(actual) && actual@ == agent@)
++    exact ==> workspace@ == tree_workspace@ && (backlink matches Some(actual) && actual@ == agent@)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn earliest_approval_limit_rule(left: Option<i64>, right: Option<i64>, limit: Option<i64>) -> bool {
+-    limit == earliest_approval_spec(left, right)
++    limit is Some ==> limit == earliest_approval_spec(left, right)
+ }

@@ -355,3 +355,6 @@ mod agent_model_validation;
 
 #[path = "boundary/agent_worktree_recovery.rs"]
 mod agent_worktree_recovery;
+
+mod remove_workspace_identity;
+mod remove_workspace_offline;
