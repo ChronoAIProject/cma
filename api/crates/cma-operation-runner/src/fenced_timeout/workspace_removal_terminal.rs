@@ -28,13 +28,20 @@ where
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         index <= agents.len(),
+        workspace_terminal_answers(agents, worktrees, settled, status),
         settled_agent_prefix(agents, settled, index as int),
         decreases agents.len() - index
     ))]
     while index < agents.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(settled.requires((&agents@[index as int],)));
+        }
         if !settled(&agents[index]) {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                assert(settled.ensures((&agents@[index as int],), false));
+                assert(!settled.ensures((&agents@[index as int],), true));
                 assert(!settled_agent_prefix(agents, settled, agents.len() as int));
             }
             return false;
@@ -45,14 +52,22 @@ where
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         index <= worktrees.len(),
+        workspace_terminal_answers(agents, worktrees, settled, status),
         settled_agent_prefix(agents, settled, agents.len() as int),
         removed_worktree_prefix(worktrees, status, index as int),
         decreases worktrees.len() - index
     ))]
     while index < worktrees.len() {
-        if !matches!(status(&worktrees[index]), WorktreeStatus::Removed) {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(status.requires((&worktrees@[index as int],)));
+        }
+        let observed = status(&worktrees[index]);
+        if !matches!(observed, WorktreeStatus::Removed) {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                assert(status.ensures((&worktrees@[index as int],), observed));
+                assert(!status.ensures((&worktrees@[index as int],), WorktreeStatus::Removed));
                 assert(!removed_worktree_prefix(worktrees, status, worktrees.len() as int));
             }
             return false;
