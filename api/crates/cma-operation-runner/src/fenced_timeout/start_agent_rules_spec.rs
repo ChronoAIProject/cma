@@ -470,18 +470,18 @@ pub open spec fn startup_ready_effect_result<Receiver, Started>(
     &&& (step is StageReceiver <==> facts.before_staging && facts.staged is None)
     &&& (step is CheckCustody <==> staged && facts.after_staging is None)
     &&& (step is PublishReady <==> custody && facts.publication is None)
-    &&& (step is Commit <==> custody && facts.publication matches Some((written, _)) && written is Committed)
+    &&& (step is Commit <==> custody && (facts.publication matches Some((written, _)) && written is Committed))
     &&& (step matches StartupReadyEffect::Commit(receiver, started) ==>
         facts.staged == Some(receiver) && facts.publication == Some((AgentStartupPublication::Committed, started)))
     &&& (step matches StartupReadyEffect::Finish(action, receiver) ==>
         (stopped && action is Superseded && receiver is None)
-        || (custody && facts.publication matches Some((written, _))
+        || (custody && (facts.publication matches Some((written, _))
             && !(action is ActivateAndNotify) && startup_ready_action_result(written, action)
             && if action is ActivateReplay {
                 facts.staged == Some(receiver)
             } else {
                 receiver is None
-            }))
+            })))
 }
 
 
