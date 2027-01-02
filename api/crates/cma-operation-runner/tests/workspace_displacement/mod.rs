@@ -634,3 +634,51 @@ fn displacement_claim_binds_ordinary_and_numbered_work() {
         assert!(!workspace_displacement_claim(claim, Some(changed), false, false));
     }
 }
+
+#[test]
+fn runtime_loss_admission_names_the_original_binding() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_runtime_loss_source, WorkspacePredecessorIdentity, WorkspaceRuntimeLossSource,
+    };
+    let stopped = WorkspacePredecessorIdentity {
+        member_uid: "member",
+        generation: 4,
+        home_identity: "home",
+        request_sha256: "request",
+    };
+    let source = WorkspaceRuntimeLossSource {
+        binding_generation: Some(4),
+        binding_image: "original",
+        home_identity: "home",
+        boot_id: "boot",
+        stopped_image: "original",
+        permit_member: "member",
+    };
+    let accepted = |runtime_loss, source| {
+        workspace_runtime_loss_source(runtime_loss, source, stopped, stopped, "member", "version", "version")
+    };
+    assert!(accepted(true, source));
+    assert!(!accepted(false, source));
+    for changed in [
+        WorkspaceRuntimeLossSource { binding_generation: Some(5), ..source },
+        WorkspaceRuntimeLossSource { binding_image: "other", ..source },
+        WorkspaceRuntimeLossSource { home_identity: "other", ..source },
+        WorkspaceRuntimeLossSource { boot_id: "", ..source },
+        WorkspaceRuntimeLossSource { permit_member: "other", ..source },
+    ] {
+        assert!(!accepted(true, changed));
+    }
+}
+
+#[test]
+fn locked_claim_and_stop_are_both_required_for_interruption() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_interruption_write, WorkspaceDisplacement, WorkspaceInterruptionWrite::*,
+    };
+    assert_eq!(workspace_interruption_write(true, None), CheckStop);
+    assert_eq!(workspace_interruption_write(false, None), Refuse);
+    assert_eq!(workspace_interruption_write(true, Some(WorkspaceDisplacement::SettleInterrupted)), Publish);
+    assert_eq!(workspace_interruption_write(false, Some(WorkspaceDisplacement::SettleInterrupted)), Refuse);
+    assert_eq!(workspace_interruption_write(true, Some(WorkspaceDisplacement::WaitForStop)), Refuse);
+    assert_eq!(workspace_interruption_write(true, Some(WorkspaceDisplacement::Continue)), Refuse);
+}

@@ -499,3 +499,57 @@ pub fn workspace_displacement_claim(
         && expected.deadline == observed.deadline
         && expected.revision == observed.revision
 }
+
+/// Facts from the actual retained parent and the stopped provider requested by Revive.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceRuntimeLossSource<'a> {
+    pub binding_generation: Option<u64>,
+    pub binding_image: &'a str,
+    pub home_identity: &'a str,
+    pub boot_id: &'a str,
+    pub stopped_image: &'a str,
+    pub permit_member: &'a str,
+}
+
+// Rule — Stage a Runtime-loss stop only for the exact retained binding, original Pod and admitting Resume permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_runtime_loss_source_rule(runtime_loss_revive, source, stopped, captured, member, stopped_version, permit_version, accepted)))]
+pub fn workspace_runtime_loss_source(
+    runtime_loss_revive: bool,
+    source: WorkspaceRuntimeLossSource<'_>,
+    stopped: WorkspacePredecessorIdentity<'_>,
+    captured: WorkspacePredecessorIdentity<'_>,
+    member: &str,
+    stopped_version: &str,
+    permit_version: &str,
+) -> bool {
+    runtime_loss_revive
+        && !source.boot_id.is_empty()
+        && source.binding_generation == Some(stopped.generation)
+        && source.binding_image == source.stopped_image
+        && source.home_identity == stopped.home_identity
+        && source.permit_member == stopped.member_uid
+        && workspace_runtime_loss_predecessor(stopped, captured, member, stopped_version, permit_version)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceInterruptionWrite {
+    Refuse,
+    CheckStop,
+    Publish,
+}
+
+// Rule — The locked Workspace must match the claim and its exact physical stop must still authorize interruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures workspace_interruption_write_rule(aggregate_matches, disposition, action)))]
+pub fn workspace_interruption_write(
+    aggregate_matches: bool,
+    disposition: Option<WorkspaceDisplacement>,
+) -> WorkspaceInterruptionWrite {
+    use WorkspaceInterruptionWrite::{CheckStop, Publish, Refuse};
+    match (aggregate_matches, disposition) {
+        (true, None) => CheckStop,
+        (true, Some(WorkspaceDisplacement::SettleInterrupted)) => Publish,
+        _ => Refuse,
+    }
+}

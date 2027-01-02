@@ -295,4 +295,33 @@ pub fn check_workspace_displacement_claim() {
     assert(!phase && !ordinary_fence && !deadline);
 }
 
+pub fn check_workspace_runtime_loss_source() {
+    proof {
+        reveal_strlit("member"); reveal_strlit("version"); reveal_strlit("old-image");
+        reveal_strlit("foreign"); reveal_strlit("boot"); reveal_strlit("request");
+    }
+    let stopped = WorkspacePredecessorIdentity {
+        member_uid: "member", generation: 4, home_identity: "home", request_sha256: "request",
+    };
+    let source = WorkspaceRuntimeLossSource {
+        binding_generation: Some(4), binding_image: "old-image", home_identity: "home",
+        boot_id: "boot", stopped_image: "old-image", permit_member: "member",
+    };
+    let foreign = WorkspaceRuntimeLossSource { permit_member: "foreign", ..source };
+    let exact = workspace_runtime_loss_source(true, source, stopped, stopped, "member", "version", "version");
+    let changed_permit = workspace_runtime_loss_source(true, foreign, stopped, stopped, "member", "version", "version");
+    assert(exact && !changed_permit); // checks workspace_runtime_loss_source_rule with workspace_displacement_client::check_workspace_runtime_loss_source in workspace_displacement::runtime_loss_admission_names_the_original_binding
+    let unrelated = workspace_runtime_loss_source(false, source, stopped, stopped, "member", "version", "version");
+    let different_image = workspace_runtime_loss_source(true, WorkspaceRuntimeLossSource { stopped_image: "foreign", ..source }, stopped, stopped, "member", "version", "version");
+    assert(!unrelated && !different_image);
+}
+
+pub fn check_workspace_interruption_write() {
+    let before_stop = workspace_interruption_write(true, None);
+    let settled = workspace_interruption_write(true, Some(WorkspaceDisplacement::SettleInterrupted));
+    let waiting = workspace_interruption_write(true, Some(WorkspaceDisplacement::WaitForStop));
+    let stale = workspace_interruption_write(false, Some(WorkspaceDisplacement::SettleInterrupted));
+    assert(before_stop is CheckStop && settled is Publish && waiting is Refuse && stale is Refuse); // checks workspace_interruption_write_rule with workspace_displacement_client::check_workspace_interruption_write in workspace_displacement::locked_claim_and_stop_are_both_required_for_interruption
+}
+
 }

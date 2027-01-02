@@ -6,13 +6,13 @@ use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_pause_stop,
+    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_displacement_claim, workspace_interruption_write, workspace_pause_stop,
     workspace_pinned_capture, workspace_pinned_stops, workspace_recorded_pause,
-    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_claim_matches,
+    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
     workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
     WorkspacePinnedCapture, WorkspacePinnedStop, WorkspacePredecessorCapture,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
-    WorkspaceDisplacementClaim, WorkspaceStopClaim, WorkspaceStopSource,
+    WorkspaceDisplacementClaim, WorkspaceInterruptionWrite, WorkspaceRuntimeLossSource, WorkspaceStopClaim, WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -545,18 +545,33 @@ fn runtime_loss_stop(
         .and_then(|home| home.receipt.as_ref())
         .and_then(|receipt| receipt.native_authority.as_ref())
         .ok_or_else(conflict)?;
-    let boot = binding
-        .boot_id
-        .as_deref()
-        .filter(|boot| !boot.is_empty())
-        .ok_or_else(conflict)?;
-    if !parent.is_runtime_loss_revive(lease)
-        || permit.controller_uid != predecessor.uid
-        || !stopped_predecessor_matches(predecessor, captured, &retained_member.sandbox_uid, permit)
-        || binding.provision_generation != Some(predecessor.generation)
-        || binding.runtime_version != predecessor.image
-        || home.home_identity != predecessor.home_identity
-    {
+    let boot = binding.boot_id.as_deref().unwrap_or_default();
+    if !workspace_runtime_loss_source(
+        parent.is_runtime_loss_revive(lease),
+        WorkspaceRuntimeLossSource {
+            binding_generation: binding.provision_generation,
+            binding_image: &binding.runtime_version,
+            home_identity: &home.home_identity,
+            boot_id: boot,
+            stopped_image: &predecessor.image,
+            permit_member: &permit.controller_uid,
+        },
+        WorkspacePredecessorIdentity {
+            member_uid: &predecessor.uid,
+            generation: predecessor.generation,
+            home_identity: &predecessor.home_identity,
+            request_sha256: &predecessor.request_sha256,
+        },
+        WorkspacePredecessorIdentity {
+            member_uid: &captured.member_uid,
+            generation: captured.generation,
+            home_identity: &captured.home_identity,
+            request_sha256: &captured.request_sha256,
+        },
+        &retained_member.sandbox_uid,
+        &predecessor.resource_version,
+        &permit.resource_version,
+    ) {
         return Err(conflict());
     }
     Ok(RuntimeStop {
@@ -1209,10 +1224,12 @@ async fn stage(
         _ => return Err(conflict()),
     }
     let current = crate::store::workspaces::read_workspace(&row).map_err(ApplyError::Domain)?;
-    if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed)
-        || observe(&row, claimed, lease, &parent).map_err(ApplyError::Domain)?
-            != WorkspaceDisplacement::SettleInterrupted
-    {
+    let current_matches = crate::store::work_lease_update::workspace_matches(Some(&current), claimed);
+    if workspace_interruption_write(current_matches, None) != WorkspaceInterruptionWrite::CheckStop {
+        return Err(conflict());
+    }
+    let disposition = observe(&row, claimed, lease, &parent).map_err(ApplyError::Domain)?;
+    if workspace_interruption_write(current_matches, Some(disposition)) != WorkspaceInterruptionWrite::Publish {
         return Err(conflict());
     }
     let stop = row

@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -551,3 +551,3 @@
+         (true, None) => CheckStop,
+-        (true, Some(WorkspaceDisplacement::SettleInterrupted)) => Publish,
++        (_, Some(WorkspaceDisplacement::SettleInterrupted)) => Publish,
+         _ => Refuse,

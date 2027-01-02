@@ -264,19 +264,29 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
 
 // formal: blocked — Project every field of the provider Pod binding. | std::net::IpAddr | Carry the address family and exact address bits into the replacement rule. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
 fn retained_pod_binding(pod: &crate::agent_sandbox::PodBinding) -> RetainedPodBinding<'_> {
-    let (ipv6, ip_bits) = match pod.pod_ip {
+    let crate::agent_sandbox::PodBinding {
+        sandbox_name,
+        sandbox_uid,
+        pod_name,
+        pod_uid,
+        pod_ip,
+        runtime_generation,
+        runtime_container_id,
+        runtime_restart_count,
+    } = pod;
+    let (ipv6, ip_bits) = match pod_ip {
         std::net::IpAddr::V4(ip) => (false, u128::from(ip.to_bits())),
         std::net::IpAddr::V6(ip) => (true, ip.to_bits()),
     };
     RetainedPodBinding {
-        sandbox_name: &pod.sandbox_name,
-        sandbox_uid: &pod.sandbox_uid,
-        pod_name: &pod.pod_name,
-        pod_uid: &pod.pod_uid,
+        sandbox_name,
+        sandbox_uid,
+        pod_name,
+        pod_uid,
         ipv6,
         ip_bits,
-        runtime_generation: pod.runtime_generation,
-        runtime_container_id: pod.runtime_container_id.as_deref(),
-        runtime_restart_count: pod.runtime_restart_count,
+        runtime_generation: *runtime_generation,
+        runtime_container_id: runtime_container_id.as_deref(),
+        runtime_restart_count: *runtime_restart_count,
     }
 }

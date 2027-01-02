@@ -237,4 +237,25 @@ pub open spec fn workspace_displacement_claim_rule(
     }
 }
 
+pub open spec fn workspace_runtime_loss_source_rule(
+    runtime_loss_revive: bool, source: WorkspaceRuntimeLossSource<'_>,
+    stopped: WorkspacePredecessorIdentity<'_>, captured: WorkspacePredecessorIdentity<'_>,
+    member: &str, stopped_version: &str, permit_version: &str, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& runtime_loss_revive && source.boot_id@.len() > 0
+        &&& source.binding_generation == Some(stopped.generation)
+        &&& (source.binding_image@, source.home_identity@, source.permit_member@)
+            == (source.stopped_image@, stopped.home_identity@, stopped.member_uid@)
+        &&& workspace_runtime_loss_predecessor_rule(stopped, captured, member, stopped_version, permit_version, true)
+    }
+}
+
+pub open spec fn workspace_interruption_write_rule(
+    aggregate_matches: bool, disposition: Option<WorkspaceDisplacement>, action: WorkspaceInterruptionWrite,
+) -> bool {
+    &&& (action is CheckStop <==> aggregate_matches && disposition is None)
+    &&& (action is Publish <==> aggregate_matches && disposition == Some(WorkspaceDisplacement::SettleInterrupted))
+}
+
 }
