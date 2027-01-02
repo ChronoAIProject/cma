@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_settlement_rules.rs
++++ b/src/fenced_timeout/delete_settlement_rules.rs
+@@ -308,3 +308,3 @@
+                 if log.agent == agent && log.sequence == sequence && log.deleted
+-                    && matches!(deleted_at, Some(at) if at == log.appended_at))
++                    && matches!(deleted_at, Some(_)))
+         }
