@@ -151,6 +151,35 @@ pub fn revive_rollback_allocation_compares_the_actual_fence(
     assert(matched && !changed && !claim_retagged && !controller_retagged); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
 }
 
+pub fn retained_receipt_uses_current_fence_and_the_admitted_deadline(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    different_fence: &cma_sandbox_domain::lease::ActiveOpLease,
+)
+    requires
+        cma_sandbox_domain::lease::lease_facts(lease).5 > 100,
+        cma_sandbox_domain::lease::lease_facts(lease).6 > 100,
+        cma_sandbox_domain::lease::lease_facts(lease).2 != cma_sandbox_domain::lease::lease_facts(different_fence).2,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_custody, RetainedReopenAttempt, RetainedReopenClaim, RetainedReopenRefusal,
+        ReviveReceiverIdentity,
+    };
+
+    let receiver = ReviveReceiverIdentity { sandbox: "s", generation: 8, home: "home", boot: "boot" };
+    let old = RetainedReopenAttempt::UpdateRollback(100);
+    let admitted = RetainedReopenClaim { lease, owner_epoch: 3, attempt: old };
+    let observed = RetainedReopenClaim { lease, owner_epoch: 3, attempt: old };
+    let displaced = RetainedReopenClaim { lease: different_fence, owner_epoch: 9, attempt: RetainedReopenAttempt::Revive };
+    let accepted = retained_reopen_custody(admitted, observed, 99, ((2, receiver), Some((2, receiver))));
+    let expired = retained_reopen_custody(admitted, observed, 100, ((2, receiver), Some((2, receiver))));
+    let stale = retained_reopen_custody(admitted, displaced, 100, ((2, receiver), None));
+    let absent = retained_reopen_custody(admitted, observed, 99, ((2, receiver), None));
+    let ghost actual_fence = cma_sandbox_domain::lease::lease_facts(different_fence).2;
+    let ghost exact = accepted is Ok && expired == Err(RetainedReopenRefusal::LostAuthority)
+        && stale == Err(RetainedReopenRefusal::StaleFence(actual_fence)) && absent == Err(RetainedReopenRefusal::LostAuthority);
+    assert(exact); // checks retained_reopen_custody_rule with revive_client::retained_receipt_uses_current_fence_and_the_admitted_deadline in fenced_timeout::retained_revive::retained_reopen_custody_preserves_refusal_priority_and_time
+}
+
 spec fn revive_one_provider_retagged(
     original: &cma_operation_runner::fenced_timeout::OperationContext,
     observed: &cma_operation_runner::fenced_timeout::OperationContext,

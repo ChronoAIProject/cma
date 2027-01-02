@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -522,3 +522,3 @@
+         || now_ms >= current.until_ms
+-        || now_ms >= deadline
++        || now_ms > deadline
+         || !matches!(identity.1, Some((fence, _)) if fence == identity.0.0)

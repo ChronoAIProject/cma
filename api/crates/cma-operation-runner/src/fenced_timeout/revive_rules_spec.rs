@@ -83,6 +83,30 @@ pub open spec fn revive_payload_receiver_result(
         && observed.boot@ == planned.boot@)
 }
 
+pub open spec fn retained_reopen_custody_rule(
+    admitted: RetainedReopenClaim, observed: RetainedReopenClaim, now_ms: i64,
+    identity: ((u64, ReviveReceiverIdentity), Option<(u64, ReviveReceiverIdentity)>),
+    result: Result<(), RetainedReopenRefusal>,
+) -> bool {
+    let original = cma_sandbox_domain::lease::lease_facts(admitted.lease);
+    let current = cma_sandbox_domain::lease::lease_facts(observed.lease);
+    if current.2 != original.2 {
+        result == Err(RetainedReopenRefusal::StaleFence(current.2))
+    } else {
+        let deadline = match admitted.attempt {
+            RetainedReopenAttempt::UpdateRollback(limit) => limit,
+            _ => current.6,
+        };
+        let same = (current.0, current.1, current.4, current.6, current.7, observed.owner_epoch, observed.attempt)
+            == (original.0, original.1, original.4, original.6, original.7, admitted.owner_epoch, admitted.attempt);
+        let proof = identity.1 matches Some((fence, receiver)) && fence == identity.0.0
+            && revive_payload_receiver_result(identity.0.1, Some(receiver), true);
+        if same && now_ms < current.5 && now_ms < deadline && proof {
+            result is Ok
+        } else { result == Err(RetainedReopenRefusal::LostAuthority) }
+    }
+}
+
 pub open spec fn revive_resume_dispatch_read_result(
     replay_permit: bool, stopped_predecessor: bool, read: bool,
 ) -> bool {

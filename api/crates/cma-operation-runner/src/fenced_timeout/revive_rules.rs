@@ -464,6 +464,71 @@ pub struct ReviveReceiverIdentity<'a> {
     pub boot: &'a str,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedReopenAttempt {
+    Revive,
+    UpdateTarget,
+    UpdateRollback(i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedReopenClaim<'a> {
+    pub lease: &'a ActiveOpLease,
+    pub owner_epoch: u64,
+    pub attempt: RetainedReopenAttempt,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedReopenRefusal {
+    StaleFence(u64),
+    LostAuthority,
+}
+
+/// Rule — Report the current fence first, then require the original retained operation and runtime before verifying its receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_reopen_custody_rule(admitted, observed, now_ms, identity, result),
+))]
+pub fn retained_reopen_custody(
+    admitted: RetainedReopenClaim<'_>,
+    observed: RetainedReopenClaim<'_>,
+    now_ms: i64,
+    identity: ((u64, ReviveReceiverIdentity<'_>), Option<(u64, ReviveReceiverIdentity<'_>)>),
+) -> Result<(), RetainedReopenRefusal> {
+    let original = admitted.lease.observe();
+    let current = observed.lease.observe();
+    if current.fence != original.fence {
+        return Err(RetainedReopenRefusal::StaleFence(current.fence));
+    }
+    let (same_attempt, deadline) = match (admitted.attempt, observed.attempt) {
+        (RetainedReopenAttempt::Revive, RetainedReopenAttempt::Revive)
+        | (RetainedReopenAttempt::UpdateTarget, RetainedReopenAttempt::UpdateTarget) => {
+            (true, current.deadline_ms)
+        }
+        (RetainedReopenAttempt::UpdateRollback(old), RetainedReopenAttempt::UpdateRollback(new)) => {
+            (old == new, old)
+        }
+        _ => (false, current.deadline_ms),
+    };
+    if current.id != original.id
+        || current.kind as u8 != original.kind as u8
+        || current.owner != original.owner
+        || current.phase as u8 != original.phase as u8
+        || current.deadline_ms != original.deadline_ms
+        || observed.owner_epoch != admitted.owner_epoch
+        || !same_attempt
+        || now_ms >= current.until_ms
+        || now_ms >= deadline
+        || !matches!(identity.1, Some((fence, _)) if fence == identity.0.0)
+        || !revive_payload_receiver_matches(identity.0.1, identity.1.map(|(_, receiver)| receiver))
+    {
+        return Err(RetainedReopenRefusal::LostAuthority);
+    }
+    Ok(())
+}
+
 /// Rule — Revive sends only to the Sandbox, generation, Home and boot named by the batch provenance.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     ensures revive_payload_receiver_result(observed, planned, matches),

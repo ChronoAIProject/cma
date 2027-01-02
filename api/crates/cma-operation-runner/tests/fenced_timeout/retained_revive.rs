@@ -133,6 +133,33 @@ fn revive_rollback_allocation_keeps_both_provider_versions() {
 }
 
 #[test]
+fn retained_reopen_custody_preserves_refusal_priority_and_time() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        retained_reopen_custody, RetainedReopenAttempt, RetainedReopenClaim, RetainedReopenRefusal,
+        ReviveReceiverIdentity,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let mut lease = ActiveOpLease::successor(None, "reopen".into(), MajorOpKind::UpdateSandboxImage, "member".into(), 100).unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    let old = RetainedReopenClaim { lease: &lease, owner_epoch: 3, attempt: RetainedReopenAttempt::UpdateRollback(200) };
+    let receiver = ReviveReceiverIdentity { sandbox: "s", generation: 8, home: "home", boot: "boot" };
+    let identity = ((1, receiver), Some((1, receiver)));
+    assert_eq!(retained_reopen_custody(old, old, 199, identity), Ok(()));
+    assert_eq!(retained_reopen_custody(old, old, 200, identity), Err(RetainedReopenRefusal::LostAuthority));
+    let mut stale_lease = lease.clone();
+    stale_lease.op_fence += 1;
+    let stale = RetainedReopenClaim { lease: &stale_lease, owner_epoch: 9, ..old };
+    assert_eq!(retained_reopen_custody(old, stale, 200, ((1, receiver), None)), Err(RetainedReopenRefusal::StaleFence(stale_lease.op_fence)));
+    let changed = RetainedReopenClaim { attempt: RetainedReopenAttempt::UpdateRollback(201), ..old };
+    assert_eq!(retained_reopen_custody(old, changed, 199, identity), Err(RetainedReopenRefusal::LostAuthority));
+    let different_receiver = ReviveReceiverIdentity { boot: "another boot", ..receiver };
+    for wrong in [None, Some((2, receiver)), Some((1, different_receiver))] {
+        assert_eq!(retained_reopen_custody(old, old, 199, ((1, receiver), wrong)), Err(RetainedReopenRefusal::LostAuthority));
+    }
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,
