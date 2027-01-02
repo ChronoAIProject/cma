@@ -1,0 +1,9 @@
+--- a/src/delete_publication/retained_checkout_read_spec.rs
++++ b/src/delete_publication/retained_checkout_read_spec.rs
+@@ -14,4 +14,4 @@
+     &&& (action is ReadJournal <==> no_runtime && journal is None)
+-    &&& (action is Accept <==> no_runtime && empty_journal)
+-    &&& (action is Refuse <==> !no_runtime || (journal is Some && !empty_journal))
++    &&& (action is Accept ==> no_runtime && journal is Some)
++    &&& (action is Refuse ==> !no_runtime || journal is Some)
+ }

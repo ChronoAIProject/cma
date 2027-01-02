@@ -1,0 +1,7 @@
+--- a/src/delete_publication/retained_checkout_read.rs
++++ b/src/delete_publication/retained_checkout_read.rs
+@@ -54,3 +54,3 @@
+     } else {
+-        Some(stored_exactly(stored, expected, equal))
++        Some(!stored_exactly(stored, expected, equal))
+     }

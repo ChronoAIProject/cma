@@ -1,0 +1,7 @@
+--- a/src/delete_publication/retained_checkout_read.rs
++++ b/src/delete_publication/retained_checkout_read.rs
+@@ -36,3 +36,3 @@
+         }
+-        Some(_) => RemovedCheckoutNoOpen::Refuse,
++        Some(_) => RemovedCheckoutNoOpen::Accept,
+     }

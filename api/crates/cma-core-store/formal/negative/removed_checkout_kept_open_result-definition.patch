@@ -1,0 +1,6 @@
+--- a/src/delete_publication/retained_checkout_read_spec.rs
++++ b/src/delete_publication/retained_checkout_read_spec.rs
+@@ -23,3 +23,2 @@
+     &&& (same is None <==> stored is None)
+-    &&& (same matches Some(observed) ==> publication_exact_value_rule(stored, expected, equal, observed))
+ }

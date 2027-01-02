@@ -1,0 +1,7 @@
+--- a/src/delete_publication/retained_checkout_read.rs
++++ b/src/delete_publication/retained_checkout_read.rs
+@@ -63,3 +63,3 @@
+ pub fn removed_checkout_pending_digest<E>(expected: &str, observed: Result<&str, E>) -> bool {
+-    matches!(observed, Ok(digest) if digest == expected)
++    matches!(observed, Ok(_))
+ }
