@@ -440,6 +440,7 @@ mod prepared_create_store;
 mod provision_capture_prefix;
 mod provision_sandbox;
 mod retire_sandbox;
+mod retire_children;
 mod turn;
 mod create_terminal_store;
 mod provision_store;

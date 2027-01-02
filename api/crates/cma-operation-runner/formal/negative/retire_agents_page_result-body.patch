@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn retire_agents_page(rows: usize, limit: usize, deleted: usize) -> RetiredAgentPage {
+-    if rows >= limit {
++    if rows > limit {
+         RetiredAgentPage::ReadAgain

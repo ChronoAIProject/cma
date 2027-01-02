@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules_spec.rs
++++ b/src/fenced_timeout/retire_children_rules_spec.rs
+@@ -53,3 +53,3 @@
+     match segmented {
+-        Some((batch, true)) => *next == RetiredAgentStep::ExecuteSegmented(*batch, *legacy),
++        Some((batch, true)) => next matches RetiredAgentStep::ExecuteSegmented(actual, _) && *actual == *batch,
+         _ => match legacy {

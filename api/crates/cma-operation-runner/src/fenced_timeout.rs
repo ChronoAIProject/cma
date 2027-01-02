@@ -20,6 +20,8 @@ pub mod provision_sandbox_rules;
 pub mod provision_provider_handover;
 pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
+pub mod retire_children_rules;
+pub mod delete_agent_rules;
 pub mod turn_rules;
 pub mod turn_input_rules;
 pub mod create_terminal_store_rules;

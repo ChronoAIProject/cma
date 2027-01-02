@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -64,3 +64,3 @@
+         Ok(None) => Ok(RetiredAgentFormat::Legacy),
+-        Ok(Some(actual)) => Ok(RetiredAgentFormat::Segmented(actual)),
++        Ok(Some(_)) => Ok(RetiredAgentFormat::Legacy),
+     }

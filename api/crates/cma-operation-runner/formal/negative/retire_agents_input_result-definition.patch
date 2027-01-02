@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules_spec.rs
++++ b/src/fenced_timeout/retire_children_rules_spec.rs
+@@ -11,3 +11,3 @@
+         RetiredAgentInput::Page(actual) => prefetched matches Some(rows)
+-            && rows@.len() >= limit && actual@ == rows@,
++            && rows@.len() >= limit,
+     }

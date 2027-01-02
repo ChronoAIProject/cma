@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -24,3 +24,3 @@
+         Some(rows) if rows.is_empty() && limit > 0 => RetiredAgentInput::Empty,
+-        Some(rows) if rows.len() < limit => RetiredAgentInput::Deferred(rows),
++        Some(rows) if rows.len() <= limit => RetiredAgentInput::Deferred(rows),
+         Some(rows) => RetiredAgentInput::Page(rows),

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -230,3 +230,3 @@
+         work_fence,
+-        operation_fence,
++        operation_fence: before.operation_fence,
+         revision,
