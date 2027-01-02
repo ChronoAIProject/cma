@@ -39,8 +39,7 @@ impl AccessCall {
         self.refusal.is_some() || self.guidance.is_some()
     }
 
-    // Read order is recorded by guidance_is_consumed_before_the_first_service_read.
-    // formal: core — Consume pending guidance before an ordinary refusal and preserve the base only without service names. | consent_guidance::refusal_step
+    // formal: blocked — Consume pending guidance before reading the target once and rendering the refusal. | async, HTTP | Decided by consent_guidance::refusal_step and consent_guidance::consent_destination. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub(in crate::auth) async fn take_refusal(
         &mut self,
         auth: &AuthState,

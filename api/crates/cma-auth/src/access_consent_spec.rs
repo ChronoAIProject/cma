@@ -182,9 +182,12 @@ pub open spec fn review_services_rule(point: ReviewPoint, result: ReviewAction) 
             &&& result is ReadOwner <==> offered && provider
             &&& result is Skip <==> !offered || !provider
         },
-        ReviewPoint::Owner { present, same, valid, handle, empty, live, selected } => {
-            let owner = present && same && valid;
-            let usable = owner && (selected is None || (live && selected == Some(true)));
+        ReviewPoint::Owner { present, same, valid } => {
+            &&& result is CheckCredential <==> present && same && valid
+            &&& result is Unavailable <==> !present || !same || !valid
+        },
+        ReviewPoint::Credential { handle, empty, live, selected } => {
+            let usable = selected is None || (live && selected == Some(true));
             let needs = handle && !empty;
             &&& result is Skip <==> usable && !needs
             &&& result is ReadConnections <==> usable && needs && live

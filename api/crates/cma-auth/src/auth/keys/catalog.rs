@@ -40,7 +40,7 @@ pub(super) struct ServiceSelection<'a> {
 }
 
 impl KeyIssuer {
-    // formal: core — Use key mode so the provider scope plan checks organization authority. | access_consent::connection_plan
+    // formal: blocked — Resolve key services in order and request the catalog only for the first unresolved alias. | async, HTTP | Decided by access_consent::connection_plan and access_consent::connection_choice. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub(super) async fn resolve_service_rows<'a>(
         &self,
         owner_token: &str,
@@ -50,8 +50,7 @@ impl KeyIssuer {
         self.selections(owner_token, rows, wanted, true).await
     }
 
-    // HTTP order is recorded by only_the_first_unresolved_alias_loads_the_catalog.
-    // formal: core — Use consent mode for organization permission on the listed connections. | access_consent::connection_plan
+    // formal: blocked — Read the owner connections before resolving aliases and stop on the first refusal. | async, HTTP | Decided by access_consent::connection_plan and access_consent::connection_choice. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     pub(in crate::auth) async fn consent_connections(
         &self,
         token: &str,
@@ -66,8 +65,7 @@ impl KeyIssuer {
             .collect())
     }
 
-    // HTTP order is recorded by only_the_first_unresolved_alias_loads_the_catalog.
-    // formal: core — Load the catalog on demand and execute the ordered grant or its first refusal. | access_consent::connection_plan
+    // formal: blocked — Read the catalog at most once and return the ordered selection or its first error. | async, HTTP | Decided by access_consent::connection_plan and access_consent::connection_choice. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
     async fn selections<'a>(
         &self,
         owner_token: &str,

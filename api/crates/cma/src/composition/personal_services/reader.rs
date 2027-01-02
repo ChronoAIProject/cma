@@ -37,8 +37,7 @@ pub(super) struct Reader<S> {
 }
 
 impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
-    // Read order is recorded by profile_resolution_precedes_the_issuer.
-    // formal: core — Require a visible active profile before reading its exact positive revision. | consent_targets::target_action
+    // formal: blocked — Read the profile before its exact revision and stop if the profile is unavailable or hidden. | async, MongoDB | Decided by consent_targets::target_action. | auth::person_access::tests::target_tests::profile_resolution_precedes_the_issuer
     async fn profile(
         &self,
         owner: &SubjectId,
@@ -80,8 +79,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         }
     }
 
-    // Lookup order is exercised by owned_parents_resolve_the_sandbox_before_adding_creation_defaults.
-    // formal: core — Project the effective services only for the owner's active managed Sandbox. | consent_targets::target_action
+    // formal: blocked — Read the selected Sandbox before returning the managed services visible to its owner. | async, MongoDB | Decided by consent_targets::target_action. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
     async fn current(&self, owner: &SubjectId, id: SandboxId) -> Option<Vec<ServiceId>> {
         let sandbox = self.model.get_sandbox(&id).await.ok().flatten();
         let action = target_action(TargetPoint::Sandbox {
@@ -98,8 +96,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         }
     }
 
-    // Read order is recorded by profile_resolution_precedes_the_issuer.
-    // formal: core — Follow only the selected lookup and require the exact owned parent before reading a Sandbox. | consent_targets::target_action
+    // formal: blocked — Read only the selected target and follow a visible parent before loading its Sandbox. | async, MongoDB | Decided by consent_targets::target_action and consent_targets::inline_scope. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
     async fn resolve(
         &self,
         owner: &SubjectId,
@@ -168,8 +165,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
         Ok((action, services))
     }
 
-    // Lookup order is exercised by owned_parents_resolve_the_sandbox_before_adding_creation_defaults.
-    // formal: core — The Agent and Workspace paths require the same exact identity and ownership. | consent_targets::target_action
+    // formal: blocked — Check the returned parent before reading its Sandbox and stop on an ownership mismatch. | async, MongoDB | Decided by consent_targets::target_action. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
     async fn parent_services(
         &self,
         owner: &SubjectId,
@@ -189,8 +185,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> Reader<S> {
 
 #[async_trait::async_trait]
 impl<S: AgentStore + SandboxStore + WorkspaceStore> ServiceReview for Reader<S> {
-    // Read order is recorded by profile_resolution_precedes_the_issuer.
-    // formal: core — Append initial defaults after resolving creation services. Leave messages unchanged. | consent_targets::target_action
+    // formal: blocked — Resolve visible services before appending creation defaults and leave messages unchanged. | async, MongoDB | Decided by consent_targets::target_action. | auth::person_access::tests::target_tests::owned_parents_resolve_the_sandbox_before_adding_creation_defaults
     async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
         match self.resolve(owner, target, false).await {
             Ok((TargetAction::AsIs, services)) => services,
@@ -202,8 +197,7 @@ impl<S: AgentStore + SandboxStore + WorkspaceStore> ServiceReview for Reader<S> 
         }
     }
 
-    // Read order is recorded by profile_resolution_precedes_the_issuer.
-    // formal: core — Only a resolved creation can ask for service review with a new key. | consent_targets::target_action
+    // formal: blocked — Resolve the creation target before listing connections and return the first refusal. | async, HTTP | Decided by consent_targets::target_action and access_consent::review_services. | auth::person_access::tests::target_tests::profile_resolution_precedes_the_issuer
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response> {
         let Some(issuer) = &self.issuer else {
             return Some(middleware::identity_failure());
