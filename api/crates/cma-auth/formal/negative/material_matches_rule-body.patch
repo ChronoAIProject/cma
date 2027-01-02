@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -192,3 +192,3 @@
+             Some(false) => Reject,
+-            None if matches!(kind, Binding) => CompareProviderId,
++            None if matches!(kind, Provided) => CompareProviderId,
+             None => CompareSuppliedDigest,

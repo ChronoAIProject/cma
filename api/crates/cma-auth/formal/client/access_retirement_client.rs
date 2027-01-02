@@ -1,6 +1,6 @@
 use cma_auth::access_retirement::*;
 use cma_auth::person_access::StoredAccess;
-use cma_auth::retirement_custody::{custody, issuance_digest, issuance_mint_id, Custody, Inventory, Local, Material, Row};
+use cma_auth::retirement_custody::{custody, issuance_digest, issuance_mint_id, material_matches, MaterialKind, Custody, Inventory, Local, Material, Row};
 use vstd::prelude::*;
 
 verus! {
@@ -156,6 +156,23 @@ pub fn check_seal(bytes: &[u8], uuid: bool, i: usize) {
     let ghost prefix = seq![109u8,105u8,110u8,116u8,95u8].is_prefix_of(bytes@);
     let ghost parsed = uuid && i + 5 < bytes@.len() && bytes@[i + 5] == 65;
     assert(mint == (if prefix { parsed } else { hex })); // checks issuance_mint_rule with access_retirement_client::check_seal in access_recovery::issuance_seal_checks_every_byte_and_only_parses_the_suffix
+}
+
+pub fn check_material(
+    kind: MaterialKind, accepts: bool, route: bool, valid: Option<bool>, digest: Option<bool>,
+) {
+    let actual = material_matches(kind, accepts, route, valid, digest);
+    let ghost managed = kind is Managed || kind is ManagedConnection;
+    let ghost need_digest = accepts && !managed && !route && digest is None;
+    let ghost approved = accepts && if managed {
+        !route || (valid is Some && valid->0)
+    } else {
+        !route && digest is Some && digest->0
+    };
+    assert((actual is Accept) == approved);
+    assert((actual is CheckRoute) == (accepts && managed && route && valid is None));
+    assert((actual is CompareProviderId) == (need_digest && kind is Binding)); // checks material_matches_rule with access_retirement_client::check_material in access_recovery::source_validation_requests_only_the_next_comparison
+    assert((actual is CompareSuppliedDigest) == (need_digest && kind is Provided));
 }
 
 }

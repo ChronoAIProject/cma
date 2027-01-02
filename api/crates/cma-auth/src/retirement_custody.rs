@@ -139,3 +139,59 @@ pub fn issuance_mint_id<'a>(bytes: &'a [u8], parse: impl FnOnce(&'a [u8]) -> boo
         issuance_digest(bytes)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialKind {
+    Managed,
+    ManagedConnection,
+    Binding,
+    Provided,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceCheck {
+    Accept,
+    Reject,
+    CheckRoute,
+    CompareProviderId,
+    CompareSuppliedDigest,
+}
+
+// Rule — Require source authority first. Only managed sources admit a valid route. Otherwise compare a binding with its provider ID or a supplied value with its source digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures material_matches_rule(kind, accepts, has_route, valid_route, digest_matches, result),
+))]
+pub fn material_matches(
+    kind: MaterialKind,
+    accepts: bool,
+    has_route: bool,
+    valid_route: Option<bool>,
+    digest_matches: Option<bool>,
+) -> SourceCheck {
+    use MaterialKind::*;
+    use SourceCheck::*;
+    if !accepts {
+        return Reject;
+    }
+    if has_route {
+        if !matches!(kind, Managed | ManagedConnection) {
+            return Reject;
+        }
+        return match valid_route {
+            None => CheckRoute,
+            Some(false) => Reject,
+            Some(true) => Accept,
+        };
+    }
+    match kind {
+        Managed | ManagedConnection => Accept,
+        Binding | Provided => match digest_matches {
+            Some(true) => Accept,
+            Some(false) => Reject,
+            None if matches!(kind, Binding) => CompareProviderId,
+            None => CompareSuppliedDigest,
+        },
+    }
+}

@@ -274,3 +274,41 @@ fn an_attached_repository_for_a_different_connection_is_refused() {
     });
     assert_eq!(route_step(&route), KeyAction::InvalidRepository);
 }
+
+#[test]
+fn material_checks_use_the_route_or_the_source_specific_digest() {
+    use layer2_core::sandbox::SandboxCredentialSource as Source;
+    use sha2::{Digest, Sha256};
+
+    let mut managed = material(sandbox().owner, "managed");
+    assert!(managed.matches_source());
+    managed.github_route = Some(primary_route());
+    assert!(managed.matches_source());
+    managed.github_route.as_mut().unwrap().catalog_id.clear();
+    assert!(!managed.matches_source());
+    managed.github_route = None;
+    managed.authority.expires_at.clear();
+    assert!(!managed.matches_source());
+
+    let digest = format!("{:x}", Sha256::digest(managed.value.expose().as_bytes()));
+    managed.authority.provider_key_id = format!("provided-{digest}");
+    for source in [
+        Source::Binding {
+            binding_id: "binding-catalog".into(),
+            tool_endpoint: None,
+        },
+        Source::Provided {
+            key_sha256: digest.clone(),
+        },
+    ] {
+        let mut row = managed.clone();
+        row.source = source;
+        assert!(row.matches_source());
+        row.github_route = Some(primary_route());
+        assert!(!row.matches_source());
+        row.github_route = None;
+        row.value = SecretValue::new("changed".into());
+        assert!(row.source.accepts(&row.authority));
+        assert!(!row.matches_source());
+    }
+}

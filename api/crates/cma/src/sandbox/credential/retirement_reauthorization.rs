@@ -91,7 +91,7 @@ impl ManagedSandboxCredentials {
         Ok(())
     }
 
-    // formal: blocked — Read materials after local misses, validate only the requested in-scope source, then read revocations after all misses. | async, MongoDB | Decided by retirement_custody::custody. Credential source equality supplies same_source. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::custody_reads_stop_at_the_first_decisive_row
+    // formal: blocked — Read materials after local misses, validate only the requested in-scope source, then read revocations after all misses. | async, MongoDB | Decided by retirement_custody::custody and retirement_custody::material_matches. Credential source equality supplies same_source. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::custody_reads_stop_at_the_first_decisive_row
     async fn proves_retirement_key(
         &self,
         sandbox: &Sandbox,

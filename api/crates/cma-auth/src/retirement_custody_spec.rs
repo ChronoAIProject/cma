@@ -90,4 +90,24 @@ pub open spec fn issuance_mint_rule<'a, F: FnOnce(&'a [u8]) -> bool>(
     }
 }
 
+pub open spec fn material_matches_rule(
+    kind: MaterialKind, accepts: bool, has_route: bool, valid_route: Option<bool>,
+    digest_matches: Option<bool>, result: SourceCheck,
+) -> bool {
+    let managed = kind is Managed || kind is ManagedConnection;
+    if !accepts || (has_route && !managed) {
+        result is Reject
+    } else if has_route && valid_route is None {
+        result is CheckRoute
+    } else if managed {
+        if !has_route || valid_route->0 { result is Accept } else { result is Reject }
+    } else if digest_matches is Some {
+        if digest_matches->0 { result is Accept } else { result is Reject }
+    } else if kind is Binding {
+        result is CompareProviderId
+    } else {
+        result is CompareSuppliedDigest
+    }
+}
+
 }

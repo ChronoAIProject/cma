@@ -323,3 +323,38 @@ fn issuance_seal_checks_every_byte_and_only_parses_the_suffix() {
         assert!(!issuance_mint_id(wrong, |_| panic!("wrong prefix")));
     }
 }
+
+#[test]
+fn source_validation_requests_only_the_next_comparison() {
+    use cma_auth::retirement_custody::{material_matches, MaterialKind::*, SourceCheck::*};
+    for kind in [Managed, ManagedConnection, Binding, Provided] {
+        for accepts in [false, true] {
+            for route in [false, true] {
+                for valid in [None, Some(false), Some(true)] {
+                    for digest in [None, Some(false), Some(true)] {
+                        let managed = matches!(kind, Managed | ManagedConnection);
+                        let expected = match (accepts, route, managed, valid, digest) {
+                            (false, ..) | (_, true, false, ..) => Reject,
+                            (_, true, _, None, _) => CheckRoute,
+                            (_, true, _, Some(false), _) => Reject,
+                            (_, _, true, ..) => Accept,
+                            (_, _, _, _, Some(ok)) => {
+                                if ok {
+                                    Accept
+                                } else {
+                                    Reject
+                                }
+                            }
+                            _ if kind == Binding => CompareProviderId,
+                            _ => CompareSuppliedDigest,
+                        };
+                        assert_eq!(
+                            material_matches(kind, accepts, route, valid, digest),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

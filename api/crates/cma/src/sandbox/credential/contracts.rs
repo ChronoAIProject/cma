@@ -49,27 +49,41 @@ impl CredentialMaterial {
         }
     }
 
+    // formal: blocked — Observe authority, then only the requested route or digest comparison. | cross-crate call | cma-auth proves retirement_custody::material_matches and cma-runtime-wire proves runtime::route::credential_route_valid. CMA passes the source kind and Boolean observations. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
     pub(crate) fn matches_source(&self) -> bool {
-        use layer2_core::sandbox::SandboxCredentialSource;
+        use cma_auth::retirement_custody::{material_matches, MaterialKind, SourceCheck};
+        use layer2_core::sandbox::SandboxCredentialSource as Source;
         use sha2::{Digest, Sha256};
-        self.source.accepts(&self.authority)
-            && self
-                .github_route
-                .as_ref()
-                .is_none_or(|route| self.source.is_managed() && route.is_valid())
-            && match &self.source {
-                SandboxCredentialSource::Managed
-                | SandboxCredentialSource::ManagedConnection { .. } => true,
-                SandboxCredentialSource::Binding { .. } => {
-                    format!(
-                        "provided-{:x}",
-                        Sha256::digest(self.value.expose().as_bytes())
-                    ) == self.authority.provider_key_id
+
+        let accepts = self.source.accepts(&self.authority);
+        let kind = match &self.source {
+            Source::Managed => MaterialKind::Managed,
+            Source::ManagedConnection { .. } => MaterialKind::ManagedConnection,
+            Source::Binding { .. } => MaterialKind::Binding,
+            Source::Provided { .. } => MaterialKind::Provided,
+        };
+        let route = self.github_route.as_ref();
+        let mut valid_route = None;
+        let mut digest_matches = None;
+        loop {
+            match material_matches(kind, accepts, route.is_some(), valid_route, digest_matches) {
+                SourceCheck::Accept => return true,
+                SourceCheck::Reject => return false,
+                SourceCheck::CheckRoute => {
+                    valid_route = Some(route.is_some_and(|route| route.is_valid()));
                 }
-                SandboxCredentialSource::Provided { key_sha256 } => {
-                    &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())) == key_sha256
+                SourceCheck::CompareProviderId => {
+                    let digest = Sha256::digest(self.value.expose().as_bytes());
+                    digest_matches =
+                        Some(format!("provided-{digest:x}") == self.authority.provider_key_id);
+                }
+                SourceCheck::CompareSuppliedDigest => {
+                    let digest = Sha256::digest(self.value.expose().as_bytes());
+                    digest_matches = Some(matches!(&self.source, Source::Provided { key_sha256 }
+                        if &format!("{digest:x}") == key_sha256));
                 }
             }
+        }
     }
 }
 
