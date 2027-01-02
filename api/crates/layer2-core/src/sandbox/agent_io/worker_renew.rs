@@ -9,7 +9,8 @@
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_renew_retry, turn_renew_step, RenewReply, RenewRetry, RenewStep,
+    turn_renew_retry, turn_renew_schedule, turn_renew_step, RenewReply, RenewRetry, RenewStep,
+    RenewalAction, RenewalObservation,
 };
 use tokio::time::Instant;
 
@@ -166,6 +167,7 @@ fn log_definitive_abort(claim: &CommandClaim, error_code: &'static str, failures
     );
 }
 
+// formal: blocked — Sleep to the next attempt or confirmed cutoff, then renew only under live custody. | Tokio time, wall-clock lease and asynchronous ledger | turn_renew_schedule, turn_renew_step and turn_renew_retry select wakeup, result and retry. The lease window retains its original attempt anchor. | sandbox::agent_io::worker::renew::renew_tests::transient_unavailable_renew_errors_preserve_inflight_execution_and_extend_lease
 pub(super) async fn maintain_claim_lease(
     store: &dyn AgentCommandWorkerStore,
     claim: &CommandClaim,
@@ -177,8 +179,15 @@ pub(super) async fn maintain_claim_lease(
 
     loop {
         let now = Instant::now();
-        if next_attempt_at > now {
-            tokio::time::sleep_until(next_attempt_at.min(window.abort_at)).await;
+        let wake = RenewalObservation::Wake {
+            scheduled: next_attempt_at.saturating_duration_since(now).as_nanos(),
+            remaining: window.abort_at.saturating_duration_since(now).as_nanos(),
+        };
+        match turn_renew_schedule(wake) {
+            RenewalAction::SleepUntilScheduled => tokio::time::sleep_until(next_attempt_at).await,
+            RenewalAction::SleepUntilCutoff => tokio::time::sleep_until(window.abort_at).await,
+            RenewalAction::Poll => {}
+            _ => return,
         }
         let attempt_started = Instant::now();
         let remaining = window.abort_at.saturating_duration_since(attempt_started);
@@ -213,18 +222,19 @@ pub(super) async fn maintain_claim_lease(
                     log_expired_during_renew(claim, consecutive_failures);
                     return;
                 }
-                if consecutive_failures > 0 {
-                    log_recovered(claim, consecutive_failures);
+                let confirmed = RenewalObservation::Confirmed { failures: consecutive_failures };
+                if let RenewalAction::Recovered(failures) = turn_renew_schedule(confirmed) {
+                    log_recovered(claim, failures);
                     consecutive_failures = 0;
                 }
                 next_attempt_at = window.next_scheduled_renew(attempt_started);
             }
             RenewStep::ReadFailureTime => {
                 let failed_at = Instant::now();
-                let reason = if reply == RenewReply::TimedOut {
-                    "timeout"
-                } else {
-                    "unavailable"
+                let reason = match turn_renew_schedule(RenewalObservation::Transient { reply }) {
+                    RenewalAction::Timeout => "timeout",
+                    RenewalAction::Unavailable => "unavailable",
+                    _ => return,
                 };
                 let remaining = window.abort_at.saturating_duration_since(failed_at);
                 match turn_renew_retry(
