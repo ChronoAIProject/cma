@@ -35,16 +35,14 @@ pub fn claim_keeps_the_original_deadline_and_effect_fence(
 
 pub fn memory_delete_claims_at_both_ready_and_lease_equality(ready: &str, later: &str)
     requires
-        ready.spec_bytes() == seq![97u8],
-        later.spec_bytes() == seq![98u8],
+        vstd::utf8::encode_utf8(ready@) == seq![97u8],
+        vstd::utf8::encode_utf8(later@) == seq![98u8],
 {
     proof {
         reveal_strlit("worker");
         reveal_strlit("unclaimed");
         let at = vstd::utf8::encode_utf8(ready@);
         let future = vstd::utf8::encode_utf8(later@);
-        assert(at == ready.spec_bytes());
-        assert(future == later.spec_bytes());
         assert(!lexically_before(at, at));
         assert(lexically_before(at, future)) by {
             assert(at[0] < future[0]);
