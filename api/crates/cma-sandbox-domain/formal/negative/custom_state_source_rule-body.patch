@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation.rs
 +++ b/src/custom_runtime_validation.rs
-@@ -140,1 +140,1 @@
+@@ -145,1 +145,1 @@
 -    source != 0 && source <= high_water && expected != target
 +    source != 0 && source < high_water && expected != target

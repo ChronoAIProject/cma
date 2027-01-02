@@ -1,5 +1,5 @@
 --- a/src/custom_runtime_validation_spec.rs
 +++ b/src/custom_runtime_validation_spec.rs
-@@ -71,1 +71,1 @@
+@@ -79,1 +79,1 @@
 -    valid == (0 < source <= high_water && expected@ != target@)
 +    valid ==> (0 < source <= high_water && expected@ != target@)
