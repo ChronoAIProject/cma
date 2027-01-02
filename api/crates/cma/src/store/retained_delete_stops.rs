@@ -159,55 +159,68 @@ impl MongoSandboxStore {
         let mut stops = Vec::with_capacity(positions.len());
         for index in positions {
             let (agent, row) = selected[index].take().ok_or(SandboxStoreError::Conflict)?;
-            let delete_fence = signed(agent.operation_fence(), "settled Agent Delete fence")
-                .map_err(SandboxStoreError::Corrupt)?;
-            let saved = row
-                .get(STOP_FENCE)
-                .cloned()
-                .map(bson::deserialize_from_bson::<StopFence>)
-                .transpose()
-                .map_err(bson_error)?;
-            let previous = saved
-                .as_ref()
-                .map(|prior| (prior.fence, stop_receiver(&prior.receiver)));
-            let (fence, persist) =
-                retained_delete_fence(delete_fence, previous, stop_receiver(receiver))
-                    .ok_or(SandboxStoreError::Conflict)?;
-            if persist {
-                let reservation = bson::serialize_to_document(&StopFence {
-                    receiver: receiver.clone(),
-                    fence,
-                })
-                .map_err(bson_error)?;
-                let mut filter = doc! {
-                    "_id": agent.id.as_str(),
-                    "status": "deleted",
-                    "revision": row.get("revision").ok_or(SandboxStoreError::Conflict)?,
-                    "op_lease": row.get("op_lease").ok_or(SandboxStoreError::Conflict)?,
-                };
-                filter.insert(
-                    STOP_FENCE,
-                    row.get(STOP_FENCE)
-                        .cloned()
-                        .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
-                );
-                let write = self
-                    .agents
-                    .update_one(filter, doc! {"$set": {STOP_FENCE: reservation}})
-                    .session(&mut *session)
-                    .await
-                    .map_err(unavailable)?;
-                if write.matched_count != 1 {
-                    return Err(SandboxStoreError::Conflict);
-                }
-            }
-            stops.push(RetainedDeleteStop {
-                agent: agent.id,
-                workspace: agent.workspace_id,
-                fence: u64::try_from(fence).map_err(|_| SandboxStoreError::Conflict)?,
-            });
+            stops.push(
+                self.reserve_retained_delete_stop(agent, row, receiver, session)
+                    .await?,
+            );
         }
         Ok(stops)
+    }
+
+    async fn reserve_retained_delete_stop(
+        &self,
+        agent: layer2_core::sandbox::Agent,
+        row: Document,
+        receiver: &RuntimeIdentity,
+        session: &mut ClientSession,
+    ) -> Result<RetainedDeleteStop, SandboxStoreError> {
+        let delete_fence = signed(agent.operation_fence(), "settled Agent Delete fence")
+            .map_err(SandboxStoreError::Corrupt)?;
+        let saved = row
+            .get(STOP_FENCE)
+            .cloned()
+            .map(bson::deserialize_from_bson::<StopFence>)
+            .transpose()
+            .map_err(bson_error)?;
+        let previous = saved
+            .as_ref()
+            .map(|prior| (prior.fence, stop_receiver(&prior.receiver)));
+        let (fence, persist) =
+            retained_delete_fence(delete_fence, previous, stop_receiver(receiver))
+                .ok_or(SandboxStoreError::Conflict)?;
+        if persist {
+            let reservation = bson::serialize_to_document(&StopFence {
+                receiver: receiver.clone(),
+                fence,
+            })
+            .map_err(bson_error)?;
+            let mut filter = doc! {
+                "_id": agent.id.as_str(),
+                "status": "deleted",
+                "revision": row.get("revision").ok_or(SandboxStoreError::Conflict)?,
+                "op_lease": row.get("op_lease").ok_or(SandboxStoreError::Conflict)?,
+            };
+            filter.insert(
+                STOP_FENCE,
+                row.get(STOP_FENCE)
+                    .cloned()
+                    .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
+            );
+            let write = self
+                .agents
+                .update_one(filter, doc! {"$set": {STOP_FENCE: reservation}})
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?;
+            if write.matched_count != 1 {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        Ok(RetainedDeleteStop {
+            agent: agent.id,
+            workspace: agent.workspace_id,
+            fence: u64::try_from(fence).map_err(|_| SandboxStoreError::Conflict)?,
+        })
     }
 
     async fn read_removed_agent(
@@ -504,5 +517,80 @@ mod tests {
             }),
             Err(SandboxStoreError::Conflict)
         );
+    }
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retained_stop_reservation_persists_next_boot_fence_and_preserves_delete() {
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            active_sandbox, database, insert_agent, ready_agent,
+        };
+        use layer2_core::sandbox::AgentStatus;
+
+        let (client, name, store) = database().await;
+        let sandbox = active_sandbox("sbx_retained_stop_fence");
+        let mut agent = ready_agent(&sandbox, "agt_retained_stop_fence");
+        let at = layer2_core::now_rfc3339();
+        agent.status = AgentStatus::Deleted;
+        agent.deleted_at = Some(at.clone());
+        agent.hydrate_operation_fence(27);
+        insert_agent(&store, &agent, &at).await;
+        let filter = doc! {"_id": agent.id.as_str()};
+        let original = store
+            .agents
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let original_lease = original.get("op_lease").unwrap();
+        let receiver = RuntimeIdentity {
+            sandbox_id: sandbox.id.to_string(),
+            home_identity: "a".repeat(43),
+            boot_id: "a".repeat(32),
+            generation: 8,
+        };
+        let next = RuntimeIdentity {
+            boot_id: "b".repeat(32),
+            generation: 9,
+            ..receiver.clone()
+        };
+        for (observed, expected) in [
+            (&receiver, Some(27)),
+            (&receiver, Some(27)),
+            (&next, Some(28)),
+            (&receiver, None),
+        ] {
+            let mut session = client.start_session().await.unwrap();
+            start_transaction(&mut session).await.unwrap();
+            let row = store
+                .agents
+                .find_one(filter.clone())
+                .session(&mut session)
+                .await
+                .unwrap()
+                .unwrap();
+            let result = store
+                .reserve_retained_delete_stop(agent.clone(), row, observed, &mut session)
+                .await;
+            match expected {
+                Some(fence) => {
+                    assert_eq!(result.unwrap().fence, fence);
+                    assert!(matches!(
+                        commit_transaction(&mut session).await,
+                        CommitOutcome::Committed
+                    ));
+                }
+                None => {
+                    assert!(matches!(result, Err(SandboxStoreError::Conflict)));
+                    session.abort_guarded().await.unwrap();
+                }
+            }
+        }
+        let row = store.agents.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(row.get("op_lease"), Some(original_lease));
+        let saved: StopFence =
+            bson::deserialize_from_document(row.get_document(STOP_FENCE).unwrap().clone()).unwrap();
+        assert_eq!(saved.receiver, next);
+        assert_eq!(saved.fence, 28);
+        client.database(&name).drop().await.unwrap();
     }
 }
