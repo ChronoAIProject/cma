@@ -906,4 +906,34 @@ pub open spec fn turn_renew_schedule_result(observed: RenewalObservation, step: 
                 || (step is Stop && (reply is Confirmed || reply is Refused)),
     }
 }
+
+pub open spec fn turn_task_at(
+    expected: Seq<TaskPart<'_>>, proposed: Seq<TaskPart<'_>>, index: int,
+) -> bool {
+    let left = expected[index];
+    let right = proposed[index];
+    match left {
+        TaskPart::Header { task, version, turn, verdict, reason, history_incomplete } =>
+            right matches TaskPart::Header { task: other, version: observed_version, turn: observed_turn,
+                verdict: observed_verdict, reason: observed_reason, history_incomplete: incomplete }
+            && task@ == other@ && version == observed_version && turn == observed_turn
+            && verdict@ == observed_verdict@ && reason == observed_reason && history_incomplete == incomplete,
+        TaskPart::Requirement { id, required, kind, value, revision } =>
+            right matches TaskPart::Requirement { id: other, required: observed_required, kind: observed_kind,
+                value: observed_value, revision: observed_revision }
+            && id@ == other@ && required == observed_required && kind@ == observed_kind@
+            && value@ == observed_value@ && revision == observed_revision,
+        TaskPart::Step { id } => right matches TaskPart::Step { id: other } && id@ == other@,
+        TaskPart::Delivery { id, answer, delivery, verified_at } =>
+            right matches TaskPart::Delivery { id: other, answer: observed_answer, delivery: observed_delivery,
+                verified_at: observed_at }
+            && id@ == other@ && answer@ == observed_answer@ && delivery@ == observed_delivery@
+            && verified_at@ == observed_at@,
+    }
+}
+
+pub open spec fn turn_task_result(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>], equal: bool) -> bool {
+    equal <==> expected@.len() == proposed@.len()
+        && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i))
+}
 }

@@ -1369,4 +1369,45 @@ pub fn check_turn_renew_schedule(observed: RenewalObservation) {
         && unavailable is Unavailable && refusal is Stop && success is Stop;
     assert(exact); // checks turn_renew_schedule_result with turn_client::check_turn_renew_schedule in fenced_timeout::turn::renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts
 }
+
+pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
+    let equal = turn_task_matches(expected, proposed);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let header = TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: false,
+    };
+    let requirement = TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(2),
+    };
+    let step = TaskPart::Step { id: "a" };
+    let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
+    let row = [header, requirement, step, delivery];
+    let same = turn_task_matches(&row, &row);
+    let absent = turn_task_matches(&[], &[]);
+    let missing = turn_task_matches(&row, &[]);
+    let different = [header, TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "b", revision: Some(2),
+    }, step, delivery];
+    let replaced = turn_task_matches(&row, &different);
+    let reordered = [header, step, requirement, delivery];
+    let moved = turn_task_matches(&row, &reordered);
+    let changed = [header, requirement, step, TaskPart::Delivery {
+        id: "report", answer: "b", delivery: "b", verified_at: "at",
+    }];
+    let foreign = turn_task_matches(&row, &changed);
+    proof {
+        assert forall |i: int| 0 <= i < row@.len() implies #[trigger] turn_task_at(row@, row@, i) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+        assert(!turn_task_at(row@, different@, 1));
+        assert(!turn_task_at(row@, reordered@, 1));
+        assert(!turn_task_at(row@, changed@, 3));
+    }
+    let ghost exact = (equal ==> expected@.len() == proposed@.len())
+        && same && absent && !missing && !replaced && !moved && !foreign;
+    assert(exact); // checks turn_task_result with turn_client::check_turn_task in fenced_timeout::turn::task_binding_preserves_the_exact_requirements_and_delivery_evidence
+}
 }

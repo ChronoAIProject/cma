@@ -1793,3 +1793,29 @@ fn renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts() {
     assert_eq!(transient(RenewReply::Refused), Stop);
     assert_eq!(transient(RenewReply::Confirmed), Stop);
 }
+
+#[test]
+fn task_binding_preserves_the_exact_requirements_and_delivery_evidence() {
+    let header = TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: false,
+    };
+    let requirement = TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(2),
+    };
+    let step = TaskPart::Step { id: "a" };
+    let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
+    let row = [header, requirement, step, delivery];
+    assert!(turn_task_matches(&[], &[]));
+    assert!(turn_task_matches(&row, &row));
+    assert!(!turn_task_matches(&row, &[]));
+    assert!(!turn_task_matches(&row, &[header, step, requirement, delivery]));
+    assert!(!turn_task_matches(&row, &[header, requirement, step, TaskPart::Delivery {
+        id: "report", answer: "a", delivery: "b", verified_at: "later",
+    }]));
+    assert!(!turn_task_matches(&row, &[header, TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(3),
+    }, step, delivery]));
+    assert!(!turn_task_matches(&row, &[TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: true,
+    }, requirement, step, delivery]));
+}

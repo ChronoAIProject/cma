@@ -2809,3 +2809,75 @@ pub fn turn_renew_schedule(observed: RenewalObservation) -> RenewalAction {
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TaskPart<'a> {
+    Header {
+        task: &'a str,
+        version: u8,
+        turn: u64,
+        verdict: &'a str,
+        reason: Option<u8>,
+        history_incomplete: bool,
+    },
+    Requirement {
+        id: &'a str,
+        required: bool,
+        kind: &'a str,
+        value: &'a str,
+        revision: Option<u64>,
+    },
+    Step { id: &'a str },
+    Delivery { id: &'a str, answer: &'a str, delivery: &'a str, verified_at: &'a str },
+}
+
+// Rule — Verify the complete proposed task, including the retained evidence and every requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_task_result(expected, proposed, equal),
+))]
+pub fn turn_task_matches(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) -> bool {
+    if expected.len() != proposed.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == proposed.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] turn_task_at(expected@, proposed@, i),
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        let same = match (expected[index], proposed[index]) {
+            (TaskPart::Header { task, version, turn, verdict, reason, history_incomplete },
+                TaskPart::Header { task: other, version: observed_version, turn: observed_turn,
+                    verdict: observed_verdict, reason: observed_reason, history_incomplete: incomplete }) =>
+                task == other && version == observed_version && turn == observed_turn
+                    && verdict == observed_verdict && reason == observed_reason && history_incomplete == incomplete,
+            (TaskPart::Requirement { id, required, kind, value, revision },
+                TaskPart::Requirement { id: other, required: observed_required, kind: observed_kind,
+                    value: observed_value, revision: observed_revision }) =>
+                id == other && required == observed_required && kind == observed_kind
+                    && value == observed_value && revision == observed_revision,
+            (TaskPart::Step { id }, TaskPart::Step { id: other }) => id == other,
+            (TaskPart::Delivery { id, answer, delivery, verified_at },
+                TaskPart::Delivery { id: other, answer: observed_answer, delivery: observed_delivery,
+                    verified_at: observed_at }) =>
+                id == other && answer == observed_answer && delivery == observed_delivery && verified_at == observed_at,
+            _ => false,
+        };
+        if !same {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!turn_task_at(expected@, proposed@, index as int));
+                assert(!(forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i)));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(turn_task_at(expected@, proposed@, index as int)); }
+        index += 1;
+    }
+    true
+}
