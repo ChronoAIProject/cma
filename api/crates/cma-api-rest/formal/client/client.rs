@@ -1,5 +1,7 @@
 #[path = "consent_routes_client.rs"]
 mod consent_routes_client;
+#[path = "access_receipt_client.rs"]
+mod access_receipt_client;
 
 use cma_api_rest::notifications::{
     notification_audience, notification_failure, notification_link, notification_timestamp,

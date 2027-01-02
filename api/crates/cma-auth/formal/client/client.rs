@@ -30,9 +30,14 @@ mod owner_refusal_client;
 
 #[path = "access_retirement_client.rs"]
 mod access_retirement_client;
+#[path = "access_gap_client.rs"]
+mod access_gap_client;
 
 #[path = "person_access_client.rs"]
 mod person_access_client;
+
+#[path = "access_request_client.rs"]
+mod access_request_client;
 
 #[path = "browser_deadline_client.rs"]
 mod browser_deadline_client;

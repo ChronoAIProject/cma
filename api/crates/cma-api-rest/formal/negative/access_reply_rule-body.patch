@@ -1,0 +1,7 @@
+--- a/src/access_receipt.rs
++++ b/src/access_receipt.rs
+@@ -18,3 +18,3 @@
+ pub fn access_reply(ready: bool) -> AccessReply {
+-    if ready {
++    if !ready {
+         AccessReply::NoContent

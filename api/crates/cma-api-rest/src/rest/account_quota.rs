@@ -122,12 +122,13 @@ pub struct AccessReady;
         (status = 403, body = super::ProblemDocument),
         (status = 409, body = super::ProblemDocument),
         (status = 503, body = super::ProblemDocument)))]
-// formal: no decision — Render only the confirmation supplied by the signed session middleware.
+// formal: core — Render the reconciliation receipt or the session refusal. | access_receipt::access_reply
 async fn nyxid_access(ready: Option<axum::Extension<AccessReady>>) -> Response {
-    if ready.is_some() {
-        return StatusCode::NO_CONTENT.into_response();
-    }
-    let status = StatusCode::UNAUTHORIZED;
+    use crate::access_receipt::{access_reply, AccessReply};
+    let status = match access_reply(ready.is_some()) {
+        AccessReply::NoContent => return StatusCode::NO_CONTENT.into_response(),
+        AccessReply::SessionRequired => StatusCode::UNAUTHORIZED,
+    };
     super::problem_response(
         status,
         super::problem_document(

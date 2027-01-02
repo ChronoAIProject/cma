@@ -14,7 +14,7 @@ use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 
-pub(super) fn reserved(key: &ProvidedCredential) -> ProviderBinding {
+pub(in crate::auth) fn reserved(key: &ProvidedCredential) -> ProviderBinding {
     reserved_with_owner(key, "human")
 }
 
@@ -57,7 +57,7 @@ fn headers(key: &ProvidedCredential) -> HeaderMap {
     );
     headers
 }
-pub(super) fn key() -> ProvidedCredential {
+pub(in crate::auth) fn key() -> ProvidedCredential {
     ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap()
 }
 

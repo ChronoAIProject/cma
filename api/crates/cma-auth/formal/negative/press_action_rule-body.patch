@@ -1,0 +1,7 @@
+--- a/src/access_request.rs
++++ b/src/access_request.rs
+@@ -384,3 +384,3 @@
+         } => {
+-            if proof_required || !identity || resource {
++            if proof_required || !identity {
+                 Deny

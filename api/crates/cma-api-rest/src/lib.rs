@@ -2,6 +2,8 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[doc(hidden)]
+pub mod access_receipt;
 mod activity_request;
 pub mod cached_document;
 #[doc(hidden)]

@@ -24,6 +24,8 @@ impl Drop for Worker {
 
 #[derive(Default)]
 pub(in crate::auth) struct Cache {
+    #[cfg(test)]
+    pub(super) samples: std::sync::atomic::AtomicUsize,
     last: Mutex<Option<(OfferState, Instant)>>,
     worker: OnceLock<Worker>,
 }
@@ -36,6 +38,9 @@ impl Cache {
 
     // formal: core — Pass a missing or unreadable observation as absence and preserve monotonic age. | access_offer::offer_step
     fn read(&self) -> (OfferState, u128) {
+        #[cfg(test)]
+        self.samples
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let entry = self
             .last
             .lock()

@@ -135,7 +135,7 @@ impl Verifier {
         Ok(Self { config, cache })
     }
 
-    // formal: no decision — Reject a missing session before key discovery. Only verified claims can grant access.
+    // formal: blocked — Require the session claim before discovering keys and verifying the signature. | async, HTTP | Decided by access_request::press_action. | auth::person_access::tests::press_tests::only_a_signed_person_with_a_live_session_and_no_body_can_press
     pub(in crate::auth) async fn verify_session(
         &self,
         raw: &str,
@@ -143,7 +143,8 @@ impl Verifier {
         let token = Token::parse(raw)?;
         let claims: Claims = serde_json::from_slice(&token.body)
             .map_err(|_| VerifyError::Rejected("token_claims"))?;
-        if claims.owner_session.is_none() {
+        use crate::access_request::{press_action, PressAction, PressEvent};
+        if press_action(PressEvent::Session(claims.owner_session.is_some())) == PressAction::Deny {
             return Err(VerifyError::Rejected("session_required"));
         }
         self.verify(raw).await

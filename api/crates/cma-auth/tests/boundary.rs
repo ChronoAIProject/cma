@@ -26,6 +26,8 @@ mod access_recovery;
 
 #[path = "boundary/access_retirement.rs"]
 mod access_retirement;
+#[path = "boundary/access_request.rs"]
+mod access_request;
 
 #[path = "boundary/person_access.rs"]
 mod person_access;

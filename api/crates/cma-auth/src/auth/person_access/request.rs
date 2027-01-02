@@ -14,11 +14,9 @@ use super::{
     publish::stored,
 };
 use crate::{
+    access_request::{request_step, RequestEvent as Event, RequestStep as Step},
     auth::{account_standing, agent_keys, bearer, middleware, AuthState, RequestAuth},
-    person_access::{
-        access_step, after_fetch, AccessStep, AccountState, AfterFetch, Caller, Operation,
-        StoredAccess,
-    },
+    person_access::{AccountState, AfterFetch, Caller, Operation},
     SubjectAuthState,
 };
 
@@ -34,9 +32,12 @@ pub(in crate::auth) struct AccessCall {
 }
 
 impl AccessCall {
-    // formal: no decision — Report whether the resolver already has a refusal.
+    // formal: core — Pending guidance stops resolution even before a refusal has been rendered. | access_request::request_step
     pub(in crate::auth) fn refused(&self) -> bool {
-        self.refusal.is_some() || self.guidance.is_some()
+        request_step(Event::Refused {
+            response: self.refusal.is_some(),
+            guidance: self.guidance.is_some(),
+        }) == Step::Proceed
     }
 
     // formal: blocked — Consume pending guidance before reading the target once and rendering the refusal. | async, HTTP | Decided by consent_guidance::refusal_step and consent_guidance::consent_destination. | access_consent::io::consent_reads_follow_owner_and_provider_decisions
@@ -66,129 +67,140 @@ impl AccessCall {
         Some(problem::consent(operation, action, link, &required))
     }
 
-    // formal: core — Only creations using a handle can need review before issuing a new key. | person_access::renewal
+    // formal: core — Retain the owner of a person_access::renewal handle only for creation. | access_request::request_step
     fn observe(&mut self, row: Option<&SubjectAuthState>) {
+        let action = request_step(Event::Observe(
+            self.route,
+            row.map(SubjectAuthState::renewal),
+        ));
         self.handle_owner = row
-            .filter(|_| self.route == Some(Operation::Create))
-            .filter(|row| row.renewal() == crate::person_access::Renewal::Handle)
+            .filter(|_| action == Step::Proceed)
             .map(|row| row.subject.clone());
     }
 
-    // formal: no decision — Project the verified owner into this request's service review.
+    // formal: core — Attach the previously selected owner only when the resolved subject agrees. | access_request::request_step
     pub(in crate::auth) fn attach(
         &self,
         auth: &AuthState,
         request: &mut Request,
         resolved: &RequestAuth,
     ) {
-        if let Some(owner) = self
-            .handle_owner
-            .as_ref()
-            .filter(|owner| **owner == resolved.subject)
-        {
+        let action = request_step(Event::Attach {
+            owner: self.handle_owner.as_ref().map(SubjectId::as_str),
+            resolved: resolved.subject.as_str(),
+        });
+        if action == Step::Proceed {
             auth.http_projection.attach(
                 request.extensions_mut(),
-                crate::auth::http_projection::IdentityMarker::HandleOwner(owner.clone()),
+                crate::auth::http_projection::IdentityMarker::HandleOwner(resolved.subject.clone()),
             );
         }
     }
 
-    // formal: core — Only an offer known at admission can enable access on this request. | person_access::may_ask
+    // formal: core — Capture the route with the access_offer::offer_step result at admission. | access_request::request_step
     pub(in crate::auth) fn for_server(auth: &AuthState, request: &Request) -> Self {
-        if auth.key_access_offered() {
-            Self::from_request(request)
-        } else {
-            Self::default()
-        }
+        Self::capture(request, auth.key_access_offered())
     }
 
-    // formal: no decision — Decode matched route templates into the operation understood by the access rule.
+    #[cfg(test)]
     pub(super) fn from_request(request: &Request) -> Self {
-        let matched = request
+        Self::capture(request, true)
+    }
+
+    // formal: core — Use only matched routes and preserve the exact nonempty waiting identifier. | access_request::request_step
+    fn capture(request: &Request, offered: bool) -> Self {
+        let path = request
             .extensions()
             .get::<MatchedPath>()
-            .map(|path| path.as_str());
-        let mut waiting = None;
-        let route = match (request.method().as_str(), matched) {
-            ("POST", Some("/api/v1/agents" | "/api/v1/sandboxes")) => Some(Operation::Create),
-            (
-                "POST",
-                Some(
-                    "/api/v1/agents/{id}/input"
-                    | "/api/v1/responses"
-                    | "/api/v2/responses"
-                    | "/api/v2/agents/{agent_id}/responses",
-                ),
-            ) => Some(Operation::Message),
-            ("GET", Some("/api/v1/agent-lifecycle/{id}")) => {
-                waiting = request
-                    .uri()
-                    .path()
-                    .rsplit('/')
-                    .next()
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned);
-                Some(Operation::WaitingRead)
-            }
-            _ => None,
-        };
-        Self {
-            route,
-            waiting,
-            ..Default::default()
+            .map_or("", MatchedPath::as_str);
+        let id = request.uri().path().rsplit('/').next().unwrap_or_default();
+        let action = request_step(Event::Route {
+            method: request.method().as_str(),
+            path,
+            offered,
+            has_id: !id.is_empty(),
+        });
+        match action {
+            Step::RouteTo(operation, retain_id) => Self {
+                route: Some(operation),
+                waiting: retain_id.then(|| id.to_owned()),
+                ..Default::default()
+            },
+            _ => Self::default(),
         }
     }
 
-    // formal: no decision — Only submissions can repair retained authority before admission.
+    // formal: core — Only creation and message routes can repair retained authority before admission. | access_request::request_step
     pub(in crate::auth) fn submission(&self) -> bool {
-        matches!(self.route, Some(Operation::Create | Operation::Message))
+        request_step(Event::Submission(self.route)) == Step::Proceed
     }
 
-    // formal: core — Resolve the verified bearer and its stored owner without changing the direct caller's permissions. | person_access::access_step
+    // formal: blocked — Read bearer::permits_personal_authority only after the agent checks, forward the owner row to renewal on Refresh and recheck the offer only after success. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step, rules::is_agent_key, credential_claims::JwtClaims::permits_personal and person_access::renewal. | auth::person_access::tests::availability_tests::an_expired_handle_is_preserved_across_a_provider_refusal
     pub(in crate::auth) async fn bearer(
         &mut self,
         auth: &AuthState,
         request: &RequestAuth,
         verified: &SubjectId,
     ) -> Result<(), StoreError> {
-        if !auth.key_access_offered() {
-            return Ok(());
-        }
-        let Some(operation) = self.route else {
-            return Ok(());
-        };
-        let Some(token) = request.delegated_credential.as_deref() else {
+        let entry = request_step(Event::Enter {
+            offered: auth.key_access_offered(),
+            route: self.route,
+        });
+        let (Step::Proceed, Some(operation)) = (entry, self.route) else {
             return Ok(());
         };
-        let caller = if agent_keys::is_agent_key(token)
-            || matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. })
-        {
-            Caller::Agent
-        } else if bearer::permits_personal_authority(token) {
-            Caller::Person
-        } else {
-            return Ok(());
+        let token = request.delegated_credential.as_deref();
+        let agent_key = token.is_some_and(agent_keys::is_agent_key);
+        let agent_origin = matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. });
+        let classify = |personal| {
+            request_step(Event::Bearer {
+                token: token.is_some(),
+                agent_key,
+                agent_origin,
+                personal,
+            })
         };
-        let mut row = match auth.store.subject(verified).await {
-            Ok(row) => row,
-            Err(_) if operation == Operation::WaitingRead => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        if let Some(owner) = row.as_mut().filter(|owner| {
-            owner.subject == *verified
-                && request.subject == *verified
-                && owner.renewal() == crate::person_access::Renewal::Handle
-                && operation != Operation::WaitingRead
-        }) {
-            if crate::auth::refresh::refresh_if_needed(auth, owner)
-                .await
-                .is_err()
-            {
-                self.refusal = Some(middleware::identity_failure());
-                return Ok(());
+        let action = match (classify(None), token) {
+            (Step::CheckPersonal, Some(token)) => {
+                classify(Some(bearer::permits_personal_authority(token)))
             }
+            (action, _) => action,
+        };
+        let (Step::As(caller), Some(token)) = (action, token) else {
+            return Ok(());
+        };
+        let read = auth.store.subject(verified).await;
+        let owner = read.as_ref().ok().and_then(Option::as_ref);
+        let action = request_step(Event::Owner {
+            operation,
+            read_failed: read.is_err(),
+            verified: verified.as_str(),
+            requested: request.subject.as_str(),
+            row_subject: owner.map(|row| row.subject.as_str()),
+            renewal: owner.map(SubjectAuthState::renewal),
+        });
+        if action == Step::Skip {
+            return Ok(());
         }
-        if !auth.key_access_offered() {
+        let mut row = read?;
+        let next = match (action, row.as_mut()) {
+            (Step::Refresh, Some(owner)) => request_step(Event::Refreshed(
+                crate::auth::refresh::refresh_if_needed(auth, owner)
+                    .await
+                    .is_ok(),
+            )),
+            (Step::ReadOffer, _) => Step::ReadOffer,
+            _ => Step::Unavailable,
+        };
+        if next != Step::ReadOffer {
+            self.refusal = Some(middleware::identity_failure());
+            return Ok(());
+        }
+        if request_step(Event::Enter {
+            offered: auth.key_access_offered(),
+            route: self.route,
+        }) != Step::Proceed
+        {
             return Ok(());
         }
         self.observe(row.as_ref());
@@ -204,7 +216,7 @@ impl AccessCall {
         Ok(())
     }
 
-    // formal: core — The verified assertion names the caller. A forwarded, known deployment key can only restrict eligibility. | person_access::access_step
+    // formal: blocked — Read forwarded key history before taking the access mark or requesting a binding. | async, MongoDB and HTTP | Decided by access_request::request_step, access_offer::offer_step and person_access::stored_access. | auth::person_access::tests::request_order_tests::a_known_forwarded_key_stops_before_the_access_mark_and_binding_request
     pub(in crate::auth) async fn proxy(
         &mut self,
         auth: &AuthState,
@@ -214,27 +226,31 @@ impl AccessCall {
         forwarded_key: Option<String>,
         current: Option<&SubjectAuthState>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        if !auth.key_access_offered() || self.route.is_none() {
+        if request_step(Event::Enter {
+            offered: auth.key_access_offered(),
+            route: self.route,
+        }) != Step::Proceed
+        {
             return Ok(None);
         }
         self.observe(current);
-        if stored(current) == StoredAccess::Working {
-            return Ok(None);
-        }
-        let caller = if identity.person && !identity.has_owner_session && !identity.has_owner_turn {
-            Caller::Away
-        } else if identity.person {
-            Caller::Person
-        } else if self.waiting.is_some() {
-            return Ok(None);
-        } else if let Some(key) = forwarded_key {
-            if auth.is_known_binding_key(&key).await? {
-                Caller::OwnKey
-            } else {
-                Caller::Agent
+        let mut action = request_step(Event::Proxy {
+            stored: stored(current),
+            person: identity.person,
+            session: identity.has_owner_session,
+            turn: identity.has_owner_turn,
+            waiting: self.waiting.is_some(),
+            forwarded: forwarded_key.is_some(),
+        });
+        if let (Step::CheckKey, Some(key)) = (action, forwarded_key) {
+            let known = auth.is_known_binding_key(&key).await;
+            action = request_step(Event::Key(known.as_ref().ok().copied()));
+            if action == Step::Propagate {
+                known?;
             }
-        } else {
-            Caller::Agent
+        }
+        let Step::As(caller) = action else {
+            return Ok(None);
         };
         Ok(self
             .acquire(
@@ -248,7 +264,7 @@ impl AccessCall {
             .await)
     }
 
-    // formal: core — Reuse the opening account check and restrict polling to a verified owner's waiting creation. | person_access::access_step
+    // formal: blocked — Check waiting, mark and standing before reading the offer. AccessHandle::eq compares both fields for same_handle. A handle holds a signing key, so printable observations contain no secret. A missing or different handle never queues renewal. See request_order_tests::only_the_complete_published_handle_queues_renewal. | async, MongoDB and HTTP | Decided by access_request::request_step, person_access::stored_access, person_access::access_step, person_access::after_fetch and access_offer::offer_step. | auth::person_access::tests::request_order_tests::both_acquisition_paths_check_standing_after_the_mark_and_before_the_post
     pub(super) async fn acquire(
         &mut self,
         auth: &AuthState,
@@ -260,98 +276,128 @@ impl AccessCall {
     ) -> Option<SubjectAuthState> {
         let operation = self.route?;
         let subject = &request.subject;
-        let same_person =
-            verified == subject.as_str() && current.is_none_or(|row| row.subject == *subject);
-        let stored = stored(current);
-        if access_step(stored, caller, operation, same_person, AccountState::Open)
-            == AccessStep::Continue
-        {
+        let mut action = request_step(Event::Begin {
+            operation,
+            caller,
+            stored: stored(current),
+            verified,
+            requested: subject.as_str(),
+            row_subject: current.map(|row| row.subject.as_str()),
+            has_id: self.waiting.is_some(),
+        });
+        if action == Step::CheckWaiting {
+            let id = self.waiting.as_deref()?;
+            action = request_step(Event::Waiting(
+                auth.store.waiting_for_access(subject, id).await.ok(),
+            ));
+        }
+        if action != Step::ReadMark {
             return None;
         }
-        let read = operation == Operation::WaitingRead;
-        if read
-            && !auth
-                .store
-                .waiting_for_access(subject, self.waiting.as_deref()?)
-                .await
-                .unwrap_or(false)
-        {
-            return None;
-        }
-        let mark = match auth.store.access_mark(subject).await {
-            Ok(Some(mark)) => mark,
-            Ok(None) => {
-                self.refusal = Some(auth.deletion_problem());
-                return None;
-            }
-            Err(_) => {
-                self.refusal = (!read).then(account_standing::unavailable);
-                return None;
-            }
-        };
-        let standing = match OpeningAccountStanding::check(&auth.standing, subject).await {
-            Ok(Some(opening)) => {
-                self.opening = Some(opening);
-                AccountState::Open
-            }
+        let mark = auth.store.access_mark(subject).await;
+        let state = match &mark {
+            Ok(Some(_)) => AccountState::Open,
             Ok(None) => AccountState::Closed,
             Err(_) => AccountState::Unread,
         };
-        match access_step(stored, caller, operation, same_person, standing) {
-            AccessStep::Continue => return None,
-            AccessStep::Refuse => {
+        action = request_step(Event::Mark(operation, state));
+        if action == Step::CheckStanding {
+            let standing = match OpeningAccountStanding::check(&auth.standing, subject).await {
+                Ok(Some(opening)) => {
+                    self.opening = Some(opening);
+                    AccountState::Open
+                }
+                Ok(None) => AccountState::Closed,
+                Err(_) => AccountState::Unread,
+            };
+            action = request_step(Event::Standing(operation, standing));
+            if action == Step::ReadOffer {
+                action = request_step(Event::Offered(auth.key_access_offered()));
+            }
+        }
+        match action {
+            Step::Closed => {
                 self.refusal = Some(auth.deletion_problem());
                 return None;
             }
-            AccessStep::Retry => {
+            Step::StandingFailure => {
                 self.refusal = Some(account_standing::unavailable());
                 return None;
             }
-            AccessStep::Fetch => {}
+            Step::Fetch => {}
+            _ => return None,
         }
-        if !auth.key_access_offered() {
+        let reply = ask(auth, subject, evidence, mark.ok()??).await;
+        let Step::After(action) = request_step(Event::Reply(operation, reply.answer)) else {
+            self.refusal = Some(middleware::identity_failure());
             return None;
-        }
-        let reply = ask(auth, subject, evidence, mark).await;
-        let action = after_fetch(operation, reply.answer);
+        };
         self.refusal = match action {
             AfterFetch::Publish => {
-                if let Some(fetched) = reply.access {
-                    let offered = fetched.handle.clone();
-                    if let Ok(row) = auth.publish_access(request, current, fetched).await {
+                let published = match reply.access {
+                    Some(fetched) => {
+                        let offered = fetched.handle.clone();
+                        auth.publish_access(request, current, fetched)
+                            .await
+                            .ok()
+                            .map(|row| (row, offered))
+                    }
+                    None => None,
+                };
+                let step = request_step(Event::Published {
+                    operation,
+                    success: published.is_some(),
+                    same_handle: published
+                        .as_ref()
+                        .is_some_and(|(row, handle)| row.access_handle.as_ref() == Some(handle)),
+                });
+                match (step, published) {
+                    (Step::Adopt { queue, replace }, Some((row, _))) => {
                         self.observe(Some(&row));
-                        if row.access_handle.as_ref() == Some(&offered) {
+                        if queue {
                             self.first_renewal = Some(row.clone());
                         }
-                        // Polls keep the identity that could already read this operation.
-                        return (!read).then_some(row);
+                        return replace.then_some(row);
                     }
+                    (Step::Unavailable, _) => Some(middleware::identity_failure()),
+                    _ => None,
                 }
-                (!read).then(middleware::identity_failure)
             }
             AfterFetch::Continue => None,
             AfterFetch::Refuse => Some(auth.deletion_problem()),
             AfterFetch::NeedPerson | AfterFetch::AskConsent => {
-                // A concurrent press can finish while the earlier refusal is in flight.
-                if let Ok(row) = auth.current_access(subject).await {
-                    self.observe(Some(&row));
-                    return (!read).then_some(row);
-                }
-                if let Some(url) = reply.consent_url {
-                    self.guidance = Some((subject.clone(), operation, action, url));
-                    None
-                } else {
-                    Some(problem::consent(
+                let winner = auth.current_access(subject).await.ok();
+                let step = request_step(Event::Guidance {
+                    operation,
+                    winner: winner.is_some(),
+                    link: reply.consent_url.is_some(),
+                });
+                match step {
+                    Step::Skip => None,
+                    Step::UseWinner => {
+                        self.observe(winner.as_ref());
+                        return winner;
+                    }
+                    Step::NameServices => {
+                        self.guidance =
+                            Some((subject.clone(), operation, action, reply.consent_url?));
+                        None
+                    }
+                    _ => Some(problem::consent(
                         operation,
                         action,
                         None,
                         &Default::default(),
-                    ))
+                    )),
                 }
             }
-            AfterFetch::Retry => Some(middleware::identity_failure_after(
-                reply.retry_after.unwrap_or(3),
-            )),
+            AfterFetch::Retry => {
+                let seconds = match request_step(Event::Retry(reply.retry_after)) {
+                    Step::RetryAfter(seconds) => seconds,
+                    _ => 3,
+                };
+                Some(middleware::identity_failure_after(seconds))
+            }
         };
         None
     }
