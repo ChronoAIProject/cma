@@ -1,0 +1,9 @@
+--- a/src/access_publication.rs
++++ b/src/access_publication.rs
+@@ -208,5 +208,5 @@
+     ))]
+     while i < bytes.len() {
+-        if bytes[i] < 33 || bytes[i] > 126 {
++        if bytes[i] < 33 || bytes[i] >= 126 {
+             return false;
+         }

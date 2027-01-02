@@ -6,6 +6,7 @@ use layer2_core::{ServiceId, StoreError, SubjectId};
 use serde::{Deserialize, Serialize};
 
 use super::{
+    access_publication::{publication, Action, Observation},
     actor_links::{ActorLinkRecord, ActorLoginIntent},
     ApiBearerCustody, BrowserLogin, ProxyGrant, SecretDigest, SecretValue, SubjectAuthState,
 };
@@ -41,33 +42,38 @@ pub struct LoginAttempt {
     pub expires_at: SystemTime,
 }
 
-/// The subject CAS required to publish a sign-in and its retirement wake.
-#[derive(Clone, Copy)]
-pub enum SignInSubject<'a> {
-    Absent,
-    Unfenced,
-    Current { incarnation: &'a str, revision: u64 },
+pub use crate::access_publication::SignInSubject;
+
+// formal: core — Only an attempted write has a definite negative result without a fence. | access_publication::publication
+fn unsupported_access<T>(refusal: Option<T>) -> Result<T, StoreError> {
+    let step = publication(Observation::Unsupported {
+        writing: refusal.is_some(),
+    });
+    match (step, refusal) {
+        (Action::Refuse, Some(value)) => Ok(value),
+        _ => Err(StoreError::Unavailable(
+            "access admission unavailable".into(),
+        )),
+    }
 }
 
 #[async_trait::async_trait]
 pub trait AuthStore: Send + Sync {
     /// Return the shared mark before an exchange, or no mark during deletion.
-    // formal: no decision — A store without an admission fence cannot prepare an offer.
+    // formal: core — An unsupported admission has no trustworthy mark. | access_publication::publication
     async fn access_mark(&self, _owner: &SubjectId) -> Result<Option<String>, StoreError> {
-        Err(StoreError::Unavailable(
-            "access admission unavailable".into(),
-        ))
+        unsupported_access(None)
     }
 
     /// Publish under the original mark and the original subject condition in one transaction.
-    // formal: no decision — A store without an admission fence refuses the offer.
+    // formal: core — Unsupported publication is a definite refusal. | access_publication::publication
     async fn publish_fetched_access(
         &self,
         _mark: &str,
         _previous: SignInSubject<'_>,
         _state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
-        Ok(false)
+        unsupported_access(Some(false))
     }
 
     /// Advance discovery for this owner's credential waits once access is durable.
@@ -232,21 +238,32 @@ pub trait AuthStore: Send + Sync {
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError>;
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError>;
     /// Read only the selected owner's binding, independently of unrelated profile fields.
-    // formal: no decision — Stores with decoded subjects project the binding directly.
+    // formal: blocked — Select the receipt owner before reading and checking that owner's pair. | async, subject store | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::erasure_selects_an_owner_before_reading_the_pair
     async fn erasure_binding(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<Option<crate::AccessHandle>, StoreError> {
-        let owner = deletion
-            .subject
-            .as_ref()
-            .ok_or_else(|| StoreError::Unavailable("missing erasure owner".into()))?;
-        match self.subject(owner).await? {
-            Some(row) if row.subject != *owner => Err(StoreError::Unavailable(
+        let step = publication(Observation::Receipt {
+            owner: deletion.subject.is_some(),
+            lease: None,
+        });
+        let (Action::ReadDecoded, Some(owner)) = (step, deletion.subject.as_ref()) else {
+            return Err(StoreError::Unavailable("missing erasure owner".into()));
+        };
+        let row = self.subject(owner).await?;
+        let handle = row.as_ref().is_some_and(|row| row.access_handle.is_some());
+        let choice = publication(Observation::Selection {
+            rows: Some(usize::from(row.is_some())),
+            owner: row.as_ref().map(|row| row.subject == *owner),
+            id: handle,
+            key: handle,
+        });
+        match (choice, row.and_then(|row| row.access_handle)) {
+            (Action::Done, None) => Ok(None),
+            (Action::Open, Some(pair)) => Ok(Some(pair)),
+            _ => Err(StoreError::Unavailable(
                 "cannot confirm binding owner".into(),
             )),
-            Some(row) => Ok(row.access_handle),
-            None => Ok(None),
         }
     }
 

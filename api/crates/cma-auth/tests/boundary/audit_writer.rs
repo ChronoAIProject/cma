@@ -308,3 +308,20 @@ async fn check_audit_writer() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn unsupported_publication_refuses_before_any_subject_io() {
+    let owner = SubjectId::new("owner");
+    let row = SubjectAuthState::new(
+        owner.clone(),
+        layer2_core::Authorization::none(),
+        Default::default(),
+        None,
+    );
+    assert!(matches!(UnusedAuthStore.access_mark(&owner).await,
+        Err(StoreError::Unavailable(detail)) if detail == "access admission unavailable"));
+    assert!(!UnusedAuthStore
+        .publish_fetched_access("mark", cma_auth::SignInSubject::Absent, row)
+        .await
+        .unwrap());
+}

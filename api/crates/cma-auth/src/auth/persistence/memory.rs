@@ -1,5 +1,9 @@
 //! Test implementation with atomic pending-custody promotion and deletion.
 use super::*;
+use crate::{
+    access_publication::{publication, Action, MarkRead, Observation},
+    SignInSubject,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -47,48 +51,10 @@ struct Reservation {
     preference_revoked: bool,
 }
 
+#[path = "memory_setup.rs"]
+mod setup;
+
 impl MemoryAuthStore {
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn login_attempt_count(&self) -> usize {
-        self.attempts.lock().await.len()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_refresh_completion_gate(
-        mut self,
-        generation: u64,
-        entered: Arc<tokio::sync::Semaphore>,
-        release: Arc<tokio::sync::Semaphore>,
-    ) -> Self {
-        self.refresh_completion = Some(RefreshCompletionGate {
-            generation,
-            entered,
-            release,
-        });
-        self
-    }
-
-    pub fn set_unavailable(&self, unavailable: bool) {
-        self.unavailable.store(unavailable, Ordering::SeqCst);
-    }
-
-    pub async fn put_subject(&self, state: SubjectAuthState) -> Result<(), StoreError> {
-        self.available()?;
-        state.validate()?;
-        self.subjects
-            .lock()
-            .await
-            .insert(state.subject.clone(), state);
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn remove_subject(&self, subject: &SubjectId) {
-        let mut marks = self.marks.lock().await;
-        marks.remove(subject);
-        self.subjects.lock().await.remove(subject);
-    }
-
     async fn revoke_custody(
         &self,
         id: &SecretDigest,
@@ -139,19 +105,31 @@ impl MemoryAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MemoryAuthStore {
-    // formal: no decision — Share one fixture mark per owner until removal.
+    // formal: blocked — Check availability before reading or creating the owner's mark under lock. | async, Tokio mutex | Decided by access_publication::publication. | auth::persistence::memory::mark_tests::admission_checks_availability_then_reads_the_mark_under_lock
     async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
         self.available()?;
         let mut marks = self.marks.lock().await;
-        Ok(Some(
-            marks
-                .entry(owner.clone())
-                .or_insert_with(crate::token::random_token)
-                .clone(),
-        ))
+        let existing = marks.get(owner);
+        let step = publication(Observation::Mark {
+            owner: true,
+            present: existing.is_some(),
+            text: existing.map(String::as_str),
+            stage: MarkRead::Memory,
+        });
+        match (step, existing) {
+            (Action::UseMark, Some(value)) => Ok(Some(value.clone())),
+            (Action::CreateMark, None) => {
+                let mark = crate::token::random_token();
+                marks.insert(owner.clone(), mark.clone());
+                Ok(Some(mark))
+            }
+            _ => Err(StoreError::Unavailable(
+                "authentication store is unavailable".into(),
+            )),
+        }
     }
 
-    // formal: core — Hold the fixture mark across the subject write. | person_access::may_publish
+    // formal: blocked — Keep the mark locked until the exact insert or replacement finishes. | async, Tokio mutex and subject store | Decided by access_publication::publication. | auth::persistence::memory::mark_tests::the_owner_mark_stays_locked_through_insert_and_replace
     async fn publish_fetched_access(
         &self,
         mark: &str,
@@ -159,20 +137,21 @@ impl AuthStore for MemoryAuthStore {
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
         let marks = self.marks.lock().await;
-        if !crate::person_access::may_publish(
-            mark,
-            marks.get(&state.subject).map(String::as_str),
-            false,
-        ) {
-            return Ok(false);
-        }
-        match previous {
-            crate::SignInSubject::Absent => self.insert_subject(state).await,
-            crate::SignInSubject::Current {
+        match publication(Observation::Fence {
+            before: mark,
+            now: marks.get(&state.subject).map(String::as_str),
+            closed: Some(false),
+            expected: previous,
+        }) {
+            Action::Write(SignInSubject::Absent) => self.insert_subject(state).await,
+            Action::Write(SignInSubject::Current {
                 incarnation,
                 revision,
-            } => self.replace_subject(incarnation, revision, state).await,
-            crate::SignInSubject::Unfenced => Ok(false),
+            }) => self.replace_subject(incarnation, revision, state).await,
+            Action::Refuse => Ok(false),
+            _ => Err(StoreError::Unavailable(
+                "authentication store is unavailable".into(),
+            )),
         }
     }
 
@@ -511,3 +490,7 @@ impl AuthStore for MemoryAuthStore {
         Ok(self.subjects.lock().await.get(subject).cloned())
     }
 }
+
+#[cfg(test)]
+#[path = "mark_tests.rs"]
+mod mark_tests;

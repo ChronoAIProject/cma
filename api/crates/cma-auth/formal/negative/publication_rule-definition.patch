@@ -1,0 +1,8 @@
+--- a/src/access_publication_spec.rs
++++ b/src/access_publication_spec.rs
+@@ -96,4 +96,5 @@
+                 _ => pending is Some && pending->Some_0 is Absent,
+             };
++            let r = if reliable && !ours && possible { Unavailable } else { r };
+             &&& r is Unavailable <==> !reliable || (!ours && possible)
+             &&& r is Keep <==> reliable && ours

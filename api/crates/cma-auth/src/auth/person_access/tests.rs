@@ -1,3 +1,6 @@
+#[path = "publication_tests.rs"]
+mod publication_tests;
+
 #[path = "admission_tests.rs"]
 mod admission_tests;
 

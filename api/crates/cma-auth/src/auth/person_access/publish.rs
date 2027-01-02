@@ -4,12 +4,9 @@ use std::time::SystemTime;
 use layer2_core::{StoreError, SubjectId};
 
 use crate::{
+    access_publication::{publication, Action, Observation},
     auth::{AuthState, RequestAuth},
-    next_auth_counter,
-    person_access::{
-        fetched_handle, stored_access, unconfirmed_write, FetchedHandle, Renewal, RowState,
-        StoredAccess, UnconfirmedWrite,
-    },
+    person_access::{stored_access, Renewal, RowState, StoredAccess},
     AccessHandle, DurableSubjectTokens, SignInSubject, SubjectAuthState,
 };
 
@@ -65,53 +62,42 @@ impl AuthState {
         }
     }
 
-    // formal: core — A write may arrive after readback unless its exact condition has been displaced. | person_access::unconfirmed_write
+    // formal: blocked — Reread before returning any displaced pair. | async, subject store and HTTP | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::a_return_waits_for_the_owner_read_even_after_a_definite_refusal
     pub(in crate::auth) async fn return_if_displaced(
         &self,
         subject: &SubjectId,
         handle: &AccessHandle,
-        offered_at: Option<SignInSubject<'_>>,
+        pending: Option<SignInSubject<'_>>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
         let result = self.store.subject(subject).await;
-        let read = match &result {
-            Ok(Some(row)) if row.subject == *subject && row.validate().is_ok() => {
-                Some(RowState::Row {
-                    incarnation: &row.incarnation,
-                    revision: row.revision,
-                })
-            }
-            Ok(None) => Some(RowState::Absent),
-            _ => None,
-        };
-        let stored = result
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .and_then(|row| row.access_handle.as_ref())
-            .map(|handle| handle.binding_id.expose());
-        let needed = match offered_at {
-            Some(SignInSubject::Absent) => Some(RowState::Absent),
-            Some(SignInSubject::Current {
-                incarnation,
-                revision,
-            }) => Some(RowState::Row {
-                incarnation,
-                revision,
-            }),
-            Some(SignInSubject::Unfenced) => return Err(unavailable()),
-            None => None,
-        };
-        match unconfirmed_write(handle.binding_id.expose(), needed, read, stored) {
-            UnconfirmedWrite::Leave => return Err(unavailable()),
-            UnconfirmedWrite::Stored => {}
-            UnconfirmedWrite::GiveBack => {
+        let row = result.as_ref().ok().and_then(Option::as_ref);
+        let read = result.as_ref().ok().map(|row| match row {
+            None => RowState::Absent,
+            Some(row) => RowState::Row {
+                incarnation: &row.incarnation,
+                revision: row.revision,
+            },
+        });
+        match publication(Observation::Readback {
+            offered: handle.binding_id.expose(),
+            pending,
+            read,
+            owner: row.is_some_and(|row| row.subject == *subject),
+            valid: row.is_some_and(|row| row.validate().is_ok()),
+            stored: row
+                .and_then(|row| row.access_handle.as_ref())
+                .map(|h| h.binding_id.expose()),
+        }) {
+            Action::GiveBack => {
                 let _ = super::fetch::give_back(self, handle).await;
             }
+            Action::Keep => {}
+            _ => return Err(unavailable()),
         }
         result
     }
 
-    // formal: core — Offer the complete row at exactly the observed revision and recover a lost acknowledgement by reading it back. | person_access::fetched_handle
+    // formal: blocked — Write before waking retirement and discovery, then read the winner. | async, subject store and discovery wakes | Decided by access_publication::publication and person_access::stored_access. | auth::person_access::tests::publication_tests::publication_orders_the_write_hints_and_winner_read
     pub(super) async fn publish_access(
         &self,
         request: &RequestAuth,
@@ -127,51 +113,84 @@ impl AuthState {
             Some(fetched.tokens),
         );
         next.access_handle = Some(handle.clone());
-        let decision = fetched_handle(stored(current));
-        let previous = match (decision, current) {
-            (FetchedHandle::Insert, None) => Some(SignInSubject::Absent),
-            (FetchedHandle::Replace, Some(row))
-                if row.subject == *subject && row.refresh_lease.is_none() =>
-            {
-                row.validate()?;
-                next.revision = next_auth_counter(row.revision)?;
-                next.token_generation = next_auth_counter(row.token_generation)?;
+        let access = stored(current);
+        let invalid = current.and_then(|row| row.validate().err());
+        let step = publication(Observation::Offer {
+            stored: access,
+            owner: current.is_some_and(|row| row.subject == *subject),
+            leased: current.is_some_and(|row| row.refresh_lease.is_some()),
+            valid: invalid.is_none(),
+            revision: current.map_or(0, |row| row.revision),
+            generation: current.map_or(0, |row| row.token_generation),
+        });
+        let previous = match (step, current, invalid) {
+            (Action::Insert, None, _) => Some(SignInSubject::Absent),
+            (
+                Action::Replace {
+                    revision,
+                    generation,
+                },
+                Some(row),
+                None,
+            ) => {
+                next.revision = revision;
+                next.token_generation = generation;
                 Some(SignInSubject::Current {
                     incarnation: &row.incarnation,
                     revision: row.revision,
                 })
             }
-            _ => None,
+            (Action::Invalid, _, Some(error)) => return Err(error),
+            (Action::Reconcile, _, _) => None,
+            _ => return Err(unavailable()),
         };
         let incarnation = next.incarnation.clone();
-        // Only a write error can leave a compare-and-swap still in flight.
+        // Exhaustion leaves no pending write. Read back even then, since a
+        // concurrent sign-in may already have retained this binding.
         let pending = match previous {
             None => None,
-            Some(expected) => match self
-                .store
-                .publish_fetched_access(&fetched.mark, expected, next)
-                .await
-            {
-                Ok(true) => {
-                    self.notify_retirement_wake();
-                    self.wake_for_access(subject).await;
-                    return self.current_access(subject).await;
+            Some(expected) => {
+                let reply = self
+                    .store
+                    .publish_fetched_access(&fetched.mark, expected, next)
+                    .await;
+                match publication(Observation::Write {
+                    refused: matches!(reply, Ok(false)),
+                    uncertain: reply.is_err(),
+                }) {
+                    Action::WakeAndRead => {
+                        self.notify_retirement_wake();
+                        self.wake_for_access(subject).await;
+                        return self.current_access(subject).await;
+                    }
+                    Action::Reconcile => None,
+                    Action::Pending => Some(expected),
+                    _ => return Err(unavailable()),
                 }
-                Ok(false) => None,
-                Err(_) => Some(expected),
-            },
+            }
         };
         let row = self
             .return_if_displaced(subject, &handle, pending)
             .await?
             .ok_or_else(unavailable)?;
-        if row.incarnation == incarnation && row.access_handle.as_ref() == Some(&handle) {
+        let winner = |stored| {
+            publication(Observation::Winner {
+                owner: row.subject == *subject,
+                stored,
+                incarnation: row.incarnation == incarnation,
+                pair: row.access_handle.as_ref() == Some(&handle),
+            })
+        };
+        let Action::CheckAccess { wake } = winner(None) else {
+            return Err(unavailable());
+        };
+        if wake {
             self.wake_for_access(subject).await;
         }
-        if stored(Some(&row)) != StoredAccess::Working {
-            return Err(unavailable());
+        match winner(Some(stored(Some(&row)))) {
+            Action::Accept => Ok(row),
+            _ => Err(unavailable()),
         }
-        Ok(row)
     }
 
     // formal: no decision — Send the two discovery hints after publication has been confirmed.
@@ -180,16 +199,27 @@ impl AuthState {
         self.notify_sandbox_renewals(subject).await;
     }
 
-    // formal: core — A sign-in may already have displaced the newly committed handle. | person_access::stored_access
+    // formal: blocked — Read and validate the winning subject before accepting its access. | async, subject store | Decided by access_publication::publication and person_access::stored_access. | auth::person_access::tests::publication_tests::publication_orders_the_write_hints_and_winner_read
     pub(super) async fn current_access(
         &self,
         subject: &SubjectId,
     ) -> Result<SubjectAuthState, StoreError> {
         let row = self.store.subject(subject).await?.ok_or_else(unavailable)?;
         row.validate()?;
-        if row.subject != *subject || stored(Some(&row)) != StoredAccess::Working {
+        let winner = |stored| {
+            publication(Observation::Winner {
+                owner: row.subject == *subject,
+                stored,
+                incarnation: false,
+                pair: false,
+            })
+        };
+        let Action::CheckAccess { .. } = winner(None) else {
             return Err(unavailable());
+        };
+        match winner(Some(stored(Some(&row)))) {
+            Action::Accept => Ok(row),
+            _ => Err(unavailable()),
         }
-        Ok(row)
     }
 }

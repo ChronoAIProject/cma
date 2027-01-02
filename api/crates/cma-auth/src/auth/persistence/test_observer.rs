@@ -85,6 +85,10 @@ impl AuthStore for ObservedAuthStore {
     }
     fn wake_waiting_creations(&self, owner: &SubjectId) {
         self.access_wakes.lock().unwrap().push(owner.clone());
+        self.reads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(("creations", ""));
     }
     async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
         self.observe("waiting").await;
@@ -160,28 +164,52 @@ impl AuthStore for ObservedAuthStore {
         self.inner.access_mark(owner).await
     }
 
-    // formal: no decision — Inject delayed and lost acknowledgements at the marked write.
+    // formal: blocked — Consume the first applicable fixture fault and await the backing write before losing its acknowledgement. | async, test store | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::fixture_refusal_precedes_deferral_and_store_failure_precedes_ack_loss
     async fn publish_fetched_access(
         &self,
         mark: &str,
         previous: crate::SignInSubject<'_>,
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
-        if self.refuse_subject_insert.swap(false, Ordering::SeqCst) {
-            return Ok(false);
-        }
-        if self.defer_subject_insert.swap(false, Ordering::SeqCst) {
-            *self.pending_subject.lock().unwrap() = Some(state);
-            return Err(StoreError::Unavailable("pending subject write".into()));
+        use crate::access_publication::{publication, Action, Observation};
+        let refused = self.refuse_subject_insert.swap(false, Ordering::SeqCst);
+        // Leave the one-shot delay armed when this attempt was refused.
+        let deferred = self
+            .defer_subject_insert
+            .fetch_and(refused, Ordering::SeqCst);
+        // Simulate the same dispositions as a real write. A normal send
+        // must still pass through the backing store before acknowledgement.
+        match publication(Observation::Write {
+            refused,
+            uncertain: deferred,
+        }) {
+            Action::Reconcile => return Ok(false),
+            Action::Pending => {
+                *self
+                    .pending_subject
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner()) = Some(state);
+                return Err(StoreError::Unavailable("pending subject write".into()));
+            }
+            Action::WakeAndRead => {}
+            _ => return Err(StoreError::Unavailable("pending subject write".into())),
         }
         let stored = self
             .inner
             .publish_fetched_access(mark, previous, state)
             .await?;
-        if self.lose_subject_ack.swap(false, Ordering::SeqCst) {
-            return Err(StoreError::Unavailable("lost write acknowledgement".into()));
+        self.reads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(("written", ""));
+        let lost = self.lose_subject_ack.swap(false, Ordering::SeqCst);
+        match publication(Observation::Write {
+            refused: !lost && !stored,
+            uncertain: lost,
+        }) {
+            Action::WakeAndRead | Action::Reconcile => Ok(stored),
+            _ => Err(StoreError::Unavailable("lost write acknowledgement".into())),
         }
-        Ok(stored)
     }
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         self.inner.insert_subject(state).await

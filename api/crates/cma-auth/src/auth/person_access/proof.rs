@@ -11,7 +11,10 @@ use ring::{
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::SecretValue;
+use crate::{
+    access_publication::{publication, Action, Observation},
+    SecretValue,
+};
 
 // formal: no decision — Return a fixed error without provider or key material.
 fn unavailable() -> StoreError {
@@ -26,7 +29,7 @@ pub(in crate::auth) fn generate_key() -> Result<SecretValue, StoreError> {
 }
 
 /// Sign the issuer endpoint before any internal transport rewrite.
-// formal: no decision — Encode and sign the supplied endpoint and method with a fresh proof identifier.
+// formal: core — Only recognized key decoding errors are permanent. Operational and unknown rejections retry. | access_publication::publication
 pub(in crate::auth) fn sign(
     key: &SecretValue,
     method: &Method,
@@ -38,15 +41,8 @@ pub(in crate::auth) fn sign(
     // ring also reports a failed RNG as KeyRejected. Only known decoding
     // errors establish permanent damage. Retry unknown or operational errors.
     let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng).map_err(
-        |error| match error.to_string().as_str() {
-            "InvalidEncoding"
-            | "InconsistentComponents"
-            | "InvalidComponent"
-            | "PublicKeyIsMissing"
-            | "VersionNotSupported"
-            | "WrongAlgorithm"
-            | "TooSmall"
-            | "TooLarge" => malformed(),
+        |error| match publication(Observation::KeyRejected(&error.to_string())) {
+            Action::Invalid => malformed(),
             _ => unavailable(),
         },
     )?;

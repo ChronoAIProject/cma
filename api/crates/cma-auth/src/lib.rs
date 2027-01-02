@@ -22,6 +22,8 @@ pub mod access_gap;
 #[doc(hidden)]
 pub mod access_offer;
 #[doc(hidden)]
+pub mod access_publication;
+#[doc(hidden)]
 pub mod access_renewal;
 #[doc(hidden)]
 pub mod access_request;

@@ -1,0 +1,7 @@
+--- a/src/access_publication_spec.rs
++++ b/src/access_publication_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn binding_text_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> visible(bytes@)
++    bytes@.len() > 0 ==> (result <==> visible(bytes@))
+ }

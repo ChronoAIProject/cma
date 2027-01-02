@@ -11,8 +11,11 @@ use super::{proof, publish::Fetched};
 use crate::{
     access_gap::BindingOffer,
     access_offer::{offer_step, Endpoint, OfferEvent, OfferStep},
+    access_publication::{
+        publication, Action, Binding as Purpose, Issued as TokenFacts, Observation, Return,
+    },
     auth::{AuthMode, AuthState},
-    person_access::{complete_access, fetch_answer, FetchAnswer},
+    person_access::FetchAnswer,
     provider::identity_throttle::RetryAfter,
     AccessHandle, DurableSubjectTokens, SecretValue,
 };
@@ -130,23 +133,29 @@ impl AuthState {
     }
 }
 
-// formal: no decision — One best-effort authenticated DELETE carries a fresh signature from the displaced binding.
+// formal: blocked — Prepare a return before dispatch and count any dispatched DELETE as attempted. | async, HTTP | Decided by access_publication::publication and access_publication::binding_bytes_are_graphic. | auth::person_access::tests::erasure_retries_a_local_read_but_finishes_after_a_failed_delete
 pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result<(), StoreError> {
     let unavailable = || StoreError::Unavailable("cannot prepare binding return".into());
-    let AuthMode::Provider {
-        base_url,
-        client_id,
-        client_secret,
-        ..
-    } = &auth.mode
-    else {
-        return Err(unavailable());
+    let provider = match &auth.mode {
+        AuthMode::Provider {
+            base_url,
+            client_id,
+            client_secret,
+            ..
+        } => endpoint(base_url).map(|url| (url, client_id, client_secret)),
+        _ => None,
     };
-    let mut url = endpoint(base_url).ok_or_else(unavailable)?;
     let id = handle.binding_id.expose();
-    if matches!(id, "" | "." | "..") || !id.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(StoreError::Malformed("invalid binding id".into()));
-    }
+    let (mut url, client_id, client_secret) = match publication(Observation::Binding {
+        id: id.as_bytes(),
+        purpose: Purpose::Returning {
+            endpoint: provider.is_some(),
+        },
+    }) {
+        Action::PrepareReturn => provider.ok_or_else(unavailable)?,
+        Action::Invalid => return Err(StoreError::Malformed("invalid binding id".into())),
+        _ => return Err(unavailable()),
+    };
     url.path_segments_mut().map_err(|_| unavailable())?.push(id);
     let signature = proof::sign(&handle.signing_key, &Method::DELETE, &url)?;
     let request = auth
@@ -322,44 +331,57 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     serde::de::IgnoredAny::deserialize(d).map(|_| true)
 }
 
-// formal: core — Decode the HTTP 201 JSON fields and normalize token bytes, scope names and service text. | person_access::complete_access
+// formal: core — Decode both parts of a creation and distinguish no usable pair, reconciliation and a publishable token. | access_publication::publication
 fn decode_binding(
     bytes: &[u8],
     key: SecretValue,
     mark: String,
 ) -> Option<(Reply, Option<AccessHandle>)> {
     let Binding { binding_id } = serde_json::from_slice(bytes).ok()?;
-    if matches!(binding_id.as_str(), "" | "." | "..")
-        || !binding_id.bytes().all(|b| b.is_ascii_graphic())
-    {
+    if !matches!(
+        publication(Observation::Binding {
+            id: binding_id.as_bytes(),
+            purpose: Purpose::Inspect,
+        }),
+        Action::CheckToken
+    ) {
         return None;
     }
+    let issued = serde_json::from_slice::<Issued>(bytes).ok();
+    let facts = issued.as_ref().map(|body| TokenFacts {
+        error: body.error,
+        refresh: body.refresh_token.is_some(),
+        bearer: body.token_type.eq_ignore_ascii_case("Bearer"),
+        lifetime: body.expires_in,
+        token: body.access_token.as_bytes(),
+        count: body.scope.split(' ').count(),
+        scopes: SCOPES.map(|scope| body.scope.split(' ').any(|s| s == scope)),
+        services: body.services.iter().all(|id| !id.trim().is_empty()),
+        limited: body.limited,
+        expiry: None,
+    });
     let handle = AccessHandle {
         binding_id: SecretValue::new(binding_id),
         signing_key: key,
     };
-    let issued = serde_json::from_slice::<Issued>(bytes).ok();
-    let limited = issued.as_ref().and_then(|body| body.limited);
-    let complete = issued.as_ref().is_some_and(|body| {
-        complete_access(
-            body.error,
-            body.refresh_token.is_some(),
-            body.token_type.eq_ignore_ascii_case("Bearer"),
-            body.expires_in,
-            !body.access_token.is_empty()
-                && body.access_token.bytes().all(|b| b.is_ascii_graphic()),
-            body.scope.split(' ').count(),
-            SCOPES.map(|scope| body.scope.split(' ').any(|s| s == scope)),
-            body.services.iter().all(|id| !id.trim().is_empty()),
-        )
-    });
-    let answer = fetch_answer(201, None, complete, limited);
-    let mut reply = Reply::empty(answer);
-    if answer != FetchAnswer::Fetched {
-        return Some((reply, Some(handle)));
-    }
+    let decide = |facts| {
+        publication(Observation::Binding {
+            id: handle.binding_id.expose().as_bytes(),
+            purpose: Purpose::Created(facts),
+        })
+    };
+    let mut token = match (decide(facts), facts) {
+        (Action::Reconcile, _) => return Some((Reply::empty(FetchAnswer::Unclear), Some(handle))),
+        (Action::CheckExpiry, Some(token)) => token,
+        _ => return None,
+    };
+    let expiry = SystemTime::now().checked_add(Duration::from_secs(token.lifetime));
+    token.expiry = Some(expiry.is_some());
+    let (Action::Accept, Some(expires_at)) = (decide(Some(token)), expiry) else {
+        return None;
+    };
     let issued = issued?;
-    let expires_at = SystemTime::now().checked_add(Duration::from_secs(issued.expires_in))?;
+    let mut reply = Reply::empty(FetchAnswer::Fetched);
     reply.access = Some(Fetched {
         mark,
         handle,
@@ -419,61 +441,43 @@ pub(super) fn consent_link(link: &str) -> bool {
 
 impl AuthState {
     /// Retry local failures before erasing the signing key. A malformed row cannot be recovered.
-    // formal: core — Distinguish a local failure from a missing binding, permanent damage or an attempted request. | person_access::after_return
+    // formal: blocked — Read before attempting a return and retry only a local failure. | async, subject store and HTTP | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::a_return_waits_for_the_owner_read_even_after_a_definite_refusal
     pub async fn return_access_for_erasure(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,
     ) -> Result<(), StoreError> {
-        use crate::person_access::{after_return, ErasureReturn};
-        let result = match self.store.erasure_binding(deletion).await {
-            Ok(Some(handle)) => give_back(self, &handle).await.map(|()| true),
-            Ok(None) => Ok(false),
-            Err(error) => Err(error),
+        let read = self.store.erasure_binding(deletion).await;
+        let status = match &read {
+            Ok(Some(_)) => Return::Found,
+            Ok(None) => Return::Missing,
+            Err(StoreError::Malformed(_)) => Return::Malformed,
+            Err(_) => Return::Unavailable,
         };
-        match after_return(
-            matches!(result, Ok(false)),
-            matches!(result, Ok(true)),
-            matches!(result, Err(StoreError::Malformed(_))),
-        ) {
-            ErasureReturn::Continue => Ok(()),
-            ErasureReturn::Warn => {
+        let (choice, result) = match (publication(Observation::Return(status)), read) {
+            (Action::Delete, Ok(Some(handle))) => {
+                let sent = give_back(self, &handle).await;
+                let status = match &sent {
+                    Ok(()) => Return::Attempted,
+                    Err(StoreError::Malformed(_)) => Return::Malformed,
+                    Err(_) => Return::Unavailable,
+                };
+                (publication(Observation::Return(status)), sent)
+            }
+            (choice, result) => (choice, result.map(|_| ())),
+        };
+        match choice {
+            Action::Warn => {
                 tracing::warn!("Erasing undecodable subject access without a provider return");
                 Ok(())
             }
-            ErasureReturn::Retry => result.map(|_| ()),
+            Action::Done => Ok(()),
+            _ => Err(result.err().unwrap_or_else(|| {
+                StoreError::Unavailable("cannot prepare binding return".into())
+            })),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn a_refused_header_or_chunk_stops_before_the_next_read() {
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-        for (linked, expected) in [(true, 0), (false, 2)] {
-            let reads = Arc::new(AtomicUsize::new(0));
-            let count = reads.clone();
-            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(
-                [vec![b'{'; LIMIT], vec![b'}'], vec![b' ']]
-                    .into_iter()
-                    .map(move |bytes| {
-                        count.fetch_add(1, Ordering::SeqCst);
-                        Ok::<_, std::io::Error>(bytes)
-                    }),
-            ));
-            let mut reply = axum::http::Response::new(body);
-            if linked {
-                reply
-                    .headers_mut()
-                    .insert(header::LINK, header::HeaderValue::from_static("<next>"));
-            }
-            assert!(matches!(bounded(reply.into()).await, Ok(None)));
-            assert_eq!(reads.load(Ordering::SeqCst), expected);
-        }
-    }
-}
+#[path = "fetch_tests.rs"]
+mod tests;

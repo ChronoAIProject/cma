@@ -249,3 +249,198 @@ async fn simultaneous_offers_share_a_mark_and_an_array_cannot_stand_in_for_it() 
     assert!(deletions.active(&other).await.unwrap().is_none());
     db.drop().await.unwrap();
 }
+
+// Keep only command names and transaction identity. The inserted document
+// and the admission mark never enter the trace.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn marked_publication_checks_deletion_under_the_fence_before_writing() {
+    use crate::store::auth::SUBJECTS;
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let events = commands.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let CommandEvent::Started(event) = event else {
+            return;
+        };
+        let cmd = &event.command;
+        let operation = match event.command_name.as_str() {
+            "update" if cmd.get_str("update").ok() == Some("sandbox_admissions") => "fence",
+            "find" if cmd.get_str("find").ok() == Some("sandbox_admissions") => "mark",
+            "find" if cmd.get_str("find").ok() == Some(RECORDS) => "standing",
+            "insert" if cmd.get_str("insert").ok() == Some(SUBJECTS) => "insert",
+            "update" if cmd.get_str("update").ok() == Some(SUBJECTS) => "replace",
+            "commitTransaction" => "commit",
+            "abortTransaction" => "abort",
+            _ => return,
+        };
+        events.lock().unwrap().push((
+            operation,
+            cmd.get_document("lsid").ok().cloned(),
+            cmd.get_i64("txnNumber").ok(),
+            cmd.get_bool("startTransaction").unwrap_or(false),
+            cmd.get_bool("autocommit").ok(),
+        ));
+    }));
+    let name = format!("cma_publication_{}", uuid::Uuid::new_v4().simple());
+    let db = Client::with_options(options).unwrap().database(&name);
+    let deletions = MongoAccountDeletionStore::open(&db).await.unwrap();
+    let store = auth(&db).await;
+    let owner = SubjectId::new("owner");
+    let check = |expected: &[&str], skip: usize| {
+        let trace = std::mem::take(&mut *commands.lock().unwrap());
+        assert_eq!(
+            trace.iter().map(|entry| entry.0).collect::<Vec<_>>(),
+            expected
+        );
+        for (index, entry) in trace.iter().enumerate().skip(skip) {
+            assert!(entry.1.is_some() && entry.1 == trace[skip].1);
+            assert!(entry.2.is_some() && entry.2 == trace[skip].2);
+            assert_eq!(entry.3, index == skip);
+            assert_eq!(entry.4, Some(false));
+        }
+    };
+    commands.lock().unwrap().clear();
+    let mark = store.access_mark(&owner).await.unwrap().unwrap();
+    check(&["mark", "fence", "standing", "fence", "mark", "commit"], 1);
+    assert_eq!(
+        store.access_mark(&owner).await.unwrap().as_ref(),
+        Some(&mark)
+    );
+    check(&["mark", "standing"], 2);
+    let first = offer(&owner);
+    let version = SignInSubject::Current {
+        incarnation: &first.incarnation,
+        revision: 1,
+    };
+    assert!(!store
+        .publish_fetched_access("", SignInSubject::Absent, first.clone())
+        .await
+        .unwrap());
+    assert!(!store
+        .publish_fetched_access(&mark, SignInSubject::Unfenced, first.clone())
+        .await
+        .unwrap());
+    let mut incomplete = first.clone();
+    incomplete.access_handle = None;
+    assert!(!store
+        .publish_fetched_access(&mark, SignInSubject::Absent, incomplete)
+        .await
+        .unwrap());
+    check(&[], 0);
+    assert!(!store
+        .publish_fetched_access("wrong", SignInSubject::Absent, first.clone())
+        .await
+        .unwrap());
+    check(&["fence", "abort"], 0);
+    assert!(store
+        .publish_fetched_access(&mark, SignInSubject::Absent, first.clone())
+        .await
+        .unwrap());
+    check(&["fence", "standing", "insert", "commit"], 0);
+    let mut next = offer(&owner);
+    next.revision = 2;
+    next.token_generation = 2;
+    assert!(store
+        .publish_fetched_access(&mark, version, next.clone())
+        .await
+        .unwrap());
+    check(&["fence", "standing", "replace", "commit"], 0);
+    assert!(!store
+        .publish_fetched_access(&mark, version, next)
+        .await
+        .unwrap());
+    check(&["fence", "standing", "replace", "abort"], 0);
+    deletions.request(&owner, "erase", NOW).await.unwrap();
+    // A legacy admission can still match its mark while deletion is active.
+    db.collection::<Document>("sandbox_admissions")
+        .update_one(
+            doc! { "_id":owner.as_str() },
+            doc! { "$set":{ "access_mark":&mark } },
+        )
+        .await
+        .unwrap();
+    commands.lock().unwrap().clear();
+    assert!(store.access_mark(&owner).await.unwrap().is_none());
+    check(&["mark", "standing"], 2);
+    assert!(!store
+        .publish_fetched_access(&mark, SignInSubject::Absent, offer(&owner))
+        .await
+        .unwrap());
+    check(&["fence", "standing", "abort"], 0);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn only_the_current_verification_lease_may_read_the_binding() {
+    use layer2_core::StoreError;
+    let db = database().await;
+    let store = auth(&db).await;
+    let owner = SubjectId::new("owner");
+    let row = offer(&owner);
+    let mark = store.access_mark(&owner).await.unwrap().unwrap();
+    assert!(store
+        .publish_fetched_access(&mark, SignInSubject::Absent, row.clone())
+        .await
+        .unwrap());
+    let deletions = MongoAccountDeletionStore::open(&db).await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let request = deletions.request(&owner, "erase", &at).await.unwrap();
+    let records = db.collection::<Document>(RECORDS);
+    let filter = doc! {"_id": request.id.as_str()};
+    records
+        .update_one(filter.clone(), doc! {"$set":{"step":"verify_no_residue"}})
+        .await
+        .unwrap();
+    let receipt = deletions
+        .claim_due("worker", &at, Duration::from_secs(90))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.erasure_binding(&receipt).await.unwrap(),
+        row.access_handle
+    );
+    let mut wrong = receipt.clone();
+    wrong.subject = Some(SubjectId::new("someone-else"));
+    assert!(matches!(
+        store.erasure_binding(&wrong).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    let mut missing = receipt.clone();
+    missing.work.lease = None;
+    assert!(matches!(
+        store.erasure_binding(&missing).await,
+        Err(StoreError::Unavailable(_))
+    ));
+    for (field, value) in [
+        ("status", "pending"),
+        ("step", "previous"),
+        ("work.lease.token", "different"),
+        ("work.lease.expires_at", "2000-01-01T00:00:00Z"),
+    ] {
+        let before = records.find_one(filter.clone()).await.unwrap().unwrap();
+        let mut set = Document::new();
+        set.insert(field, value);
+        records
+            .update_one(filter.clone(), doc! {"$set":set})
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                store.erasure_binding(&receipt).await,
+                Err(StoreError::Unavailable(_))
+            ),
+            "{field}"
+        );
+        records.replace_one(filter.clone(), before).await.unwrap();
+        assert_eq!(
+            store.erasure_binding(&receipt).await.unwrap(),
+            row.access_handle
+        );
+    }
+    db.drop().await.unwrap();
+}
