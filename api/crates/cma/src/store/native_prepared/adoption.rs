@@ -37,16 +37,30 @@ impl MongoSandboxStore {
     #[cfg(test)]
     pub(crate) async fn claimed_create_fixture(
         &self,
+        parent: Sandbox,
+        request: serde_json::Value,
+    ) -> Sandbox {
+        self.claimed_create_fixture_with_home_scope(parent, request, None)
+            .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn claimed_create_fixture_with_home_scope(
+        &self,
         mut parent: Sandbox,
         request: serde_json::Value,
+        scope: Option<layer3_adapter::HomeVolumeScope>,
     ) -> Sandbox {
         use crate::store::{
             CreateResult, LifecycleBehavior, LifecycleInput, MongoAgentLifecycleStore,
         };
         use layer2_core::resource_access::ResourceActor;
 
-        let mut record =
-            super::read(&super::tests::settled_claimed_doc_for_sandbox(&parent)).unwrap();
+        let document = match scope {
+            Some(scope) => super::tests::settled_claimed_doc_with_home_scope(&parent, scope),
+            None => super::tests::settled_claimed_doc_for_sandbox(&parent),
+        };
+        let mut record = super::read(&document).unwrap();
         let ownership = record.ownership.as_mut().unwrap();
         ownership.owner.clone_from(&parent.owner);
         let database = self.client.database(&self.sandboxes.namespace().db);
