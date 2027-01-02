@@ -249,16 +249,16 @@ pub trait AuthStore: Send + Sync {
         let (Action::ReadDecoded, Some(owner)) = (step, deletion.subject.as_ref()) else {
             return Err(StoreError::Unavailable("missing erasure owner".into()));
         };
-        let row = self.subject(owner).await?;
-        let handle = row.as_ref().is_some_and(|row| row.access_handle.is_some());
+        let mut row = self.subject(owner).await?;
+        let handle = row.as_mut().and_then(|row| row.access_handle.take());
         let choice = publication(Observation::Selection {
             rows: Some(usize::from(row.is_some())),
             owner: owner.as_str(),
             stored: row.as_ref().map(|row| Some(row.subject.as_str())),
-            id: handle,
-            key: handle,
+            id: handle.is_some(),
+            key: handle.is_some(),
         });
-        match (choice, row.and_then(|row| row.access_handle)) {
+        match (choice, handle) {
             (Action::Done, None) => Ok(None),
             (Action::Open, Some(pair)) => Ok(Some(pair)),
             _ => Err(StoreError::Unavailable(
