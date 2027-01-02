@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers_spec.rs
++++ b/src/retained_home_callers_spec.rs
+@@ -26,1 +26,1 @@
+-        Some((Err(error), _)) => result == Err(error),
++        Some((Err(error), _)) => result == Err(error) || result == Err(invalid),

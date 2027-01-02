@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers_spec.rs
++++ b/src/retained_checkpoint_callers_spec.rs
+@@ -55,1 +55,1 @@
+-            &&& (old >= new ==> result == Err(invalid))
++            &&& (old >= new ==> result == Err(invalid) || result == Ok(()))

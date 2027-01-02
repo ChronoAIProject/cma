@@ -135,7 +135,7 @@ impl SandboxHome {
         Ok(())
     }
 
-    // formal: blocked — Borrow only the original receipt of an unreleased Home. | cross-crate receipt selection and cloning | home_attachment_receipt selects the original payload before cloning the request and receipt. | sandbox::home::attachment_tests::attachment_uses_exact_unreleased_receipt
+    // formal: no decision — Borrow the actual release flag and receipt for cma_sandbox_domain::bootstrap_inputs::home_attachment_receipt, then clone the selected receipt with its original request. Case sandbox::home::attachment_tests::attachment_uses_exact_unreleased_receipt
     pub fn attachment(&self) -> Option<HomeVolumeAttachment> {
         cma_sandbox_domain::bootstrap_inputs::home_attachment_receipt(
             self.released,

@@ -958,3 +958,7 @@ mod background_checkpoint_validation;
 mod retained_checkpoint_validation;
 #[path = "boundary/retained_home_validation.rs"]
 mod retained_home_validation;
+#[path = "boundary/retained_checkpoint_callers.rs"]
+mod retained_checkpoint_callers;
+#[path = "boundary/retained_home_callers.rs"]
+mod retained_home_callers;

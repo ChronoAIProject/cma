@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers_spec.rs
++++ b/src/retained_checkpoint_callers_spec.rs
+@@ -38,1 +38,1 @@
+-        Err(error) => result == Err(error),
++        Err(error) => result == Err(error) || result == Ok(()),

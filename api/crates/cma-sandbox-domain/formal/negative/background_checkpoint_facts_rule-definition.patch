@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers_spec.rs
++++ b/src/retained_checkpoint_callers_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& (facts.generation matches Some(generation) && generation > 0)
++    &&& (facts.generation is None || (facts.generation matches Some(generation) && generation > 0))

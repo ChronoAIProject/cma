@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers_spec.rs
++++ b/src/retained_checkpoint_callers_spec.rs
+@@ -20,1 +20,1 @@
+-        None => result matches Ok(required) && !required,
++        None => result is Ok,

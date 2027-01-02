@@ -1,0 +1,5 @@
+--- a/src/retained_home_callers_spec.rs
++++ b/src/retained_home_callers_spec.rs
+@@ -50,1 +50,1 @@
+-    &&& (valid ==> result == Ok(rosters))
++    &&& (valid ==> result == Ok(rosters) || result == Err(invalid))

@@ -1,0 +1,6 @@
+--- a/src/retained_home_callers.rs
++++ b/src/retained_home_callers.rs
+@@ -172,2 +172,3 @@
+ ) -> Result<(V, T), E> {
++    if next.is_none() { return Err(missing); }
+     let value = checked?;

@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers_spec.rs
++++ b/src/retained_checkpoint_callers_spec.rs
+@@ -29,1 +29,1 @@
+-    let allowed = uploaded is None || background_capture_upload_rule(job_ready);
++    let allowed = uploaded is None || job_ready is Some;

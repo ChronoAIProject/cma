@@ -1,10 +1,13 @@
 //! Durable identity for one complete sandbox recovery point.
 
+use cma_sandbox_domain::retained_checkpoint_callers::{
+    checked_checkpoint_history, checked_checkpoint_manifest,
+};
 use std::collections::BTreeSet;
 
 use cma_sandbox_domain::retained_checkpoint_validation::{
-    checkpoint_conversation_valid, checkpoint_framed_length, checkpoint_history_epoch,
-    checkpoint_history_presence, checkpoint_manifest_matches, checkpoint_record_valid,
+    checkpoint_conversation_valid, checkpoint_framed_length, checkpoint_history_presence,
+    checkpoint_record_valid,
 };
 use cma_types::resource_access::digest_valid as valid_sha256;
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot};
@@ -170,10 +173,7 @@ impl SandboxCheckpointRef {
             }
             previous_agent = Some(&conversation.agent_id);
         }
-        if !checkpoint_manifest_matches(&self.canonical_digest()?, &self.manifest_sha256) {
-            return Err(invalid_checkpoint());
-        }
-        Ok(())
+        checked_checkpoint_manifest(self.canonical_digest(), &self.manifest_sha256, invalid_checkpoint())
     }
 
     /// Verify the exact adapter receipt and conversation bytes used to seal this ref.
@@ -201,7 +201,7 @@ impl SandboxCheckpointRef {
         Ok(())
     }
 
-    // formal: blocked — Hash the original version, epoch, object fields, roster and timestamp in their recorded order. | SHA-256 and checked usize conversion | The canonical framing uses big-endian u64 lengths and the original UTF-8 bytes. | sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
+    // formal: no decision — Hash the original version and ordered record framing, using cma_sandbox_domain::retained_checkpoint_validation::checkpoint_framed_length for every unsigned length. Case sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
     fn canonical_digest(&self) -> Result<String, SandboxModelError> {
         let mut digest = Sha256::new();
         digest.update(b"cma-sandbox-checkpoint-v1\0");
@@ -238,24 +238,18 @@ pub enum SandboxCheckpointPublication {
 }
 
 impl SandboxCheckpointHistory {
-    // formal: blocked — Refuse a previous checkpoint without a latest one, validate both in order, then compare their epochs. | cross-crate rules | cma_sandbox_domain::retained_checkpoint_validation::checkpoint_history_presence and checkpoint_history_epoch. | sandbox::checkpoint_tests::checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs
+    // formal: no decision — Apply cma_sandbox_domain::retained_checkpoint_validation::checkpoint_history_presence before reading either record, then validate latest and pass the exact previous result and both epochs to cma_sandbox_domain::retained_home_callers::checked_checkpoint_history. Case sandbox::checkpoint_tests::checkpoint_history_refuses_an_orphan_and_requires_strictly_increasing_epochs
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if !checkpoint_history_presence(self.latest.is_some(), self.previous.is_some()) {
             return Err(invalid_checkpoint());
         }
-        if let Some(latest) = self.latest.as_ref() {
-            latest.validate()?;
-        }
-        if let Some(previous) = self.previous.as_ref() {
-            previous.validate()?;
-            if !checkpoint_history_epoch(
-                self.latest.as_ref().map(|latest| latest.epoch),
-                previous.epoch,
-            ) {
-                return Err(invalid_checkpoint());
-            }
-        }
-        Ok(())
+        let latest = self.latest.as_ref().map(|checkpoint| {
+            checkpoint.validate().map(|()| checkpoint.epoch)
+        }).transpose()?;
+        let previous = self.previous.as_ref().map(|checkpoint| {
+            (checkpoint.epoch, checkpoint.validate())
+        });
+        checked_checkpoint_history(latest, previous, invalid_checkpoint())
     }
 
     /// Publish monotonically, evicting old generations only with a complete replacement.
@@ -328,7 +322,7 @@ pub fn sandbox_checkpoint_due_with_interval(
         .is_some_and(|due| now_seconds >= due)
 }
 
-// formal: blocked — Hash the checked u64 byte length and then the original UTF-8 bytes. | SHA-256 and checked usize conversion | The length is recorded in big-endian order. | sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
+// formal: no decision — Use cma_sandbox_domain::retained_checkpoint_validation::checkpoint_framed_length on the original UTF-8 length, then hash it and the original bytes. Case sandbox::checkpoint_tests::whole_home_checkpoint_seals_canonical_content_free_metadata
 fn hash_text(digest: &mut Sha256, value: &str) -> Result<(), SandboxModelError> {
     digest.update(
         checkpoint_framed_length(value.len() as u128)

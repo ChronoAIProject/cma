@@ -58,3 +58,5 @@ pub use repository_credential_requirement::RepositoryCredentialRequirement;
 include!("lib_spec.rs");
 
 pub mod bootstrap_inputs;
+pub mod retained_checkpoint_callers;
+pub mod retained_home_callers;

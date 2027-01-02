@@ -158,6 +158,18 @@ fn restore_validation_refuses_invalid_digests_timestamps_and_overlapping_coverag
     }
     let mut value = pin();
     value["receipt"] = receipt();
+    assert!(serde_json::from_value::<SandboxHomeRestore>(value.clone())
+        .unwrap()
+        .validate()
+        .is_ok());
+    for field in ["missing_workspaces", "missing_worktrees", "removed_agent_homes", "removed_worktrees"] {
+        let mut duplicate = value.clone();
+        duplicate["receipt"][field] = json!(["recorded", "recorded"]);
+        assert!(serde_json::from_value::<SandboxHomeRestore>(duplicate)
+            .unwrap()
+            .validate()
+            .is_err(), "{field}");
+    }
     value["receipt"]["uncovered_agents"] = json!(["agent-covered"]);
     assert!(serde_json::from_value::<SandboxHomeRestore>(value)
         .unwrap()

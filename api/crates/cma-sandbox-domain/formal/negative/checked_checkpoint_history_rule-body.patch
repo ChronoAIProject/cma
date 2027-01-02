@@ -1,0 +1,5 @@
+--- a/src/retained_checkpoint_callers.rs
++++ b/src/retained_checkpoint_callers.rs
+@@ -106,1 +106,1 @@
+-        if !checkpoint_history_epoch(latest, epoch) {
++        if checkpoint_history_epoch(latest, epoch) {
