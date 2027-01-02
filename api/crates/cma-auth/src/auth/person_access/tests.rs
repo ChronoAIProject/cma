@@ -1264,11 +1264,18 @@ async fn erasure_retries_a_local_read_but_finishes_after_a_failed_delete() {
         .await
         .unwrap();
     f.observed.fail_subject_read.store(true, Ordering::SeqCst);
-    assert!(f.auth.return_access_for_erasure(&erasing(&owner)).await.is_err());
+    assert!(f
+        .auth
+        .return_access_for_erasure(&erasing(&owner))
+        .await
+        .is_err());
     f.check_returns(0);
     f.observed.fail_subject_read.store(false, Ordering::SeqCst);
     f.calls.lock().unwrap().fail_return = true;
-    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
+    f.auth
+        .return_access_for_erasure(&erasing(&owner))
+        .await
+        .unwrap();
     f.check_returns(1);
 }
 
@@ -1277,12 +1284,18 @@ async fn erasure_can_finish_without_a_handle_or_with_an_undecodable_signing_key(
     let f = Fixture::new(vec![]).await;
     let owner = request().subject;
     f.sign_in().await;
-    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
+    f.auth
+        .return_access_for_erasure(&erasing(&owner))
+        .await
+        .unwrap();
     let mut row = f.store.subject(&owner).await.unwrap().unwrap();
     row.access_handle = Some(f.fetch().await.handle);
     row.access_handle.as_mut().unwrap().signing_key = SecretValue::new("invalid".into());
     f.store.put_subject(row).await.unwrap();
-    f.auth.return_access_for_erasure(&erasing(&owner)).await.unwrap();
+    f.auth
+        .return_access_for_erasure(&erasing(&owner))
+        .await
+        .unwrap();
     f.check_returns(0);
 }
 
