@@ -1,7 +1,9 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -101,3 +101,3 @@
+@@ -100,5 +100,5 @@
+         (PinCommit::Unchanged, _) => step is Unchanged,
          (PinCommit::Committed(pin), _) => step == PinConfirmation::Dispatch(pin),
 -        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin),
 +        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin) || step == PinConfirmation::Dispatch(pin),
          (PinCommit::Unknown(_), Some(None)) => step is Unconfirmed,
+         (PinCommit::Unknown(pin), Some(Some(stored))) => (

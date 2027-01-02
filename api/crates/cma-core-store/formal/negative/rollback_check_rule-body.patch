@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_rollback_rules.rs
 +++ b/src/operation_rules/restart_rollback_rules.rs
-@@ -138,5 +138,5 @@
+@@ -143,5 +143,5 @@
  ) -> RollbackCheck {
      if !reserved {
 -        return RollbackCheck::Conflict;

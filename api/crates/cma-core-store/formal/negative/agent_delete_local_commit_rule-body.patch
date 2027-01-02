@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -190,5 +190,5 @@
+@@ -290,5 +290,5 @@
          }
          | DeleteClaimCommit::Retry
 -        | DeleteClaimCommit::Readback { exact: true, .. } => DeleteClaimCommitAction::NoClaim,

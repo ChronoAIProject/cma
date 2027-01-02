@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -92,5 +92,5 @@
+@@ -98,5 +98,5 @@
          DeleteClaimPark::Hold => DeleteClaimParkWrite::Hold,
          DeleteClaimPark::Proceed if previous_fence == fence => DeleteClaimParkWrite::KeepProof,
 -        DeleteClaimPark::Proceed => DeleteClaimParkWrite::ClearProof,

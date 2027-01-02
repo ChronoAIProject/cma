@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_rollback_rules.rs
 +++ b/src/operation_rules/restart_rollback_rules.rs
-@@ -102,5 +102,5 @@
+@@ -107,5 +107,5 @@
          stopped_at: at,
          updated_at: at,
 -        authority,

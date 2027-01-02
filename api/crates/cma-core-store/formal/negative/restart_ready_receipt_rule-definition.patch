@@ -1,8 +1,10 @@
 --- a/src/operation_rules/restart_ready_rules_spec.rs
 +++ b/src/operation_rules/restart_ready_rules_spec.rs
-@@ -104,3 +104,4 @@
+@@ -103,5 +103,6 @@
+             == (receipt.runtime.0@, receipt.runtime.1, receipt.runtime.2@, receipt.runtime.3@)
          && dispatch.effect@ == receipt.effect@ && dispatch.attachment_effect@ == receipt.effect@;
 -    valid <==> accepted && retained && dispatch.attachment_sealed
 +    &&& (accepted && retained && dispatch.attachment_sealed ==> valid)
 +    &&& (valid ==> accepted && retained)
  }
+ 

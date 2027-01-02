@@ -1,9 +1,11 @@
 --- a/src/fenced_timeout/delete_agent_rules_spec.rs
 +++ b/src/fenced_timeout/delete_agent_rules_spec.rs
-@@ -102,4 +102,4 @@
+@@ -37,6 +37,6 @@
+         && (observation.home matches Some(home) && home@ == target.home@);
      let current = checkout && placement;
 -    &&& (result is Superseded <==> !current)
 -    &&& (result is AwaitingQuiescence <==> current && !(observation.parent is Active))
 +    &&& (result is Superseded <==> !current && !(result is AwaitingQuiescence))
 +    &&& (result is AwaitingQuiescence <==> (current || result is AwaitingQuiescence) && !(observation.parent is Active))
      &&& (result is CheckCustody <==> current && observation.parent is Active)
+ }

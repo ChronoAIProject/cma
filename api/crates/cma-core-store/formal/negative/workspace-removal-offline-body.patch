@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -148,3 +148,3 @@
+@@ -169,5 +169,5 @@
+         }
          if !settles {
 -            return false;
 +            return true;
          }
+         index += 1;

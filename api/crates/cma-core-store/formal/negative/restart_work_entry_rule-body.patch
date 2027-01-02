@@ -1,8 +1,8 @@
 --- a/src/operation_rules/restart_pin_rules.rs
 +++ b/src/operation_rules/restart_pin_rules.rs
-@@ -319,3 +319,3 @@
+@@ -323,4 +323,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures restart_work_entry_rule(restarting, requested_stop, allowed)))]
  pub fn restart_work_entry(restarting: bool, requested_stop: bool) -> bool {
 -    restarting && !requested_stop
--}
 +    restarting
-+}
+ }

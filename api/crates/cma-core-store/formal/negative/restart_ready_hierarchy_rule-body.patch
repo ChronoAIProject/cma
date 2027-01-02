@@ -1,6 +1,8 @@
 --- a/src/operation_rules/restart_ready_rules.rs
 +++ b/src/operation_rules/restart_ready_rules.rs
-@@ -240,3 +240,2 @@
+@@ -242,5 +242,4 @@
+ pub fn ready_hierarchy(row: ReadyHierarchy<'_>) -> bool {
      row.renewed_agent
 -        && !row.stop_requested
          && !row.active_turn
+         && row.worktree == row.source_worktree

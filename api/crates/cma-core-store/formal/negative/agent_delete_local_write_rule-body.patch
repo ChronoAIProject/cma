@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -145,5 +145,5 @@
+@@ -192,5 +192,5 @@
  ) -> DeleteLocalPublication<T, E> {
      match write {
 -        Ok((DeleteLocalWrite::Applied, Some(history))) => DeleteLocalPublication::Commit(history),

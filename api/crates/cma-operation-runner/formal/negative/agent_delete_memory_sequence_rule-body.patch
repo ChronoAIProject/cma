@@ -1,7 +1,9 @@
 --- a/src/fenced_timeout/delete_settlement_rules.rs
 +++ b/src/fenced_timeout/delete_settlement_rules.rs
-@@ -166,3 +166,3 @@
+@@ -165,5 +165,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures agent_delete_memory_sequence_rule(last, next)))]
  pub fn delete_memory_sequence(last: u64) -> Option<u64> {
 -    last.checked_add(1)
 +    last.checked_add(2)
  }
+ 

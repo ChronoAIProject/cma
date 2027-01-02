@@ -1,7 +1,9 @@
 --- a/src/operation_rules/restart_pin_rules.rs
 +++ b/src/operation_rules/restart_pin_rules.rs
-@@ -259,3 +259,3 @@
+@@ -258,5 +258,5 @@
+         PinCommit::Committed(pin) => PinConfirmation::Dispatch(pin),
          PinCommit::Unknown(pin) => match observed {
 -            None => PinConfirmation::ReadMajority(pin),
 +            None => PinConfirmation::Dispatch(pin),
              Some(Some(stored)) if same(stored, expected) => PinConfirmation::Dispatch(pin),
+             Some(_) => PinConfirmation::Unconfirmed,

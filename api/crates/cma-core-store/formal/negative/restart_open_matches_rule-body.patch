@@ -1,6 +1,8 @@
 --- a/src/operation_rules/restart_pin_rules.rs
 +++ b/src/operation_rules/restart_pin_rules.rs
-@@ -291,3 +291,2 @@
+@@ -295,5 +295,4 @@
+         && open.incarnation == Some(incarnation)
          && open.slot == agent
 -        && open.sealed
          && matches!((open.resume, conversation), (Some(reopened), Some(expected)) if reopened == expected)
+ }

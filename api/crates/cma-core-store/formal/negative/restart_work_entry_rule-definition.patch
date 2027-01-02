@@ -1,8 +1,10 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -121,3 +121,4 @@
+@@ -136,5 +136,6 @@
+ 
  pub open spec fn restart_work_entry_rule(restarting: bool, requested_stop: bool, allowed: bool) -> bool {
 -    allowed <==> restarting && !requested_stop
 +    &&& (restarting && !requested_stop ==> allowed)
 +    &&& (allowed ==> restarting)
  }
+ 

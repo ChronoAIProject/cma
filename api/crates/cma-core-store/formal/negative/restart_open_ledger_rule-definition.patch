@@ -1,6 +1,7 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -116,4 +116,5 @@
+@@ -131,6 +131,7 @@
+         && restart_open_identity(agent, incarnation, Some(conversation), request) && debt_count == 1
          && (debt matches Some(item) && item.open && item.operation@ == request.operation@
 -            && item.digest@ == request.digest@) && !effect_recorded;
 -    valid <==> open is None && debt_count == 0 || dispatched
@@ -8,3 +9,4 @@
 +    &&& (open is None && debt_count == 0 || dispatched && !effect_recorded ==> valid)
 +    &&& (valid ==> open is None && debt_count == 0 || dispatched)
  }
+ 

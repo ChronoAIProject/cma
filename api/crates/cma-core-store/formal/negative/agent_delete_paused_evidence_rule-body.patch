@@ -1,6 +1,6 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -273,5 +273,5 @@
+@@ -373,5 +373,5 @@
              if let Some(key) = ready.key {
                  if matches!(ready.agent, Some(agent) if agent == target.agent)
 -                    && matches!(ready.worktree_path, Some(path) if path == target.worktree_path)

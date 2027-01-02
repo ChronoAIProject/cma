@@ -1,7 +1,9 @@
 --- a/src/operation_rules/delete_settlement_rules.rs
 +++ b/src/operation_rules/delete_settlement_rules.rs
-@@ -125,3 +125,3 @@
+@@ -124,5 +124,5 @@
+ pub fn delete_undispatched(snapshot: DeleteUndispatched<'_>) -> bool {
      matches!((snapshot.agent_origin, snapshot.sandbox_origin),
 -        (Some(agent), Some(parent)) if agent == parent)
 +        (Some(_), Some(_)))
          && matches!(
+             snapshot.sandbox_status,

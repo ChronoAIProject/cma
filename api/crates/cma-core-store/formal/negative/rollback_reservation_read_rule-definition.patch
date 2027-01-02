@@ -1,12 +1,15 @@
 --- a/src/operation_rules/restart_rollback_rules_spec.rs
 +++ b/src/operation_rules/restart_rollback_rules_spec.rs
-@@ -103,3 +103,3 @@
+@@ -102,10 +102,10 @@
+         Some(Some(stored)) => (
              exists |matched: bool| #[trigger] same.ensures((stored, reservation), matched)
 -                && step == if !matched { ReservationRead::Unconfirmed } else {
 +                && (step is Unconfirmed && lease is None || step == if !matched { ReservationRead::Unconfirmed } else {
                      match lease {
-@@ -108,3 +108,3 @@
+                         None => ReservationRead::DecodeLease,
+                         Some(held) => ReservationRead::Applied(held),
                      }
 -                }
 +                })
          ),
+     }

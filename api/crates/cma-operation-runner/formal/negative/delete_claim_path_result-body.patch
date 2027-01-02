@@ -1,7 +1,9 @@
 --- a/src/fenced_timeout/delete_agent_rules.rs
 +++ b/src/fenced_timeout/delete_agent_rules.rs
-@@ -129,3 +129,3 @@
+@@ -30,5 +30,5 @@
+     undispatched: bool,
  ) -> DeleteClaimPath {
 -    if matches!(parent, SandboxStatus::Paused) && !runtime_present {
 +    if matches!(parent, SandboxStatus::Paused) && !runtime_present && !undispatched {
          DeleteClaimPath::Offline
+     } else if undispatched {
