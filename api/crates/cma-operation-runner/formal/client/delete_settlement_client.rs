@@ -128,6 +128,22 @@ pub fn memory_delete_publication_requires_whole_record_equality_and_valid_conver
     assert(exact && !different && !corrupt); // checks agent_delete_memory_projection_rule with delete_settlement_client::memory_delete_publication_requires_whole_record_equality_and_valid_conversation in delete_settlement_rules::memory_delete_publication_requires_whole_record_equality_and_valid_conversation
 }
 
+/// Fixed inputs and the reached callback contracts determine one publication answer.
+proof fn delete_memory_projection_has_one_answer<
+    'a, T, E: Fn(&'a T, &'a T) -> bool, V: Fn(&'a T) -> bool,
+>(
+    observed: &'a T, expected: &'a T, equal: E, valid: V, one: bool, other: bool,
+)
+    requires
+        equal.requires((observed, expected)), valid.requires((expected,)),
+        agent_delete_one_projection_answer(observed, expected, equal, valid),
+        agent_delete_memory_projection_rule(observed, expected, equal, valid, one),
+        agent_delete_memory_projection_rule(observed, expected, equal, valid, other),
+    ensures
+        one == other,
+{
+}
+
 pub fn memory_delete_witness_requires_exact_claim_log_and_removed_worktree(
     lease: &ActiveOpLease,
     later_lease: &ActiveOpLease,
