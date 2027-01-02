@@ -52,7 +52,7 @@ fn invalid() -> WriterError {
 }
 
 impl SealedCredentialAuthority {
-    // formal: core — Pass the distinct target set and each decoded grant, connection and issuance to the seal check. | access_retirement::retirement
+    // formal: blocked — Validate the sealed credential authority. | cross-crate call | cma-auth proves access_retirement::retirement. CMA passes the owner, sandbox, target set and each decoded grant, connection and issuance. | store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence
     pub(in crate::store) fn validate(
         &self,
         owner: &SubjectId,
