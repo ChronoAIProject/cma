@@ -712,7 +712,8 @@ pub fn check_startup_effect_scope(current: bool, stopped: Option<&u8>, watch: Op
     let accepted = startup_effect_scope(current, stopped, watch);
     let no_time = startup_effect_scope::<u8>(true, None, Some((80, 80)));
     assert(!no_time); // checks startup_effect_scope_result with check_startup_effect_scope in start_agent_rules::startup_effect_requires_live_watch_current_scope_and_no_stop
-    assert(accepted ==> current && stopped is None && watch matches Some((now, until)) && now < until);
+    let watch_live = watch matches Some((now, until)) && now < until;
+    assert(accepted ==> current && stopped is None && watch_live);
     let live = startup_effect_scope::<u8>(true, None, Some((79, 80)));
     assert(live);
 }
