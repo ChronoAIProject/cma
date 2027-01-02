@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules.rs
++++ b/src/retirement_slot_rules.rs
+@@ -93,3 +93,3 @@
+         SlotOperation::Null => true,
+-        SlotOperation::Text(text) => nonblank(text) && is_control_free(text.as_bytes()),
++        SlotOperation::Text(text) => is_control_free(text.as_bytes()),
+         _ => false,

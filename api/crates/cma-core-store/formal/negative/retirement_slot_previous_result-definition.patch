@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules_spec.rs
++++ b/src/retirement_slot_rules_spec.rs
+@@ -28,3 +28,3 @@
+     match fence {
+-        Some(previous) => previous > 0 && previous as int + 1 == next as int,
++        Some(previous) => previous as int + 1 == next as int,
+         None => next <= 1,
