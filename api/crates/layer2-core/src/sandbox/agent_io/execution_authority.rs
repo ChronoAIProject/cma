@@ -563,7 +563,7 @@ pub(in crate::sandbox) fn operation_error(
     }
 }
 
-// formal: blocked — Retain the original profile with the Agent and both parents. | Actual AgentProfileSnapshot and ordered skills | turn_profile compares every profile field and turn_lineage compares the retained identities, coordinates and revisions. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
+// formal: core — Match the Agent and both parents, allowing only forward revisions. | Typed resource and profile projections | turn_profile supplies the exact profile relation for both present Agents. Missing Agent or parents reach turn_lineage as absent coordinates. | cma_operation_runner::fenced_timeout::turn_rules::turn_lineage
 pub(in crate::sandbox) fn same_ancestry(
     original: &crate::resource_access::ResourceLineage,
     current: &crate::resource_access::ResourceLineage,
