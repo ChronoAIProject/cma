@@ -1,0 +1,7 @@
+--- a/src/operation_rules/lifecycle_renewal_rules.rs
++++ b/src/operation_rules/lifecycle_renewal_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn renewal_readback<T, E>(commit: RenewalCommit, confirmed: &[T], unclear: E) -> Result<(), E> {
+-    if matches!(commit, RenewalCommit::Unknown) && confirmed.is_empty() {
++    if matches!(commit, RenewalCommit::Unknown) {
+         Err(unclear)

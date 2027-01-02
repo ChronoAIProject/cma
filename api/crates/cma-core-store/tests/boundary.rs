@@ -1664,3 +1664,6 @@ mod tool_open_helpers;
 
 #[path = "boundary/restart_observation_rules.rs"]
 mod restart_observation_rules;
+
+#[path = "boundary/lifecycle_renewal_rules.rs"]
+mod lifecycle_renewal_rules;

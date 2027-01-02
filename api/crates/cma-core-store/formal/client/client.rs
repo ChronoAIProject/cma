@@ -1,3 +1,4 @@
+mod lifecycle_renewal_rules_client;
 mod restart_observation_rules_client;
 mod rules_answers_client;
 mod current_publication_client;
