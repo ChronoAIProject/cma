@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/turn_authority_rules.rs
++++ b/src/fenced_timeout/turn_authority_rules.rs
+@@ -127,1 +127,1 @@
+-        exact: ancestry(),
++        exact: !ancestry(),

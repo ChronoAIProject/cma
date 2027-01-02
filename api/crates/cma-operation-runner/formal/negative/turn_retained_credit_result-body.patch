@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4185,3 +4185,3 @@
+             Ok(value),
+-        RetainedCreditRead::RequireBinding(Err(error)) => Err(Binding(error)),
++        RetainedCreditRead::RequireBinding(Err(_)) => Err(Corrupt),
+         RetainedCreditRead::Identity { matches: true, value } => Ok(value),

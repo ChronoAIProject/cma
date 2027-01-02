@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/turn_authority_rules.rs
++++ b/src/fenced_timeout/turn_authority_rules.rs
+@@ -50,1 +50,1 @@
+-    if live {
++    if !live {

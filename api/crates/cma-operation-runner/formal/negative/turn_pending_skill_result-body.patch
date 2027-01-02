@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4272,3 +4272,3 @@
+     ))]
+-    while index < rows.len() {
++    while index < rows.len().saturating_sub(1) {
+         if matches!(rows[index], TurnSkillState::Pending) {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_record_rules_spec.rs
++++ b/src/fenced_timeout/turn_record_rules_spec.rs
+@@ -52,2 +52,2 @@
+-    if command_coordinates(original, observed) {
+-        equal.ensures((original.record, observed.record), same) && same == (*original.record == *observed.record)
++    if command_coordinates(original, observed) {
++        !same || (equal.ensures((original.record, observed.record), same) && *original.record == *observed.record)

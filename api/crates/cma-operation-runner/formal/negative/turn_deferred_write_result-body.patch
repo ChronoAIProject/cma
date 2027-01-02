@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4152,3 +4152,3 @@
+             match failure {
+-                Some(at) => match at.checked_add(delay) {
++                Some(at) => match at.checked_add(delay.saturating_add(1)) {
+                     Some(retry_at) => Append { dispatch, at: original_time, fingerprint, cursor, retry_at },

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/turn_worker_rules_spec.rs
++++ b/src/fenced_timeout/turn_worker_rules_spec.rs
+@@ -37,1 +37,1 @@
+-            && if ready { result == None } else {
++            && if ready { result is None || result is Some } else {

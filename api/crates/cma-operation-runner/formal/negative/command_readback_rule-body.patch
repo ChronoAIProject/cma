@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/turn_record_rules.rs
++++ b/src/fenced_timeout/turn_record_rules.rs
+@@ -67,1 +67,1 @@
+-        actual_target: observed.target,
++        actual_target: original.target,

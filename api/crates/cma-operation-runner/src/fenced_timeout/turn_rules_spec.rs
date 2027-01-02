@@ -1390,4 +1390,132 @@ pub open spec fn turn_answer_context_result(
         }
     }
 }
+
+pub open spec fn turn_claimed_ledger_result<T, E>(
+    check: &ClaimedLedger<T, E>, result: Result<T, ClaimedLedgerRefusal>,
+) -> bool {
+    match check {
+        ClaimedLedger::Validated { validation, value } =>
+            (validation is Ok && result == Ok(*value))
+                || (validation is Err && result == Err(ClaimedLedgerRefusal::Corrupt)),
+        ClaimedLedger::Lease(claim) =>
+            (claim matches Some(value) && result == Ok(*value))
+                || (claim is None && result == Err(ClaimedLedgerRefusal::Conflict)),
+        ClaimedLedger::Held { validation, claim, dispatched } =>
+            (validation is Ok && !*dispatched && result == Ok(*claim))
+                || ((validation is Err || *dispatched) && result == Err(ClaimedLedgerRefusal::Conflict)),
+        ClaimedLedger::Effective(value) =>
+            (value matches Ok(command) && result == Ok(*command))
+                || (value is Err && result == Err(ClaimedLedgerRefusal::Conflict)),
+    }
+}
+
+pub open spec fn turn_deferred_write_result<C, D>(input: &DeferredWrite<'_, C, D>, plan: DeferredWritePlan<'_, C, D>) -> bool {
+    match input {
+        DeferredWrite::Decision { action, codes, now } => match action {
+            DeferredAction::Revoked => plan == (DeferredWritePlan::Record { code: codes.revoked, at: *now }),
+            DeferredAction::Expired => plan == (DeferredWritePlan::Record { code: codes.expired, at: *now }),
+            DeferredAction::AgentUnavailable => plan == (DeferredWritePlan::Record { code: codes.agent, at: *now }),
+            DeferredAction::AuthorityUnavailable => plan == (DeferredWritePlan::Record { code: codes.authority, at: *now }),
+            DeferredAction::Requeue(delay) => plan == DeferredWritePlan::ReadAttempt(*delay),
+            DeferredAction::Wait(_) | DeferredAction::Corrupt => plan is Corrupt,
+        },
+        DeferredWrite::Taken(dispatch) =>
+            (dispatch matches Some(value) && plan == DeferredWritePlan::ReadFailure(*value))
+                || (dispatch is None && plan is Corrupt),
+        DeferredWrite::Attempt { dispatch, failure, original_time, fingerprint, cursor, delay } => {
+            let valid = failure matches Some(at) && *at as int + *delay as int <= u64::MAX;
+            (plan is Corrupt && !valid)
+                || (plan matches DeferredWritePlan::Append { dispatch: original, at, fingerprint: retained, cursor: failure_cursor, retry_at }
+                    && *dispatch == original && at == *original_time && retained == *fingerprint
+                    && failure_cursor == *cursor && (failure matches Some(failed)
+                        && retry_at as int == *failed as int + *delay as int))
+        }
+    }
+}
+
+pub open spec fn turn_retained_credit_result<T, E>(
+    read: &RetainedCreditRead<T, E>, result: Result<T, RetainedCreditRefusal<E>>,
+) -> bool {
+    match read {
+        RetainedCreditRead::Decode(decoded) =>
+            (decoded matches Ok(value) && result == Ok(*value))
+                || (decoded is Err && result == Err(RetainedCreditRefusal::Corrupt)),
+        RetainedCreditRead::RequireBinding(plan) =>
+            (plan matches Ok(Some(value)) && result == Ok(*value))
+                || (plan matches Err(error) && result == Err(RetainedCreditRefusal::Binding(*error)))
+                || (plan matches Ok(None) && result == Err(RetainedCreditRefusal::Corrupt)),
+        RetainedCreditRead::Identity { matches, value } =>
+            (*matches && result == Ok(*value))
+                || (!*matches && result == Err(RetainedCreditRefusal::Corrupt)),
+    }
+}
+
+pub open spec fn turn_evidence_custody_result<T, E>(input: &EvidenceCustody<T, E>, plan: EvidenceCustodyPlan<T, E>) -> bool {
+    match input {
+        EvidenceCustody::Prefix { original, choice } =>
+            (choice matches VerificationStep::Start(cursor) && plan == (EvidenceCustodyPlan::Prefix { original: *original, cursor: *cursor }))
+                || (choice is Invalid && plan is Invalid)
+                || (!(choice is Start || choice is Invalid) && plan is Corrupt),
+        EvidenceCustody::Status { original, choice } =>
+            (choice is Verified && plan == EvidenceCustodyPlan::Verified(*original))
+                || (!(choice is Verified) && plan is Corrupt),
+        EvidenceCustody::Qualified { source, allowed } =>
+            (*allowed && plan == EvidenceCustodyPlan::Verified(*source)) || (!*allowed && plan is None),
+        EvidenceCustody::End { source, observed, kind } => {
+            let exact = (kind is MissedWrite && observed == &Ok(FinishStatus::Completed))
+                || (kind is EndedDispatch && observed == &Ok(FinishStatus::InProgress));
+            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || (plan is None && !exact)
+        }
+        EvidenceCustody::Pending { fold, choice } =>
+            (choice == &Ok(VerificationStep::Retain) && plan is Retain)
+                || (choice is Ok && choice != &Ok(VerificationStep::Retain) && plan == EvidenceCustodyPlan::Apply(*fold))
+                || (choice matches Err(original) && plan == EvidenceCustodyPlan::Refused(*original)),
+    }
+}
+
+pub open spec fn turn_pending_skill_at(rows: &[TurnSkillState], index: int) -> bool {
+    rows@[index] is Pending
+}
+
+pub open spec fn turn_pending_skill_result(rows: &[TurnSkillState], blocked: bool) -> bool {
+    blocked <==> exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i)
+}
+
+pub open spec fn turn_canonical_content_result(check: ContentCheck<'_>, action: ContentAction) -> bool {
+    match check {
+        ContentCheck::Count(count) =>
+            (action is Read && 0 < count <= 32) || (action is InvalidCount && (count == 0 || count > 32)),
+        ContentCheck::Text { state, text_bytes, meaningful, follows_text, limit } => {
+            let bytes = state.bytes as int + text_bytes as int;
+            let fits = bytes <= limit;
+            (action is TooLarge && !fits)
+                || (action is ReadText && fits && meaningful is None)
+                || (meaningful matches Some(has_text) && fits && (
+                    (action matches ContentAction::Merge(next) && follows_text && next.bytes as int == bytes
+                        && next.meaningful == (state.meaningful || has_text) && next.external == state.external)
+                    || (action matches ContentAction::Append(next) && !follows_text && next.bytes as int == bytes
+                        && next.meaningful == (state.meaningful || has_text) && next.external == state.external)))
+        }
+        ContentCheck::Event(state) =>
+            (action is RepeatedEvent && state.external) || (action is Read && !state.external),
+        ContentCheck::EventBytes { state, reference_bytes } => {
+            let bytes = state.bytes as int + reference_bytes as int;
+            (action is TooLarge && bytes > usize::MAX)
+                || (action matches ContentAction::Append(next) && bytes <= usize::MAX
+                    && next.bytes as int == bytes && next.meaningful == state.meaningful && next.external)
+        }
+        ContentCheck::Attachment { state, id_ok, media_ok, has_slash, fingerprint, size } => {
+            let fits = id_ok && media_ok && has_slash && retained_key_shape(fingerprint) && size > 0;
+            (action is InvalidAttachment && !fits)
+                || (action matches ContentAction::Append(next) && fits
+                    && next.bytes == state.bytes && next.external == state.external && next.meaningful)
+        }
+        ContentCheck::Finish { state, task, limit } =>
+            (action is TooLarge && state.bytes > limit)
+                || (action is Empty && state.bytes <= limit && !state.meaningful)
+                || (action is EventTask && state.bytes <= limit && state.meaningful && state.external && task)
+                || (action is ValidateTask && state.bytes <= limit && state.meaningful && (!state.external || !task)),
+    }
+}
 }

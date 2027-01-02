@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1487,3 +1487,3 @@
+         ContentCheck::Count(count) =>
+-            (action is Read && 0 < count <= 32) || (action is InvalidCount && (count == 0 || count > 32)),
++            (action is Read && 0 < count <= 32) || (action is InvalidCount && (count == 0 || count >= 32)),
+         ContentCheck::Text { state, text_bytes, meaningful, follows_text, limit } => {
