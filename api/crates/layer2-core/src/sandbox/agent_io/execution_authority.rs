@@ -2,8 +2,8 @@ use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_authority, turn_lineage, turn_readiness, turn_scope, AuthorityCheck, AuthorityStep,
-    PolicyStamp, ReadinessProbe, TurnLineage, TurnOwner, TurnScope,
+    turn_authority, turn_lineage, turn_profile, turn_readiness, turn_scope, AuthorityCheck, AuthorityStep,
+    PolicyStamp, ProfileSkill, ReadinessProbe, TurnLineage, TurnOwner, TurnProfile, TurnScope,
 };
 
 use crate::ids::AgentCommandId;
@@ -563,14 +563,45 @@ pub(in crate::sandbox) fn operation_error(
     }
 }
 
-// formal: blocked — Retain the original profile with the Agent and both parents. | AgentProfileSnapshot equality | turn_lineage compares the retained identities, coordinates and revisions with the complete profile comparison. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
+// formal: blocked — Retain the original profile with the Agent and both parents. | Actual AgentProfileSnapshot and ordered skills | turn_profile compares every profile field and turn_lineage compares the retained identities, coordinates and revisions. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
 pub(in crate::sandbox) fn same_ancestry(
     original: &crate::resource_access::ResourceLineage,
     current: &crate::resource_access::ResourceLineage,
 ) -> bool {
     let profiles = original.agent.as_ref().zip(current.agent.as_ref())
-        .is_some_and(|(left, right)| left.profile == right.profile);
+        .is_some_and(|(left, right)| {
+            let expected = profile_skills(&left.profile);
+            let observed = profile_skills(&right.profile);
+            turn_profile(profile_stamp(&left.profile, &expected), profile_stamp(&right.profile, &observed))
+        });
     turn_lineage(lineage_stamp(original), lineage_stamp(current), profiles)
+}
+
+// formal: no decision — Borrow the exact ordered skills and carry each source tag.
+fn profile_skills(profile: &crate::profiles::AgentProfileSnapshot) -> Vec<ProfileSkill<'_>> {
+    profile.content.skills.iter().map(|skill| ProfileSkill {
+        source: skill.source as u8,
+        id: skill.id.as_str(),
+        version: skill.version.as_deref(),
+    }).collect()
+}
+
+// formal: no decision — Borrow the profile header, model, prompt and skill sequence.
+fn profile_stamp<'a>(
+    profile: &'a crate::profiles::AgentProfileSnapshot,
+    skills: &'a [ProfileSkill<'a>],
+) -> TurnProfile<'a> {
+    TurnProfile {
+        id: profile.id.as_str(),
+        revision: profile.revision,
+        digest: &profile.digest,
+        isolated: profile.content.isolated_agent,
+        model: profile.content.model.as_deref(),
+        effort: profile.content.thinking_effort as u8,
+        permission: profile.content.permission_level as u8,
+        prompt: &profile.content.system_prompt,
+        skills,
+    }
 }
 
 // formal: no decision — Borrow the policy scope and carry its owner and isolation tags.

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3307,3 +3307,3 @@
+         || expected.digest != observed.digest || expected.isolated != observed.isolated
+-        || !model || expected.effort != observed.effort || expected.permission != observed.permission
++        || !model || expected.effort != observed.effort
+         || expected.prompt != observed.prompt || expected.skills.len() != observed.skills.len()

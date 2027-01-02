@@ -3270,3 +3270,70 @@ pub fn turn_verification(facts: Verification<'_>) -> VerificationStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProfileSkill<'a> {
+    pub source: u8,
+    pub id: &'a str,
+    pub version: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnProfile<'a> {
+    pub id: &'a str,
+    pub revision: u32,
+    pub digest: &'a str,
+    pub isolated: bool,
+    pub model: Option<&'a str>,
+    pub effort: u8,
+    pub permission: u8,
+    pub prompt: &'a str,
+    pub skills: &'a [ProfileSkill<'a>],
+}
+
+// Rule — Preserve the pinned profile and ordered skill versions across execution authority checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_profile_result(expected, observed, equal),
+))]
+pub fn turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) -> bool {
+    let model = match (expected.model, observed.model) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => true,
+        _ => false,
+    };
+    if expected.id != observed.id || expected.revision != observed.revision
+        || expected.digest != observed.digest || expected.isolated != observed.isolated
+        || !model || expected.effort != observed.effort || expected.permission != observed.permission
+        || expected.prompt != observed.prompt || expected.skills.len() != observed.skills.len()
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.skills.len(),
+            expected.skills.len() == observed.skills.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] turn_profile_skill(expected, observed, i),
+        decreases expected.skills.len() - index,
+    ))]
+    while index < expected.skills.len() {
+        let left = expected.skills[index];
+        let right = observed.skills[index];
+        let version = match (left.version, right.version) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => true,
+            _ => false,
+        };
+        if left.source != right.source || left.id != right.id || !version {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!turn_profile_skill(expected, observed, index as int)); }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(turn_profile_skill(expected, observed, index as int)); }
+        index += 1;
+    }
+    true
+}

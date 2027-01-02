@@ -1981,3 +1981,30 @@ fn verified_observations_preserve_exact_failure_and_stream_custody() {
     assert_eq!(turn_verification(Pending { status: FinishStatus::Completed }), Retain);
     assert_eq!(turn_verification(Pending { status: FinishStatus::InProgress }), Apply);
 }
+
+#[test]
+fn pinned_profile_includes_ordered_skills_and_original_content() {
+    let first = ProfileSkill { source: 0, id: "first", version: None };
+    let second = ProfileSkill { source: 0, id: "second", version: Some("1") };
+    let skills = [first, second];
+    let profile = TurnProfile {
+        id: "agent", revision: 1, digest: "digest", isolated: true, model: Some("model"),
+        effort: 3, permission: 0, prompt: "text", skills: &skills,
+    };
+    assert!(turn_profile(profile, profile));
+    assert!(!turn_profile(profile, TurnProfile { id: "other", ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { revision: 2, ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { digest: "other", ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { isolated: false, ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { model: Some("other"), ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { effort: 2, ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { permission: 1, ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { prompt: "other", ..profile }));
+    assert!(!turn_profile(profile, TurnProfile { skills: &[second, first], ..profile }));
+    assert!(!turn_profile(profile, TurnProfile {
+        skills: &[first, ProfileSkill { version: Some("2"), ..second }], ..profile
+    }));
+    assert!(!turn_profile(profile, TurnProfile {
+        skills: &[ProfileSkill { source: 1, ..first }, second], ..profile
+    }));
+}

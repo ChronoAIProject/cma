@@ -1090,4 +1090,22 @@ pub open spec fn turn_verification_result(facts: Verification<'_>, step: Verific
             (step is Retain && status is Completed) || (step is Apply && !(status is Completed)),
     }
 }
+
+pub open spec fn turn_profile_skill(expected: TurnProfile<'_>, observed: TurnProfile<'_>, index: int) -> bool {
+    let left = expected.skills@[index];
+    let right = observed.skills@[index];
+    left.source == right.source && left.id@ == right.id@
+        && ((left.version is None && right.version is None)
+            || (left.version matches Some(a) && right.version matches Some(b) && a@ == b@))
+}
+
+pub open spec fn turn_profile_result(expected: TurnProfile<'_>, observed: TurnProfile<'_>, equal: bool) -> bool {
+    let model = (expected.model is None && observed.model is None)
+        || (expected.model matches Some(left) && observed.model matches Some(right) && left@ == right@);
+    equal <==> expected.id@ == observed.id@ && expected.revision == observed.revision
+        && expected.digest@ == observed.digest@ && expected.isolated == observed.isolated
+        && model && expected.effort == observed.effort && expected.permission == observed.permission
+        && expected.prompt@ == observed.prompt@ && expected.skills@.len() == observed.skills@.len()
+        && (forall |i: int| 0 <= i < expected.skills@.len() ==> #[trigger] turn_profile_skill(expected, observed, i))
+}
 }

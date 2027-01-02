@@ -1704,4 +1704,38 @@ pub fn check_turn_verification(facts: Verification<'_>) {
         && terminal is Match && wrong is Mismatch && missing is Mismatch && retained is Retain && apply is Apply;
     assert(exact); // checks turn_verification_result with turn_client::check_turn_verification in fenced_timeout::turn::verified_observations_preserve_exact_failure_and_stream_custody
 }
+
+pub fn check_turn_profile(expected: TurnProfile<'_>, observed: TurnProfile<'_>) {
+    let equal = turn_profile(expected, observed);
+    let skill = ProfileSkill { source: 0, id: "skill", version: Some("a") };
+    let skills = [skill];
+    let profile = TurnProfile {
+        id: "agent", revision: 1, digest: "digest", isolated: true, model: Some("model"),
+        effort: 3, permission: 0, prompt: "text", skills: &skills,
+    };
+    let same = turn_profile(profile, profile);
+    let absent = turn_profile(profile, TurnProfile { model: None, ..profile });
+    let changed = turn_profile(profile, TurnProfile { permission: 1, ..profile });
+    let missing = turn_profile(profile, TurnProfile { skills: &[], ..profile });
+    let other = [ProfileSkill { version: Some("b"), ..skill }];
+    let version = turn_profile(profile, TurnProfile { skills: &other, ..profile });
+    let reordered = [ProfileSkill { id: "other", ..skill }];
+    let replaced = turn_profile(profile, TurnProfile { skills: &reordered, ..profile });
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("skill");
+        reveal_strlit("other");
+        assert(turn_profile_skill(profile, profile, 0));
+        assert(!turn_profile_skill(profile, TurnProfile { skills: &other, ..profile }, 0));
+        assert(!turn_profile_skill(profile, TurnProfile { skills: &reordered, ..profile }, 0));
+    }
+    let ghost exact = (equal ==> expected.id@ == observed.id@ && expected.revision == observed.revision
+        && expected.digest@ == observed.digest@ && expected.isolated == observed.isolated
+        && expected.effort == observed.effort && expected.permission == observed.permission
+        && expected.prompt@ == observed.prompt@ && expected.skills@.len() == observed.skills@.len()
+        && (forall |i: int| 0 <= i < expected.skills@.len() ==> #[trigger] turn_profile_skill(expected, observed, i)))
+        && same && !absent && !changed && !missing && !version && !replaced;
+    assert(exact); // checks turn_profile_result with turn_client::check_turn_profile in fenced_timeout::turn::pinned_profile_includes_ordered_skills_and_original_content
+}
 }

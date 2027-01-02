@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1104,3 +1104,3 @@
+         || (expected.model matches Some(left) && observed.model matches Some(right) && left@ == right@);
+-    equal <==> expected.id@ == observed.id@ && expected.revision == observed.revision
++    equal ==> expected.id@ == observed.id@ && expected.revision == observed.revision
+         && expected.digest@ == observed.digest@ && expected.isolated == observed.isolated

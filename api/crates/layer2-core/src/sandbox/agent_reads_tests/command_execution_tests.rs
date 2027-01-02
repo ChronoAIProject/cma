@@ -426,6 +426,16 @@ async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
         .push('x');
     expect_conflict(&changed);
     let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().profile.content.model = Some("changed".into());
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
+    changed.lineage.agent.as_mut().unwrap().profile.content.skills.push(crate::profiles::SkillRef {
+        source: crate::profiles::SkillSource::Ornn,
+        id: crate::ids::SkillId("skill_fixture".into()),
+        version: Some("1".into()),
+    });
+    expect_conflict(&changed);
+    let mut changed = snapshot.clone();
     changed.lineage.workspace.as_mut().unwrap().created_at = "2025-01-01T00:00:00Z".into();
     expect_conflict(&changed);
     let mut changed = snapshot.clone();
