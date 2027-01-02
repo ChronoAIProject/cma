@@ -1265,3 +1265,69 @@ pub fn turn_memory_work(work: MemoryWork) -> MemoryWorkStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RefusalFacts {
+    Claimed { queued: bool, dispatched: bool },
+    Unclaimed {
+        valid_clock: bool,
+        expected: u64,
+        revision: u64,
+        queued: bool,
+        dispatched: bool,
+        live: bool,
+    },
+    Record {
+        timeout: bool,
+        expired: bool,
+        revision: u64,
+        precise: bool,
+        legacy_differs: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalStep {
+    Conflict,
+    Invalid,
+    Stale,
+    Corrupt,
+    Record,
+    Write { revision: u64, precise: bool, warn: bool },
+}
+
+// Rule — Refuse only unbound work, preserving revision, expiry and the durable failure code.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_refusal_result(facts, step),
+))]
+pub fn turn_refusal(facts: RefusalFacts) -> RefusalStep {
+    match facts {
+        RefusalFacts::Claimed { queued, dispatched } => {
+            if dispatched || !queued {
+                return RefusalStep::Conflict;
+            }
+        }
+        RefusalFacts::Unclaimed {
+            valid_clock, expected, revision, queued, dispatched, live,
+        } => {
+            if !valid_clock {
+                return RefusalStep::Invalid;
+            }
+            if expected != revision || !queued || dispatched || live {
+                return RefusalStep::Stale;
+            }
+        }
+        RefusalFacts::Record { timeout, expired, revision, precise, legacy_differs } => {
+            if timeout && !expired {
+                return RefusalStep::Invalid;
+            }
+            let Some(next) = revision.checked_add(1) else {
+                return RefusalStep::Corrupt;
+            };
+            return RefusalStep::Write { revision: next, precise, warn: legacy_differs };
+        }
+    }
+    RefusalStep::Record
+}

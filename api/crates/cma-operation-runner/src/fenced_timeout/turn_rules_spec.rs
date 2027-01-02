@@ -417,4 +417,27 @@ pub open spec fn turn_memory_work_result(work: MemoryWork, step: MemoryWorkStep)
         MemoryWork::Evidence { changed } => (step is Publish && changed) || (step is Return && !changed),
     }
 }
+
+pub open spec fn turn_refusal_result(facts: RefusalFacts, step: RefusalStep) -> bool {
+    match facts {
+        RefusalFacts::Claimed { queued, dispatched } =>
+            (step is Conflict && (dispatched || !queued)) || (step is Record && queued && !dispatched),
+        RefusalFacts::Unclaimed {
+            valid_clock, expected, revision, queued, dispatched, live,
+        } => {
+            let waiting = queued && expected == revision && !live && !dispatched;
+            match step {
+                RefusalStep::Invalid => !valid_clock,
+                RefusalStep::Stale => valid_clock && !waiting,
+                _ => step is Record && valid_clock && waiting,
+            }
+        }
+        RefusalFacts::Record { timeout, expired, revision, precise, legacy_differs } => {
+            let allowed = !timeout || expired;
+            (step is Invalid && !allowed) || (step is Corrupt && allowed && revision == u64::MAX)
+                || (step matches RefusalStep::Write { revision: next, precise: keep, warn }
+                    && allowed && next as int == revision as int + 1 && keep == precise && warn == legacy_differs)
+        }
+    }
+}
 }

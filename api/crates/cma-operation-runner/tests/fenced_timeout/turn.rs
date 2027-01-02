@@ -1153,3 +1153,42 @@ fn memory_reconciles_only_retained_work_and_publishes_changes_once() {
     assert_eq!(turn_memory_work(Evidence { changed: true }), Step::Publish);
     assert_eq!(turn_memory_work(Evidence { changed: false }), Step::Return);
 }
+
+#[test]
+fn refusal_preserves_claim_custody_and_the_original_failure() {
+    use RefusalStep::*;
+    let claimed = |queued, dispatched| RefusalFacts::Claimed { queued, dispatched };
+    assert_eq!(turn_refusal(claimed(true, true)), Conflict);
+    assert_eq!(turn_refusal(claimed(true, false)), Record);
+    let waiting = |valid_clock, expected, live| RefusalFacts::Unclaimed {
+        valid_clock,
+        expected,
+        revision: 3,
+        queued: true,
+        dispatched: false,
+        live,
+    };
+    assert_eq!(turn_refusal(waiting(false, 4, true)), Invalid);
+    assert_eq!(turn_refusal(waiting(true, 4, false)), Stale);
+    assert_eq!(turn_refusal(waiting(true, 3, true)), Stale);
+    assert_eq!(turn_refusal(waiting(true, 3, false)), Record);
+    let write = |timeout, expired, revision, precise, legacy_differs| RefusalFacts::Record {
+        timeout,
+        expired,
+        revision,
+        precise,
+        legacy_differs,
+    };
+    assert_eq!(turn_refusal(write(true, false, u64::MAX, false, false)), Invalid);
+    assert_eq!(turn_refusal(write(true, true, u64::MAX, false, false)), Corrupt);
+    assert_eq!(turn_refusal(write(true, true, 3, false, false)), Write {
+        revision: 4,
+        precise: false,
+        warn: false,
+    });
+    assert_eq!(turn_refusal(write(false, false, 3, true, true)), Write {
+        revision: 4,
+        precise: true,
+        warn: true,
+    });
+}

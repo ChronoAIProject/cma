@@ -446,4 +446,26 @@ pub fn check_turn_memory_work(work: MemoryWork) {
         && terminal is Return && retry is VerifyRetry && unchanged is Return;
     assert(exact); // checks turn_memory_work_result with turn_client::check_turn_memory_work in fenced_timeout::turn::memory_reconciles_only_retained_work_and_publishes_changes_once
 }
+
+pub fn check_turn_refusal(facts: RefusalFacts) {
+    let step = turn_refusal(facts);
+    let held = turn_refusal(RefusalFacts::Unclaimed {
+        valid_clock: true, expected: 3, revision: 3, queued: true, dispatched: false, live: true,
+    });
+    let invalid = turn_refusal(RefusalFacts::Unclaimed {
+        valid_clock: false, expected: 3, revision: 4, queued: true, dispatched: false, live: true,
+    });
+    let premature = turn_refusal(RefusalFacts::Record {
+        timeout: true, expired: false, revision: u64::MAX, precise: false, legacy_differs: false,
+    });
+    let precise = turn_refusal(RefusalFacts::Record {
+        timeout: false, expired: false, revision: 3, precise: true, legacy_differs: true,
+    });
+    let ghost exact = (step matches RefusalStep::Write { revision, precise, warn } ==>
+        facts matches RefusalFacts::Record { timeout, expired, revision: prior, precise: keep, legacy_differs }
+        && (!timeout || expired) && revision as int == prior as int + 1 && precise == keep && warn == legacy_differs)
+        && held is Stale && invalid is Invalid && premature is Invalid
+        && (precise matches RefusalStep::Write { revision, precise, warn } && revision == 4 && precise && warn);
+    assert(exact); // checks turn_refusal_result with turn_client::check_turn_refusal in fenced_timeout::turn::refusal_preserves_claim_custody_and_the_original_failure
+}
 }
