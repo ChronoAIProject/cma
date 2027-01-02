@@ -29,10 +29,11 @@ pub open spec fn initialize_request_plan_result<P,E>(
     let facts = cma_sandbox_domain::lease::lease_facts(lease);
     let admitted = status is Preparing && facts.1 is CreateWorkspace;
     let observed = provenance matches InitializeProvenance::Read(Ok(_));
+    let provenance_failed = provenance matches InitializeProvenance::Read(Err(_));
     let invalid = initialize_source_invalid(source);
     &&& (action is Conflict <==> !admitted)
     &&& (action is ResolveProvenance <==> admitted && provenance is Unread)
-    &&& (action is ProvenanceRefused <==> admitted && provenance matches InitializeProvenance::Read(Err(_)))
+    &&& (action is ProvenanceRefused <==> admitted && provenance_failed)
     &&& (action is InvalidSourceCommit <==> admitted && observed && invalid)
     &&& (action is MissingExecution <==> admitted && observed && !invalid && execution is None)
     &&& (action is Build <==> admitted && observed && !invalid && execution is Some)
