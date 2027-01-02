@@ -113,6 +113,65 @@ async fn startup_claim_and_renewal_reconcile_exact_lost_acknowledgements() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn owned_startup_readback_requires_current_receiver_after_the_exact_row() {
+    use super::super::startup_transaction::confirm_unknown_startup;
+
+    let (client, database, store, admission) =
+        c3b_idle_startup_fixture("startup_owned_postimage").await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let store = store
+        .enable_agent_ownership("fixture-manager".into())
+        .await
+        .unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: "fixture-manager".into(),
+            relay_address: "http://fixture.invalid".into(),
+            protocol: PROTOCOL_VERSION,
+            draining: false,
+            expires_at_ms: 0,
+            owned_agents: 0,
+            max_owned_agents: 8,
+        },
+    )
+    .await
+    .unwrap();
+    let authority = coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let claim = authority
+        .run(scoped_claim(&store, &agent))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
+
+    let check = |lease| {
+        confirm_unknown_startup(
+            &store,
+            Some((&claim, lease)),
+            SandboxStoreError::Unavailable,
+        )
+    };
+    assert!(authority.run(check(&claim.lease)).await.unwrap().unwrap());
+    assert!(!check(&claim.lease).await.unwrap());
+    let mut wrong = claim.lease.clone();
+    wrong.owner_member = "foreign".into();
+    assert!(!authority.run(check(&wrong)).await.unwrap().unwrap());
+    assert_eq!(
+        store
+            .get_agent(&agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .operation_lease(),
+        Some(&claim.lease)
+    );
+    client.database(&database).drop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn startup_claim_evidence_refuses_a_superseded_fence() {
     let (client, database, store, admission, command_id) =
         tokio::spawn(c3b_startup_fixture("claim_stale_fence"))
