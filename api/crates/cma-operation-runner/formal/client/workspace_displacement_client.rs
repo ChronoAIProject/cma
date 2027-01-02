@@ -442,9 +442,18 @@ pub fn check_workspace_needs_loss() {
     let pause = WorkspacePinnedStop { recorded_pause: true, recorded_runtime_loss: false };
     let loss = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: true };
     let missing = WorkspacePinnedStop { recorded_pause: false, recorded_runtime_loss: false };
-    let complete = workspace_needs_loss(&[pause, loss]);
-    let incomplete = workspace_needs_loss(&[pause, loss, missing]);
+    let covered = [pause, loss];
+    let uncovered = [pause, loss, missing];
+    let complete = workspace_needs_loss(&covered);
+    let incomplete = workspace_needs_loss(&uncovered);
     let empty = workspace_needs_loss(&[]);
+    proof {
+        assert forall|i: int| 0 <= i < covered@.len()
+            implies #[trigger] pinned_stop_covered(covered@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+        assert(!pinned_stop_covered(uncovered@[2]));
+    }
     assert(!complete && incomplete && !empty); // checks workspace_needs_loss_rule with workspace_displacement_client::check_workspace_needs_loss in workspace_displacement::pause_precedes_the_single_replay_decode
 }
 

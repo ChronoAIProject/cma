@@ -289,7 +289,7 @@ pub(in crate::store) async fn retain_pause(
     retain_stop(store, session, parent, stop).await
 }
 
-// formal: blocked — Read every pinned Workspace and follow workspace_replay_step before replaying any Runtime loss. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
+// formal: blocked — Read every pinned Workspace before deciding whether fresh Runtime loss evidence is needed. | MongoDB cursor and BSON replay | workspace_replay_step selects the single decode and workspace_needs_loss checks the entire scan. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn needs_runtime_loss_evidence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -873,7 +873,7 @@ fn corrupt(error: impl ToString) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }
 
-// formal: blocked — Decode the claimed target and stop, apply workspace_observation and workspace_physical_action, then decide displacement. | MongoDB BSON and parent binding | Preserve corruption and conflict before consuming the stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Decode the claimed target and stop, apply workspace_observation and workspace_physical_action, then decide displacement. | MongoDB BSON and parent binding | A missing native member on Runtime loss returns Conflict before a malformed Pod can return Corrupt. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 fn observe(
     row: &Document,
     workspace: &Workspace,
@@ -1024,7 +1024,7 @@ fn observe(
     ))
 }
 
-// formal: blocked — Follow workspace_replacement_probe before asking the native provider and check its returned witness. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Read the pinned target and ask the native provider for a replacement. | BSON, Home identity and asynchronous provider observation | workspace_replacement_probe selects the successor boot and workspace_replacement_match checks the returned witness. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 async fn observe_replacement(
     row: &Document,
     parent: &Sandbox,
@@ -1140,7 +1140,7 @@ fn historical_pause_stop(
     }))
 }
 
-// formal: blocked — Follow workspace_stop_action through current Pause, historical Pause and provider observation, then fence the chosen stop again. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Read the claim and parent and publish the chosen stop under the transaction fence. | MongoDB reads, provider observation and publication | workspace_reconcile selects the next read and workspace_stop_action preserves current Pause priority over historical Pause and replacement. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
 pub(in crate::store) async fn reconcile(
     store: &MongoSandboxStore,
     claimed: &Workspace,
