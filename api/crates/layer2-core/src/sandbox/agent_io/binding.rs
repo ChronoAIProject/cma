@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, turn_bind_gate, BindDecision, BindGate, BindGateStep, ObservedOperation, ProposedBind,
+    turn_bind, turn_bind_gate, turn_bind_write, BindDecision, BindEvidence, BindGate, BindGateStep,
+    BindWrite, ObservedOperation, ProposedBind,
 };
 
 use crate::sandbox::store::AgentConversationMutation;
@@ -123,25 +124,34 @@ pub fn bind_command_dispatch(
     operation
         .validate()
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    if operation.sequence
-        != current
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or(CommandLedgerError::Corrupt)?
-        || InterruptBindReject::RuntimeGeneration
-            .when(operation.runtime_generation != mutation.runtime_generation)
-        || operation.state != AgentOperationDelivery::DispatchFenced
-        || operation.dispatch_fenced_at != mutation.appended_at
-        || mutation.agent.conversation.active_turn != Some(operation.turn_sequence)
-        || mutation.agent_logs.first()
-            != Some(&AgentLogKind::OperationDeliveryChanged {
+    let observed = ObservedOperation {
+        sequence: operation.sequence,
+        turn: operation.turn_sequence,
+        generation: operation.runtime_generation,
+        dispatch_fenced: operation.state == AgentOperationDelivery::DispatchFenced,
+    };
+    let evidence = BindEvidence::Header {
+        last: current.conversation.last_seq,
+        generation: mutation.runtime_generation,
+        operation: observed,
+        fenced_at: &operation.dispatch_fenced_at,
+        appended_at: &mutation.appended_at,
+        active: mutation.agent.conversation.active_turn,
+        first_log: mutation.agent_logs.first()
+            == Some(&AgentLogKind::OperationDeliveryChanged {
                 operation_sequence: operation.sequence,
                 operation: operation.intent.kind(),
                 state: AgentOperationDelivery::DispatchFenced,
             })
-    {
-        return Err(CommandLedgerError::Conflict);
+    };
+    match turn_bind_write(evidence) {
+        BindWrite::CheckTask => {}
+        BindWrite::Corrupt => return Err(CommandLedgerError::Corrupt),
+        BindWrite::WrongGeneration => {
+            InterruptBindReject::RuntimeGeneration.record();
+            return Err(CommandLedgerError::Conflict);
+        }
+        _ => return Err(CommandLedgerError::Conflict),
     }
     let mut expected_metadata = Vec::new();
     let effective = command.effective_command()?;
@@ -159,7 +169,10 @@ pub fn bind_command_dispatch(
     } else {
         previous_task.clone()
     };
-    if mutation.agent.conversation.observations.task_acceptance != task {
+    let evidence = BindEvidence::Task {
+        matches: mutation.agent.conversation.observations.task_acceptance == task,
+    };
+    if turn_bind_write(evidence) != BindWrite::CheckTarget {
         return Err(CommandLedgerError::Conflict);
     }
     let (intent, text) = match &effective {
@@ -218,12 +231,7 @@ pub fn bind_command_dispatch(
                 current_turn: current.conversation.active_turn,
                 next_turn: mutation.agent.conversation.active_turn,
                 target: command.target_turn,
-                operation: ObservedOperation {
-                    sequence: operation.sequence,
-                    turn: operation.turn_sequence,
-                    generation: operation.runtime_generation,
-                    dispatch_fenced: operation.state == AgentOperationDelivery::DispatchFenced,
-                },
+                operation: observed,
                 fenced_at: &operation.dispatch_fenced_at,
                 starts_turn: mutation
                     .agent_logs
@@ -286,12 +294,17 @@ pub fn bind_command_dispatch(
         .iter()
         .filter(|kind| matches!(kind, AgentLogKind::TurnMetadataSet { .. }))
         .collect();
-    if operation.intent != intent
-        || actual_text != text.iter().collect::<Vec<_>>()
-        || actual_metadata != expected_metadata.iter().collect::<Vec<_>>()
-    {
-        return Err(CommandLedgerError::Conflict);
-    }
+    let evidence = BindEvidence::Payload {
+        intent: operation.intent == intent,
+        text: actual_text == text.iter().collect::<Vec<_>>(),
+        metadata: actual_metadata == expected_metadata.iter().collect::<Vec<_>>(),
+        revision: command.revision,
+    };
+    let revision = match turn_bind_write(evidence) {
+        BindWrite::Write(revision) => revision,
+        BindWrite::Corrupt => return Err(CommandLedgerError::Corrupt),
+        _ => return Err(CommandLedgerError::Conflict),
+    };
     let dispatch = CommandDispatch {
         claim: claim.clone(),
         operation_sequence: operation.sequence,
@@ -300,10 +313,7 @@ pub fn bind_command_dispatch(
         fenced_at: operation.dispatch_fenced_at.clone(),
         delivery: operation.state,
     };
-    command.revision = command
-        .revision
-        .checked_add(1)
-        .ok_or(CommandLedgerError::Corrupt)?;
+    command.revision = revision;
     command.status = AgentResponseStatus::InProgress;
     command.work.dispatch = Some(dispatch.clone());
     command.validate()?;
