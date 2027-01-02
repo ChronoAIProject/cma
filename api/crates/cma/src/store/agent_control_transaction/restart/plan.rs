@@ -333,7 +333,7 @@ impl MongoSandboxStore {
             Completion::Unknown {
                 write: (pin, mut custody, stored),
                 error,
-                ..
+                operation_time,
             } => {
                 if !matches!(
                     pin_confirmation(PinCommit::Unknown(&pin), &stored, None, Bson::eq),
@@ -342,13 +342,15 @@ impl MongoSandboxStore {
                     return Err(fail(error));
                 }
                 custody.insert(PINNED_RESTART_DISPATCH, stored.clone());
-                let row = self
-                    .agents
-                    .find_one(custody)
-                    .projection(doc! {(PINNED_RESTART_DISPATCH): 1})
-                    .read_concern(ReadConcern::majority())
-                    .await
-                    .map_err(fail)?;
+                let row = cma_kit_mongo::guarded::read_after_unknown_commit(
+                    &self.client,
+                    &self.agents,
+                    operation_time,
+                    custody,
+                    std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+                )
+                .await
+                .map_err(fail)?;
                 // The query retains the original server-time custody guard. Check
                 // the raw pin too, since document equality can match array elements.
                 let observed = row

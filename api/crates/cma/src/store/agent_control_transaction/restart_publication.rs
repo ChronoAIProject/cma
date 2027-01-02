@@ -26,7 +26,6 @@ use crate::store::{
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
-    options::ReadConcern,
     ClientSession,
 };
 
@@ -588,8 +587,14 @@ impl MongoSandboxStore {
             Completion::Committed(_) => Ok(TransitionOutcome::Applied),
             Completion::Unknown {
                 write: (authority, settled, witness),
+                operation_time,
                 ..
             } => {
+                let unconfirmed = || {
+                    SandboxStoreError::Unavailable(
+                        "Restart rollback settlement is unconfirmed".into(),
+                    )
+                };
                 let RollbackRead::Read {
                     agent,
                     fence,
@@ -598,24 +603,25 @@ impl MongoSandboxStore {
                     finality,
                 } = rollback_read(agent.id.as_str(), authority, &settled, &witness, None)
                 else {
-                    return Err(SandboxStoreError::Conflict);
+                    return Err(unconfirmed());
                 };
-                let found = self
-                    .agents
-                    .find_one(doc! {
+                let found = cma_kit_mongo::guarded::read_after_unknown_commit(
+                    &self.client,
+                    &self.agents,
+                    operation_time,
+                    doc! {
                         "_id": agent, "status": status,
                         "op_lease.op_fence": fence,
                         "agent_settled_operation": operation.clone(),
                         "agent_restart_rollback_finality": finality.clone(),
-                    })
-                    .read_concern(ReadConcern::majority())
-                    .await
-                    .map_err(rollback_db_error)?;
+                    },
+                    std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+                )
+                .await
+                .map_err(rollback_db_error)?;
                 match rollback_read(agent, fence, operation, finality, Some(found.is_some())) {
                     RollbackRead::Applied => Ok(TransitionOutcome::Applied),
-                    _ => Err(SandboxStoreError::Unavailable(
-                        "Restart rollback settlement is unconfirmed".into(),
-                    )),
+                    _ => Err(unconfirmed()),
                 }
             }
         }
