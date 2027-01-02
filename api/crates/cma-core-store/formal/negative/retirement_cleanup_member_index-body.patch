@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/retirement_home_history.rs
 +++ b/src/sandbox_storage/retirement_home_history.rs
-@@ -132,3 +132,3 @@
-         if members[index].name.as_str() == name {
+@@ -142,3 +142,3 @@
+         if names[index] == name {
 -            return Some(index);
 +            return Some(0);
          }

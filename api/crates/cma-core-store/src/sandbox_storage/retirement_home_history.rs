@@ -2,7 +2,6 @@
 
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_types::operation_keys::CompensationDebtKind;
-use layer3_adapter::agent_sandbox::NativePoolMember;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -118,18 +117,18 @@ pub fn retirement_cleanup_member(
 }
 
 /// Rule — Compare the first retained member with the same exact name.
-#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures retirement_cleanup_member_index_rule(members, name, found)))]
-pub fn retirement_cleanup_member_index(members: &[NativePoolMember], name: &str) -> Option<usize> {
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures retirement_cleanup_member_index_rule(names, name, found)))]
+pub fn retirement_cleanup_member_index(names: &[&str], name: &str) -> Option<usize> {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= members.len(),
+            index <= names.len(),
             forall |earlier: int| 0 <= earlier < index
-                ==> !(#[trigger] member_has_name(members, earlier, name)),
-        decreases members.len() - index,
+                ==> !(#[trigger] member_has_name(names, earlier, name)),
+        decreases names.len() - index,
     ))]
-    while index < members.len() {
-        if members[index].name.as_str() == name {
+    while index < names.len() {
+        if names[index] == name {
             return Some(index);
         }
         index += 1;

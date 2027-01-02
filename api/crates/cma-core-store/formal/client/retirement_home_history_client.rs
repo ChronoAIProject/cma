@@ -1,7 +1,6 @@
 use cma_core_store::sandbox_storage::retirement_home_history::*;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_types::operation_keys::CompensationDebtKind;
-use layer3_adapter::agent_sandbox::NativePoolMember;
 use vstd::prelude::*;
 
 verus! {
@@ -62,18 +61,14 @@ verus! {
 
     pub fn check_retirement_cleanup_member_index() {
         proof { reveal_strlit("front"); reveal_strlit("member"); reveal_strlit("missing"); }
-        let members = [
-            NativePoolMember { name: "front".to_string(), uid: "front-uid".to_string(), pvc_uid: None },
-            NativePoolMember { name: "member".to_string(), uid: "original".to_string(), pvc_uid: None },
-            NativePoolMember { name: "member".to_string(), uid: "later".to_string(), pvc_uid: None },
-        ];
-        let first = retirement_cleanup_member_index(&members, "member");
-        let absent = retirement_cleanup_member_index(&members, "missing");
-        assert(!member_has_name(&members, 0, "member"));
-        assert(member_has_name(&members, 1, "member"));
-        assert(!member_has_name(&members, 0, "missing"));
-        assert(!member_has_name(&members, 1, "missing"));
-        assert(!member_has_name(&members, 2, "missing"));
+        let names = ["front", "member", "member"];
+        let first = retirement_cleanup_member_index(&names, "member");
+        let absent = retirement_cleanup_member_index(&names, "missing");
+        assert(!member_has_name(&names, 0, "member"));
+        assert(member_has_name(&names, 1, "member"));
+        assert(!member_has_name(&names, 0, "missing"));
+        assert(!member_has_name(&names, 1, "missing"));
+        assert(!member_has_name(&names, 2, "missing"));
         assert(first == Some(1) && absent is None); // checks retirement_cleanup_member_index_rule as retirement_cleanup_member_index with retirement_home_history_client::check_retirement_cleanup_member_index in retirement_home_history::exact_cleanup_authority
     }
 

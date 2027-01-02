@@ -1,7 +1,6 @@
 use cma_core_store::sandbox_storage::retirement_home_history::*;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_types::operation_keys::CompensationDebtKind;
-use layer3_adapter::agent_sandbox::NativePoolMember;
 
 #[test]
 fn original_home_routes() {
@@ -108,18 +107,9 @@ fn exact_cleanup_authority() {
         "pod",
         Some("pvc")
     ));
-    let member = |name: &str, uid: &str| NativePoolMember {
-        name: name.into(),
-        uid: uid.into(),
-        pvc_uid: None,
-    };
-    let members = [
-        member("other", "front-uid"),
-        member("member", "original-uid"),
-        member("member", "later-uid"),
-    ];
-    assert_eq!(retirement_cleanup_member_index(&members, "member"), Some(1));
-    assert_eq!(retirement_cleanup_member_index(&members, "missing"), None);
+    let names = ["other", "member", "member"];
+    assert_eq!(retirement_cleanup_member_index(&names, "member"), Some(1));
+    assert_eq!(retirement_cleanup_member_index(&names, "missing"), None);
     assert!(!retirement_cleanup_member(
         "pod",
         Some("wrong"),

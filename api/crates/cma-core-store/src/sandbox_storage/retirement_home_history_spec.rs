@@ -73,19 +73,19 @@ verus! {
             && optional_home_identity_matches(pvc, expected_pvc))
     }
 
-    pub open spec fn member_has_name(members: &[NativePoolMember], index: int, name: &str) -> bool {
-        members@[index].name@ == name@
+    pub open spec fn member_has_name(names: &[&str], index: int, name: &str) -> bool {
+        names@[index]@ == name@
     }
 
     pub open spec fn retirement_cleanup_member_index_rule(
-        members: &[NativePoolMember], name: &str, found: Option<usize>,
+        names: &[&str], name: &str, found: Option<usize>,
     ) -> bool {
         let end = match found {
             Some(index) => index as int,
-            None => members@.len() as int,
+            None => names@.len() as int,
         };
-        (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(members, earlier, name)))
-            && (found matches Some(index) ==> index < members@.len() && member_has_name(members, index as int, name))
+        (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(names, earlier, name)))
+            && (found matches Some(index) ==> index < names@.len() && member_has_name(names, index as int, name))
     }
 
     pub open spec fn retirement_historical_credential_rule(

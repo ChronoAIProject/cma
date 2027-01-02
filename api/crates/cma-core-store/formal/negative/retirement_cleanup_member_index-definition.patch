@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/retirement_home_history_spec.rs
 +++ b/src/sandbox_storage/retirement_home_history_spec.rs
-@@ -86,3 +86,3 @@
+@@ -95,3 +95,3 @@
          };
--        (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(members, earlier, name)))
-+        found is None || (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(members, earlier, name)))
-             && (found matches Some(index) ==> index < members@.len() && member_has_name(members, index as int, name))
+-        (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(names, earlier, name)))
++        found is None || (forall |earlier: int| 0 <= earlier < end ==> !(#[trigger] member_has_name(names, earlier, name)))
+             && (found matches Some(index) ==> index < names@.len() && member_has_name(names, index as int, name))
