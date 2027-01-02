@@ -6,12 +6,11 @@ use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_settlement,
-    AppendWait, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
+    turn_attachment, turn_claim_receipt, turn_claim_window, turn_drive, turn_inline, turn_missed_claim, turn_settlement,
+    AppendWait, AttachmentStep, ClaimReceipt, ClaimWindow, ClaimedTurn, DriveObservation, DriveStep, ExpectedClaim, FollowupTarget,
     InlineObservation, InlineStep, MissedClaim, MissedStep, TurnAttempt, TurnClaim, TurnClock,
     TurnReadback, TurnSettlement,
 };
-use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
@@ -728,6 +727,7 @@ impl AgentCommandWorker {
         }
     }
 
+    // formal: blocked — Execute exact readback, guarded refusal or release, and bounded pacing. | Async command ledger | turn_settlement and turn_attachment choose the effects after readback and the original clock sample. | sandbox::agent_io::worker::renew::renew_tests::settlement::expired_retries_reconcile_a_dispatch_recovered_after_an_unknown_commit
     async fn settle(
         &self,
         original: &AdmittedAgentCommand,
@@ -741,97 +741,6 @@ impl AgentCommandWorker {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
-        if matches!(original.receipt.envelope.command, AgentCommand::Interrupt) {
-            return self
-                .settle_interrupt(original, &current, claim, attempt)
-                .await;
-        }
-        let expected = ReadbackIdentity {
-            key: &original.key_sha256,
-            target_turn: original.target_turn,
-        };
-        let observed = ReadbackIdentity {
-            key: &current.key_sha256,
-            target_turn: current.target_turn,
-        };
-        match settlement_readback(
-            expected,
-            observed,
-            current.receipt == original.receipt,
-            current.status.is_terminal(),
-            current.work.dispatch.is_some(),
-        ) {
-            SettlementReadback::Corrupt => return Err(CommandLedgerError::Corrupt),
-            SettlementReadback::Terminal => return Ok(Duration::ZERO),
-            SettlementReadback::ReconcileBound => {
-                let copied = bounded(self.store.reconcile_command(id)).await?;
-                self.execution.result_copied(&copied);
-                return Ok(Duration::ZERO);
-            }
-            SettlementReadback::SettleUnbound => {}
-        }
-        let now = now_rfc3339();
-        let Some(claim) = claim else {
-            if current != *original {
-                return Ok(Duration::ZERO);
-            }
-            let code = match attempt {
-                _ if current.queue_expired(&now) => CommandFailureCode::QueueTimeout,
-                CommandAttempt::Reject(code) => code,
-                CommandAttempt::Finished => return Err(CommandLedgerError::Corrupt),
-                _ => return Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY)),
-            };
-            return self.reject_without_dispatch(id, &current, code).await;
-        };
-        current.require_claim(claim, &now)?;
-        match attempt {
-            CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
-            CommandAttempt::Retry | CommandAttempt::RetryAttachment
-                if current.queue_expired(&now) =>
-            {
-                bounded(
-                    self.store
-                        .reject_command(claim, CommandFailureCode::QueueTimeout, now),
-                )
-                .await
-                .map(|_| Duration::ZERO)
-            }
-            CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
-                bounded(self.store.release_command_claim(claim, now.clone())).await?;
-                // Receiver publication wakes this Agent's queued append. Only
-                // re-claim on the fallback tick if that wake never arrived.
-                let delay = if attempt == CommandAttempt::RetryAttachment {
-                    if current.receipt.envelope.is_ordinary_append() {
-                        api_message_recheck_delay(
-                            &current.receipt.envelope,
-                            &current.receipt.admitted_at,
-                            &current.queue_deadline,
-                            &now,
-                        )
-                        .max(Duration::from_secs(5))
-                    } else {
-                        CONTROL_RETRY_DELAY
-                    }
-                } else {
-                    Duration::ZERO
-                };
-                Ok(unclaimed_cooldown(&current, delay))
-            }
-            CommandAttempt::Reject(code) => bounded(self.store.reject_command(claim, code, now))
-                .await
-                .map(|_| Duration::ZERO),
-        }
-    }
-
-    // formal: blocked — Execute the retained Interrupt settlement plan. | Async command ledger | turn_settlement chooses the action from the readback and current claim. The guarded store applies it. | sandbox::agent_io::worker::renew::renew_tests::settlement::expired_retries_reconcile_a_dispatch_recovered_after_an_unknown_commit
-    async fn settle_interrupt(
-        &self,
-        original: &AdmittedAgentCommand,
-        current: &AdmittedAgentCommand,
-        claim: Option<&CommandClaim>,
-        attempt: CommandAttempt,
-    ) -> Result<Duration, CommandLedgerError> {
-        let id = &original.receipt.envelope.command_id;
         let mut read = TurnReadback {
             same_receipt: current.receipt == original.receipt,
             expected_key: &original.key_sha256,
@@ -852,8 +761,9 @@ impl AgentCommandWorker {
                 )
             }),
             clock: None,
-            unchanged_record: current == original,
+            unchanged_record: current == *original,
             queued: current.status == AgentResponseStatus::Queued,
+            interrupt: matches!(original.receipt.envelope.command, AgentCommand::Interrupt),
         };
         let outcome = match attempt {
             CommandAttempt::Finished => TurnAttempt::Finished,
@@ -865,6 +775,9 @@ impl AgentCommandWorker {
         let mut now = None;
         if action == TurnSettlement::ReadClock {
             let sample = now_rfc3339();
+            if let Some(claim) = claim.filter(|_| !read.interrupt) {
+                current.require_claim(claim, &sample)?;
+            }
             read.clock = Some(TurnClock {
                 now: crate::seconds_from_rfc3339(&sample),
                 deadline: crate::seconds_from_rfc3339(&current.queue_deadline),
@@ -881,12 +794,12 @@ impl AgentCommandWorker {
                 Ok(Duration::ZERO)
             }
             TurnSettlement::StaleClaim => Err(CommandLedgerError::StaleClaim),
-            TurnSettlement::Wait => Ok(unclaimed_cooldown(current, CONTROL_RETRY_DELAY)),
+            TurnSettlement::Wait => Ok(unclaimed_cooldown(&current, CONTROL_RETRY_DELAY)),
             TurnSettlement::RejectUnclaimed(code) => {
-                self.reject_without_dispatch(id, current, code).await
+                self.reject_without_dispatch(id, &current, code).await
             }
             TurnSettlement::TimeoutUnclaimed => {
-                self.reject_without_dispatch(id, current, CommandFailureCode::QueueTimeout)
+                self.reject_without_dispatch(id, &current, CommandFailureCode::QueueTimeout)
                     .await
             }
             TurnSettlement::RejectClaimed(code) => {
@@ -908,13 +821,29 @@ impl AgentCommandWorker {
             step @ (TurnSettlement::Release | TurnSettlement::ReleaseForAttachment) => {
                 let claim = claim.ok_or(CommandLedgerError::StaleClaim)?;
                 let now = now.ok_or(CommandLedgerError::Corrupt)?;
-                bounded(self.store.release_command_claim(claim, now)).await?;
-                let delay = if step == TurnSettlement::ReleaseForAttachment {
-                    CONTROL_RETRY_DELAY
-                } else {
-                    Duration::ZERO
+                bounded(self.store.release_command_claim(claim, now.clone())).await?;
+                // Keep attachment waits tied to receiver publication and the original row.
+                let waiting = step == TurnSettlement::ReleaseForAttachment;
+                let append = waiting && !read.interrupt && current.receipt.envelope.is_ordinary_append();
+                let floor = Duration::from_secs(5).as_nanos();
+                let mut pacing = turn_attachment(waiting, append, None, floor);
+                if pacing == AttachmentStep::ReadDelay {
+                    let delay = api_message_recheck_delay(
+                        &current.receipt.envelope,
+                        &current.receipt.admitted_at,
+                        &current.queue_deadline,
+                        &now,
+                    );
+                    pacing = turn_attachment(waiting, append, Some(delay.as_nanos()), floor);
+                }
+                let delay = match pacing {
+                    AttachmentStep::Immediate => Duration::ZERO,
+                    AttachmentStep::Control => CONTROL_RETRY_DELAY,
+                    // The existing API delay is at most fifteen seconds.
+                    AttachmentStep::Append(nanos) => Duration::from_nanos(nanos as u64),
+                    AttachmentStep::ReadDelay => return Err(CommandLedgerError::Corrupt),
                 };
-                Ok(unclaimed_cooldown(current, delay))
+                Ok(unclaimed_cooldown(&current, delay))
             }
         }
     }
