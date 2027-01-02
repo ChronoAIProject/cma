@@ -49,13 +49,14 @@ fn guarded_errors() -> [AdapterError; 4] {
 #[tokio::test]
 async fn prepared_startup_preserves_the_original_conversation_across_takeover() {
     use crate::sandbox::native_prepared::{
-        prepared_create_request, prepared_worktree_branch, verify_prepared_create_receipt,
+        prepared_create_request, prepared_create_request_engine, prepared_worktree_branch,
+        verify_prepared_create_receipt, verify_prepared_create_receipt_engine,
     };
     use crate::sandbox::worker::fenced_timeout::{
         OperationContext, OperationResource, QuiescenceTarget,
     };
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::DeterministicKeyTree;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer3_adapter::wire::v4::{
         CredentialPlan, PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse,
         PreparedAgentResources,
@@ -96,6 +97,25 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
         github_route: None,
     };
     let original = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    let engine_original =
+        prepared_create_request_engine(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    assert_eq!(engine_original.authority_fence, original.authority_fence);
+    assert_eq!(engine_original.request, original.request);
+    assert_eq!(engine_original.provenance, original.provenance);
+    let mut engine_incumbent = ctx.clone();
+    engine_incumbent.lease = engine_incumbent
+        .lease
+        .take_over("engine".into(), 6_000)
+        .unwrap();
+    engine_incumbent.owner_epoch += 1;
+    let old_successor =
+        prepared_create_request(&parent, &prepared, &engine_incumbent, credential.clone()).unwrap();
+    assert_eq!(engine_original.request, old_successor.request);
+    assert_eq!(engine_original.provenance, old_successor.provenance);
+    assert_eq!(
+        old_successor.authority_fence,
+        engine_original.authority_fence + 1
+    );
     let original_agent = &prepared.workspaces[0].agents[0];
     assert_eq!(
         original.request.resources.agent_id.as_str(),
@@ -105,10 +125,20 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
         original.request.conversation_id.to_string(),
         original_agent.conversation_id.as_deref().unwrap()
     );
+    let original_deadline = ctx.lease.deadline_at_ms;
     ctx.lease = ctx.lease.take_over("successor".into(), 6_000).unwrap();
     ctx.owner_epoch += 1;
     let successor = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    let engine_successor =
+        prepared_create_request_engine(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    assert_eq!(engine_successor.request, original.request);
+    assert_eq!(engine_successor.provenance, original.provenance);
+    assert_eq!(
+        engine_successor.authority_fence,
+        original.authority_fence + 1
+    );
     assert_eq!(original.authority_fence + 1, successor.authority_fence);
+    assert_eq!(ctx.lease.deadline_at_ms, original_deadline);
     assert_eq!(original.request, successor.request);
     assert_eq!(original.provenance, successor.provenance);
 
@@ -131,19 +161,32 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
         },
     );
     verify_prepared_create_receipt(&successor, &response, &branch).unwrap();
+    verify_prepared_create_receipt_engine(&engine_successor, &response, &branch).unwrap();
+    assert!(verify_prepared_create_receipt_engine(&engine_original, &response, &branch).is_err());
     assert!(verify_prepared_create_receipt(&original, &response, &branch).is_err());
-    let mut other = response.clone();
-    other.receipt.resources.worktree_path.push_str("-other");
-    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
-    let mut other = response.clone();
-    other.receipt.resources.branch.push_str("-other");
-    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
-    let mut other = response;
-    other.receipt.resources.home.push_str("-other");
-    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let change_reply: [fn(&mut PrepareAgentResourcesResponse); 8] = [
+        |other| other.receipt.rt_op_id.push_str("-other"),
+        |other| other.receipt.resources.agent_id = layer3_adapter::AgentSlot::new("other-agent"),
+        |other| {
+            other.receipt.conversation_id =
+                layer3_adapter::ConversationId::new("other-conversation");
+        },
+        |other| other.receipt.resources.base_commit.push_str("-other"),
+        |other| other.receipt.resources.worktree_path.push_str("-other"),
+        |other| other.receipt.resources.branch.push_str("-other"),
+        |other| other.receipt.resources.home.push_str("-other"),
+        |other| other.receipt.output_stream_id = uuid::Uuid::nil(),
+    ];
+    for change in change_reply {
+        let mut other = response.clone();
+        change(&mut other);
+        assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+        assert!(verify_prepared_create_receipt_engine(&engine_successor, &other, &branch).is_err());
+    }
 
     parent.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
-    assert!(prepared_create_request(&parent, &prepared, &ctx, credential).is_err());
+    assert!(prepared_create_request(&parent, &prepared, &ctx, credential.clone()).is_err());
+    assert!(prepared_create_request_engine(&parent, &prepared, &ctx, credential).is_err());
 }
 
 #[tokio::test]
@@ -262,7 +305,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
     use layer3_adapter::wire::v4::{
         PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
     };
-    use mongodb::bson::{doc, Document};
+    use mongodb::bson::{Document, doc};
 
     for rollback in [false, true] {
         let name = format!("{prefix}_prepared_{rollback}");
@@ -374,10 +417,12 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                     Some(origin.unwrap().pvc_uid.clone()),
                 )],
             };
-            assert!(store
-                .checkpoint_prepared_claim_cleanup(&ctx, None, &checkpoint)
-                .await
-                .unwrap());
+            assert!(
+                store
+                    .checkpoint_prepared_claim_cleanup(&ctx, None, &checkpoint)
+                    .await
+                    .unwrap()
+            );
             Some(checkpoint)
         } else {
             None
@@ -506,19 +551,33 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_create_worker_waits_for_finality_then_commits_rollback() {
-    Box::pin(prepared_phase_r()).await;
+    Box::pin(prepared_phase_r(false, false)).await;
 }
 
-async fn prepared_phase_r() {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_rollback_takes_over_from_legacy_to_engine() {
+    Box::pin(prepared_phase_r(false, true)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_rollback_takes_over_from_engine_to_legacy() {
+    Box::pin(prepared_phase_r(true, true)).await;
+}
+
+async fn prepared_phase_r(original_engine: bool, takeover: bool) {
     use super::super::prepared_finality::{PreparedFinality, PreparedRequest};
-    use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
+    use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
     use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
     use futures_util::TryStreamExt as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
     use layer2_core::sandbox::store::SandboxEventStore as _;
     use layer2_core::sandbox::{SandboxEventKind, SandboxStatus};
     use mongodb::bson::Bson;
-    use mongodb::bson::{doc, Document};
+    use mongodb::bson::{Document, doc};
     use mongodb::options::ReadConcern;
 
     let fixture = FencedNativeFixture::new().await;
@@ -627,7 +686,11 @@ async fn prepared_phase_r() {
         let payload = guard.get_document("payload").unwrap();
         assert_eq!(payload, &doc! {"mint_op_id": mint.as_str()}, "{guard:?}");
     }
-    let worker = fixture.worker(NATIVE_POOL_FIXTURE_IMAGE);
+    let worker = fixture.prepared_create_worker(
+        NATIVE_POOL_FIXTURE_IMAGE,
+        "fixture-member",
+        original_engine,
+    );
 
     // The prepared runtime never becomes ready: the original deadline fences it.
     let bound = SystemTime::now() + Duration::from_secs(120);
@@ -676,11 +739,190 @@ async fn prepared_phase_r() {
             })
             .count()
     };
-    for mode in [PreparedFinality::Withheld, PreparedFinality::Mismatched] {
+    // The provider's member matches by name and UID. Only the post-finality
+    // checkpoint comparison can notice it proved a different PVC record.
+    let phases = fixture.store.sandbox_phases("provisioning");
+    let now_ms = phases.server_time_ms().await.unwrap();
+    assert_eq!(
+        database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {
+                    "_id": id.as_str(),
+                    "op_lease.op_fence": i64::try_from(fenced.op_fence).unwrap(),
+                },
+                doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1,
+    );
+    let expired = fixture
+        .store
+        .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (successor, successor_epoch) = if takeover {
+        ("prepared-successor", expired.owner_epoch + 1)
+    } else {
+        (expired.lease.owner_member.as_str(), expired.owner_epoch)
+    };
+    let Confirmed::Applied(rollback) = phases
+        .claim_expired_operation(&expired, successor, successor_epoch)
+        .await
+        .unwrap()
+    else {
+        panic!("the rollback fixture must hold a live claim before checking the checkpoint");
+    };
+    same_operation(&rollback.lease);
+    assert_eq!(rollback.lease.op_fence, fenced.op_fence + 1);
+    assert_eq!(rollback.lease.owner_member, successor);
+    assert_eq!(rollback.owner_epoch, successor_epoch);
+    assert_eq!(rollback.quiescence_key(), admitted.quiescence_key());
+    let worker = if takeover {
+        let asked = pools.prepared.requests().len();
+        assert!(!worker.run_one(&id, SystemTime::now()).await.unwrap());
+        assert_eq!(pools.prepared.requests().len(), asked);
+        assert_eq!(child_rows().await, staged);
+        assert_eq!(debts().await, admission_debts);
+        fixture.prepared_create_worker(NATIVE_POOL_FIXTURE_IMAGE, successor, !original_engine)
+    } else {
+        worker
+    };
+    let successor_routing = DispatchRouting::fixture_for(successor);
+    pools.prepared.set(PreparedFinality::ReplacedCheckpoint);
+    let requested = pools.prepared.requests().len();
+    let proof = Box::pin(retained_fixture_scope(
+        &fixture.store,
+        &rollback,
+        "fixture-version",
+        worker.fence_prepared_create(&fixture.store, &rollback),
+    ))
+    .await
+    .unwrap();
+    assert!(proof.is_none());
+    let observed = pools.prepared.requests().split_off(requested);
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].mode, PreparedFinality::ReplacedCheckpoint);
+    assert_eq!(observed[0].answered_matching, Some(true));
+    assert_eq!(observed[0].member, member);
+    let stored_checkpoint = fixture
+        .store
+        .prepared_claim_cleanup(&rollback)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored_checkpoint.members,
+        vec![NativePoolMember::new(
+            member.name.clone(),
+            member.uid.clone(),
+            Some("replacement-pvc".to_owned()),
+        )]
+    );
+    assert_eq!(debts().await, admission_debts);
+    assert_eq!(child_rows().await, staged);
+    let events = events_of().await;
+    assert_eq!((failed_count(&events), active_count(&events)), (0, 0));
+
+    // Preserve the exact finality and checkpoint, but change the admitted
+    // Agent conversation after the initial rollback read.
+    const CONVERSATION: &str = "record.payload.workspaces.0.agents.0.conversation_id";
+    let reservations = database.collection::<Document>("native_prepared_sandboxes");
+    let (before, retained, _) = fixture
+        .store
+        .read_prepared_rollback(&rollback)
+        .await
+        .unwrap()
+        .unwrap();
+    let original = retained.reserved.workspaces[0].agents[0]
+        .conversation_id
+        .as_deref()
+        .unwrap();
+    let replacement = format!("{original}-replacement");
+    let mut changed = retained.clone();
+    changed.reserved.workspaces[0].agents[0].conversation_id = Some(replacement.clone());
+    let (checkpointed, release) = pools.prepared.hold_preparation_recheck();
+    let asked = pools.prepared.requests().len();
+    let observe = async {
+        let confirmed = tokio::time::timeout(Duration::from_secs(5), checkpointed)
+            .await
+            .expect("provider must record the exact checkpoint")
+            .unwrap();
+        assert_eq!(confirmed.members.as_slice(), std::slice::from_ref(&member));
+        assert_eq!(
+            reservations
+                .update_one(
+                    doc! {"_id": id.as_str(), CONVERSATION: original},
+                    doc! {"$set": {CONVERSATION: &replacement}},
+                )
+                .await
+                .unwrap()
+                .modified_count,
+            1,
+        );
+        release.send(()).unwrap();
+        confirmed
+    };
+    let fence = retained_fixture_scope(&fixture.store, &rollback, "fixture-version", async {
+        let proof = worker
+            .fence_prepared_create(&fixture.store, &rollback)
+            .await;
+        crate::sandbox::worker::require_sandbox_provider_placement(&rollback).unwrap();
+        proof
+    });
+    let (proof, confirmed) = tokio::join!(fence, observe);
+    let (current, held, checkpoint) = fixture
+        .store
+        .read_prepared_rollback(&rollback)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current, before);
+    assert!(
+        held == changed,
+        "the changed preparation must remain readable"
+    );
+    assert_eq!(checkpoint, Some(confirmed));
+    assert_eq!(
+        reservations
+            .update_one(
+                doc! {"_id": id.as_str(), CONVERSATION: &replacement},
+                doc! {"$set": {CONVERSATION: original}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1,
+    );
+    assert!(proof.unwrap().is_none());
+    let observed = pools.prepared.requests().split_off(asked);
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].mode, PreparedFinality::RecheckPreparation);
+    assert_eq!(observed[0].answered_matching, Some(true));
+    assert_eq!(observed[0].member, member);
+    assert_eq!(debts().await, admission_debts);
+    assert_eq!(child_rows().await, staged);
+    assert_eq!(events_of().await, events);
+
+    for mode in [
+        PreparedFinality::Withheld,
+        PreparedFinality::Mismatched,
+        PreparedFinality::ReplacedMember,
+    ] {
         pools.prepared.set(mode);
         for _ in 0..2 {
             let asked = pools.prepared.requests().len();
-            let result = worker.run_one(&id, SystemTime::now()).await;
+            let result = Box::pin(worker.run_scoped_operation(
+                &id,
+                &successor_routing,
+                SystemTime::now(),
+                None,
+            ))
+            .await;
             eprintln!("{mode:?} sweep: {result:?}");
             // This sweep reached the provider with the exact admitted request,
             // and its answer was the one this mode gives.
@@ -698,9 +940,16 @@ async fn prepared_phase_r() {
                 let fence = request.rollback.write_fence;
                 assert_eq!(fence, swept, "{request:?}");
                 assert!((fenced.op_fence..=swept).contains(&fence), "{request:?}");
-                // Withheld returns no finality; Mismatched returns the
-                // deliberately wrong receipt for this exact request.
-                let expected = (mode == PreparedFinality::Mismatched).then_some(false);
+                // The replacement receipt echoes the same rollback authority but
+                // does not prove finality for the admitted member.
+                let expected = match mode {
+                    PreparedFinality::Withheld => None,
+                    PreparedFinality::Mismatched => Some(false),
+                    PreparedFinality::ReplacedMember => Some(true),
+                    PreparedFinality::ReplacedCheckpoint
+                    | PreparedFinality::RecheckPreparation
+                    | PreparedFinality::Final => unreachable!(),
+                };
                 assert_eq!(request.answered_matching, expected, "{request:?}");
             }
             let row = majority("sandboxes", doc! {"_id": id.as_str()}).await;
@@ -729,7 +978,9 @@ async fn prepared_phase_r() {
             SystemTime::now() < bound,
             "the worker never committed Phase R"
         );
-        let result = worker.run_one(&id, SystemTime::now()).await;
+        let result =
+            Box::pin(worker.run_scoped_operation(&id, &successor_routing, SystemTime::now(), None))
+                .await;
         eprintln!("final sweep: {result:?}");
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -937,16 +1188,28 @@ async fn prepared_phase_r() {
     }
     assert_eq!(homes.len() + credentials.len(), settled_debts.len());
     // A further sweep is inert: no second terminal, event or debt.
-    let result = worker.run_one(&id, SystemTime::now()).await;
+    let result = worker
+        .run_scoped_operation(&id, &successor_routing, SystemTime::now(), None)
+        .await;
     eprintln!("after terminal: {result:?}");
     assert_eq!(debts().await, settled_debts);
     assert_eq!(events_of().await, events);
     assert_eq!(pools.prepared.requests().len(), requests.len());
     // Exactly one provider answer proved this request's Claim final, and it
     // came from the permitted cleanup, never from the earlier sweeps.
+    assert!(requests.iter().any(|request| {
+        request.mode == PreparedFinality::ReplacedMember && request.answered_matching == Some(true)
+    }));
     let proved: Vec<_> = requests
         .iter()
-        .filter(|request| request.answered_matching == Some(true))
+        .filter(|request| {
+            !matches!(
+                request.mode,
+                PreparedFinality::ReplacedMember
+                    | PreparedFinality::ReplacedCheckpoint
+                    | PreparedFinality::RecheckPreparation
+            ) && request.answered_matching == Some(true)
+        })
         .collect();
     assert_eq!(proved.len(), 1, "{requests:?}");
     assert_eq!(proved[0].mode, PreparedFinality::Final, "{requests:?}");

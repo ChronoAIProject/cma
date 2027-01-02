@@ -14,7 +14,7 @@ use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, WorkspaceSource,
 };
 
-use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::fenced_timeout::{constructed, OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, issue_create_credential};
@@ -107,6 +107,10 @@ impl ColdWorkspaceSeed {
     }
 }
 
+#[path = "native_create/prepared_engine.rs"]
+mod prepared_engine;
+pub(in crate::sandbox) use prepared_engine::prepared_binding;
+
 impl SandboxWorker {
     pub(in crate::sandbox) async fn execute_prepared_create(
         &self,
@@ -115,6 +119,9 @@ impl SandboxWorker {
         custody: &MongoSandboxCredentialStore,
         ctx: &OperationContext,
     ) -> Result<PreparedCreateReceipt, PhaseBError> {
+        if self.prepared_create_engine_enabled() {
+            return constructed(|| self.execute_prepared_create_engine(store, credentials, custody, ctx)).await;
+        }
         if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
             || ctx.lease.phase != OpExecPhase::Executing
         {

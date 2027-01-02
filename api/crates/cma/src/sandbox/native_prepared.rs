@@ -26,7 +26,10 @@ mod worker_v2_port;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;
-pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
+pub(super) use hierarchy::{
+    prepared_create_request, prepared_create_request_engine, verify_prepared_create_receipt,
+    verify_prepared_create_receipt_engine,
+};
 pub(super) use retirement::release_idle_transport;
 pub(crate) use retirement::retire_step;
 pub(crate) use worker::PreparedReservationRunner;

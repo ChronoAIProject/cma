@@ -73,6 +73,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub retry_single_marker_enabled: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
+    pub prepared_create_engine_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
@@ -360,6 +361,7 @@ impl SandboxLifecycleComposition {
         .with_replicas(config.renewable_work)
         .with_work_retry_policy(config.work_retry_policy_enabled)
         .with_native_create_retry(config.native_create_retry_enabled)
+        .with_prepared_create_engine(config.prepared_create_engine_enabled)
         .with_home_policy(config.home_policy);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;

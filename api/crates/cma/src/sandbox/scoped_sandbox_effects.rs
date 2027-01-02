@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cma_operation_runner::fenced_timeout::create_prepared::publish_prepared;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
@@ -137,12 +138,8 @@ impl RetainedSandboxEffects {
             (MajorOpKind::ClaimPreparedSandbox, RetainedReceipt::PreparedCreate(receipt)) => {
                 let prepared =
                     AgentWorker::prepared_ready_targets(&receipt, ctx.runtime_generation);
-                let result =
-                    constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at)).await;
-                if matches!(
-                    &result,
-                    Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
-                ) {
+                let write = constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at));
+                let wake = async || {
                     if let Some(worker) = agent_worker {
                         worker
                             .attach_prepared_ready(store, &ctx.sandbox_id, &prepared)
@@ -150,8 +147,23 @@ impl RetainedSandboxEffects {
                     } else {
                         store.notify_prepared_agent_command_ready(&ctx.sandbox_id);
                     }
+                };
+                if self
+                    .worker
+                    .upgrade()
+                    .is_some_and(|worker| worker.prepared_create_engine_enabled())
+                {
+                    publish_prepared(write, wake).await
+                } else {
+                    let result = write.await;
+                    if matches!(
+                        &result,
+                        Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
+                    ) {
+                        wake().await;
+                    }
+                    result
                 }
-                result
             }
             (MajorOpKind::PauseSandbox, RetainedReceipt::Pause(receipt)) => {
                 let worker = self.worker()?;

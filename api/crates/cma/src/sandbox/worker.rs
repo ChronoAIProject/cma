@@ -197,6 +197,7 @@ pub(crate) struct SandboxWorkerConfig {
     pub renewable_work: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
+    pub prepared_create_engine_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<SandboxId>,
@@ -235,6 +236,7 @@ impl SandboxWorkerConfig {
             home_policy: None,
             work_retry_policy_enabled: false,
             native_create_retry_enabled: false,
+            prepared_create_engine_enabled: false,
             native_home_readiness_recheck_enabled: false,
             reopen_output_refusal_enabled: false,
             park_runtime_update_sandbox: None,
@@ -312,6 +314,12 @@ impl SandboxWorkerConfig {
 
     pub fn with_home_policy(mut self, policy: Option<layer3_adapter::HomeVolumePolicy>) -> Self {
         self.home_policy = policy;
+        self
+    }
+
+    // formal: no decision — Set the worker's Prepared Create rollout option.
+    pub(crate) fn with_prepared_create_engine(mut self, enabled: bool) -> Self {
+        self.prepared_create_engine_enabled = enabled;
         self
     }
 

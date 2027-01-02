@@ -233,6 +233,7 @@ items = [
     "config::features::FeatureFlags::pending_home_reconciliation",
     "config::features::FeatureFlags::platform_counter_shards",
     "config::features::FeatureFlags::platform_spend_writes_enabled",
+    "config::features::FeatureFlags::prepared_create_engine_enabled",
     "config::features::FeatureFlags::privacy_export_enabled",
     "config::features::FeatureFlags::public_github_reads_v1",
     "config::features::FeatureFlags::quiet_output",

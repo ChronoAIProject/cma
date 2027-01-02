@@ -49,3 +49,22 @@ fn runtime_update_reopen_output_refusal_is_strict_and_default_off() {
         FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| "1".to_owned()))).is_err()
     );
 }
+
+#[test]
+fn prepared_create_engine_is_independent_strict_and_default_off() {
+    const KEY: &str = "CHRONO_SANDBOX_PREPARED_CREATE_ENGINE_ENABLED";
+    for (value, enabled) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok((key == KEY).then_some(value).flatten().map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.prepared_create_engine_enabled, enabled);
+        assert!(!flags.native_create_retry_enabled);
+    }
+    for value in ["", "1", "TRUE", " true ", "False"] {
+        assert!(
+            FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.to_owned())))
+                .is_err()
+        );
+    }
+}

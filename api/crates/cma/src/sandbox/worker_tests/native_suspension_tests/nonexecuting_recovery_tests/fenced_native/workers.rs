@@ -31,6 +31,7 @@ impl FencedNativeFixture {
                 routing: DispatchRouting::fixture(),
             },
             self.custody.clone(),
+            false,
         )
     }
 
@@ -49,6 +50,27 @@ impl FencedNativeFixture {
             self.provider.home_policy(),
             MongoOperationGrant { store, routing },
             custody,
+            false,
+        )
+    }
+
+    pub(in crate::sandbox::worker_tests) fn prepared_create_worker(
+        &self,
+        image: &str,
+        holder: &str,
+        engine_enabled: bool,
+    ) -> Arc<SandboxWorker> {
+        self.worker_with_grant(
+            image,
+            holder,
+            self.adapter(image),
+            self.provider.home_policy(),
+            MongoOperationGrant {
+                store: self.store.clone(),
+                routing: DispatchRouting::fixture_for(holder),
+            },
+            self.custody.clone(),
+            engine_enabled,
         )
     }
 
@@ -60,6 +82,7 @@ impl FencedNativeFixture {
         home_policy: layer3_adapter::HomeVolumePolicy,
         grant: MongoOperationGrant,
         custody: Arc<MongoSandboxCredentialStore>,
+        prepared_create_engine_enabled: bool,
     ) -> Arc<SandboxWorker> {
         let store = grant.store.clone();
         let harness = &self.provider.harness;
@@ -72,7 +95,8 @@ impl FencedNativeFixture {
             None => harness.credentials.clone(),
         };
         let mut config = SandboxWorkerConfig::new(holder, "test", image, harness.policy.clone())
-            .with_home_policy(Some(home_policy));
+            .with_home_policy(Some(home_policy))
+            .with_prepared_create_engine(prepared_create_engine_enabled);
         config.retry_delay = self.provider.retry_delay;
         let worker = SandboxWorker::new_with_funding(
             harness.worker_dependencies(store.clone(), adapter.clone(), credentials.clone()),

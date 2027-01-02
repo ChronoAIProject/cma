@@ -223,6 +223,14 @@ pub(in crate::sandbox) mod transfer_fixture {
             &self,
             receiver: Arc<PreparedReceiver>,
         ) -> Result<PreparedCreateReceipt, PhaseBError> {
+            self.execute_with_engine(receiver, false).await
+        }
+
+        pub(in crate::sandbox) async fn execute_with_engine(
+            &self,
+            receiver: Arc<PreparedReceiver>,
+            engine_enabled: bool,
+        ) -> Result<PreparedCreateReceipt, PhaseBError> {
             let registry = Arc::new(LiveAgentRegistry::default());
             let worker = SandboxWorker::new(
                 SandboxWorkerDependencies {
@@ -242,7 +250,8 @@ pub(in crate::sandbox) mod transfer_fixture {
                         .runtime_version
                         .clone(),
                     Default::default(),
-                ),
+                )
+                .with_prepared_create_engine(engine_enabled),
             );
             worker
                 .execute_prepared_create_in_fixture_scope(

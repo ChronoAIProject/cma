@@ -1,6 +1,10 @@
 //! Rollback observation for an admitted prepared Create. Its Claim was
 //! posted by the preparer, so no cold dispatch proof applies: the provider
 //! must prove the original assigned Claim, member and Pods are gone.
+use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+    prepared_member_assignment, prepared_parent_runtime_matches, prepared_rollback_matches,
+    prepared_rollback_pin, PreparedParentRuntime, PreparedRollbackBinding, PreparedRollbackTarget,
+};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer2_core::DeterministicKeyTree;
@@ -14,6 +18,7 @@ use super::super::fenced_timeout::{
     ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
     QuiescenceTarget,
 };
+use super::super::native_create::prepared_binding;
 use super::super::SandboxWorker;
 use crate::store::MongoSandboxStore;
 
@@ -97,10 +102,19 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
     {
         return None;
     }
-    Some(CreateAllocationRollback {
+    Some(build_prepared_rollback(ctx, allocation_id, binding, claim))
+}
+
+fn build_prepared_rollback(
+    ctx: &OperationContext,
+    allocation_id: &str,
+    binding: &layer2_core::sandbox::RuntimeBinding,
+    claim: &layer3_adapter::agent_sandbox::NativePoolClaim,
+) -> CreateAllocationRollback {
+CreateAllocationRollback {
         allocation: CreateAllocation {
             sandbox_id: ctx.sandbox_id.to_string(),
-            allocation_id: allocation_id.clone(),
+            allocation_id: allocation_id.to_owned(),
             operation_id: ctx.lease.op_id.clone(),
             originating_fence: ctx.lease.originating_fence(),
             runtime_generation: ctx.runtime_generation,
@@ -114,7 +128,7 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
             request: claim.request.clone(),
             recorded: Some(claim.clone()),
         })),
-    })
+    }
 }
 
 /// The admitted member from the qualified prepared Home: its native origin
@@ -137,6 +151,54 @@ fn admitted_member(parent: &Sandbox) -> Option<NativePoolMember> {
     ))
 }
 
+fn prepared_rollback_engine(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateAllocationRollback> {
+    let (allocation_id, version) = prepared_rollback_pin(&ctx.quiescence_target)?;
+    let binding = parent.runtime.as_ref()?;
+    let claim = parent.lifecycle.home.as_deref()?.retained_native_claim()?;
+    let expected_allocation = DeterministicKeyTree::runtime_allocation_name(parent.id.as_str());
+    if !prepared_rollback_matches(
+        PreparedRollbackTarget {
+            kind: ctx.lease.op_kind,
+            sandbox: ctx.sandbox_id.as_str(),
+            allocation: allocation_id,
+            claim_uid: &version.uid,
+            claim_version: &version.resource_version,
+            generation: ctx.runtime_generation,
+        },
+        PreparedRollbackBinding {
+            parent: parent.id.as_str(),
+            allocation: &expected_allocation,
+            claim_uid: &claim.uid,
+            claim_version: &claim.resource_version,
+            claim_generation: claim.request.runtime_generation,
+            runtime_generation: binding.provision_generation,
+            boot: binding.boot_id.as_deref(),
+        },
+    ) {
+        return None;
+    }
+    Some(build_prepared_rollback(ctx, allocation_id, binding, claim))
+}
+
+fn admitted_member_engine(parent: &Sandbox) -> Option<NativePoolMember> {
+    let home = parent.lifecycle.home.as_deref()?;
+    let claim = home.retained_native_claim()?;
+    let origin = home.receipt.as_ref()?.native_authority.as_deref()?;
+    let name = prepared_member_assignment(
+        (&claim.name, &claim.uid, claim.sandbox_name.as_deref()),
+        (
+            &origin.claim.name,
+            &origin.claim.uid,
+            origin.claim.sandbox_name.as_deref(),
+        ),
+    )?;
+    Some(NativePoolMember::new(
+        name.to_owned(),
+        origin.sandbox_uid.clone(),
+        Some(origin.pvc_uid.clone()),
+    ))
+}
+
 impl SandboxWorker {
     /// Absent, pending or mismatched provider evidence keeps the operation
     /// fenced; only matching compute finality for the original Claim, with
@@ -152,9 +214,13 @@ impl SandboxWorker {
         let Some((parent, lineage, _)) = store.read_prepared_rollback(ctx).await? else {
             return Ok(None);
         };
-        let (Some(rollback), Some(member)) =
+        let engine = self.prepared_create_engine_enabled();
+        let (rollback, member) = if engine {
+            (prepared_rollback_engine(ctx, &parent), admitted_member_engine(&parent))
+        } else {
             (prepared_rollback(ctx, &parent), admitted_member(&parent))
-        else {
+        };
+        let (Some(rollback), Some(member)) = (rollback, member) else {
             return Ok(None);
         };
         let home = parent
@@ -195,8 +261,22 @@ impl SandboxWorker {
         let Some((current, held, checkpoint)) = store.read_prepared_rollback(ctx).await? else {
             return Ok(None);
         };
-        if current.revision != parent.revision
-            || current.runtime != parent.runtime
+        let same_runtime = if engine {
+            prepared_parent_runtime_matches(
+                PreparedParentRuntime {
+                    revision: parent.revision,
+                    runtime: parent.runtime.as_ref().map(prepared_binding),
+                },
+                PreparedParentRuntime {
+                    revision: current.revision,
+                    runtime: current.runtime.as_ref().map(prepared_binding),
+                },
+            )
+        } else {
+            current.revision == parent.revision && current.runtime == parent.runtime
+        };
+        // Keep the complete typed equality until its owner exports qualify.
+        if !same_runtime
             || current.lifecycle.home != parent.lifecycle.home
             || held != lineage
             || checkpoint.as_ref() != Some(&confirmed)

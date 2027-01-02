@@ -240,7 +240,7 @@ struct GuardFixture {
 
 /// The selector's claimed prepared Create with one mismatched lineage,
 /// admitted for a worker composed as in `sandbox/composition.rs`.
-async fn guarded_create(mismatch: Mismatch) -> GuardFixture {
+async fn guarded_create(mismatch: Mismatch, engine_enabled: bool) -> GuardFixture {
     let (store, database) = create_store().await;
     let store = Arc::new(store);
     let custody = Arc::new(store.create_credential_custody_fixture().await);
@@ -262,7 +262,8 @@ async fn guarded_create(mismatch: Mismatch) -> GuardFixture {
             harness.adapter.clone(),
             harness.credentials.clone(),
         ),
-        SandboxWorkerConfig::new(MEMBER, "test", runtime_image(), harness.policy.clone()),
+        SandboxWorkerConfig::new(MEMBER, "test", runtime_image(), harness.policy.clone())
+            .with_prepared_create_engine(engine_enabled),
     );
     worker
         .install_scoped_operations(
@@ -378,6 +379,16 @@ async fn refused(fixture: GuardFixture) {
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 fn native_prepared_claim_guard_refuses_in_phase_b_on_two_mib_workers() {
+    assert_prepared_claim_guard_worker_stack(false);
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn prepared_engine_claim_guard_refuses_in_phase_b_on_two_mib_workers() {
+    assert_prepared_claim_guard_worker_stack(true);
+}
+
+fn assert_prepared_claim_guard_worker_stack(engine_enabled: bool) {
     record_environment("prepared-claim-guard");
     let setup = setup_runtime();
     let capture = Capture::install();
@@ -385,7 +396,7 @@ fn native_prepared_claim_guard_refuses_in_phase_b_on_two_mib_workers() {
     let mut sites = Vec::new();
     for mismatch in Mismatch::ALL {
         let label = mismatch.label();
-        let fixture = on_setup(&setup, move || guarded_create(mismatch));
+        let fixture = on_setup(&setup, move || guarded_create(mismatch, engine_enabled));
         let action = fixture.ctx.quiescence_key().to_string();
         let sweep = scheduled_sweep(fixture.worker.clone(), label);
         let (swept, entry) = on_workers(&workers, label, sweep);

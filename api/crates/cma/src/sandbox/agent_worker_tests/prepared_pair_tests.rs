@@ -281,6 +281,104 @@ async fn prepared_pair_unknown_effect_retains_both_debts_and_replays_after_recla
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_create_lost_provider_reply_takes_over_in_both_directions() {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use layer2_core::sandbox::SandboxEventKind;
+    use layer2_core::sandbox::store::SandboxEventStore;
+
+    for engine_was_incumbent in [false, true] {
+        let mut fixture = PreparedTransferFixture::new().await;
+        let first_command = fixture.command().await;
+        let receiver = fixture.receiver();
+        receiver.loses_reply.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            fixture
+                .execute_with_engine(receiver.clone(), engine_was_incumbent)
+                .await,
+            Err(PhaseBError::RetryAfter(_)),
+        ));
+        assert_pending(&fixture, &first_command).await;
+        let provider_receipt = receiver.settled.lock().unwrap().clone().unwrap();
+        let parent_id = &fixture.parent.id;
+        let incumbent = fixture.operation.clone();
+        let phases = fixture.store.sandbox_phases("provisioning");
+        let mut expired = incumbent.clone();
+        expired.lease.lease_until_ms = phases.server_time_ms().await.unwrap() - 1;
+        write_create_lease(&fixture, &expired.lease).await;
+        let Confirmed::Applied(successor) = phases
+            .claim_expired_operation(&expired, "prepared-successor", expired.owner_epoch + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("the successor must own the recovered Prepared Create");
+        };
+        assert_eq!(successor.lease.op_id, incumbent.lease.op_id);
+        assert_eq!(successor.lease.op_fence, incumbent.lease.op_fence + 1);
+        assert_eq!(
+            successor.lease.originating_fence(),
+            incumbent.lease.originating_fence()
+        );
+        assert_eq!(
+            successor.lease.deadline_at_ms,
+            incumbent.lease.deadline_at_ms
+        );
+        assert_eq!(successor.quiescence_target, incumbent.quiescence_target);
+        assert!(
+            fixture
+                .store
+                .read_executing_create(&incumbent)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(receiver.requests.lock().unwrap().len(), 1);
+
+        fixture.operation = successor;
+        let confirmed = fixture
+            .execute_with_engine(receiver.clone(), !engine_was_incumbent)
+            .await
+            .unwrap();
+        assert_eq!(
+            confirmed.resources.authority_fence,
+            fixture.operation.lease.op_fence
+        );
+        assert_eq!(confirmed.resources.receipt, provider_receipt.receipt);
+        {
+            let requests = receiver.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[0].request, requests[1].request);
+            assert_eq!(requests[0].provenance, requests[1].provenance);
+        }
+        assert_pending(&fixture, &first_command).await;
+        assert_eq!(
+            fixture.publish(confirmed).await.unwrap(),
+            Confirmed::Applied(())
+        );
+        assert_published(&fixture, &first_command).await;
+        let events = fixture
+            .store
+            .sandbox_events(parent_id, 0, 200)
+            .await
+            .unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event.kind,
+                    SandboxEventKind::StatusChanged {
+                        to: SandboxStatus::Active,
+                        ..
+                    },
+                ))
+                .count(),
+            1
+        );
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_pair_debts_recover_through_ordinary_worker_when_proof_is_unavailable() {
     let fixture = PreparedTransferFixture::new().await;
     let original = fixture.command().await;
