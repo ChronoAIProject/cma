@@ -223,4 +223,14 @@ verus! {
 pub open spec fn suggestion_headers_rule(ok: bool, media_type: Option<&str>, encoding: bool, protected: bool, result: bool) -> bool {
     result == (ok && media_type.is_some() && media_type.unwrap()@ == "application/json"@ && !encoding && !protected)
 }
+pub open spec fn runtime_home_read_result<T, E>(
+    observed: &Option<Result<T, E>>, result: &Result<Option<T>, E>,
+) -> bool {
+    match observed {
+        None => *result == Ok(None),
+        Some(Ok(home)) => *result == Ok(Some(*home)),
+        Some(Err(error)) => *result == Err(*error),
+    }
+}
+
 }

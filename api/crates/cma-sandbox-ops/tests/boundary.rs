@@ -2029,7 +2029,9 @@ async fn direct_open_requires_successful_takeover_hydration() {
             revalidate: false,
         };
         let runtime =
-            direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
+            direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover)
+                .await
+                .unwrap();
         assert_eq!(
             runtime,
             ready.then(|| RuntimeHandle::new("agent-sandbox:fixture")),
@@ -2058,7 +2060,9 @@ async fn direct_open_requires_successful_takeover_hydration() {
             available: true,
             revalidate: true,
         };
-        let result = direct_open_runtime(&adapter, "test", stored, &sandbox, identity, true).await;
+        let result = direct_open_runtime(&adapter, "test", stored, &sandbox, identity, true)
+            .await
+            .unwrap();
         assert_eq!(
             result,
             accepted.then(|| RuntimeHandle::new("agent-sandbox:fixture"))
@@ -2231,6 +2235,37 @@ fn public_retained_journal_requires_the_exact_home() {
             .retained_journal_recovery,
         None
     );
+}
+
+#[test]
+fn malformed_runtime_home_refuses_both_direct_open_and_retained_journal() {
+    use cma_sandbox_ops::{runtime_attachment::fresh_bound_runtime_handle, runtime_mapping::sandbox_spec};
+    use layer2_core::sandbox::RetainedRuntimePolicyBinding;
+    use layer3_adapter::RuntimeStartupPolicyObservation;
+
+    let (mut sandbox, process) = runtime_authority_fixture();
+    sandbox.lifecycle.retained_startup_policy = Some(Box::new(RetainedRuntimePolicyBinding {
+        observation: RuntimeStartupPolicyObservation {
+            runtime: process.clone(),
+            legacy_journal_recovery_enabled: true,
+        },
+    }));
+    let direct = |sandbox: &layer2_core::sandbox::Sandbox| {
+        fresh_bound_runtime_handle(
+            sandbox, process.generation, &process.boot_id, &process.home_identity,
+        )
+    };
+    assert!(direct(&sandbox).unwrap().is_some());
+    let mut absent = sandbox.clone();
+    absent.lifecycle.home = None;
+    assert!(direct(&absent).unwrap().is_none());
+    assert!(sandbox_spec(&absent, "test").unwrap().retained_journal_recovery.is_none());
+
+    let home = sandbox.lifecycle.home.as_mut().unwrap();
+    home.receipt.as_mut().unwrap().request_sha256 = "foreign-digest".into();
+    let expected = home.attachment().unwrap().identity().unwrap_err().to_string();
+    assert_eq!(direct(&sandbox).unwrap_err().to_string(), expected);
+    assert_eq!(sandbox_spec(&sandbox, "test").unwrap_err().to_string(), expected);
 }
 
 #[path = "boundary/review_contracts.rs"]
