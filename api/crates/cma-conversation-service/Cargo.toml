@@ -1284,6 +1284,7 @@ items = [
     "scheduler_pickup::PickupOwnerScope::Current::0",
     "scheduler_pickup::PickupOwnerScope::Unavailable",
     "scheduler_pickup::pickup_owner_scope",
+    "scheduler_pickup::pickup_current_authorities",
     "scheduler_pickup::queue_id_available",
     "scheduler_pickup::queue_backoff_pending",
     "scheduler_pickup::queue_reconcile_lookup",

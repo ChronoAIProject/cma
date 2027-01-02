@@ -43,6 +43,66 @@ pub fn pickup_owner_scope<T>(observed: Option<Result<Vec<T>, ()>>) -> PickupOwne
     }
 }
 
+// Rule — Coordinated pickup retains every currently owned Agent in observation order, or refuses an empty scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(scope => ensures pickup_current_authorities_rule(&observed, &scope)))]
+pub fn pickup_current_authorities<T>(
+    observed: Option<Result<Vec<Option<T>>, ()>>,
+) -> PickupOwnerScope<T> {
+    let mut rows = match observed {
+        None => return PickupOwnerScope::Unscoped,
+        Some(Err(())) => return PickupOwnerScope::Unavailable,
+        Some(Ok(rows)) => rows,
+    };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost original = rows@;
+    }
+    let mut index = 0;
+    let mut selected = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            observed matches Some(Ok(snapshot)) && snapshot@ == original,
+            rows@.len() == original.len(),
+            forall |i: int| index <= i < original.len() ==> #[trigger] rows@[i] == original[i],
+            selected@ == pickup_authority_ids(original.take(index as int)),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = rows[index].take();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
+            let ghost before = original.take(index as int);
+            let ghost observed = original[index as int];
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(row == observed);
+            assert(original.take(index as int + 1) =~= before.push(observed));
+            before.lemma_filter_push(observed, pickup_authority_is_current());
+        }
+        if let Some(id) = row {
+            selected.push(id);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let prior = before.filter(pickup_authority_is_current());
+                let text = pickup_authority_text();
+                assert(prior.push(observed).map_values(text) =~= prior.map_values(text).push(id));
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(selected@ == pickup_authority_ids(original.take(index as int + 1)));
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(original.take(original.len() as int) =~= original);
+    }
+    pickup_owner_scope(Some(Ok(selected)))
+}
+
 // Rule — Only IDs absent from both the original queue and the active set can enter the queue.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures queue_id_available_rule(queued, active, allowed)))]
 pub fn queue_id_available(queued: bool, active: bool) -> bool {
@@ -91,20 +151,19 @@ pub fn can_poll_controls(
 }
 
 /// Read current owner IDs before dispatching the optional scoped pickup query.
-// formal: core — Observe the original coordinator and retain the exact current owner list or refuse empty scope. | scheduler_pickup::pickup_owner_scope
+// formal: core — Observe each original authority once and retain the complete current owner scope. | scheduler_pickup::pickup_current_authorities
 pub async fn pickup_owners(ownership: Option<&OwnershipCoordinator>) -> PickupOwnerScope<String> {
     let observed = match ownership {
         Some(owner) if owner.is_ready() => Some(Ok(owner
             .owned()
             .await
             .into_iter()
-            .filter(|authority| authority.is_current())
-            .map(|authority| authority.token.agent_id.to_string())
+            .map(|authority| authority.is_current().then(|| authority.token.agent_id.to_string()))
             .collect())),
         Some(_) => Some(Err(())),
         None => None,
     };
-    pickup_owner_scope(observed)
+    pickup_current_authorities(observed)
 }
 
 /// Add admitted discoveries in their original page order.

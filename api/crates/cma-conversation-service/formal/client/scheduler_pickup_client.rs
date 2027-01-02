@@ -72,4 +72,15 @@ pub fn check_queue_reconcile_lookup(dispatched: bool, current: bool, streaming: 
     assert(lookup ==> dispatched && (current || streaming));
 }
 
+pub fn pickup_does_not_drop_a_later_current_owner() {
+    use cma_conversation_service::scheduler_pickup::pickup_current_authorities;
+    proof { reveal_with_fuel(Seq::filter, 4); }
+    let observed = vec![Some(17u64), None, Some(31u64)];
+    let scope = pickup_current_authorities(Some(Ok(observed)));
+    let missing = pickup_current_authorities::<u64>(None);
+    let empty = pickup_current_authorities(Some(Ok(vec![None::<u64>])));
+    let ghost exact = &scope matches PickupOwnerScope::Current(actual) && actual@ =~= seq![17u64, 31u64];
+    assert(exact && missing is Unscoped && empty is Unavailable); // checks pickup_current_authorities_rule with scheduler_pickup_client::pickup_does_not_drop_a_later_current_owner in scheduler_pickup::pickup_does_not_drop_a_later_current_owner
+}
+
 }

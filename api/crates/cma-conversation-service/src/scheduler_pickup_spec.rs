@@ -42,4 +42,34 @@ pub open spec fn queue_reconcile_lookup_rule(
     lookup <==> (dispatched && reconcile_current) || (dispatched && streaming_progress)
 }
 
+pub open spec fn pickup_authority_is_current<T>() -> spec_fn(Option<T>) -> bool {
+    |row: Option<T>| row is Some
+}
+
+pub open spec fn pickup_authority_text<T>() -> spec_fn(Option<T>) -> T {
+    |row: Option<T>| row->Some_0
+}
+
+pub open spec fn pickup_authority_ids<T>(rows: Seq<Option<T>>) -> Seq<T> {
+    rows.filter(pickup_authority_is_current()).map_values(pickup_authority_text())
+}
+
+pub open spec fn pickup_current_authorities_rule<T>(
+    observed: &Option<Result<Vec<Option<T>>, ()>>,
+    scope: &PickupOwnerScope<T>,
+) -> bool {
+    match observed {
+        None => scope is Unscoped,
+        Some(Err(())) => scope is Unavailable,
+        Some(Ok(rows)) => {
+            let expected = pickup_authority_ids(rows@);
+            match scope {
+                PickupOwnerScope::Current(actual) => expected.len() > 0 && actual@ == expected,
+                PickupOwnerScope::Unavailable => expected.len() == 0,
+                PickupOwnerScope::Unscoped => false,
+            }
+        }
+    }
+}
+
 }

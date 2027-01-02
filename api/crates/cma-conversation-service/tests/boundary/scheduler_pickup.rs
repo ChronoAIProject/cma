@@ -135,3 +135,17 @@ async fn enqueue_preserves_page_order_and_the_original_queue_snapshot() {
     );
     assert_eq!(skipped, 2);
 }
+
+#[test]
+fn pickup_does_not_drop_a_later_current_owner() {
+    use cma_conversation_service::scheduler_pickup::{PickupOwnerScope, pickup_current_authorities};
+
+    let observed = vec![Some("first"), None, Some("last")];
+    assert_eq!(
+        pickup_current_authorities(Some(Ok(observed))),
+        PickupOwnerScope::Current(vec!["first", "last"]),
+    );
+    assert_eq!(pickup_current_authorities(Some(Ok(vec![None::<&str>]))), PickupOwnerScope::Unavailable);
+    assert_eq!(pickup_current_authorities::<&str>(Some(Err(()))), PickupOwnerScope::Unavailable);
+    assert_eq!(pickup_current_authorities::<&str>(None), PickupOwnerScope::Unscoped);
+}

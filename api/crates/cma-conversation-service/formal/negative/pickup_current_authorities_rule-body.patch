@@ -1,0 +1,6 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -102,2 +102,3 @@
+     }
++    selected.pop();
+     pickup_owner_scope(Some(Ok(selected)))

@@ -1,0 +1,7 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -66,3 +66,3 @@
+             match scope {
+-                PickupOwnerScope::Current(actual) => expected.len() > 0 && actual@ == expected,
++                PickupOwnerScope::Current(actual) => expected.len() > 0 && actual@.len() <= expected.len(),
+                 PickupOwnerScope::Unavailable => expected.len() == 0,
