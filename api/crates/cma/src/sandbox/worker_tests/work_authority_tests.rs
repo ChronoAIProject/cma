@@ -5,6 +5,7 @@ use layer2_core::sandbox::store::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
 mod workspace;
 
 mod b1_mongo_contracts {
+    mod create_credential_dispatch;
     mod credential_fixtures;
     mod known_abort;
 
