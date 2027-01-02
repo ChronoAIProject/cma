@@ -1,0 +1,199 @@
+name: Replay registered Rust proofs
+
+on:
+  push:
+    branches: ['proof-replay/*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: ${{ matrix.crate }} ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {"crate": "cma", "shard": 0, "shards": 4}
+          - {"crate": "cma", "shard": 1, "shards": 4}
+          - {"crate": "cma", "shard": 2, "shards": 4}
+          - {"crate": "cma", "shard": 3, "shards": 4}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 230
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: '33554432'
+      PYTHONUNBUFFERED: '1'
+      PROOF_VERIFIER_COMMIT: '1de8afd7c72379532350975545a1926fa2f481e9'
+      PROOF_VERIFIER_TREE: '28d1b23f4ae0fbf3cf47b66bf7248c88b04b98b6'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the crate and source commit
+        id: source
+        env:
+          PROOF_CRATE: ${{ matrix.crate }}
+        run: |
+          PROOF_ROOT="$RUNNER_TEMP/proof-source"
+          PROOF_OUTPUT="$RUNNER_TEMP/proof-results"
+          printf 'PROOF_ROOT=%s\nPROOF_OUTPUT=%s\n' "$PROOF_ROOT" "$PROOF_OUTPUT" >> "$GITHUB_ENV"
+          mkdir -p "$PROOF_OUTPUT"
+          [[ "$GITHUB_REF_NAME" =~ ^proof-replay/[0-9]{8}-([0-9a-f]{12})-([0-9a-f]{12})(-[a-z0-9-]+)?$ ]]
+          source_stamp=${BASH_REMATCH[1]}
+          [[ "${BASH_REMATCH[2]}" == "${PROOF_VERIFIER_COMMIT:0:12}" ]]
+          crate=$PROOF_CRATE
+          read -r overlay source extra < <(git rev-list --parents -n 1 HEAD)
+          [[ "$overlay" == "$GITHUB_SHA" && -n "$source" && -z "$extra" ]]
+          expected=$'.github/scripts/replay-registered-proofs.py\n.github/workflows/proof-replay.yml'
+          verifier=.agents/skills/verify
+          [[ "$(git diff --no-renames --name-only "$source" "$overlay" -- . ":(exclude)$verifier")" == "$expected" ]]
+          [[ "$(git rev-parse "$overlay:$verifier")" == "$PROOF_VERIFIER_TREE" ]]
+          git fetch --no-tags --depth=1 origin "$PROOF_VERIFIER_COMMIT"
+          [[ "$(git rev-parse "$PROOF_VERIFIER_COMMIT:$verifier")" == "$PROOF_VERIFIER_TREE" ]]
+          [[ "$source_stamp" == "${source:0:12}" ]]
+          [[ "$(git cat-file -t "$source:api/crates/$crate/formal")" == tree ]]
+          git worktree add --detach "$PROOF_ROOT" "$source"
+          git -C "$PROOF_ROOT" restore --source="$overlay" --staged --worktree -- "$verifier"
+          git -C "$PROOF_ROOT" diff --quiet "$overlay" -- "$verifier"
+          printf '%s\n' "$PROOF_VERIFIER_COMMIT" > "$PROOF_OUTPUT/verifier-commit"
+          printf '%s\n' "$PROOF_VERIFIER_TREE" > "$PROOF_OUTPUT/verifier-tree"
+          printf 'crate=%s\n' "$crate" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$overlay" > "$PROOF_OUTPUT/workflow-commit"
+          printf '%s\n' "$source" > "$PROOF_OUTPUT/source-commit"
+
+      - name: Prepare Backend capacity
+        working-directory: ${{ env.PROOF_ROOT }}
+        run: |
+          {
+            if [[ -f .github/scripts/backend-capacity.py ]]; then
+              sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS \
+                python3 .github/scripts/backend-capacity.py || echo "::warning::Backend capacity preparation unavailable"
+            else
+              echo "::warning::Backend capacity script is unavailable on this source revision"
+            fi
+          } 2>&1 | tee "$PROOF_OUTPUT/capacity.log"
+
+      - name: Cache pinned verifier tools
+        id: tools
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/bin
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/downloads
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/jre
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/python
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/rustup
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/setup-complete
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/verus
+          key: proof-tools-ubuntu24-v1-${{ runner.arch }}-${{ hashFiles('.agents/skills/verify/data/tool-pins.json', '.agents/skills/verify/lib/setup_tools.py', 'api/rust-toolchain.toml') }}
+
+      - name: Set up the pinned tools
+        id: setup
+        timeout-minutes: 25
+        working-directory: ${{ env.PROOF_ROOT }}
+        env:
+          CACHE_HIT: ${{ steps.tools.outputs.cache-hit }}
+        run: |
+          tools="$PROOF_ROOT/api/target/openchrono/tools"
+          if [[ "$CACHE_HIT" == true ]]; then
+            mv "$tools" "$RUNNER_TEMP/restored-proof-tools"
+            ln -s "$RUNNER_TEMP/restored-proof-tools" "$tools"
+          fi
+          printf '%s\n' "${CACHE_HIT:-false}" > "$PROOF_OUTPUT/tool-cache-hit"
+          timeout --kill-after=30s 23m .agents/skills/verify/verify setup 2>&1 | tee "$PROOF_OUTPUT/setup.log"
+
+      - name: Save the pinned tool cache
+        if: steps.tools.outcome == 'success' && steps.tools.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/bin
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/downloads
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/jre
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/python
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/rustup
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/setup-complete
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/verus
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+
+      - name: Build locked producer inputs
+        if: matrix.crate != 'cma'
+        timeout-minutes: 35
+        working-directory: ${{ env.PROOF_ROOT }}/api
+        env:
+          PROOF_CRATE: ${{ steps.source.outputs.crate }}
+        run: |
+          tools="$PWD/target/openchrono/tools"
+          export CARGO_HOME="$tools/cargo" RUSTUP_HOME="$tools/rustup"
+          export PATH="$tools/bin:$PATH"
+          export CARGO_TARGET_DIR="$PWD/target/openchrono/build"
+          rust=$(jq -er '.rust.proof.version' ../.agents/skills/verify/data/tool-pins.json)
+          cargo "+$rust" build --locked --offline -p "$PROOF_CRATE" 2>&1 | tee "$PROOF_OUTPUT/producer-build.log"
+
+      - name: Replay producers, clients and controls
+        id: check
+        timeout-minutes: 163
+        working-directory: ${{ env.PROOF_ROOT }}
+        env:
+          PROOF_CRATE: ${{ steps.source.outputs.crate }}
+        run: |
+          timeout --kill-after=30s 160m python3 -B -u "$GITHUB_WORKSPACE/.github/scripts/replay-registered-proofs.py" \
+            "$PROOF_CRATE" --shard ${{ matrix.shard }} --shards ${{ matrix.shards }} --source "$(cat "$PROOF_OUTPUT/source-commit")" \
+            --checker "$PROOF_VERIFIER_COMMIT" --result "$PROOF_OUTPUT/result.json" \
+            2>&1 | tee "$PROOF_OUTPUT/replay.log"
+
+      - name: Record an interrupted or unstarted check
+        if: always()
+        env:
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          output="$RUNNER_TEMP/proof-results"
+          mkdir -p "$output"
+          if [[ ! -s "$output/result.json" ]]; then
+            jq -n --arg workflow_commit "$GITHUB_SHA" --arg setup "$SETUP_OUTCOME" --arg check "$CHECK_OUTCOME" \
+              '{workflow_commit: $workflow_commit, status: "no verification result", setup: $setup, check: $check}' \
+              > "$output/result.json"
+          fi
+
+      - name: Upload proof results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: replay-proof-${{ matrix.crate }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-results
+          if-no-files-found: warn
+          retention-days: 7
+
+  collect:
+    name: Collect crate results and logs
+    if: always() && !cancelled()
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: replay-proof-*
+          path: ${{ runner.temp }}/baseline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: replay-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline
+          if-no-files-found: error
+          retention-days: 7
