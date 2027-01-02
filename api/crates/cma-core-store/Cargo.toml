@@ -7106,6 +7106,52 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the retained Agent control retry history and exact published retry head."
+items = [
+    "operation_rules::control_retry_rules",
+    "operation_rules::control_retry_rules::control_retry_log",
+    "operation_rules::control_retry_rules::control_retry_capacity",
+    "operation_rules::control_retry_rules::control_retry_digest_read",
+    "operation_rules::control_retry_rules::control_retry_hash_matches",
+    "operation_rules::control_retry_rules::RetryFailure",
+    "operation_rules::control_retry_rules::RetryFailure::agent",
+    "operation_rules::control_retry_rules::RetryFailure::sequence",
+    "operation_rules::control_retry_rules::RetryFailure::kind",
+    "operation_rules::control_retry_rules::RetryFailure::operation",
+    "operation_rules::control_retry_rules::RetryFailure::origin",
+    "operation_rules::control_retry_rules::RetryFailure::class",
+    "operation_rules::control_retry_rules::RetryFailureDetail",
+    "operation_rules::control_retry_rules::RetryFailureDetail::LedgerHold",
+    "operation_rules::control_retry_rules::RetryFailureDetail::StartupHold",
+    "operation_rules::control_retry_rules::RetryFailureDetail::ReceiverRefused",
+    "operation_rules::control_retry_rules::RetryLogPlan",
+    "operation_rules::control_retry_rules::RetryLogPlan::KeepHistory",
+    "operation_rules::control_retry_rules::RetryLogPlan::SequenceExhausted",
+    "operation_rules::control_retry_rules::RetryLogPlan::Append",
+    "operation_rules::control_retry_rules::RetryLogPlan::Append::sequence",
+    "operation_rules::control_retry_rules::RetryLogPlan::Append::detail",
+    "operation_rules::control_retry_rules::RetryCapacityPlan",
+    "operation_rules::control_retry_rules::RetryCapacityPlan::RestoreTail",
+    "operation_rules::control_retry_rules::RetryCapacityPlan::RestoreTail::0",
+    "operation_rules::control_retry_rules::RetryCapacityPlan::UseFirst",
+    "operation_rules::control_retry_rules::RetryCapacityPlan::UseFirst::0",
+    "operation_rules::control_retry_rules::RetryCapacityPlan::Keep",
+    "operation_rules::control_retry_rules::RetainedRetryReceipt",
+    "operation_rules::control_retry_rules::RetainedRetryReceipt::row",
+    "operation_rules::control_retry_rules::RetainedRetryReceipt::operation",
+    "operation_rules::control_retry_rules::RetainedRetryReceipt::origin",
+    "operation_rules::control_retry_rules::RetainedRetryReceipt::sequence",
+    "operation_rules::control_retry_rules::RetryDigestRead",
+    "operation_rules::control_retry_rules::RetryDigestRead::DoesNotMatch",
+    "operation_rules::control_retry_rules::RetryDigestRead::SequenceCorrupt",
+    "operation_rules::control_retry_rules::RetryDigestRead::Compare",
+    "operation_rules::control_retry_rules::RetryDigestRead::Compare::tail",
+    "operation_rules::control_retry_rules::RetryDigestRead::Compare::row",
+    "operation_rules::control_retry_rules::RetryDigestRead::Compare::integrity",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate retained Agent control receipts in the same order as their store reader."
 items = [
     "operation_rules::control_receipts_rules",
