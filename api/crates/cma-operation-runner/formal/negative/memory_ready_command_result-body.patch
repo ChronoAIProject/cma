@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -188,1 +188,1 @@
+-        Some((Some(release), original, Some(observed))) if release == fence => {
++        Some((Some(release), original, Some(observed))) if release != fence => {
