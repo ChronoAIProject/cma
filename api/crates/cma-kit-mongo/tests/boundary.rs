@@ -36,6 +36,8 @@ mod topology_query;
 mod transaction_classification;
 #[path = "boundary/transaction_commit.rs"]
 mod transaction_commit;
+#[path = "boundary/unknown_commit_readback.rs"]
+mod unknown_commit_readback;
 
 #[test]
 fn integer_bounds_and_errors() {

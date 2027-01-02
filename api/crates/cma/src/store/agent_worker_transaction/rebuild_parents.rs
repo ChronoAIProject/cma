@@ -46,7 +46,7 @@ pub(in crate::store) async fn startup_custody(
         },
     )
     .await?;
-    match result {
+    match result.outcome {
         Outcome::Settled(lease) => Ok(lease),
         Outcome::Deadline => Err(startup_transaction::deadline_error()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
@@ -55,6 +55,7 @@ pub(in crate::store) async fn startup_custody(
             if startup_transaction::confirm_unknown_startup(
                 store,
                 written,
+                result.operation_time,
                 startup_transaction::unavailable,
             )
             .await?

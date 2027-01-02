@@ -9,6 +9,9 @@ use crate::guarded_write_rules::{
 };
 
 pub mod rules;
+mod unknown_commit;
+pub mod unknown_commit_rules;
+pub use unknown_commit::{read_after_unknown_commit, start_unknown_commit_snapshot};
 #[path = "guarded_types.rs"]
 mod types;
 pub use rules::FenceCheck;

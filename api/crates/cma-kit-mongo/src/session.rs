@@ -26,11 +26,17 @@ pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<(
 /// Clients without an application database skip the barrier.
 // formal: core — Run the collectionless read only on an eligible configured database. | session::rules::barrier_database
 pub async fn open(session: &mut ClientSession) -> Result<()> {
+    open_observed(session).await.map(|_| ())
+}
+
+/// Report whether the configured snapshot barrier was sent.
+// formal: core — Return whether the original barrier was sent. | session::rules::barrier_database
+pub async fn open_observed(session: &mut ClientSession) -> Result<bool> {
     let Some(database) = session.client().default_database() else {
-        return Ok(());
+        return Ok(false);
     };
     if !barrier_database(database.name()) {
-        return Ok(());
+        return Ok(false);
     }
     database
         .run_command(doc! {
@@ -40,7 +46,7 @@ pub async fn open(session: &mut ClientSession) -> Result<()> {
         })
         .session(session)
         .await
-        .map(|_| ())
+        .map(|_| true)
 }
 
 /// Binds the database the barrier reads to the configured one. A connection

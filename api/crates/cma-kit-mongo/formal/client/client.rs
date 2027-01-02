@@ -13,6 +13,7 @@ use vstd::prelude::*;
 
 include!("driver_boundaries_client.rs");
 mod guarded_client;
+mod unknown_commit_readback_client;
 include!("index_inventory_client.rs");
 include!("record_version_client.rs");
 include!("retry_session_client.rs");
