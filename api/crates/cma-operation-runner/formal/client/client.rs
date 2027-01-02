@@ -1033,17 +1033,10 @@ mod turn_timeout_validation_client;
 mod turn_approval_validation_client;
 mod turn_approval_time_client;
 
-#[path = "remove_workspace_offline_client.rs"]
-mod remove_workspace_offline_client;
 
-#[path = "remove_workspace_ordinal_client.rs"]
-mod remove_workspace_ordinal_client;
 
-mod turn_timeout_validation_client;
 
-mod turn_approval_validation_client;
 
-mod turn_approval_time_client;
 
 #[path = "remove_workspace_store_client.rs"]
 mod remove_workspace_store_client;
@@ -1063,11 +1056,7 @@ mod start_agent_publication_client;
 #[path = "start_agent_enrollment_client.rs"]
 mod start_agent_enrollment_client;
 
-#[path = "create_workspace_memory_finish_client.rs"]
-mod create_workspace_memory_finish_client;
 
-#[path = "create_workspace_memory_lifecycle_client.rs"]
-mod create_workspace_memory_lifecycle_client;
 
 #[path = "start_agent_memory_client.rs"]
 mod start_agent_memory_client;
@@ -1080,13 +1069,5 @@ mod start_agent_memory_order_client;
 
 #[path = "start_agent_memory_records_client.rs"]
 mod start_agent_memory_records_client;
-#[path = "start_agent_registry_client.rs"]
-mod start_agent_registry_client;
 
-#[path = "start_agent_staged_client.rs"]
-mod start_agent_staged_client;
 
-#[path = "start_agent_publication_client.rs"]
-mod start_agent_publication_client;
-#[path = "start_agent_enrollment_client.rs"]
-mod start_agent_enrollment_client;
