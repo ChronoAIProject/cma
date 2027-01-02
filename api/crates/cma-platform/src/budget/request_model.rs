@@ -78,7 +78,7 @@ pub struct ModelRequest {
     pub fingerprint: String,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_quote_rule(pricing, policy, model, input_bytes, max_output_tokens, fingerprint, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validated_request_quote_rule(pricing, policy, model, input_bytes, max_output_tokens, fingerprint, result)))]
 pub fn quote_validated(
     pricing: &RequestModelPolicy,
     policy: &BudgetPolicy,

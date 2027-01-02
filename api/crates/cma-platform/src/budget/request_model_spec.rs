@@ -18,7 +18,7 @@ pub open spec fn fingerprint_rule(bytes: Seq<u8>, result: bool) -> bool {
     result <==> bytes.len() == 64 && forall|i: int| 0 <= i < 64 ==> hexadecimal(#[trigger] bytes[i])
 }
 
-pub open spec fn request_quote_rule(
+pub open spec fn validated_request_quote_rule(
     model: &RequestModelPolicy, policy: &BudgetPolicy, requested: &str, input_bytes: u64, max_output_tokens: u64, fingerprint: &str, result: Result<u64, BudgetError>,
 ) -> bool {
     let input = input_bytes as int + model.input_overhead_tokens;
