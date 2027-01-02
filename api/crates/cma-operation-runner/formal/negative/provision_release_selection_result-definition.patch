@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -723,1 +723,1 @@
+-                && selection.configured == Some(release) && version@ == selection.configured_version@,
++                && selection.configured is Some && version@ == selection.configured_version@,

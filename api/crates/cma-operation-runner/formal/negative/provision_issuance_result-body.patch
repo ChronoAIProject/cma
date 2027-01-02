@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1211,1 +1211,1 @@
+-        Observation::Managed(Err(error)) => Action::Settle(error),
++        Observation::Managed(Err(_)) => Action::Retry,

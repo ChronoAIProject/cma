@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1386,1 +1386,1 @@
+-            Action::SetTimer(if remaining >= 0 {
++            Action::SetTimer(if remaining > 0 {

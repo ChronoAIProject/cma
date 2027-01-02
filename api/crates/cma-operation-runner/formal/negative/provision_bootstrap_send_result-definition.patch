@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -584,1 +584,1 @@
+-        Observation::Reply(Ok(Some(Ok(response)))) => action == Action::ValidateReceipt(response),
++        Observation::Reply(Ok(Some(Ok(response)))) => action == Action::ValidateReceipt(response) || action == Action::Complete(response),

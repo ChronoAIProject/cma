@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -1242,1 +1242,1 @@
+-        Observation::Ruling(_, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_)))
++        Observation::Ruling(_, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_) | Confirmed::StaleFence))
