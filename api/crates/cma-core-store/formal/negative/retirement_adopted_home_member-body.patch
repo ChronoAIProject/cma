@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -361,3 +361,3 @@
+         Some(assigned) => {
+-            !assigned.is_empty() && retirement_optional_home_identity(original, Some(assigned))
++            !assigned.is_empty() || retirement_optional_home_identity(original, Some(assigned))
+         }

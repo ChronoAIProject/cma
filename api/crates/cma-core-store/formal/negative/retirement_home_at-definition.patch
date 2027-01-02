@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -115,4 +115,4 @@
+         } else if position < superseded@.len() {
+-            source matches Some(RetirementHomeSource::Superseded(home))
+-                && home == &superseded@[position]
++            (source matches Some(RetirementHomeSource::Superseded(home))
++                && home == &superseded@[position]) || source is None
+         } else if position == superseded@.len() {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -276,3 +276,3 @@
+         }
+-        CompensationDebtKind::CredentialRevoke => RetirementHistoryRecord::MigratedCredential,
++        CompensationDebtKind::CredentialRevoke => RetirementHistoryRecord::CredentialTargets,
+         CompensationDebtKind::ChannelUnbind | CompensationDebtKind::PoolClaimCleanup => {

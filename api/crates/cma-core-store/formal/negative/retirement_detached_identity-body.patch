@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -394,3 +394,3 @@
+         && stored.pvc_name == original.pvc_name
+-        && stored.pvc_uid == original.pvc_uid
++        && stored.pvc_uid != original.pvc_uid
+         && stored.pool_id == original.pool_id

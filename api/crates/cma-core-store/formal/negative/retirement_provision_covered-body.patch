@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -172,3 +172,3 @@
+         (Some((generation, original_op)), Some(op)) => {
+-            generation == cleanup_generation && op == original_op
++            generation == cleanup_generation || op == original_op
+         }

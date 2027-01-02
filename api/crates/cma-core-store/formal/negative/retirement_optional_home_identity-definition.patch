@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -57,3 +57,3 @@
+     ) -> bool {
+-        matches == optional_home_identity_matches(stored, expected)
++        (matches == optional_home_identity_matches(stored, expected)) || (matches && expected is None)
+     }

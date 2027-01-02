@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -353,3 +353,3 @@
+ ) -> bool {
+-    receipt.0 == original.0 && receipt.1 == original.1 && receipt.2 == original.2
++    receipt.0 == original.0 && receipt.1 == original.1 || receipt.2 == original.2
+ }

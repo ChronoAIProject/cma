@@ -1499,6 +1499,8 @@ mod retirement_operator;
 
 #[path = "boundary/retirement_inventory.rs"]
 mod retirement_inventory;
+#[path = "boundary/retirement_home_history.rs"]
+mod retirement_home_history;
 
 #[path = "boundary/retirement_seal_plan.rs"]
 mod retirement_seal_plan;

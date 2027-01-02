@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -31,3 +31,3 @@
+     match native {
+-        Some((Some(name), uid)) => Some((name, uid)),
++        Some((Some(name), _)) => Some((name, storage.1)),
+         Some((None, _)) => None,

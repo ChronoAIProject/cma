@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    if name != expected_name || uid != expected_uid {
++    if name != expected_name && uid != expected_uid {
+         return false;

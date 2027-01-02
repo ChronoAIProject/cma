@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -72,3 +72,3 @@
+         matches == (uid@ == expected_uid@
+-            && optional_home_identity_matches(pvc, expected_pvc))
++            && optional_home_identity_matches(pvc, expected_pvc)) || (matches && uid@ != expected_uid@)
+     }

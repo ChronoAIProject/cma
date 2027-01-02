@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history.rs
++++ b/src/sandbox_storage/retirement_home_history.rs
+@@ -238,3 +238,3 @@
+ ) -> RetirementHomeDispatch {
+-    if prior_home || target_count != 0 {
++    if prior_home && target_count != 0 {
+         RetirementHomeDispatch::KeepTargets

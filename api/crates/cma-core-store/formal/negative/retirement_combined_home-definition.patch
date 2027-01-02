@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -7,3 +7,3 @@
+                 && cleanup == Some(retained),
+-            None => !(attachment matches Some((_, native)) && native && cleanup is Some),
++            None => !(attachment matches Some((_, native)) && native && cleanup is Some) || cleanup is Some,
+         }
