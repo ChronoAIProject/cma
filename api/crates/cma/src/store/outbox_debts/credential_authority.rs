@@ -106,8 +106,7 @@ impl SealedCredentialAuthority {
             same_targets: captured == targets.iter().collect(),
         }) {
             Action::Covered => Ok(()),
-            Action::Keep => Err(invalid()),
-            _ => unreachable!("invalid seal action"),
+            _ => Err(invalid()),
         }
     }
 }

@@ -12,12 +12,13 @@ impl ManagedSandboxCredentials {
         approval_needed: bool,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, CredentialError> {
-        if retirement(Observation::Begin {
+        match retirement(Observation::Begin {
             owner: OwnerAttempt::Managed { approval_needed },
             configured: self.issuer.has_retirement_client(),
-        }) != Action::Locate
-        {
-            return Ok(false);
+        }) {
+            Action::Locate => {}
+            Action::Keep => return Ok(false),
+            _ => return Err(CredentialError::RenewalAuthorityUnavailable),
         }
         let retiring = sandbox.allows_retirement_credential_recovery();
         let keys = &sandbox.credential;
@@ -33,7 +34,7 @@ impl ManagedSandboxCredentials {
         }) {
             Action::Located { displaced, named } => (displaced, named),
             Action::InspectCustody => (false, self.proves_retirement_key(sandbox, id).await?),
-            _ => unreachable!("invalid key location action"),
+            _ => return Err(CredentialError::RenewalAuthorityUnavailable),
         };
         let intent = self
             .custody
@@ -67,21 +68,17 @@ impl ManagedSandboxCredentials {
             claim: current(),
         }) {
             Action::EndKey => {}
-            Action::LostClaim | Action::Retry => {
-                return Err(CredentialError::RenewalAuthorityUnavailable)
-            }
             Action::Keep => return Ok(false),
-            _ => unreachable!("invalid managed key action"),
+            _ => return Err(CredentialError::RenewalAuthorityUnavailable),
         }
         let ended = self.issuer.end_client_key(id).await;
         match retirement(Observation::AfterDelete {
             claim: current(),
             ended,
         }) {
-            Action::LostClaim => Err(CredentialError::RenewalAuthorityUnavailable),
             Action::Settle => Ok(true),
             Action::Keep => Ok(false),
-            _ => unreachable!("invalid post-DELETE action"),
+            _ => Err(CredentialError::RenewalAuthorityUnavailable),
         }
     }
 }

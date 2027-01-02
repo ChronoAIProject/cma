@@ -21,10 +21,11 @@ impl KeyIssuer {
     pub async fn end_client_key(&self, id: &str) -> bool {
         let credentials = self.retirement_client.as_ref();
         let lengths = credentials.map(|(client, secret)| (client.len(), secret.expose().len()));
-        if retirement(Observation::Client { lengths, id }) != Action::Delete {
+        let (Action::Delete, Some((client, secret))) =
+            (retirement(Observation::Client { lengths, id }), credentials)
+        else {
             return false;
-        }
-        let (client, secret) = credentials.expect("DELETE requires client credentials");
+        };
         let status = self
             .http
             .delete(format!("{}/oauth/client-keys/{id}", self.base_url))

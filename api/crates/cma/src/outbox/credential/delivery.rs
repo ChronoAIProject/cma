@@ -90,10 +90,14 @@ pub(crate) async fn deliver_with_schedule(
         _ => OwnerAttempt::Other,
     };
     let configured = effects.is_some_and(|e| e.issuer.has_retirement_client());
-    if retirement(Observation::Begin { owner, configured }) != Action::CheckSeal {
-        return original;
-    }
-    let effects = effects.expect("checking the seal requires a configured client");
+    let effects = match (
+        retirement(Observation::Begin { owner, configured }),
+        effects,
+    ) {
+        (Action::CheckSeal, Some(effects)) => effects,
+        (Action::Keep, _) => return original,
+        _ => return Err(CredentialFailure::Retry(AttemptError::Unavailable)),
+    };
     let Some((issuer, id)) = row
         .credential_issuance_authority
         .as_ref()
@@ -101,17 +105,22 @@ pub(crate) async fn deliver_with_schedule(
     else {
         return original;
     };
-    if retirement(Observation::BeforeParent { claim: current() }) == Action::LostClaim {
-        return Err(CredentialFailure::CustodyLost);
+    match retirement(Observation::BeforeParent { claim: current() }) {
+        Action::ReadParent => {}
+        Action::LostClaim => return Err(CredentialFailure::CustodyLost),
+        _ => return Err(CredentialFailure::Retry(AttemptError::Unavailable)),
     }
     let parent = store.owner_sandbox(row).await.ok().flatten();
-    if retirement(Observation::Parent {
-        present: parent.is_some(),
-    }) == Action::Keep
-    {
-        return original;
-    }
-    let parent = parent.expect("the parent was read");
+    let parent = match (
+        retirement(Observation::Parent {
+            present: parent.is_some(),
+        }),
+        parent,
+    ) {
+        (Action::ReadAccess, Some(parent)) => parent,
+        (Action::Keep, _) => return original,
+        _ => return Err(CredentialFailure::Retry(AttemptError::Unavailable)),
+    };
     let configured_issuer = effects.issuer.provider_identity();
     let access = effects.grants.retirement_access(&row.owner_id).await;
     match retirement(Observation::Debt {
@@ -132,9 +141,8 @@ pub(crate) async fn deliver_with_schedule(
     }) {
         Action::EndKey => {}
         Action::LostClaim => return Err(CredentialFailure::CustodyLost),
-        Action::Retry => return Err(CredentialFailure::Retry(AttemptError::Unavailable)),
         Action::Keep => return original,
-        _ => unreachable!("invalid sealed debt action"),
+        _ => return Err(CredentialFailure::Retry(AttemptError::Unavailable)),
     }
     let ended = effects.issuer.end_client_key(id).await;
     match retirement(Observation::AfterDelete {
@@ -146,6 +154,6 @@ pub(crate) async fn deliver_with_schedule(
         Action::Settle => Ok(AttemptResult::Settled {
             evidence_id: digest(&("client_key_ended", &row.debt_key, issuer, id, targets))?,
         }),
-        _ => unreachable!("invalid post-DELETE action"),
+        _ => Err(CredentialFailure::Retry(AttemptError::Unavailable)),
     }
 }

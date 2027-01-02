@@ -56,7 +56,7 @@ impl AuthState {
             },
         };
         let Action::Access(access) = retirement(observation) else {
-            unreachable!("a fresh owner observation returns access")
+            return None;
         };
         access
     }
