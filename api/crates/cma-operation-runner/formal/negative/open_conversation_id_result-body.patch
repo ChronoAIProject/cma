@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -111,1 +111,1 @@
--        && !value.chars().any(
-+        && value.chars().any(

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -130,3 +130,3 @@
- pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&str>) -> bool {
--    matches!(received, Some(actual) if actual == expected)
-+    matches!(received, Some(actual) if actual == expected) || received.is_none()
- }

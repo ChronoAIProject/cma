@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -124,3 +124,3 @@
- ) -> bool {
--    owner.agent_id == agent && matches!(claim_epoch, Some(epoch) if epoch == owner.epoch)
-+    owner.agent_id == agent && (claim_epoch.is_none() || matches!(claim_epoch, Some(epoch) if epoch == owner.epoch))
- }

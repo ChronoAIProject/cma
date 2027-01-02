@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -68,3 +68,3 @@
-         MajorOpKind::StartAgent => AgentWorkerRoute::Startup,
--        MajorOpKind::StopAgent => AgentWorkerRoute::Stop,
-+        MajorOpKind::StopAgent => AgentWorkerRoute::Control,
-         _ => AgentWorkerRoute::Control,

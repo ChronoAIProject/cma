@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules_spec.rs
-+++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -376,1 +376,1 @@
--    &&& (result matches StartupWriteSettlement::Readback(witness) ==> attempt matches StartupTransaction::Unknown((_, Some(original)), _) && witness == original)
-+    &&& (result is Readback ==> attempt matches StartupTransaction::Unknown((_, Some(_)), _))

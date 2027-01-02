@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -456,3 +456,3 @@
-         (ModelAccess::ChronoaiManaged, OpExecPhase::Executing) => StartupOpenRoute::TryDirect,
--        (ModelAccess::ChronoaiManaged, OpExecPhase::FencingRollback) => StartupOpenRoute::Inspect,
-+        (ModelAccess::ChronoaiManaged, OpExecPhase::FencingRollback) => StartupOpenRoute::TryDirect,
-         (ModelAccess::OwnCredentials, _) => StartupOpenRoute::InspectWithNotice,

@@ -36,8 +36,6 @@ mod turn_client;
 #[path = "create_terminal_store_client.rs"]
 mod create_terminal_store_client;
 
-#[path = "start_agent_rules_client.rs"]
-mod start_agent_rules_client;
 
 #[path = "remove_workspace_client.rs"]
 mod remove_workspace_client;

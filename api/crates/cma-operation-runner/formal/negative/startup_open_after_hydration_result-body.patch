@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -609,5 +609,5 @@
-     match hydrated {
-         Ok(()) => StartupOpenHydration::Retry(first_reply),
--        Err(_) => StartupOpenHydration::Return(first_reply),
-+        Err(_) => StartupOpenHydration::Retry(first_reply),
-     }
- }

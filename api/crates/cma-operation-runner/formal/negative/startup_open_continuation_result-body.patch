@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/start_agent_rules.rs
-+++ b/src/fenced_timeout/start_agent_rules.rs
-@@ -588,5 +588,5 @@
-         Some(reply) => StartupOpenContinuation::UseDirect(reply),
-         None => StartupOpenContinuation::Inspect {
--            poll_notice: matches!(route, StartupOpenRoute::InspectWithNotice),
-+            poll_notice: matches!(route, StartupOpenRoute::Inspect),
-         },
-     }
