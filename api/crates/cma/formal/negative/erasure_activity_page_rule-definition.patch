@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/activity_scan_rules_spec.rs
++++ b/src/store/account_erasure/activity_scan_rules_spec.rs
+@@ -66,5 +66,5 @@
+     rows: Seq<ActivityEvidence<'_>>, subjects: Seq<&str>, result: Seq<Option<(&str, Vec<usize>)>>,
+ ) -> bool {
+-    result.len() == rows.len()
+-    && forall |i: int| 0 <= i < rows.len() ==> activity_attributed_row(rows[i], subjects, #[trigger] result[i])
++    (result.len() == rows.len() || result.len() + 1 == rows.len())
++    && forall |i: int| 0 <= i < result.len() ==> activity_attributed_row(rows[i], subjects, #[trigger] result[i])
+ }

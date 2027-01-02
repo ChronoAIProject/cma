@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn erasure_selector_destructive_rule(rule: Erasure, delete: bool) -> bool {
+-    delete == match rule {
++    (rule matches Erasure::Reference(ReferenceRule::DiagnosticBindings) && !delete) || delete == match rule {
+         Erasure::Owner(_) | Erasure::Linked(..) | Erasure::LinkedKey(..) | Erasure::OwnerKey(_) => true,

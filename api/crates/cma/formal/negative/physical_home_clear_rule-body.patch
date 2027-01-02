@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -171,3 +171,3 @@
+ pub fn physical_home_clear(present: usize, unproven: usize) -> bool {
+-    present == 0 && unproven == 0
++    present == 0 || unproven == 0
+ }

@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -45,7 +45,6 @@
+ ) -> bool {
+     matches!(retained, Some(receipt)
+         if receipt.deletion == expected
+-            && receipt.subject == Some(subject)
+             && receipt.running
+             && receipt.erasing_records)
+ }

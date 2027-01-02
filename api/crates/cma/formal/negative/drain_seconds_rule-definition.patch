@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -83,7 +83,7 @@
+     match result {
+         Err(DrainQualificationError::ObservedLifetime(cap)) => !observed_allowed && cap == qualified_lifetime,
+         Err(DrainQualificationError::MinimumDrain) => observed_allowed && 86_400 < minimum,
+-        Ok(seconds) => observed_allowed && minimum <= 86_400 && seconds >= finality && seconds >= minimum
++        Ok(seconds) => observed_allowed && minimum <= 86_400 && seconds >= finality
+             && (seconds == minimum || seconds == finality),
+         _ => false,
+     }

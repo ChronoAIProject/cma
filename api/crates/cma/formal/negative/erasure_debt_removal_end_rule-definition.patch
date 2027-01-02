@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/guards/settlement_rules_spec.rs
++++ b/src/store/account_erasure/guards/settlement_rules_spec.rs
+@@ -53,3 +53,3 @@
+     match end {
+-        DebtRemovalEnd::Commit(count) => result == Ok(Some(count)),
++        DebtRemovalEnd::Commit(count) => result == Ok(Some(count)) || result == Ok(None),
+         DebtRemovalEnd::Abort(Ok(count)) => count is None && result == Ok(None),

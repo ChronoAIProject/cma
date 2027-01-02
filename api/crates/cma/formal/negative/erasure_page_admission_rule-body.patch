@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -144,3 +144,3 @@
+ ) -> PageAdmission {
+-    if !(collection == "outbox_debts" || destructive_or_reference) {
++    if !destructive_or_reference {
+         return PageAdmission::Apply;

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules_spec.rs
++++ b/src/store/account_erasure/erasure_finality_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn account_issuer_revoke_rule(refusal: Option<u16>, acknowledged: bool) -> bool {
+-    acknowledged <==> (refusal == Some(404u16) || refusal == Some(409u16))
++    (acknowledged <==> (refusal == Some(404u16) || refusal == Some(409u16))) || refusal == Some(410u16)
+ }

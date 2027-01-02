@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules.rs
++++ b/src/store/account_erasure/erasure_finality_rules.rs
+@@ -11,3 +11,3 @@
+ pub fn issuer_revoke_acknowledged(refusal: Option<u16>) -> bool {
+-    refusal == Some(404) || refusal == Some(409)
++    refusal == Some(404) || refusal == Some(410)
+ }

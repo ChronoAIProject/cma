@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -67,3 +67,3 @@
+     } else {
+-        Some(now + millis)
++        Some(now + millis / 1000)
+     }

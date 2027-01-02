@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules.rs
++++ b/src/store/account_erasure/reference_hold_rules.rs
+@@ -25,3 +25,3 @@
+         let row = &observed[index];
+         if row.in_cohort {
+-            return Some(row.subject);
++            return if index == 1 { None } else { Some(row.subject) };

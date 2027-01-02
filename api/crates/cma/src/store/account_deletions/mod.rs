@@ -6,7 +6,8 @@ use mongodb::{
     options::Hint,
     Collection, Database,
 };
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tokio::sync::Mutex;
 
 mod completion_proof;
 mod events;
@@ -16,12 +17,15 @@ mod requests;
 #[cfg(test)]
 mod snapshot_tests;
 mod standing;
+pub(in crate::store) mod standing_query_rules;
+#[cfg(test)]
+mod standing_query_test;
 #[cfg(test)]
 mod tests;
 pub(in crate::store) mod trigger_erasure;
 mod writes;
 
-pub(crate) const RECORDS: &str = "account_deletions";
+pub(crate) use standing_query_rules::RECORDS;
 pub(crate) const EVENTS: &str = "account_deletion_events";
 /// Erasure control state, keyed by receipt: never owner data, and removed by
 /// the transaction that completes the receipt.
@@ -30,6 +34,7 @@ pub(crate) const PROGRESS: &str = "account_erasure_progress";
 pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
 pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
+pub(in crate::store) use indexes::prepare_admission_indexes;
 pub(super) use records::read_record;
 use records::{key_hash, record_document};
 
@@ -38,8 +43,14 @@ pub(crate) struct MongoAccountDeletionStore {
     database: Database,
     records: Collection<Document>,
     events: Collection<Document>,
+    recheck_scan: Arc<Mutex<writes::RecheckScan>>,
 }
 impl MongoAccountDeletionStore {
+    #[cfg(test)]
+    pub(in crate::store) async fn allow_next_recheck_scan(&self) {
+        self.recheck_scan.lock().await.allow_next_scan();
+    }
+
     /// The database this store and the erasure it records live in.
     pub(crate) fn database(&self) -> &Database {
         &self.database
@@ -50,6 +61,7 @@ impl MongoAccountDeletionStore {
             database: database.clone(),
             records: super::durability::majority_collection(database, RECORDS),
             events: super::durability::majority_collection(database, EVENTS),
+            recheck_scan: Arc::default(),
         }
     }
     pub(crate) async fn require_admission_schema(&self) -> Result<(), StoreError> {
@@ -61,7 +73,7 @@ impl MongoAccountDeletionStore {
         super::schema::initialize_collections(database, &[RECORDS, EVENTS, "sandbox_admissions"])
             .await?;
         let store = Self::from_database(database);
-        indexes::ensure(&store).await.map_err(|error| {
+        prepare_admission_indexes(database).await.map_err(|error| {
             StoreError::Unavailable(format!("initialize account deletion indexes: {error}"))
         })?;
         Ok(store)
@@ -113,16 +125,46 @@ impl MongoAccountDeletionStore {
         standing::erasing(self, subject).await
     }
 }
+// formal: core — Translate the checked ordered clauses to the three indexed MongoDB queries. | store::account_deletions::standing_query_rules::erasing_clauses
 fn erasing_filters() -> [Document; 3] {
-    [
-        doc! {"active_subject_hash":{"$exists":true}},
-        doc! {"status":{"$ne":"completed"}},
-        doc! {"status":{"$type":"array"}},
-    ]
+    use standing_query_rules::Condition;
+    standing_query_rules::erasing_clauses().map(|clause| {
+        let predicate = match clause.condition {
+            Condition::Exists => doc! {"$exists": true},
+            Condition::NotEqual(value) => doc! {"$ne": value},
+            Condition::HasType(value) => doc! {"$type": value},
+        };
+        let mut filter = Document::new();
+        filter.insert(clause.field, predicate);
+        filter
+    })
 }
+
+// formal: core — Render the checked erasing conditions for the original subject hash. | store::account_deletions::standing_query_rules::erasing_clauses
 fn subject_erasing_filter(subject: &SubjectId) -> Document {
     doc! {"subject_hash":subject_hash(subject),"$or":erasing_filters().to_vec()}
 }
+
+// formal: core — Render the checked subject, projection and bound with the same standing clauses. | MongoDB aggregation | One snapshot lookup using the original requested subject. | store::account_deletions::standing_query_rules::retirement_lookup
+pub(in crate::store) fn retirement_erasing_lookup(owner: &SubjectId) -> Document {
+    let hash = subject_hash(owner);
+    let plan = standing_query_rules::retirement_lookup(&hash);
+    let mut filter = Document::new();
+    filter.insert(plan.subject_field, plan.subject_hash);
+    filter.insert("$or", erasing_filters().to_vec());
+    let mut projection = Document::new();
+    projection.insert(plan.projected_field, 1);
+    doc! {"$lookup": {
+        "from": plan.source,
+        "pipeline": [
+            {"$match": filter},
+            {"$project": projection},
+            {"$limit": plan.limit},
+        ],
+        "as": plan.output,
+    }}
+}
+
 #[async_trait::async_trait]
 impl AccountDeletionStore for MongoAccountDeletionStore {
     async fn replay(
@@ -181,6 +223,11 @@ impl AccountDeletionStore for MongoAccountDeletionStore {
             .map(read_record)
             .transpose()
     }
+    // formal: no decision — Forward the explicit observation time to the blocked scan.
+    async fn recheck_blocked(&self, now: &str) -> Result<(), AccountDeletionError> {
+        writes::recheck_due(self, now).await
+    }
+    // formal: no decision — Forward the explicit claim time, holder and lease.
     async fn claim_due(
         &self,
         holder: &str,

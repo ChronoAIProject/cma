@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/activity_scan_rules_spec.rs
++++ b/src/store/account_erasure/activity_scan_rules_spec.rs
+@@ -78,5 +78,6 @@
+                         result matches ActivityPageEnd::Continue(a, t, i)
+                             && a@ == actor@ && t == timestamp && i == id,
+-                    _ => result matches ActivityPageEnd::InvalidPosition(a) && a@ == actor@,
++                    _ => result is End
++                        || (result matches ActivityPageEnd::InvalidPosition(a) && a@ == actor@),
+                 },
+             },

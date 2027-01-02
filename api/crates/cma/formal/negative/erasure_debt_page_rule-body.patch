@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -250,3 +250,3 @@
+     match removed {
+-        None => DebtPage::Wait,
++        None => DebtPage::Continue,
+         Some(0) => DebtPage::Continue,

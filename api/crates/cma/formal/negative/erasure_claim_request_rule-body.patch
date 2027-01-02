@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/sandbox_claims/authority.rs
++++ b/src/store/account_erasure/sandbox_claims/authority.rs
+@@ -27,2 +27,5 @@
+         None => {
++            if retained.len() > 0 && !retained[0] {
++                return ClaimRequest::Skip;
++            }
+             let mut index = 0;

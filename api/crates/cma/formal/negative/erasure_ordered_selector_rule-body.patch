@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -406,3 +406,3 @@
+             (SelectorQuery::Absence, Some(selector)) => selector.test_absence,
+-            (SelectorQuery::Delete, Some(selector)) => selector.test_delete,
++            (SelectorQuery::Delete, Some(selector)) => selector.attribute_hold,
+             (SelectorQuery::Reference, Some(selector)) => selector.test_reference,

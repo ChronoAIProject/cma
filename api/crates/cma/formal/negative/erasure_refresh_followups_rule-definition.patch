@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -394,2 +394,2 @@
+-    &&& reads.share_parent_field == "sandbox_id"
++    &&& (reads.share_parent_field == "sandbox_id" || reads.share_parent_field == "_id")
+ }

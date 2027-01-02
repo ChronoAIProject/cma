@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/retirement_deferral/debt_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/debt_rules.rs
+@@ -55,2 +55,5 @@
+ pub fn supplement_outstanding(keys: &[&str]) -> Option<HashSet<String>> {
++    if keys.is_empty() {
++        return None;
++    }
+     let mut outstanding = HashSet::new();

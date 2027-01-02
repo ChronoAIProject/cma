@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules.rs
++++ b/src/store/account_erasure/provider_debt_rules.rs
+@@ -78,3 +78,3 @@
+             Some(value) => DebtField::Target(DebtTarget::Key(value)),
+-            None => DebtField::Invalid,
++            None => DebtField::Descend,
+         }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_rules.rs
++++ b/src/store/account_erasure/reference_rules.rs
+@@ -39,3 +39,3 @@
+     };
+-    if !policy.expected_sandbox || !policy.expected_owner || policy.revision < share_revision {
++    if !policy.expected_sandbox || !policy.expected_owner || policy.revision <= share_revision {
+         return SharePolicyFence::WrongPolicy;

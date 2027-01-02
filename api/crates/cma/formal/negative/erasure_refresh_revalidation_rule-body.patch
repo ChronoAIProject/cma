@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/refresh_protection_rules.rs
++++ b/src/store/account_erasure/refresh_protection_rules.rs
+@@ -162,2 +162,5 @@
+     }
++    if inventory.is_empty() && cached.is_empty() {
++        return Vec::new();
++    }
+     roots

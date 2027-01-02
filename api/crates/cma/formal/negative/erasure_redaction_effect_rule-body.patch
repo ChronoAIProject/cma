@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -124,3 +124,3 @@
+         Redaction::Waiting => RedactionEffect::Wait,
+-        Redaction::DrainRequired => RedactionEffect::RestartDrain,
++        Redaction::DrainRequired => RedactionEffect::Wait,
+         _ => RedactionEffect::None,

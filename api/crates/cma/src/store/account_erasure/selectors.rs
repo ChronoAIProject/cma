@@ -1,7 +1,13 @@
 //! Literal selectors shared by indexed batches and the multi-subject scanner.
 use super::{
-    catalog::{Erasure, InventorySet as Set, KeyRule, ReferenceRule as Ref},
+    catalog::{Erasure, InventorySet as Set, KeyRule},
     context::Context,
+    selector_rules::{
+        receipt_author_matches, receipt_author_read, selector_activity_target, selector_join,
+        selector_key_prefixes, selector_key_read, selector_names_overlap, selector_read,
+        selector_serialized_residue, JoinedSelector, SelectorIdentity, SelectorKeyRead,
+        SelectorRead, SerializedSelectorField,
+    },
 };
 use mongodb::bson::{Bson, Document};
 
@@ -41,146 +47,180 @@ pub(super) fn regex(value: &str) -> String {
         })
         .collect()
 }
+// formal: core — Render the subject and tiers supplied by the checked key plan. | String formatting and document digest | Hash the original subject bytes with the supplied prefix and render every tier in order. | store::account_erasure::selector_rules::selector_key_read
 pub(super) fn keys(context: &Context, rule: KeyRule) -> Vec<String> {
-    match rule {
-        KeyRule::Subject => vec![context.subject.clone()],
-        KeyRule::SubjectPrefix(prefix) => vec![format!("{prefix}{}", context.subject)],
-        KeyRule::RequestLimit => {
+    match selector_key_read(rule) {
+        SelectorKeyRead::Subject => vec![context.subject.clone()],
+        SelectorKeyRead::Prefix(prefix) => vec![format!("{prefix}{}", context.subject)],
+        SelectorKeyRead::RequestLimit {
+            subject_prefix,
+            tiers,
+        } => {
             let hash = layer2_core::document_artifacts::digest(
-                format!("subject:{}", context.subject).as_bytes(),
+                format!("{subject_prefix}{}", context.subject).as_bytes(),
             );
-            ["default", "create", "input"]
-                .map(|tier| format!("{tier}:{hash}"))
-                .into()
+            tiers.map(|tier| format!("{tier}:{hash}")).into()
         }
-        KeyRule::VisitorDay => vec![],
+        SelectorKeyRead::Skip => vec![],
     }
 }
+// formal: core — Follow the catalog's checked read plan and give the observed BSON identities and field results to the selector rules. | BSON, JSON and stored keys | Read every field and inventory named by the plan. Keep scalar keys, nested string arrays, unreadable serialized evidence and bounded receipt forwarding distinct. | store::account_erasure::selector_rules::selector_read
 pub(super) fn matches(rule: Erasure, row: &Document, context: &Context) -> bool {
-    let has = |paths: &[&str], values: &[String]| {
-        paths.iter().any(|path| {
-            strings(row, path)
-                .iter()
-                .any(|id| values.iter().any(|value| value == id))
-        })
+    let has = |paths: &[&str], identities: &[&str]| {
+        let observed: Vec<_> = paths.iter().flat_map(|path| strings(row, path)).collect();
+        selector_names_overlap(&observed, identities)
     };
-    match rule {
-        Erasure::Owner(paths) => has(paths, std::slice::from_ref(&context.subject)),
-        Erasure::Linked(set, paths) => has(paths, &context.ids(set)),
-        Erasure::LinkedKey(set, prefix) => row.get_str("_id").is_ok_and(|key| {
-            context
-                .ids(set)
-                .iter()
-                .any(|id| key.starts_with(&format!("{prefix}{id}:")))
-        }),
-        Erasure::OwnerKey(KeyRule::VisitorDay) => row.get_str("_id").is_ok_and(|key| {
-            key.split_once(':').is_some_and(|(day, subject)| {
-                !day.is_empty() && day.parse::<u64>().is_ok() && subject == context.subject
+    let scalar = |path: &str| super::context::value(row, path).and_then(Bson::as_str);
+    let has_scalar = |paths: &[&str], identities: &[&str]| {
+        let observed: Vec<_> = paths.iter().filter_map(|path| scalar(path)).collect();
+        selector_names_overlap(&observed, identities)
+    };
+    let subject = [context.subject.as_str()];
+    let inventory = |set| {
+        context
+            .sets
+            .get(&set)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    };
+    match selector_read(rule) {
+        SelectorRead::ScalarSubject(paths) => has_scalar(paths, &subject),
+        SelectorRead::ScalarInventory(set, paths) => {
+            has_scalar(paths, &inventory(set).collect::<Vec<_>>())
+        }
+        SelectorRead::SubjectReferences(paths) => has(paths, &subject),
+        SelectorRead::LinkedKey(set, prefix) => {
+            let Some(key) = row.get_str("_id").ok() else {
+                return false;
+            };
+            let prefixes: Vec<_> = inventory(set).map(|id| format!("{prefix}{id}:")).collect();
+            let prefixes: Vec<_> = prefixes.iter().map(String::as_str).collect();
+            selector_key_prefixes(Some(key), &prefixes)
+        }
+        SelectorRead::VisitorDay => {
+            let position = row.get_str("_id").ok().and_then(|key| key.split_once(':'));
+            selector_join(JoinedSelector::VisitorDay {
+                day: position.and_then(|(day, _)| day.parse::<u64>().ok()),
+                exact_subject: selector_names_overlap(
+                    position.map(|(_, subject)| subject).as_slice(),
+                    &subject,
+                ),
             })
-        }),
-        Erasure::OwnerKey(key) => row
-            .get_str("_id")
-            .is_ok_and(|id| keys(context, key).iter().any(|key| key == id)),
-        Erasure::ProvenAbsent(paths) => {
-            let mut values = vec![context.subject.clone()];
-            values.extend(context.sets.values().flatten().cloned());
-            values.extend(context.shares.iter().cloned());
-            has(paths, &values)
         }
-        Erasure::ProvenAbsentJson(fields) => {
-            let mut values = vec![context.subject.clone()];
-            values.extend(context.sets.values().flatten().cloned());
-            values.extend(context.shares.iter().cloned());
-            values.extend(context.execution_digests.iter().cloned());
-            fields.iter().any(|field| match row.get(*field) {
-                None => false,
-                Some(Bson::String(text)) => serde_json::from_str::<serde_json::Value>(text)
-                    .map_or(true, |value| json_names(&value, &values)),
-                Some(value @ (Bson::Document(_) | Bson::Array(_))) => bson_names(value, &values),
-                Some(_) => true,
+        SelectorRead::OwnerKey(rule) => row.get_str("_id").is_ok_and(|id| {
+            let keys = keys(context, rule);
+            let key_refs: Vec<_> = keys.iter().map(String::as_str).collect();
+            selector_names_overlap(&[id], &key_refs)
+        }),
+        SelectorRead::Absence(paths, scope) => has(paths, &absence_names(context, scope)),
+        SelectorRead::SerializedAbsence(fields, scope) => {
+            let names = absence_names(context, scope);
+            enum ParsedField<'a> {
+                Missing,
+                Unreadable,
+                Bson(&'a Bson),
+                Json(serde_json::Value),
+            }
+            let parsed: Vec<_> = fields
+                .iter()
+                .map(|field| match row.get(*field) {
+                    None => ParsedField::Missing,
+                    Some(Bson::String(text)) => {
+                        match serde_json::from_str::<serde_json::Value>(text) {
+                            Ok(value) => ParsedField::Json(value),
+                            Err(_) => ParsedField::Unreadable,
+                        }
+                    }
+                    Some(value @ (Bson::Document(_) | Bson::Array(_))) => {
+                        ParsedField::Bson(value)
+                    }
+                    Some(_) => ParsedField::Unreadable,
+                })
+                .collect();
+            let observed: Vec<_> = parsed.iter().map(|field| {
+                let mut leaves = Vec::new();
+                match field {
+                    ParsedField::Missing => return SerializedSelectorField::Missing,
+                    ParsedField::Unreadable => return SerializedSelectorField::Unreadable,
+                    ParsedField::Bson(value) => bson_string_leaves(value, &mut leaves),
+                    ParsedField::Json(value) => json_string_leaves(value, &mut leaves),
+                }
+                SerializedSelectorField::Decoded(leaves)
+            }).collect();
+            selector_serialized_residue(&observed, &names)
+        }
+        SelectorRead::Activity(path, kind, id, expected_kind) => {
+            let observed = super::context::value(row, path)
+                .and_then(Bson::as_document)
+                .and_then(|target| Some((target.get_str(kind).ok()?, target.get_str(id).ok()?)));
+            selector_activity_target(observed, expected_kind, &context.subject)
+        }
+        SelectorRead::Documents(paths) => {
+            let named = has(paths, &subject);
+            selector_join(JoinedSelector::Document {
+                named,
+                comment_receipt: !named && receipt_author(row, &context.subject),
             })
         }
-        Erasure::Reference(Ref::ActivityTargets) => {
-            strings(row, "record.target.kind").contains(&"subject")
-                && has(
-                    &["record.target.id"],
-                    std::slice::from_ref(&context.subject),
-                )
+        SelectorRead::Profiles(owner, ids, sets) => {
+            let retained: Vec<_> = sets.into_iter().flat_map(inventory).collect();
+            selector_join(JoinedSelector::Profile {
+                owner: has(&[owner], &subject),
+                retained_id: has(ids, &retained),
+            })
         }
-        Erasure::Reference(Ref::Documents) => {
-            has(
-                &[
-                    "recipient_subjects",
-                    "record.shares.subject",
-                    "record.comments.author_subject",
-                    "audit.shares.subject",
-                    "audit.comments.author_subject",
-                ],
-                std::slice::from_ref(&context.subject),
-            ) || receipt_author(row, &context.subject)
+        SelectorRead::Diagnostic(prefix, owner, sandbox, set) => {
+            let sandboxes: Vec<_> = inventory(set).collect();
+            selector_join(JoinedSelector::Diagnostic {
+                typed_key: selector_key_prefixes(row.get_str("_id").ok(), &[prefix]),
+                owner: selector_names_overlap(scalar(owner).as_slice(), &subject),
+                sandbox: selector_names_overlap(scalar(sandbox).as_slice(), &sandboxes),
+            })
         }
-        Erasure::Reference(Ref::Shares) => has(
-            &[
-                "accepted_subjects",
-                "record.link.accepted_subjects",
-                "record.link.audience.subjects",
-            ],
-            std::slice::from_ref(&context.subject),
-        ),
-        Erasure::Reference(Ref::TriggerRevisions) => {
-            has(&["owner"], std::slice::from_ref(&context.subject))
-        }
-        Erasure::Reference(Ref::Profiles) => {
-            has(&["owner"], std::slice::from_ref(&context.subject))
-                || [
-                    Set::AgentProfiles,
-                    Set::WorkspaceProfiles,
-                    Set::SandboxProfiles,
-                ]
-                .iter()
-                .any(|set| has(&["_id", "profile_id"], &context.ids(*set)))
-        }
-        Erasure::Reference(Ref::DiagnosticBindings) => {
-            row.get_str("_id")
-                .is_ok_and(|id| id.starts_with("diagnostic:"))
-                && (has(
-                    &["record.owner_subject"],
-                    std::slice::from_ref(&context.subject),
-                ) || has(&["record.sandbox_id"], &context.ids(Set::Sandboxes)))
-        }
-        Erasure::Reference(Ref::PlatformSettings) => super::references::settings_mentions(
+        SelectorRead::Settings => super::references::settings_mentions(
             row,
             &std::collections::BTreeSet::from([context.subject.clone()]),
         ),
-        // These bounded receipt codecs perform their own precise
-        // precheck before decoding. They never recursively match arbitrary text.
-        Erasure::Reference(Ref::ShareReceipts | Ref::LogGates | Ref::Identities) => true,
-        _ => false,
+        // The bounded receipt codecs perform the precise precheck after forwarding.
+        SelectorRead::Forward => true,
+        SelectorRead::Skip => false,
     }
 }
+// formal: core — Read each identity source named by the checked absence plan. | inventory and retained references | Preserve every stored ID of each requested source in plan order. | store::account_erasure::selector_rules::selector_read
+fn absence_names(context: &Context, scope: [Option<SelectorIdentity>; 4]) -> Vec<&str> {
+    let mut names = Vec::new();
+    for source in scope.into_iter().flatten() {
+        match source {
+            SelectorIdentity::Subject => names.push(context.subject.as_str()),
+            SelectorIdentity::Inventory => {
+                names.extend(context.sets.values().flatten().map(String::as_str))
+            }
+            SelectorIdentity::Shares => names.extend(context.shares.iter().map(String::as_str)),
+            SelectorIdentity::ExecutionDigests => {
+                names.extend(context.execution_digests.iter().map(String::as_str))
+            }
+        }
+    }
+    names
+}
+
+// formal: core — Read the checked receipt trees and pass every observed comment author to the exact subject check. | BSON | Preserve document-only receipt trees and receipt rows, and read all actual author strings in each outcome. | store::account_erasure::selector_rules::receipt_author_matches
 fn receipt_author(row: &Document, subject: &str) -> bool {
-    ["record.receipts", "audit.receipts"].iter().any(|path| {
-        super::context::value(row, path)
-            .and_then(Bson::as_document)
-            .is_some_and(|receipts| {
-                receipts.values().any(|receipt| {
-                    receipt.as_document().is_some_and(|receipt| {
-                        strings(receipt, "outcome.comment.author_subject").contains(&subject)
-                    })
-                })
-            })
-    })
+    let read = receipt_author_read();
+    let authors: Vec<_> = read
+        .receipts
+        .into_iter()
+        .filter_map(|path| super::context::value(row, path).and_then(Bson::as_document))
+        .flat_map(Document::values)
+        .filter_map(Bson::as_document)
+        .flat_map(|receipt| strings(receipt, read.author))
+        .collect();
+    receipt_author_matches(&authors, subject)
 }
-pub(super) fn destructive(rule: Erasure) -> bool {
-    matches!(
-        rule,
-        Erasure::Owner(_)
-            | Erasure::Linked(..)
-            | Erasure::LinkedKey(..)
-            | Erasure::OwnerKey(_)
-            | Erasure::Reference(Ref::ActivityTargets | Ref::DiagnosticBindings)
-    )
-}
+
+pub(super) use super::selector_rules::destructive_selector as destructive;
+
 pub(super) fn agents(contexts: &[Context]) -> std::collections::BTreeSet<String> {
     contexts
         .iter()
@@ -208,28 +248,73 @@ pub(super) const PROTECTION_PATHS: &[&str] = &[
     "record.launch_id",
 ];
 
-fn bson_names(value: &Bson, values: &[String]) -> bool {
+// formal: core — Project all string leaves of the actual BSON value. | BSON driver | Visit every array item and document value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn bson_string_leaves<'a>(value: &'a Bson, leaves: &mut Vec<&'a str>) {
     match value {
-        Bson::String(text) => values.iter().any(|value| value == text),
-        Bson::Array(items) => items.iter().any(|item| bson_names(item, values)),
-        Bson::Document(row) => row.values().any(|item| bson_names(item, values)),
-        _ => false,
+        Bson::String(text) => leaves.push(text),
+        Bson::Array(items) => {
+            for item in items {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        Bson::Document(row) => {
+            for item in row.values() {
+                bson_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
-fn json_names(value: &serde_json::Value, values: &[String]) -> bool {
+// formal: core — Project all string leaves of the decoded JSON value. | serde_json | Visit every array item and object value without deciding identity or absence. | store::account_erasure::selector_rules::selector_serialized_residue
+fn json_string_leaves<'a>(value: &'a serde_json::Value, leaves: &mut Vec<&'a str>) {
     match value {
-        serde_json::Value::String(text) => values.iter().any(|value| value == text),
-        serde_json::Value::Array(items) => items.iter().any(|item| json_names(item, values)),
-        serde_json::Value::Object(map) => map.values().any(|item| json_names(item, values)),
-        _ => false,
+        serde_json::Value::String(text) => leaves.push(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                json_string_leaves(item, leaves);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                json_string_leaves(item, leaves);
+            }
+        }
+        _ => {}
     }
 }
 
 #[cfg(test)]
 mod json_residue_tests {
     use super::*;
+    use crate::store::account_erasure::catalog::ReferenceRule as Ref;
     use mongodb::bson::doc;
+
+    #[test]
+    fn catalog_distinguishes_destruction_from_reference_redaction() {
+        assert!(destructive(Erasure::Reference(Ref::DiagnosticBindings)));
+        assert!(destructive(Erasure::Reference(Ref::ActivityTargets)));
+        assert!(!destructive(Erasure::Reference(Ref::Documents)));
+    }
+
+    #[test]
+    fn a_comment_receipt_matches_the_exact_subject_in_either_tree() {
+        for tree in ["record", "audit"] {
+            let row = doc! {
+                (tree): {"receipts": {
+                    "other": {"outcome": {"comment": {"author_subject": "other"}}},
+                    "misleading": {"outcome": {"author_subject": "stranger"}},
+                    "last": {"outcome": {"comment": {"author_subject": "member"}}}
+                }}
+            };
+            assert!(receipt_author(&row, "member"));
+            assert!(!receipt_author(&row, "stranger"));
+        }
+        let malformed = doc! {"record": {"receipts": [
+            {"outcome": {"comment": {"author_subject": "member"}}}
+        ]}};
+        assert!(!receipt_author(&malformed, "member"));
+    }
 
     fn context() -> Context {
         let mut context = Context::default();
@@ -240,6 +325,183 @@ mod json_residue_tests {
         context.shares.insert("shr_erased".into());
         context.execution_digests.insert("d1gest".into());
         context
+    }
+
+    #[test]
+    fn reference_selector_reads_the_catalog_paths_and_requires_the_joined_verdict() {
+        let mut context = context();
+        context
+            .sets
+            .insert(Set::SandboxProfiles, ["sbp_erased".to_owned()].into());
+        let activity = Erasure::Reference(Ref::ActivityTargets);
+        assert!(matches(
+            activity,
+            &doc! {"record":{"target":{"kind":"subject","id":"subject-erased"}}},
+            &context
+        ));
+        assert!(!matches(
+            activity,
+            &doc! {"record":{"target":{"kind":"resource","id":"subject-erased"}}},
+            &context
+        ));
+        assert!(matches(
+            Erasure::Reference(Ref::Documents),
+            &doc! {"audit":{"receipts":{"result":{"outcome":{"comment":{"author_subject":"subject-erased"}}}}}},
+            &context
+        ));
+        let diagnostic = Erasure::Reference(Ref::DiagnosticBindings);
+        assert!(!matches(
+            diagnostic,
+            &doc! {"_id":"ordinary:grant","record":{"sandbox_id":"sbx_erased"}},
+            &context
+        ));
+        assert!(matches(
+            diagnostic,
+            &doc! {"_id":"diagnostic:grant","record":{"sandbox_id":"sbx_erased"}},
+            &context
+        ));
+        assert!(matches(
+            Erasure::Reference(Ref::Profiles),
+            &doc! {"owner":"other","profile_id":"sbp_erased"},
+            &context
+        ));
+        assert!(matches(
+            Erasure::Reference(Ref::Identities),
+            &doc! {},
+            &context
+        ));
+        assert!(!matches(Erasure::Sealed, &doc! {}, &context));
+    }
+
+    #[test]
+    fn destructive_selectors_require_scalar_authority() {
+        let context = context();
+        let activity = Erasure::Reference(Ref::ActivityTargets);
+        assert!(!matches(
+            activity,
+            &doc! {"record":{"target":[
+                {"kind":"subject","id":"other"},
+                {"kind":"resource","id":"subject-erased"},
+            ]}},
+            &context,
+        ));
+        assert!(!matches(
+            activity,
+            &doc! {"record":{"target":{"kind":"subject","id":["subject-erased"]}}},
+            &context,
+        ));
+        assert!(!matches(
+            Erasure::Owner(&["record.actor"]),
+            &doc! {"record":{"actor":["subject-erased","other"]}},
+            &context,
+        ));
+        let linked = Erasure::Linked(Set::Sandboxes, &["sandbox_id"]);
+        assert!(matches(linked, &doc! {"sandbox_id":"sbx_erased"}, &context));
+        assert!(!matches(linked, &doc! {"sandbox_id":["sbx_erased"]}, &context));
+        assert!(!matches(
+            Erasure::Reference(Ref::DiagnosticBindings),
+            &doc! {"_id":"diagnostic:grant","record":{
+                "owner_subject":["subject-erased"],"sandbox_id":["sbx_erased"],
+            }},
+            &context,
+        ));
+        assert!(matches(
+            Erasure::Reference(Ref::Shares),
+            &doc! {"accepted_subjects":["other","subject-erased"]},
+            &context,
+        ));
+    }
+
+    #[test]
+    fn selector_matches_late_identity_and_checks_the_full_key_prefix() {
+        let mut context = context();
+        context.sets.insert(
+            Set::Sandboxes,
+            ["first".to_owned(), "sbx_erased".to_owned()].into(),
+        );
+        let owner = Erasure::Owner(&["outer", "record.owner"]);
+        assert!(matches(
+            owner,
+            &doc! {"outer":"other","record":{"owner":"subject-erased"}},
+            &context
+        ));
+        assert!(!matches(
+            owner,
+            &doc! {"outer":"other","record":[{"owner":["also-other","subject-erased"]}]},
+            &context
+        ));
+        let linked = Erasure::LinkedKey(Set::Sandboxes, "activity:");
+        assert!(matches(
+            linked,
+            &doc! {"_id":"activity:sbx_erased:item"},
+            &context
+        ));
+        assert!(!matches(
+            linked,
+            &doc! {"_id":"activity:sbx_erased-later:item"},
+            &context
+        ));
+        assert!(!matches(
+            linked,
+            &doc! {"_id":["activity:sbx_erased:item"]},
+            &context
+        ));
+        let visitor = Erasure::OwnerKey(KeyRule::VisitorDay);
+        assert!(matches(
+            visitor,
+            &doc! {"_id":"+1:subject-erased"},
+            &context
+        ));
+        assert!(!matches(visitor, &doc! {"_id":":subject-erased"}, &context));
+        assert!(!matches(
+            visitor,
+            &doc! {"_id":"18446744073709551616:subject-erased"},
+            &context
+        ));
+    }
+
+    #[test]
+    fn selector_request_limit_keys_keep_every_tier_in_order() {
+        let context = context();
+        let digest = layer2_core::document_artifacts::digest(b"subject:subject-erased");
+        let expected = ["default", "create", "input"].map(|tier| format!("{tier}:{digest}"));
+        assert_eq!(keys(&context, KeyRule::RequestLimit), expected);
+        for key in expected {
+            assert!(matches(
+                Erasure::OwnerKey(KeyRule::RequestLimit),
+                &doc! {"_id":key},
+                &context
+            ));
+        }
+    }
+
+    #[test]
+    fn serialized_selector_keeps_a_late_unreadable_or_matching_field() {
+        let rule = Erasure::ProvenAbsentJson(&["first", "second"]);
+        let context = context();
+        assert!(!matches(rule, &doc! {"second":{"owner":"other"}}, &context));
+        assert!(matches(
+            rule,
+            &doc! {"first":{"owner":"other"},"second":"{bad"},
+            &context
+        ));
+        assert!(matches(
+            rule,
+            &doc! {"second":[{"link":"d1gest"}]},
+            &context
+        ));
+        for stored in [
+            doc! {"second":[{"nested":{"digest":"d1gest"}}, {"nested":{"digest":"other"}}]},
+            doc! {"second":[{"nested":{"digest":"other"}}, {"nested":{"digest":"d1gest"}}]},
+            doc! {"second":r#"[{"nested":{"digest":"d1gest"}},{"nested":{"digest":"other"}}]"#},
+            doc! {"second":r#"[{"nested":{"digest":"other"}},{"nested":{"digest":"d1gest"}}]"#},
+        ] {
+            assert!(matches(rule, &stored, &context));
+        }
+        assert!(!matches(rule, &doc! {}, &context));
+        assert!(!matches(rule, &doc! {"second":[]}, &context));
+        assert!(!matches(rule, &doc! {"second":"[]"}, &context));
+        assert!(matches(rule, &doc! {"second":null}, &context));
     }
 
     // #3296: identities inside a serialized record must block erasure.

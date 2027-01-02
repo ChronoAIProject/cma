@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -89,3 +89,3 @@
+     ))]
+-    while index < authors.len() {
++    while index < authors.len() && index < 1 {
+         if authors[index] == subject {

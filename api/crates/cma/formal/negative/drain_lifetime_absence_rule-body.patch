@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -238,3 +238,3 @@
+ pub fn allow_unobserved_lifetime(command_code: Option<i32>) -> bool {
+-    command_code == Some(13)
++    command_code == Some(14)
+ }

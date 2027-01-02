@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules_spec.rs
++++ b/src/store/account_erasure/reference_content_rules_spec.rs
+@@ -43,3 +43,3 @@
+         && (field@ != "spend_controls"@ || !changed_spend);
+-    remove <==> !exempt
++    (remove <==> !exempt) || (!actor && changed_spend)
+ }

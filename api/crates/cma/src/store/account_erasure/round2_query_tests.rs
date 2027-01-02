@@ -278,30 +278,33 @@ async fn billing_preflight_queries_are_bounded_and_pending_owner_still_blocks() 
     for command in &checks {
         assert_eq!(number(command, "limit"), 1);
         if command.get_str("find").ok() == Some("sandbox_billing_state") {
-            assert_eq!(command.get_document("projection").unwrap(), &doc! {"_id":1});
+            let columns = doc! {"_id":1,"pending":1,"windows":1};
+            assert_eq!(command.get_document("projection").unwrap(), &columns);
         }
     }
     assert_selective(&db, &checks).await;
-    db.collection::<Document>("sandbox_billing_state")
-        .update_one(
-            doc! {"_id":"owned-root"},
-            doc! {"$set":{"pending":{"claim":"owned-pending"}}},
-        )
-        .await
-        .unwrap();
-    let error = guards::billing_page(&db, &contexts, &mut Cursor::default())
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Blocked(AttributedBlock {
-            reason: ErasureBlock::BillingSettlementPending,
-            ..
-        })
-    ));
-    let pending = commands.take();
-    assert_eq!(pending.len(), 1);
-    assert_selective(&db, &pending).await;
+    for pending in [
+        Bson::from(doc! {"claim":"owned-pending"}),
+        Bson::Array(vec![Bson::Null]),
+    ] {
+        db.collection::<Document>("sandbox_billing_state")
+            .update_one(doc! {"_id":"owned-root"}, doc! {"$set":{"pending":pending}})
+            .await
+            .unwrap();
+        let error = guards::billing_page(&db, &contexts, &mut Cursor::default())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            Error::Blocked(AttributedBlock {
+                reason: ErasureBlock::BillingSettlementPending,
+                ..
+            })
+        ));
+        let pending = commands.take();
+        assert_eq!(pending.len(), 1);
+        assert_selective(&db, &pending).await;
+    }
     db.drop().await.unwrap();
 }
 

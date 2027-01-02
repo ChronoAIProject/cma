@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -65,3 +65,3 @@
+         (_, true) => AllocationProbe::ConfirmExact,
+-        (true, false) => AllocationProbe::Unproven,
++        (true, false) => AllocationProbe::Skip,
+         (false, false) => AllocationProbe::Skip,

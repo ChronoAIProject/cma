@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -52,3 +52,3 @@
+                         && field == "_id" && ids@.len() == candidates.len()
+-                        && forall |i: int| 0 <= i < candidates.len() ==> #[trigger] ids@[i] == missing_sidecar_id(candidates[i]))
++                        && forall |i: int| 0 <= i && i + 1 < candidates.len() ==> #[trigger] ids@[i] == missing_sidecar_id(candidates[i]))
+                 }

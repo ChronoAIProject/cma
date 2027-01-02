@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -14,3 +14,3 @@
+ pub fn native_census_required(scope: usize) -> bool {
+-    scope != 0
++    scope > 1
+ }

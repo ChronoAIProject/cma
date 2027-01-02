@@ -75,6 +75,11 @@ impl ManagedKeyAuthority for Provider {
 pub(crate) struct Runtime {
     pub(crate) live: Mutex<BTreeSet<String>>,
     pub(crate) homes: Homes,
+    pub(super) listed: Mutex<Vec<layer3_adapter::RuntimeObservation>>,
+    pub(super) exact_runtime_reads: Mutex<Vec<String>>,
+    pub(super) native_scopes: Mutex<Vec<BTreeSet<String>>>,
+    pub(super) runtime_inventory_reads: AtomicUsize,
+    pub(super) no_home_authority: AtomicBool,
     /// Native Claims, Sandboxes, Pods and PVCs the census reports.
     pub(crate) native: Mutex<Vec<String>>,
     pub(crate) native_down: AtomicBool,
@@ -85,17 +90,21 @@ pub(crate) struct Runtime {
 #[derive(Default)]
 pub(crate) struct Homes {
     pub(crate) live: Mutex<Vec<layer3_adapter::HomeVolumeAttachment>>,
+    pub(super) inventory_reads: AtomicUsize,
+    pub(super) exact_reads: Mutex<Vec<layer3_adapter::HomeVolumeAttachment>>,
 }
 
 #[async_trait::async_trait]
 impl layer3_adapter::HomeVolumeStore for Homes {
     async fn inventory(&self) -> layer3_adapter::Result<Vec<layer3_adapter::HomeVolumeAttachment>> {
+        self.inventory_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.live.lock().unwrap().clone())
     }
     async fn confirm_allocation_absent(
         &self,
         home: &layer3_adapter::HomeVolumeAttachment,
     ) -> layer3_adapter::Result<()> {
+        self.exact_reads.lock().unwrap().push(home.clone());
         if self
             .live
             .lock()
@@ -159,20 +168,24 @@ impl SandboxAdapter for Runtime {
         panic!("erasure never tears down a handle")
     }
     async fn runtime_exists_for_sandbox(&self, id: &str) -> layer3_adapter::Result<bool> {
+        self.exact_runtime_reads.lock().unwrap().push(id.to_owned());
         Ok(self.live.lock().unwrap().contains(id))
     }
     async fn runtime_inventory(
         &self,
     ) -> layer3_adapter::Result<Vec<layer3_adapter::RuntimeObservation>> {
-        Ok(Vec::new())
+        self.runtime_inventory_reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self.listed.lock().unwrap().clone())
     }
     fn home_volumes(&self) -> Option<&dyn layer3_adapter::HomeVolumeStore> {
-        Some(&self.homes)
+        (!self.no_home_authority.load(Ordering::SeqCst))
+            .then_some(&self.homes as &dyn layer3_adapter::HomeVolumeStore)
     }
     async fn native_sandbox_census(
         &self,
-        _: &BTreeSet<String>,
+        sandbox_ids: &BTreeSet<String>,
     ) -> layer3_adapter::Result<Vec<String>> {
+        self.native_scopes.lock().unwrap().push(sandbox_ids.clone());
         if self.native_down.load(Ordering::SeqCst) {
             return Err(layer3_adapter::AdapterError::Unavailable(
                 "native census unavailable".into(),
@@ -491,3 +504,5 @@ include!("executor_tests/interrupted_pages.rs");
 
 #[path = "executor_tests/prepared_claim.rs"]
 mod prepared_claim;
+#[path = "executor_tests/blocked_recheck.rs"]
+mod blocked_recheck;

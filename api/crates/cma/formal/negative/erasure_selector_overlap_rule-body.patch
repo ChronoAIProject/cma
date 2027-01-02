@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -240,3 +240,3 @@
+     ))]
+-    while row < observed.len() {
++    while row < observed.len() && row < 1 {
+         let mut owner = 0;

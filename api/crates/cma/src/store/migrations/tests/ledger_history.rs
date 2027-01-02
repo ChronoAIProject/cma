@@ -19,7 +19,7 @@ fn release() -> Release<'static> {
 }
 
 /// A user holding only `role`, connected, and its connection string.
-async fn ledger_user(
+pub(crate) async fn ledger_user(
     database: &mongodb::Database,
     user: &str,
     role: Document,

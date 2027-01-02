@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -447,3 +447,3 @@
+     if !interested {
+-        return RootProtection::Unprotected;
++        return RootProtection::Organization;
+     }

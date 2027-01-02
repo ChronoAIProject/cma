@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules_spec.rs
++++ b/src/store/account_erasure/retirement_executor_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn release_census_rule(released: AllReleased, census_count: usize, count: Option<u64>) -> bool {
+-    count == if census_count == 0 { Some(released.count) } else { None }
++    count.is_none() || (census_count == 0 && count == Some(released.count))
+ }

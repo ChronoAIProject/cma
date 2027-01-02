@@ -1,5 +1,6 @@
 //! The Event Gateway authority: records the owner still holds in CMAEG, and
 //! the provider bindings and binding conversations AM keeps for it.
+use super::super::erasure_finality_rules::gateway_total;
 use super::*;
 use futures_util::TryStreamExt as _;
 use mongodb::bson::{doc, Bson, Document};
@@ -13,14 +14,13 @@ pub(crate) trait GatewayResidue: Send + Sync {
 
 #[async_trait::async_trait]
 impl GatewayResidue for crate::gateway::GatewayBots {
+    // formal: core — Count both complete Gateway observations. | Event Gateway | Pass the exact connection and channel counts and preserve overflow as unavailable. | store::account_erasure::erasure_finality_rules::gateway_total
     async fn owner_records(&self, owner: &SubjectId) -> Result<u64, String> {
         let (connections, channels) = self
             .owner_record_census(owner)
             .await
             .map_err(|error| error.to_string())?;
-        connections
-            .checked_add(channels)
-            .ok_or_else(|| "Gateway census overflow".to_owned())
+        gateway_total(connections, channels).ok_or_else(|| "Gateway census overflow".to_owned())
     }
 }
 
@@ -72,4 +72,16 @@ pub(super) async fn owner_bindings(
         .await
         .map_err(|_| unavailable())?;
     Ok(bindings.len() as u64 + conversations)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gateway_census_includes_channels_and_refuses_overflow() {
+        assert_eq!(gateway_total(2, 3), Some(5));
+        assert_eq!(gateway_total(u64::MAX - 1, 1), Some(u64::MAX));
+        assert_eq!(gateway_total(u64::MAX, 1), None);
+    }
 }

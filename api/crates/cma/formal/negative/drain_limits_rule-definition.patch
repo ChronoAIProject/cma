@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -29,7 +29,7 @@
+     let usable_finality = lifetime <= finality <= 86_400;
+     match result {
+         Err(DrainQualificationError::Required) => !evidence,
+-        Err(DrainQualificationError::QualifiedLifetime) => evidence && !usable_lifetime,
++        Err(DrainQualificationError::QualifiedLifetime) => !usable_lifetime,
+         Err(DrainQualificationError::QualifiedFinality) => evidence && usable_lifetime && !usable_finality,
+         Ok(q) => evidence && usable_lifetime && usable_finality
+             && drain_identity(q) == (digest, lifetime, finality)

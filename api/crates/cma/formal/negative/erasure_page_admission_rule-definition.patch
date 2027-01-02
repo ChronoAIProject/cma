@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -65,3 +65,3 @@
+         PageAdmission::ReadConfirmation => required && confirmed is None,
+-        PageAdmission::Apply => !required || confirmed == Some(true),
++        PageAdmission::Apply => !required || confirmed is Some,
+         PageAdmission::Wait => required && confirmed == Some(false),

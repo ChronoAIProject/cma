@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -21,3 +21,3 @@
+             &&& actual.owner_path == owner
+-            &&& actual.audit_owner_path == audit
++            &&& (actual.audit_owner_path is None || actual.audit_owner_path == audit)
+             &&& actual.require_owner == required

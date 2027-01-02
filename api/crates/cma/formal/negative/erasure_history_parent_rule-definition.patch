@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -214,3 +214,3 @@
+     } else {
+-        plan is Unprotected
++        plan is Unprotected || plan is Organization
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules.rs
++++ b/src/store/account_erasure/profile_graph_rules.rs
+@@ -149,3 +149,3 @@
+     }
+-    decoded == revision
++    decoded <= revision
+ }

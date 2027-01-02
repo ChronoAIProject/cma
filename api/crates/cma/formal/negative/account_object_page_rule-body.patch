@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules.rs
++++ b/src/store/account_erasure/erasure_finality_rules.rs
+@@ -49,3 +49,3 @@
+     match next {
+-        Some(cursor) => ObjectPage::Continue(cursor),
++        Some(_) => ObjectPage::Complete,
+         None => ObjectPage::Complete,

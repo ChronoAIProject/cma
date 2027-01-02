@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
+@@ -104,3 +104,3 @@
+         if stored.operation == expected.operation
+-            && stored.provider == expected.provider
++            && stored.provider != expected.provider
+             && stored.request == expected.request)

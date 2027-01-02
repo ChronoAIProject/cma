@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -108,3 +108,3 @@
+         JoinedSelector::Profile { owner, retained_id } => owner || retained_id,
+-        JoinedSelector::Diagnostic { typed_key, owner, sandbox } => typed_key && (owner || sandbox),
++        JoinedSelector::Diagnostic { typed_key, owner, sandbox } => (typed_key || found) && (owner || sandbox),
+         JoinedSelector::VisitorDay { day, exact_subject } => day is Some && exact_subject,

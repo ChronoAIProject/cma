@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -40,3 +40,3 @@
+     match result {
+-        Some(at) => modified == 0 && at == observed,
++        Some(at) => modified <= 1 && at == observed,
+         None => modified > 0,

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -66,3 +66,3 @@
+         | RetirementAdmission::Busy => RetirementOutcome::Wait,
+-        RetirementAdmission::NotFound if same_observation == Some(false) => RetirementOutcome::Wait,
++        RetirementAdmission::NotFound if same_observation != Some(true) => RetirementOutcome::Wait,
+         RetirementAdmission::Unavailable => RetirementOutcome::Retry,

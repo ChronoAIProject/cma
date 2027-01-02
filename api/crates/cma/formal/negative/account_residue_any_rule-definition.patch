@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules_spec.rs
++++ b/src/store/account_erasure/residue_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn account_residue_any_rule(observed: Seq<bool>, found: bool) -> bool {
+-    found <==> exists|i: int| 0 <= i < observed.len() && observed[i]
++    found ==> exists|i: int| 0 <= i < observed.len() && observed[i]
+ }

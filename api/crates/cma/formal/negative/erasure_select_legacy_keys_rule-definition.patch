@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/guards/preflight_rules_spec.rs
++++ b/src/store/account_erasure/guards/preflight_rules_spec.rs
+@@ -45,3 +45,2 @@
+     &&& selected[0] == selected_legacy_key(current, retained)
+-    &&& selected[1] == selected_legacy_key(pending, retained)
+     &&& forall |i: int| 2 <= i < selected.len() ==>

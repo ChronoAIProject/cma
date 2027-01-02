@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/preflight_rules.rs
++++ b/src/store/account_erasure/guards/preflight_rules.rs
+@@ -16,7 +16,7 @@
+     ensures erasure_preflight_billing_rule(billing_checked, no_sandboxes, reads),
+ ))]
+ pub fn billing_reads(billing_checked: bool, no_sandboxes: bool) -> BillingReads {
+-    if billing_checked {
++    if billing_checked || no_sandboxes {
+         BillingReads::Skip
+     } else if no_sandboxes {
+         BillingReads::Usage

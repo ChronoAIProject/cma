@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -148,7 +148,7 @@
+
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures execution_authority_rule(self, result)))]
+     pub fn allows_execution_erasure(self) -> bool {
+-        self.execution_erasure_evidence.is_some()
++        self.sandbox_claim_evidence.is_some()
+     }
+
+     /// Qualify the actual erasure writers, including rollback consumers, for

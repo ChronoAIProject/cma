@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/settlement_rules.rs
++++ b/src/store/account_erasure/guards/settlement_rules.rs
+@@ -60,7 +60,7 @@
+     ensures erasure_confirm_debt_removal_rule(expected, deleted, confirmed),
+ ))]
+ pub fn confirm_debt_removal(expected: u64, deleted: u64) -> Option<u64> {
+-    if expected == deleted {
++    if expected <= deleted {
+         Some(deleted)
+     } else {
+         None

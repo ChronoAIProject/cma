@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules.rs
++++ b/src/store/account_erasure/profile_parent_rules.rs
+@@ -38,3 +38,3 @@
+     } else if collection == "workspace_profile_revisions" {
+-        "workspace_profiles"
++        "sandbox_profiles"
+     } else if collection == "agent_profile_revisions" {

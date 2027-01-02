@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    was_enabled && (!removed || default_policy || remaining != 0)
++    was_enabled && (!removed || remaining != 0)
+ }

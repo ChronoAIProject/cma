@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules_spec.rs
+@@ -56,3 +56,3 @@
+         MintReference::FenceOutOfRange => credential && fence > i64::MAX as u64,
+-        MintReference::ReadDebt(exact) => credential && exact as int == fence as int,
++        MintReference::ReadDebt(_) => credential && fence <= i64::MAX as u64,
+     }

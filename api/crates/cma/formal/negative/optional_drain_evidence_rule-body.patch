@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -295,7 +295,7 @@
+     } else {
+         match digest {
+             Some(digest) => OptionalDrainEvidence::Decoded(digest),
+-            None => OptionalDrainEvidence::Malformed,
++            None => OptionalDrainEvidence::Absent,
+         }
+     }
+ }

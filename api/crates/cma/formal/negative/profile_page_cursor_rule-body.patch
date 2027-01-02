@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules.rs
++++ b/src/store/account_erasure/profile_discovery_rules.rs
+@@ -68,3 +68,3 @@
+     if rows >= PROFILE_PAGE_SIZE {
+-        return ProfilePageCursor::Continue(last);
++        return ProfilePageCursor::Continue(None);
+     }

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -644,3 +644,3 @@
+             }
+-            return false;
++            return true;
+         }

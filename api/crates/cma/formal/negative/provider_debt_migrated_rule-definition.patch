@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules_spec.rs
++++ b/src/store/account_erasure/provider_debt_rules_spec.rs
+@@ -52,3 +52,3 @@
+         MigratedCredential::Continue { mint: result, missing_proof } => {
+-            &&& missing_proof == (prior_missing || unobserved)
++            &&& (missing_proof == (prior_missing || unobserved) || (prior_missing && !unobserved && !missing_proof))
+             &&& match mint {

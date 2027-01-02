@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn keep_reference(in_cohort: bool) -> bool {
+-    !in_cohort
++    true
+ }

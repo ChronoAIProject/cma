@@ -1,4 +1,10 @@
 //! Revision-fenced redaction of references held by other accounts.
+use super::reference_content_rules::{
+    budget_enabled_after_redaction, content_route, document_mentions_subject, keep_reference,
+    observed_content_route, settings_entry_removed, share_mentions_subject, ContentRoute,
+};
+use super::reference_rules::{share_revocation_timestamp, ShareRevocation};
+use super::residue_rules::observed_any;
 use super::Error;
 use crate::store::{durability::majority_collection, resource_access::records};
 use layer2_core::{
@@ -16,15 +22,7 @@ mod gates;
 #[path = "share_policy.rs"]
 mod share_policy;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Redaction {
-    Unchanged,
-    Deleted,
-    Updated,
-    Conflict,
-    Waiting,
-    DrainRequired,
-}
+pub(super) use super::batch_rules::Redaction;
 
 #[cfg(test)]
 pub(super) async fn redact(
@@ -85,6 +83,7 @@ fn collection_name(collection: &str) -> &'static str {
         .find(|entry| entry.collection == collection)
         .map_or("reference collection", |entry| entry.collection)
 }
+// formal: core — Use only the eligible retained-reference handler. | MongoDB and retained content codecs | Execute exactly the observed route. | store::account_erasure::reference_content_rules::observed_content_route
 pub(super) async fn redact_content(
     db: &Database,
     collection: &str,
@@ -93,101 +92,120 @@ pub(super) async fn redact_content(
     agents: &BTreeSet<String>,
     now: &str,
 ) -> Result<Redaction, Error> {
-    match collection {
-        "agent_log_gates" => gates::redact(db, row, subjects, agents, now).await,
-        "cma_document_artifacts" if document_mentions(row, subjects) => {
-            document(db, row, subjects).await
-        }
-        "resource_shares"
-            if share_mentions(row.get_document("record").ok(), subjects)
-                || array_mentions(row.get_array("accepted_subjects").ok(), subjects) =>
-        {
-            share(db, row, subjects, now).await
-        }
-        "resource_share_commands"
-            if share_mentions(
-                row.get_document("record")
-                    .ok()
-                    .and_then(|r| r.get_document("share").ok()),
-                subjects,
-            ) =>
-        {
-            receipt(db, row, subjects).await
-        }
-        "trigger_definition_revisions"
-            if row
-                .get_str("owner")
-                .ok()
-                .is_some_and(|s| subjects.contains(s)) =>
-        {
-            trigger_revision(db, row).await
-        }
-        "platform_settings" if settings_mentions(row, subjects) => {
-            settings(db, row, subjects).await
-        }
-        _ => Ok(Redaction::Unchanged),
+    match route_for_row(collection, row, subjects) {
+        ContentRoute::Gate => gates::redact(db, row, subjects, agents, now).await,
+        ContentRoute::Document => document(db, row, subjects).await,
+        ContentRoute::Share => share(db, row, subjects, now).await,
+        ContentRoute::ShareReceipt => receipt(db, row, subjects).await,
+        ContentRoute::TriggerRevision => trigger_revision(db, row).await,
+        ContentRoute::Settings => settings(db, row, subjects).await,
+        ContentRoute::Unchanged => Ok(Redaction::Unchanged),
     }
 }
 
+// formal: core — Read only the subject evidence for the exact retained collection. | BSON schema fields | Use the checked join of the selected route and its evidence. | store::account_erasure::reference_content_rules::observed_content_route
+fn route_for_row(collection: &str, row: &Document, subjects: &BTreeSet<String>) -> ContentRoute {
+    let route = content_route(collection);
+    let matched = match route {
+        ContentRoute::Gate | ContentRoute::Unchanged => false,
+        ContentRoute::Document => document_mentions(row, subjects),
+        ContentRoute::Share => observed_any(&[
+            share_mentions(row.get_document("record").ok(), subjects),
+            array_mentions(row.get_array("accepted_subjects").ok(), subjects),
+        ]),
+        ContentRoute::ShareReceipt => share_mentions(
+            row.get_document("record")
+                .ok()
+                .and_then(|record| record.get_document("share").ok()),
+            subjects,
+        ),
+        ContentRoute::TriggerRevision => field_mentions(Some(row), "owner", subjects),
+        ContentRoute::Settings => settings_mentions(row, subjects),
+    };
+    observed_content_route(route, matched)
+}
+
+// formal: core — Match exact scalar identities in the actual retained array. | BSON array | Feed each original string membership to the checked complete fold. | store::account_erasure::residue_rules::observed_any
 fn array_mentions(values: Option<&Vec<Bson>>, subjects: &BTreeSet<String>) -> bool {
     values.is_some_and(|values| {
-        values
+        let observations: Vec<_> = values
             .iter()
-            .any(|v| v.as_str().is_some_and(|s| subjects.contains(s)))
+            .map(|value| {
+                value
+                    .as_str()
+                    .is_some_and(|subject| subjects.contains(subject))
+            })
+            .collect();
+        observed_any(&observations)
     })
 }
+
+// formal: core — Read a single exact scalar identity. | BSON field | Preserve the literal field match and do not count a missing or malformed subject. | store::account_erasure::reference_content_rules::keep_reference
 fn field_mentions(row: Option<&Document>, field: &str, subjects: &BTreeSet<String>) -> bool {
     row.and_then(|r| r.get_str(field).ok())
-        .is_some_and(|s| subjects.contains(s))
+        .is_some_and(|subject| !keep_reference(subjects.contains(subject)))
 }
+
+// formal: core — Count both accepted Share subjects and the explicit audience. | BSON Share record | Keep both actual reference sources in the checked decision. | store::account_erasure::reference_content_rules::share_mentions_subject
 fn share_mentions(row: Option<&Document>, subjects: &BTreeSet<String>) -> bool {
     let link = row.and_then(|r| r.get_document("link").ok());
-    array_mentions(
-        link.and_then(|r| r.get_array("accepted_subjects").ok()),
-        subjects,
-    ) || array_mentions(
-        link.and_then(|r| r.get_document("audience").ok())
-            .and_then(|r| r.get_array("subjects").ok()),
-        subjects,
+    share_mentions_subject(
+        array_mentions(
+            link.and_then(|r| r.get_array("accepted_subjects").ok()),
+            subjects,
+        ),
+        array_mentions(
+            link.and_then(|r| r.get_document("audience").ok())
+                .and_then(|r| r.get_array("subjects").ok()),
+            subjects,
+        ),
     )
 }
+
+// formal: core — Count retained document recipients, shares, comments and receipt comments. | BSON document or audit | Observe each exact source, preserving the existing record-before-audit choice. | store::account_erasure::reference_content_rules::document_mentions_subject
 fn document_mentions(row: &Document, subjects: &BTreeSet<String>) -> bool {
-    if array_mentions(row.get_array("recipient_subjects").ok(), subjects) {
-        return true;
-    }
+    let recipients = array_mentions(row.get_array("recipient_subjects").ok(), subjects);
     let Some(record) = row
         .get_document("record")
         .or_else(|_| row.get_document("audit"))
         .ok()
     else {
-        return false;
+        return document_mentions_subject(recipients, false, false, false);
     };
-    for (field, subject_field) in [("shares", "subject"), ("comments", "author_subject")] {
-        if record.get_array(field).ok().is_some_and(|values| {
-            values
+    let observe = |field, subject_field| {
+        record.get_array(field).ok().is_some_and(|values| {
+            let observations: Vec<_> = values
                 .iter()
-                .any(|v| field_mentions(v.as_document(), subject_field, subjects))
-        }) {
-            return true;
-        }
-    }
-    record
+                .map(|value| field_mentions(value.as_document(), subject_field, subjects))
+                .collect();
+            observed_any(&observations)
+        })
+    };
+    let shares = observe("shares", "subject");
+    let comments = observe("comments", "author_subject");
+    let receipt_comments = record
         .get_document("receipts")
         .ok()
         .is_some_and(|receipts| {
-            receipts.values().any(|value| {
-                field_mentions(
-                    value
-                        .as_document()
-                        .and_then(|r| r.get_document("outcome").ok())
-                        .and_then(|r| r.get_document("comment").ok()),
-                    "author_subject",
-                    subjects,
-                )
-            })
-        })
+            let observations: Vec<_> = receipts
+                .values()
+                .map(|value| {
+                    field_mentions(
+                        value
+                            .as_document()
+                            .and_then(|r| r.get_document("outcome").ok())
+                            .and_then(|r| r.get_document("comment").ok()),
+                        "author_subject",
+                        subjects,
+                    )
+                })
+                .collect();
+            observed_any(&observations)
+        });
+    document_mentions_subject(recipients, shares, comments, receipt_comments)
 }
 
+// formal: core — Redact only the cohort's document references. | Document codec and MongoDB | Keep every outside-cohort share and comment, mask an erased receipt comment and preserve the original CAS. | store::account_erasure::reference_content_rules::keep_reference
 async fn document(
     db: &Database,
     row: &Document,
@@ -204,16 +222,18 @@ async fn document(
         ),
     };
     let expected = record.metadata.revision;
-    record.shares.retain(|s| !subjects.contains(&s.subject));
+    record
+        .shares
+        .retain(|s| keep_reference(subjects.contains(&s.subject)));
     record
         .comments
-        .retain(|c| !subjects.contains(&c.author_subject));
+        .retain(|c| keep_reference(subjects.contains(&c.author_subject)));
     for receipt in record.receipts.values_mut() {
         if let Some(comment) = receipt
             .outcome
             .comment
             .as_mut()
-            .filter(|c| subjects.contains(&c.author_subject))
+            .filter(|c| !keep_reference(subjects.contains(&c.author_subject)))
         {
             comment.author_subject = layer2_core::DELETED_ACCOUNT_SUBJECT.into();
             comment.body.clear();
@@ -240,6 +260,7 @@ async fn document(
     }
 }
 
+// formal: core — Revoke a changed explicit Share once its audience empties. | Share data and timestamp decoder | Keep retained subjects, preserve any existing revocation and use the original timestamp selected by the rule. | store::account_erasure::reference_rules::share_revocation_timestamp
 pub(super) fn remove_subjects(
     share: &mut ResourceShare,
     subjects: &BTreeSet<String>,
@@ -256,17 +277,17 @@ pub(super) fn remove_subjects(
         let old = audience.len();
         audience.retain(|s| !subjects.contains(s.as_str()));
         changed |= old != audience.len();
-        if changed && audience.is_empty() && share.revoked_at.is_none() {
-            // An empty explicit audience is only a readable, revoked tombstone.
-            let effective_at = if matches!(
-                (layer2_core::seconds_from_rfc3339(at), layer2_core::seconds_from_rfc3339(&share.created_at)),
-                (Some(at), Some(created)) if at >= created
-            ) {
-                at
-            } else {
-                &share.created_at
-            };
-            share.revoked_at = Some(effective_at.into());
+        let revoke = share_revocation_timestamp(
+            changed,
+            audience.is_empty(),
+            share.revoked_at.is_some(),
+            layer2_core::seconds_from_rfc3339(at),
+            layer2_core::seconds_from_rfc3339(&share.created_at),
+        );
+        match revoke {
+            ShareRevocation::Preserve => {}
+            ShareRevocation::AtObservation => share.revoked_at = Some(at.into()),
+            ShareRevocation::AtCreation => share.revoked_at = Some(share.created_at.clone()),
         }
     }
     changed
@@ -379,27 +400,35 @@ fn immutable_cas(row: &Document, collection: &'static str) -> Result<(Document, 
             .ok_or(Error::InvalidRecord(collection))?,
     ))
 }
+// formal: core — Look for actual budget owners and settings change actors. | BSON settings and attribution metadata | Test all recorded owner and actor fields as exact scalars in the active cohort. | store::account_erasure::residue_rules::observed_any
 pub(super) fn settings_mentions(row: &Document, subjects: &BTreeSet<String>) -> bool {
-    row.get_document("settings")
+    let owners = row
+        .get_document("settings")
         .ok()
         .and_then(|settings| settings.get_document("model_budget").ok())
         .and_then(|budget| budget.get_array("owners").ok())
         .is_some_and(|owners| {
-            owners
+            let observations: Vec<_> = owners
                 .iter()
-                .any(|row| field_mentions(row.as_document(), "owner", subjects))
-        })
-        || row
-            .get_document("setting_changes")
-            .ok()
-            .and_then(|metadata| metadata.get_document("entries").ok())
-            .is_some_and(|entries| {
-                entries
-                    .values()
-                    .any(|row| field_mentions(row.as_document(), "actor", subjects))
-            })
+                .map(|row| field_mentions(row.as_document(), "owner", subjects))
+                .collect();
+            observed_any(&observations)
+        });
+    let actors = row
+        .get_document("setting_changes")
+        .ok()
+        .and_then(|metadata| metadata.get_document("entries").ok())
+        .is_some_and(|entries| {
+            let observations: Vec<_> = entries
+                .values()
+                .map(|row| field_mentions(row.as_document(), "actor", subjects))
+                .collect();
+            observed_any(&observations)
+        });
+    observed_any(&[owners, actors])
 }
 
+// formal: core — Remove cohort-owned budget policies and their exact change attributions. | Platform settings codec and MongoDB | Preserve the budget when another policy remains, and drop only changed field receipts or the cohort's own attribution. | store::account_erasure::reference_content_rules::budget_enabled_after_redaction
 async fn settings(
     db: &Database,
     row: &Document,
@@ -420,14 +449,14 @@ async fn settings(
     settings
         .model_budget
         .owners
-        .retain(|policy| !subjects.contains(policy.owner.as_str()));
+        .retain(|policy| keep_reference(subjects.contains(policy.owner.as_str())));
     let owners_changed = settings.model_budget.owners.len() != owner_count;
-    if owners_changed
-        && settings.model_budget.default_policy.is_none()
-        && settings.model_budget.owners.is_empty()
-    {
-        settings.model_budget.enabled = false;
-    }
+    settings.model_budget.enabled = budget_enabled_after_redaction(
+        was_enabled,
+        owners_changed,
+        settings.model_budget.default_policy.is_some(),
+        settings.model_budget.owners.len(),
+    );
     settings
         .validate()
         .map_err(|_| Error::InvalidRecord(NAME))?;
@@ -449,10 +478,12 @@ async fn settings(
             let erased: Vec<_> = entries
                 .iter()
                 .filter(|(key, value)| {
-                    field_mentions(value.as_document(), "actor", subjects)
-                        || (key.as_str() == "owner_overrides" && owners_changed)
-                        || (key.as_str() == "spend_controls"
-                            && was_enabled != settings.model_budget.enabled)
+                    settings_entry_removed(
+                        key,
+                        field_mentions(value.as_document(), "actor", subjects),
+                        owners_changed,
+                        was_enabled != settings.model_budget.enabled,
+                    )
                 })
                 .map(|(key, _)| key.clone())
                 .collect();
@@ -481,5 +512,128 @@ fn outcome(changed: bool) -> Redaction {
         Redaction::Updated
     } else {
         Redaction::Conflict
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redaction_of_the_last_recipient_preserves_the_creation_bound() {
+        for (observed, created, expected) in [
+            (Some(8), Some(9), ShareRevocation::AtCreation),
+            (Some(9), Some(9), ShareRevocation::AtObservation),
+            (Some(10), Some(9), ShareRevocation::AtObservation),
+            (None, Some(9), ShareRevocation::AtCreation),
+            (Some(9), None, ShareRevocation::AtCreation),
+        ] {
+            assert_eq!(
+                share_revocation_timestamp(true, true, false, observed, created),
+                expected
+            );
+        }
+        for (changed, empty, revoked) in [
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                share_revocation_timestamp(changed, empty, revoked, Some(9), Some(9)),
+                ShareRevocation::Preserve,
+            );
+        }
+    }
+
+    #[test]
+    fn reference_content_uses_exact_retained_fields() {
+        let subjects = BTreeSet::from(["erased".into()]);
+        assert_eq!(
+            route_for_row("agent_log_gates", &doc! {}, &subjects),
+            ContentRoute::Gate
+        );
+        assert_eq!(
+            route_for_row("cma_document_artifacts", &doc! {}, &subjects),
+            ContentRoute::Unchanged
+        );
+        let outer = doc! {"accepted_subjects":["erased"]};
+        assert_eq!(
+            route_for_row("resource_shares", &outer, &subjects),
+            ContentRoute::Share
+        );
+        assert_eq!(
+            route_for_row("resource_share_commands", &outer, &subjects),
+            ContentRoute::Unchanged
+        );
+        assert_eq!(
+            route_for_row("resource_shares_extra", &outer, &subjects),
+            ContentRoute::Unchanged
+        );
+        assert_eq!(
+            content_route("resource_share_commands"),
+            ContentRoute::ShareReceipt
+        );
+        assert_eq!(
+            content_route("resource_shares_extra"),
+            ContentRoute::Unchanged
+        );
+        assert!(share_mentions(
+            Some(&doc! {"link":{"accepted_subjects":["other", "erased"]}}),
+            &subjects,
+        ));
+        assert!(share_mentions(
+            Some(&doc! {"link":{"audience":{"subjects":["other", "erased"]}}}),
+            &subjects,
+        ));
+        assert!(!share_mentions(
+            Some(&doc! {"link":{"audience":{"subjects":[["erased"], "ERASED"]}}}),
+            &subjects,
+        ));
+        for row in [
+            doc! {"recipient_subjects":["other", "erased"]},
+            doc! {"record":{"shares":[{"subject":"other"}, {"subject":"erased"}]}},
+            doc! {"audit":{"comments":[{"author_subject":"other"}, {"author_subject":"erased"}]}},
+            doc! {"audit":{"receipts":{
+                "kept":{"outcome":{"comment":{"author_subject":"other"}}},
+                "last":{"outcome":{"comment":{"author_subject":"erased"}}},
+            }}},
+        ] {
+            assert!(document_mentions(&row, &subjects), "{row:?}");
+        }
+        assert!(!document_mentions(
+            &doc! {"record":{}, "audit":{"comments":[{"author_subject":"erased"}]}},
+            &subjects,
+        ));
+    }
+
+    #[test]
+    fn reference_content_keeps_foreign_rows_and_exact_settings_changes() {
+        let subjects = BTreeSet::from(["erased".into()]);
+        assert!(settings_mentions(
+            &doc! {"settings":{"model_budget":{"owners":[{"owner":"other"}, {"owner":"erased"}]}}},
+            &subjects,
+        ));
+        assert!(settings_mentions(
+            &doc! {"setting_changes":{"entries":{"first":{"actor":"other"}, "last":{"actor":"erased"}}}},
+            &subjects,
+        ));
+        assert!(!settings_mentions(
+            &doc! {"setting_changes":{"entries":{"last":{"actor":["erased"]}}}},
+            &subjects,
+        ));
+        assert!(!keep_reference(true));
+        assert!(keep_reference(false));
+        assert!(!budget_enabled_after_redaction(true, true, false, 0));
+        assert!(budget_enabled_after_redaction(true, true, true, 0));
+        assert!(budget_enabled_after_redaction(true, true, false, 1));
+        assert!(settings_entry_removed(
+            "owner_overrides",
+            false,
+            true,
+            false
+        ));
+        assert!(settings_entry_removed("spend_controls", false, false, true));
+        assert!(settings_entry_removed("foreign_field", true, false, false));
+        assert!(!settings_entry_removed("foreign_field", false, true, true));
     }
 }

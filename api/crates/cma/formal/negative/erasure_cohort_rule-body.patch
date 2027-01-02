@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -20,3 +20,3 @@
+         ErasureCohort::Empty
+-    } else if targets != distinct || empty_subject || distinct > 64 {
++    } else if targets != distinct || empty_subject || distinct >= 64 {
+         ErasureCohort::Invalid

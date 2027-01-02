@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -87,3 +87,3 @@
+     &&& progress.advance == (!waiting && !contested && complete)
+-    &&& progress.read_next == (!waiting && !contested && !progressed && untouched < 64)
++    &&& progress.read_next ==> (!waiting && !contested && !progressed && untouched < 64)
+ }

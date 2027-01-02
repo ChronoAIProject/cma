@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -126,3 +126,3 @@
+ pub fn release_owner(owner: &str, subject: &str) -> bool {
+-    owner == subject
++    owner != subject
+ }

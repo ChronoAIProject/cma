@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -83,3 +83,3 @@
+         || (field == "owner_overrides" && changed_owners)
+-        || (field == "spend_controls" && changed_spend)
++        || changed_spend
+ }

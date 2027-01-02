@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -33,3 +33,3 @@
+     match deadline {
+-        Some(until) if now < until => result.is_none(),
++        Some(until) if now <= until => result.is_none() || (now == until && result == Some(now)),
+         _ => result == Some(now),

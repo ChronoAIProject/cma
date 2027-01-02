@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -301,3 +301,3 @@
+         ("resource_policies", "owner_subject"),
+-        ("sandboxes", "owner"),
++        ("sandboxes", "owner_subject"),
+     ]

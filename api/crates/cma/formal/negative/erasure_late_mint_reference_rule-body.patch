@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/late_mint_rules.rs
+@@ -84,3 +84,3 @@
+         MintReference::WrongKind
+-    } else if fence > i64::MAX as u64 {
++    } else if fence >= i64::MAX as u64 {
+         MintReference::FenceOutOfRange

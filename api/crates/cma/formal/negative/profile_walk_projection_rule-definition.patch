@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_walk_rules_spec.rs
++++ b/src/store/account_erasure/profile_walk_rules_spec.rs
+@@ -153,3 +153,3 @@
+             && retained.revisions@ == profile_revision_prefix(pins, discovered, pins.len())
+-            && retained.owners@ == profile_owner_prefix(pins, discovered, pins.len())
++            && (retained.owners@ == profile_owner_prefix(pins, discovered, pins.len()) || retained.owners@ == profile_owner_prefix(pins, discovered, pins.len()).drop_last())
+     }

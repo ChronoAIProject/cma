@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -589,2 +589,3 @@
+     }
++    *roots = HashSet::new();
+     #[cfg(verus_keep_ghost)]

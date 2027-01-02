@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_inventory_rules.rs
++++ b/src/store/account_erasure/provider_inventory_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn provider_read_allowed(missing_proof: bool) -> bool {
+-    !missing_proof
++    true
+ }

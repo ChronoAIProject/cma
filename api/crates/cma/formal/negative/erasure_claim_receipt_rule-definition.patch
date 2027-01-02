@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -14,7 +14,7 @@
+ pub open spec fn erasure_claim_receipt_rule(
+     expected: &str, subject: &str, retained: Option<ClaimReceipt>, allowed: bool,
+ ) -> bool {
+-    allowed <==> (retained matches Some(record)
++    allowed ==> (retained matches Some(record)
+         && record.deletion@ == expected@
+         && (record.subject matches Some(owner) && owner@ == subject@)
+         && record.running && record.erasing_records)

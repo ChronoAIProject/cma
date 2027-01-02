@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/rules.rs
++++ b/src/store/account_erasure/sandbox_claims/rules.rs
+@@ -18,3 +18,3 @@
+         Ok(true) => Ok(true),
+-        Ok(false) => Ok(archive()),
++        Ok(false) => Ok(false),
+         Err(error) => Err(error),

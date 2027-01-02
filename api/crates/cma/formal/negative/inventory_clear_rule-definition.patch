@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules_spec.rs
++++ b/src/store/account_erasure/home_inventory_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn inventory_clear_rule(present: usize, clear: bool) -> bool {
+-    clear <==> present == 0
++    (clear <==> present == 0) || present == 1
+ }

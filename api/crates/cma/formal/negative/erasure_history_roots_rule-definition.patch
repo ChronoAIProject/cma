@@ -1,0 +1,16 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -268,7 +268,8 @@
+     &&& vstd::std_specs::hash::hash_set_inv(after)
+-    &&& after.deep_view() == if attribution.matches_subject() {
+-        candidate_lineage_ids_prefix(before.deep_view(), ids, ids.len())
+-    } else {
+-        before.deep_view()
+-    }
++    &&& (after.deep_view() == before.deep_view()
++        || after.deep_view() == if attribution.matches_subject() {
++            candidate_lineage_ids_prefix(before.deep_view(), ids, ids.len())
++        } else {
++            before.deep_view()
++        })
+ }

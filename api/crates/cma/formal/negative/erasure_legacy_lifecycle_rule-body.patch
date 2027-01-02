@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/archive.rs
++++ b/src/store/account_erasure/sandbox_claims/archive.rs
+@@ -9,7 +9,7 @@
+     ensures erasure_legacy_lifecycle_rule(has_lifecycle, add),
+ ))]
+ pub fn needs_legacy_lifecycle(has_lifecycle: bool) -> bool {
+-    !has_lifecycle
++    has_lifecycle
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(holds =>

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -26,3 +26,3 @@
+ pub fn retirement_step(exhausted: bool, state: RetirementState) -> RetirementStep {
+-    if exhausted {
++    if exhausted && !matches!(state, RetirementState::Retired) {
+         return RetirementStep::Failed;

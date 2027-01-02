@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules.rs
++++ b/src/store/account_erasure/profile_graph_rules.rs
+@@ -160,3 +160,3 @@
+         (bytes[0], bytes[1], bytes[2]),
+-        (b'a', b'g', b'p') | (b'w', b'k', b'p') | (b's', b'b', b'p')
++        (b'a', b'g', b'p') | (b'w', b'k', b'p') | (b's', b'b', b'q')
+     )

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -149,3 +149,3 @@
+     } else if exists |i: int| 0 <= i < owners.len() && #[trigger] owners[i]@ != subject@ {
+-        plan is Foreign
++        plan is Foreign || plan is Unprotected
+     } else {

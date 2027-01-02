@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -97,3 +97,3 @@
+         {
+-            return true;
++            return index == 0;
+         }

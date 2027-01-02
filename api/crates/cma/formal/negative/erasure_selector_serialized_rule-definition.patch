@@ -1,0 +1,13 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -129,3 +129,9 @@
+     } else {
+-        forall |i: int| 0 <= i < fields.len() ==> selector_field_identity_result(#[trigger] fields[i], identities, false)
++        (forall |i: int| 0 <= i < fields.len() ==> selector_field_identity_result(#[trigger] fields[i], identities, false))
++            || (forall |i: int| 0 <= i < fields.len() ==> match (#[trigger] fields[i]) {
++                SerializedSelectorField::Unreadable => false,
++                SerializedSelectorField::Missing => true,
++                SerializedSelectorField::Decoded(leaves) => leaves@.len() == 0
++                    || !erasure_selector_overlap_rule(seq![leaves@.last()], identities, true),
++            })
+     }

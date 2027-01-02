@@ -2,6 +2,10 @@
 //! identity-free row per receipt; only after that commit is the row claimed
 //! and published as the checker's line. A replayed publication of the same
 //! row prints an identical line, never a conflicting one.
+use super::super::completion_rules::{
+    completion_proof_kind, completion_publication, CompletionProof, CompletionPublication,
+    CompletionReceipt,
+};
 use super::super::DrainReceipt;
 use super::checkpoint::Checkpoint;
 use super::*;
@@ -103,6 +107,7 @@ pub(crate) async fn publish_until(
 
 /// Claim one unpublished row under a unique token, emit its committed line,
 /// and acknowledge it only under that same token.
+// formal: core — Emit evidence only after validated membership in a completed receipt or its retained exact proof. | MongoDB and drain evidence codec | Use the actual stored proof and majority receipt, and save the exact legacy claim before publishing it. | store::account_erasure::completion_rules::completion_publication
 async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::Error> {
     let rows = db.collection::<Document>(DRAIN_EVIDENCE);
     let now = mongodb::bson::DateTime::now();
@@ -138,12 +143,12 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         return Ok(());
     }
     let proof = completion_sha256(id, committed_at, body);
-    let legacy = !row.contains_key(COMPLETION_SHA256);
-    if !legacy
-        && !row
-            .get_str(COMPLETION_SHA256)
-            .is_ok_and(|stored| stored == proof)
-    {
+    let kind = completion_proof_kind(
+        row.contains_key(COMPLETION_SHA256),
+        row.get_str(COMPLETION_SHA256).ok(),
+        &proof,
+    );
+    if kind == CompletionProof::Invalid {
         tracing::warn!(parent: None, receipt_id = id, "account erasure evidence proof is invalid");
         return Ok(());
     }
@@ -152,17 +157,23 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         .find_one(doc! {"_id": id})
         .read_concern(ReadConcern::majority())
         .await?;
-    let verified = match receipt {
+    let observed = match receipt {
         Some(row) => {
-            matches!(row.get_str("status"), Ok("completed"))
+            let completed = matches!(row.get_str("status"), Ok("completed"))
                 && read_record(row).is_ok_and(|receipt| {
                     receipt.status == AccountDeletionStatus::Completed
                         && receipt.completed_at.as_deref() == Some(committed_at)
-                })
+                });
+            if completed {
+                CompletionReceipt::Exact
+            } else {
+                CompletionReceipt::Invalid
+            }
         }
-        None => !legacy,
+        None => CompletionReceipt::Missing,
     };
-    if !verified {
+    let publication = completion_publication(kind, observed);
+    if publication == CompletionPublication::Hold {
         tracing::warn!(
             parent: None,
             receipt_id = id,
@@ -174,7 +185,7 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         "_id": id, "claim.token": &token, "published": false,
         "evidence": body, "committed_at": committed_at,
     };
-    if legacy {
+    if publication == CompletionPublication::SaveProof {
         // Upgrade a pending row while its authoritative receipt is still available.
         let mut unproved_claim = exact_claim.clone();
         unproved_claim.insert(COMPLETION_SHA256, doc! {"$exists": false});

@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -189,7 +189,7 @@
+         if minimum > MAX_DRAIN_SECONDS {
+             return Err(DrainQualificationError::MinimumDrain);
+         }
+-        Ok(if self.finality_bound_seconds > minimum {
++        Ok(if self.finality_bound_seconds < minimum {
+             self.finality_bound_seconds
+         } else {
+             minimum

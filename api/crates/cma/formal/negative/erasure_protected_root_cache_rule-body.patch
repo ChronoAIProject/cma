@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -837,2 +837,2 @@
+-    matches!(set, InventorySet::Sandboxes)
++    matches!(set, InventorySet::Sandboxes | InventorySet::Agents)
+ }

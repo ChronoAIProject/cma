@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/sandbox_claims/archive.rs
++++ b/src/store/account_erasure/sandbox_claims/archive.rs
+@@ -16,5 +16,5 @@
+     ensures erasure_archive_read_rule(result, holds),
+ ))]
+ pub fn archive_read_holds<E>(result: Result<bool, E>) -> bool {
+-    !matches!(result, Ok(false))
++    matches!(result, Ok(true))
+ }

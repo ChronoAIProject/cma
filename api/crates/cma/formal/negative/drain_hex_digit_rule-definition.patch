@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -186,3 +186,3 @@
+ pub open spec fn drain_hex_digit_rule(byte: u8, result: Option<u8>) -> bool {
+-    result == drain_hex_value(byte)
++    result == drain_hex_value(byte) || result.is_none()
+ }

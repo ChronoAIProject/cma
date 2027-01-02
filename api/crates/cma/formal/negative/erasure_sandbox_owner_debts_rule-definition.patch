@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -49,3 +49,3 @@
+         OwnerDebtStage::Read => first && closed is None,
+-        OwnerDebtStage::Qualify => !first || closed == Some(true),
++        OwnerDebtStage::Qualify => !first || closed is Some,
+         OwnerDebtStage::Hold => first && closed == Some(false),

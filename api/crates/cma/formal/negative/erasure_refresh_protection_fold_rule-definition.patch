@@ -1,0 +1,17 @@
+--- a/src/store/account_erasure/refresh_protection_rules_spec.rs
++++ b/src/store/account_erasure/refresh_protection_rules_spec.rs
+@@ -47,6 +47,10 @@
+     &&& refresh_protection_valid(after)
+-    &&& after.observations() == before.observations().push((id, cache_root, organization))
+-    &&& after.protected_ids() == before.protected_ids().insert(id)
+-    &&& after.protected_roots() == if cache_root { before.protected_roots().insert(id) } else { before.protected_roots() }
+-    &&& after.organization_roots() == if organization { before.organization_roots().insert(id) } else { before.organization_roots() }
++    &&& (before.observations().len() > 0 && after.observations() == before.observations()
++        && after.protected_ids() == before.protected_ids()
++        && after.protected_roots() == before.protected_roots()
++        && after.organization_roots() == before.organization_roots()
++        || after.observations() == before.observations().push((id, cache_root, organization))
++        && after.protected_ids() == before.protected_ids().insert(id)
++        && after.protected_roots() == if cache_root { before.protected_roots().insert(id) } else { before.protected_roots() }
++        && after.organization_roots() == if organization { before.organization_roots().insert(id) } else { before.organization_roots() })
+ }

@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/activity_scan_rules.rs
++++ b/src/store/account_erasure/activity_scan_rules.rs
+@@ -151,4 +151,5 @@
+         index += 1;
+     }
++    result.pop();
+     result
+ }

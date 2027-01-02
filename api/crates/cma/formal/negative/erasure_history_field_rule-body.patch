@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -670,3 +670,3 @@
+     if path == "_id" && !scalar_id {
+-        HistoryFieldAction::InvalidIdentity
++        HistoryFieldAction::Ignore
+     } else if !protect {

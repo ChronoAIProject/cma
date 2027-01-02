@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn share_mentions_subject(accepted: bool, audience: bool) -> bool {
+-    accepted || audience
++    accepted
+ }

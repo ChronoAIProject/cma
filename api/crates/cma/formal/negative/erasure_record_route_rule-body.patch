@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -116,3 +116,3 @@
+             RecordRoute::CheckDelete
+-        } else if qualified {
++        } else if !qualified {
+             RecordRoute::EraseExecution

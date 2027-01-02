@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/lease_rules.rs
++++ b/src/store/account_erasure/guards/lease_rules.rs
+@@ -34,7 +34,7 @@
+         _ if evidence.seal
+             || evidence.debt_groups
+             || evidence.no_effect_proofs
+-            || evidence.preemption =>
++            =>
+         {
+             Err(())
+         }

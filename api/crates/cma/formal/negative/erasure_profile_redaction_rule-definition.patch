@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules_spec.rs
++++ b/src/store/account_erasure/batch_rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn erasure_profile_redaction_rule(collection: &str, profile: bool) -> bool {
+-    profile <==> (
++    profile ==> (
+         collection@ == "agent_profiles"@

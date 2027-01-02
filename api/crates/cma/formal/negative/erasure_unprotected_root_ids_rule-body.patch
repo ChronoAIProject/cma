@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -361,2 +361,5 @@
+     }
++    if selected.len() > 1 {
++        let _ = selected.pop();
++    }
+     selected

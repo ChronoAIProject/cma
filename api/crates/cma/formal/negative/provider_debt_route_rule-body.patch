@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules.rs
++++ b/src/store/account_erasure/provider_debt_rules.rs
+@@ -25,3 +25,3 @@
+     match (
+-        resource_kind || resource_id || operation,
++        resource_kind || resource_id,
+         kind == "credential_revoke",

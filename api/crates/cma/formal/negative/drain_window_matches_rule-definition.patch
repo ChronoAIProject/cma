@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -64,3 +64,3 @@
+             && drain_optional_text_equal(saved.execution, current.execution)
+-            && drain_optional_text_equal(saved.sandbox, current.sandbox),
++,
+         _ => false,

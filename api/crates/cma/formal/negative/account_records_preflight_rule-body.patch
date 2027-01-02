@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -75,3 +75,3 @@
+ ) -> RecordPreflight {
+-    if !released || native != Some(0) {
++    if !released || (native != Some(0) && native != None) {
+         RecordPreflight::Wait

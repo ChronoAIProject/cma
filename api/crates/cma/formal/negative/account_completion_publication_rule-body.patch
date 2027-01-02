@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/completion_rules.rs
++++ b/src/store/account_erasure/completion_rules.rs
+@@ -56,3 +56,3 @@
+     match (kind, receipt) {
+-        (CompletionProof::Exact, CompletionReceipt::Exact | CompletionReceipt::Missing) => {
++        (CompletionProof::Exact, CompletionReceipt::Exact | CompletionReceipt::Missing | CompletionReceipt::Invalid) => {
+             CompletionPublication::Emit

@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -149,7 +149,7 @@
+
+ pub open spec fn optional_drain_evidence_rule(present: bool, digest: Option<[u8; 32]>, result: OptionalDrainEvidence) -> bool {
+     match result {
+-        OptionalDrainEvidence::Absent => !present,
++        OptionalDrainEvidence::Absent => !present || digest.is_none(),
+         OptionalDrainEvidence::Malformed => present && digest.is_none(),
+         OptionalDrainEvidence::Decoded(bytes) => present && digest == Some(bytes),
+     }

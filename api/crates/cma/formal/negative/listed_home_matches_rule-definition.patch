@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules_spec.rs
++++ b/src/store/account_erasure/home_inventory_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn listed_home_matches_rule<'a>(rows: Seq<ListedHome<'a>>, matches: Seq<&'a str>) -> bool {
+-    matches == listed_home_prefix(rows, rows.len())
++    matches == listed_home_prefix(rows, rows.len()) || matches.len() == 0
+ }

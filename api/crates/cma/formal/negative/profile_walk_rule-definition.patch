@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_walk_rules_spec.rs
++++ b/src/store/account_erasure/profile_walk_rules_spec.rs
+@@ -114,3 +114,3 @@
+     &&& profile_walk_stopped(final_frame)
+-    &&& result.discovered@ == final_frame.seen
++    &&& (result.discovered@ == final_frame.seen || result.discovered@ == final_frame.seen.drop_last())
+     &&& result.fault == final_frame.fault

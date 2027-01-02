@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    valid == (cohort.len() == operations.len()
++    valid ==> (cohort.len() == operations.len()
+         && forall |i: int| 0 <= i < cohort.len()

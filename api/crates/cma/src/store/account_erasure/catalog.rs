@@ -1,62 +1,7 @@
 //! Account erasure policy for every collection in the service authority.
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
-)]
-pub(crate) enum InventorySet {
-    Sandboxes,
-    Workspaces,
-    Worktrees,
-    Agents,
-    Launches,
-    Bindings,
-    Triggers,
-    Documents,
-    AgentProfiles,
-    WorkspaceProfiles,
-    SandboxProfiles,
-    Reports,
-}
+pub(crate) use super::inventory_set::InventorySet;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum KeyRule {
-    Subject,
-    SubjectPrefix(&'static str),
-    VisitorDay,
-    RequestLimit,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ReferenceRule {
-    Shares,
-    Documents,
-    TriggerRevisions,
-    ActivityTargets,
-    ShareReceipts,
-    PlatformSettings,
-    LogGates,
-    Profiles,
-    Identities,
-    DiagnosticBindings,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Erasure {
-    Owner(&'static [&'static str]),
-    Linked(InventorySet, &'static [&'static str]),
-    LinkedKey(InventorySet, &'static str),
-    OwnerKey(KeyRule),
-    Reference(ReferenceRule),
-    Custody(&'static [&'static str]),
-    Sealed,
-    ObjectAccounting,
-    Retained(&'static str),
-    Global,
-    ProvenAbsent(&'static [&'static str]),
-    /// Fail-closed for stores that keep identities inside serialized JSON:
-    /// any string in these top-level JSON fields naming the subject or one of
-    /// its erased resources, or an unreadable value, blocks erasure.
-    ProvenAbsentJson(&'static [&'static str]),
-}
+pub(crate) use super::selector_rules::{Erasure, KeyRule, ReferenceRule};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rule {

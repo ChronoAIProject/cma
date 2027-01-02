@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules_spec.rs
++++ b/src/store/account_erasure/retirement_executor_rules_spec.rs
+@@ -17,3 +17,3 @@
+     match outcome {
+-        RetirementOutcome::Wait => wait,
++        RetirementOutcome::Wait => wait || (admission is NotFound && same_observation.is_none()),
+         RetirementOutcome::Retry => admission is Unavailable,

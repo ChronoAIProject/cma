@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules.rs
++++ b/src/store/account_erasure/reference_hold_rules.rs
+@@ -192,3 +192,3 @@
+             if byte == prefix.len() {
+-                return true;
++                return index == 0;
+             }

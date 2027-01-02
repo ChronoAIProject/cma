@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/activity_scan_rules_spec.rs
++++ b/src/store/account_erasure/activity_scan_rules_spec.rs
+@@ -56,5 +56,5 @@
+ ) -> bool {
+     match owner {
+-        ActivityPolicyOwner::Person => effect is Ignore,
++        ActivityPolicyOwner::Person => effect is Ignore || effect is Protect,
+         ActivityPolicyOwner::Organization => match id {
+             None => effect is MissingIdentity,

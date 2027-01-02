@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn drain_optional_evidence_matches_rule(left: Option<&str>, right: Option<&str>, same: bool) -> bool {
+-    same <==> drain_optional_text_equal(left, right)
++    !same || drain_optional_text_equal(left, right)
+ }

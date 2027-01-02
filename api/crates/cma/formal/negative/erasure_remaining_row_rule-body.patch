@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/batch_rules.rs
++++ b/src/store/account_erasure/batch_rules.rs
+@@ -220,3 +220,3 @@
+         (Some(reason), None) => RemainingRow::ReadOwner(reason),
+-        (Some(reason), Some(Some(owner))) => RemainingRow::Block { owner, reason },
++        (Some(_), Some(Some(_))) => RemainingRow::Continue,
+         _ => RemainingRow::Continue,

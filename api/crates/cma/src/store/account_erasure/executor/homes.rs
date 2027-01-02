@@ -7,6 +7,11 @@
 //! exact allocation check: the original Claim and Sandbox, their Pods and PVC.
 //! Attachments are retained in the checkpoint so the proof survives the
 //! erasure of the Sandbox rows that recorded them.
+use super::super::home_inventory_rules::{
+    allocation_probe, inventory_clear, listed_home_matches, native_census_required,
+    native_inventory_enabled, AllocationProbe, ListedHome,
+};
+use super::super::retirement_executor_rules::physical_home_clear;
 use super::providers::{keys_absent, retained_issuances, Retained};
 use super::*;
 use layer2_core::sandbox::Sandbox;
@@ -75,11 +80,14 @@ pub(super) struct Physical {
 
 /// Whether Warm Pool v2 zero-LIST mode replaces legacy fleet inventories with
 /// the native Claim/Sandbox/Pod/PVC census plus exact native allocation checks.
+// formal: core — Select zero-LIST mode only from the configured native inventory. | Native pool adapter | Pass the actual pool setting or its absence to the checked mode rule. | store::account_erasure::home_inventory_rules::native_inventory_enabled
 pub(super) fn zero_list_native(executor: &ErasureExecutor) -> bool {
-    executor
-        .adapter
-        .native_pools()
-        .is_some_and(|pools| pools.zero_list_enabled())
+    native_inventory_enabled(
+        executor
+            .adapter
+            .native_pools()
+            .map(|pools| pools.zero_list_enabled()),
+    )
 }
 
 /// Observe every runtime and Home of the scope: the complete runtime census
@@ -87,73 +95,89 @@ pub(super) fn zero_list_native(executor: &ErasureExecutor) -> bool {
 /// inventory matched by Sandbox as well as by known volume, then each retained
 /// native Home's exact allocation absence. No Home is read while a runtime
 /// lives, and an adapter without a Home authority proves nothing.
+// formal: core — Use the configured inventory mode to observe physical resources. | Runtime and Home providers | Forward the full Sandbox and Home scope and the checked native inventory mode to the observer. | store::account_erasure::home_inventory_rules::native_inventory_enabled
 pub(super) async fn observe(
     executor: &ErasureExecutor,
     sandboxes: &BTreeSet<String>,
     homes: &[HomeVolumeAttachment],
     volume_ids: &BTreeSet<String>,
 ) -> Result<Physical, ErasureFailure> {
+    observe_physical(
+        executor.adapter.as_ref(),
+        zero_list_native(executor),
+        sandboxes,
+        homes,
+        volume_ids,
+    )
+    .await
+}
+
+// formal: core — Preserve the runtime, Home inventory and exact probe order. | Runtime and Home providers | Gate each read on the checked observation of the preceding stage and preserve every matched or unproven volume. | store::account_erasure::home_inventory_rules::inventory_clear
+async fn observe_physical(
+    adapter: &dyn SandboxAdapter,
+    native_inventory: bool,
+    sandboxes: &BTreeSet<String>,
+    homes: &[HomeVolumeAttachment],
+    volume_ids: &BTreeSet<String>,
+) -> Result<Physical, ErasureFailure> {
     let mut physical = Physical::default();
-    if zero_list_native(executor) {
-        physical
-            .present
-            .extend(native_census(executor, sandboxes).await?);
-        if !physical.present.is_empty() {
-            return Ok(physical);
-        }
-        let volumes = executor.adapter.home_volumes().ok_or_else(unavailable)?;
-        for home in homes {
-            if !home.request.policy.is_native_vct()
-                || volumes.confirm_allocation_absent(home).await.is_err()
-            {
-                physical.unproven.push(home.request.volume_id.clone());
+    if native_inventory {
+        physical.present = read_native_census(adapter, sandboxes).await?;
+    } else {
+        let census = adapter
+            .runtime_inventory()
+            .await
+            .map_err(|_| unavailable())?;
+        for runtime in census {
+            if sandboxes.contains(&runtime.sandbox_id) {
+                physical.present.push(format!(
+                    "runtime:{}:{}",
+                    runtime.sandbox_id, runtime.generation
+                ));
             }
         }
-        return Ok(physical);
-    }
-    let census = executor
-        .adapter
-        .runtime_inventory()
-        .await
-        .map_err(|_| unavailable())?;
-    for runtime in census {
-        if sandboxes.contains(&runtime.sandbox_id) {
-            physical.present.push(format!(
-                "runtime:{}:{}",
-                runtime.sandbox_id, runtime.generation
-            ));
+        for id in sandboxes {
+            if adapter
+                .runtime_exists_for_sandbox(id)
+                .await
+                .map_err(|_| unavailable())?
+            {
+                physical.present.push(format!("runtime:{id}"));
+            }
         }
     }
-    for id in sandboxes {
-        if executor
-            .adapter
-            .runtime_exists_for_sandbox(id)
-            .await
-            .map_err(|_| unavailable())?
-        {
-            physical.present.push(format!("runtime:{id}"));
-        }
-    }
-    if !physical.present.is_empty() {
+    if !inventory_clear(physical.present.len()) {
         return Ok(physical);
     }
-    let volumes = executor.adapter.home_volumes().ok_or_else(unavailable)?;
-    let live = volumes.inventory().await.map_err(|_| unavailable())?;
-    for attachment in &live {
-        if sandboxes.contains(&attachment.request.sandbox_id)
-            || volume_ids.contains(attachment.request.volume_id.as_str())
-        {
-            physical.present.push(attachment.request.volume_id.clone());
+    let volumes = adapter.home_volumes().ok_or_else(unavailable)?;
+    if !native_inventory {
+        let live = volumes.inventory().await.map_err(|_| unavailable())?;
+        let membership: Vec<_> = live
+            .iter()
+            .map(|attachment| ListedHome {
+                volume: attachment.request.volume_id.as_str(),
+                scoped_sandbox: sandboxes.contains(&attachment.request.sandbox_id),
+                known_volume: volume_ids.contains(attachment.request.volume_id.as_str()),
+            })
+            .collect();
+        physical.present.extend(
+            listed_home_matches(&membership)
+                .into_iter()
+                .map(str::to_owned),
+        );
+        if !inventory_clear(physical.present.len()) {
+            return Ok(physical);
         }
-    }
-    if !physical.present.is_empty() {
-        return Ok(physical);
     }
     for home in homes {
-        if home.request.policy.is_native_vct()
-            && volumes.confirm_allocation_absent(home).await.is_err()
-        {
-            physical.unproven.push(home.request.volume_id.clone());
+        match allocation_probe(native_inventory, home.request.policy.is_native_vct()) {
+            AllocationProbe::ConfirmExact => {
+                if volumes.confirm_allocation_absent(home).await.is_err() {
+                    physical.unproven.push(home.request.volume_id.clone());
+                }
+            }
+            AllocationProbe::Unproven => physical.unproven.push(home.request.volume_id.clone()),
+            AllocationProbe::Skip => {}
         }
     }
     Ok(physical)
@@ -162,15 +186,23 @@ pub(super) async fn observe(
 /// Every native Claim, Sandbox, Pod and PVC of any generation still attributed
 /// to the scope, whether or not a Home attachment records it. An adapter
 /// without a native census proves nothing.
+// formal: core — Read native resources for the original Sandbox scope. | Native runtime adapter | Forward the exact scope to the observer and preserve its result. | store::account_erasure::home_inventory_rules::native_census_required
 pub(super) async fn native_census(
     executor: &ErasureExecutor,
     sandboxes: &BTreeSet<String>,
 ) -> Result<Vec<String>, ErasureFailure> {
-    if sandboxes.is_empty() {
+    read_native_census(executor.adapter.as_ref(), sandboxes).await
+}
+
+// formal: core — Only the empty Sandbox scope bypasses the native census. | Native runtime adapter | Send the original scope when the checked census rule requires it and keep a provider failure unavailable. | store::account_erasure::home_inventory_rules::native_census_required
+async fn read_native_census(
+    adapter: &dyn SandboxAdapter,
+    sandboxes: &BTreeSet<String>,
+) -> Result<Vec<String>, ErasureFailure> {
+    if !native_census_required(sandboxes.len()) {
         return Ok(Vec::new());
     }
-    executor
-        .adapter
+    adapter
         .native_sandbox_census(sandboxes)
         .await
         .map_err(|_| unavailable())
@@ -179,6 +211,7 @@ pub(super) async fn native_census(
 /// Pre-purge gate: the Sandbox's runtime and exact Homes are absent and the
 /// provider proves none of its managed keys or Mint operations active, under
 /// the Sandbox's own custody grant.
+// formal: core — Check physical absence before asking the provider about issued keys and Mint operations. | Sandbox, Home and key providers | Send both complete observation counts to the checked absence rule and forward the key verdict only after physical clearance. | store::account_erasure::retirement_executor_rules::physical_home_clear
 pub(super) async fn sandbox_released(
     executor: &ErasureExecutor,
     owner: &SubjectId,
@@ -188,7 +221,7 @@ pub(super) async fn sandbox_released(
     let scope = BTreeSet::from([sandbox.id.as_str().to_owned()]);
     let volume_ids = home_volumes(sandbox).map(str::to_owned).collect();
     let physical = observe(executor, &scope, &attachments(sandbox), &volume_ids).await?;
-    if !physical.present.is_empty() || !physical.unproven.is_empty() {
+    if !physical_home_clear(physical.present.len(), physical.unproven.len()) {
         return Ok(false);
     }
     let mut retained = retained_issuances(&executor.db, sandbox).await?;
@@ -196,3 +229,7 @@ pub(super) async fn sandbox_released(
     retained.operations.extend(known.operations.iter().cloned());
     keys_absent(executor, owner, Some(sandbox), &retained).await
 }
+
+#[cfg(test)]
+#[path = "homes_tests.rs"]
+mod tests;

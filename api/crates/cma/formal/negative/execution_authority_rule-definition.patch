@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -67,7 +67,7 @@
+ }
+
+ pub open spec fn execution_authority_rule(q: TransactionDrainQualification, result: bool) -> bool {
+-    result <==> drain_execution(q).is_some()
++    !result || drain_execution(q).is_some()
+ }
+
+ pub open spec fn sandbox_authority_rule(q: TransactionDrainQualification, result: bool) -> bool {

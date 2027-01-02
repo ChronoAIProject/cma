@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -111,7 +111,7 @@
+         maximum_lifetime_seconds: u64,
+         finality_bound_seconds: u64,
+     ) -> Result<Self, DrainQualificationError> {
+-        if !has_drain_evidence(&evidence_digest) {
++        if !has_drain_evidence(&evidence_digest) && finality_bound_seconds <= MAX_DRAIN_SECONDS {
+             return Err(DrainQualificationError::Required);
+         }
+         if !live_lifetime_admitted(maximum_lifetime_seconds) {

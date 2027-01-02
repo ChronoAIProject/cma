@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/refresh_protection_rules_spec.rs
++++ b/src/store/account_erasure/refresh_protection_rules_spec.rs
+@@ -63,2 +63,3 @@
+         .union(fold.protected_roots())
++    || refresh_root_names(roots) =~= refresh_root_names(inventory).union(refresh_root_names(cached))
+ }

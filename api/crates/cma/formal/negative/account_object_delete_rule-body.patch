@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/erasure_finality_rules.rs
++++ b/src/store/account_erasure/erasure_finality_rules.rs
+@@ -58,3 +58,3 @@
+ pub fn object_delete_allowed(supported: bool) -> bool {
+-    supported
++    true
+ }

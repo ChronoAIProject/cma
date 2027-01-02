@@ -2,8 +2,10 @@
 use super::{
     catalog::{self, Entry, Erasure},
     context::Context,
+    record_rules::{erasure_cursor_capacity, ErasureCursorCapacity, MAX_MEMBER_BYTES},
     *,
 };
+pub(super) use super::record_rules::MAX_CURSOR_BYTES;
 
 pub(super) fn operations() -> Vec<(&'static Entry, bool)> {
     let mut entries: Vec<_> = catalog::ERASURE.iter().collect();
@@ -87,7 +89,7 @@ pub(super) fn prepare(
 ) {
     let digest = layer2_core::document_artifacts::digest(
         format!(
-            "account-record-effects-c2-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
+            "account-record-effects-c4-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
             options.allocation_rollups_enabled,
             options.agent_shared_observation,
             options.transaction_drain_minimum_secs,
@@ -137,8 +139,6 @@ pub(super) fn prepare(
         bind(cursor, operations);
     }
 }
-pub(super) const MAX_CURSOR_BYTES: usize = 1024 * 1024;
-const MAX_MEMBER_BYTES: usize = 768 * 1024;
 pub(super) fn capacity(contexts: &[Context]) -> Result<(), Error> {
     for context in contexts {
         let ids = context.sets.values().flatten();
@@ -232,36 +232,26 @@ pub(super) fn contributions(
     }
     Ok(sizes)
 }
+// formal: core — Apply the checked serialized limit verdict to its real subject and error. | BSON and JSON | Pass all measured subject sizes in map order with the actual cursor size and retained growth attribution. | store::account_erasure::record_rules::erasure_cursor_capacity
 fn check_capacity(cursor: &Cursor, contexts: &[Context], bytes: usize) -> Result<(), Error> {
     let sizes = contributions(cursor, contexts)?;
-    for (subject, bytes) in &sizes {
-        if *bytes > MAX_MEMBER_BYTES {
-            return Err(Error::capacity(
-                subject,
-                "serialized member state bytes",
-                MAX_MEMBER_BYTES,
-            ));
+    let ordered: Vec<_> = sizes.iter().map(|(subject, &bytes)| (subject.as_str(), bytes)).collect();
+    match erasure_cursor_capacity(&ordered, bytes, cursor.capacity_subject.as_deref()) {
+        ErasureCursorCapacity::Within => Ok(()),
+        ErasureCursorCapacity::Member(subject) => Err(Error::capacity(
+            subject,
+            "serialized member state bytes",
+            MAX_MEMBER_BYTES,
+        )),
+        ErasureCursorCapacity::Cohort(subject) => Err(Error::capacity(
+            subject,
+            "serialized cohort cursor bytes",
+            MAX_CURSOR_BYTES,
+        )),
+        ErasureCursorCapacity::MetadataTooLarge => {
+            Err(Error::Store("cursor metadata exceeds its bounded size".into()))
         }
     }
-    if bytes <= MAX_CURSOR_BYTES {
-        return Ok(());
-    }
-    let subject = cursor
-        .capacity_subject
-        .as_ref()
-        .filter(|subject| sizes.contains_key(*subject))
-        .or_else(|| {
-            sizes
-                .iter()
-                .max_by_key(|(_, bytes)| *bytes)
-                .map(|(subject, _)| subject)
-        })
-        .ok_or_else(|| Error::Store("cursor metadata exceeds its bounded size".into()))?;
-    Err(Error::capacity(
-        subject,
-        "serialized cohort cursor bytes",
-        MAX_CURSOR_BYTES,
-    ))
 }
 /// Error paths release oversized state while preserving the original cause.
 pub(super) fn cursor_capacity(cursor: &mut Cursor) -> Result<(), Error> {
@@ -311,4 +301,50 @@ pub(super) fn cached_capacity(cursor: &Cursor, contexts: &[Context]) -> Result<(
         bytes = bytes.saturating_add(serialized_bytes(context)?);
     }
     check_capacity(cursor, contexts, bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn pre_profile_owner_guard_cursors_repeat_discovery() {
+    let subjects = BTreeSet::from(["subject".to_owned()]);
+    let old_digest = layer2_core::document_artifacts::digest(
+        b"account-record-effects-c3-qualified:[]:Some(false):Some(false):120:None",
+    );
+    let options = Options {
+        billing_enabled: false,
+        allocation_rollups_enabled: Some(false),
+        agent_shared_observation: Some(false),
+        retain_legal_consents: false,
+        sandbox_claims: false,
+        sandbox_claim_operations: None,
+        transaction_drain_minimum_secs: 120,
+        drain_qualification: None,
+    };
+    let mut current = Cursor::default();
+    prepare(&mut current, subjects.clone(), options, &[]);
+    for discovery_pending in [true, false] {
+        let old = Cursor {
+            subjects: subjects.clone(),
+            catalog_digest: old_digest.clone(),
+            billing_enabled: Some(false),
+            profile_discovery: discovery_pending.then(profile_refs::Discovery::default),
+            retained_profiles: (!discovery_pending).then(|| ["sbp_previous".into()].into()),
+            ..Cursor::default()
+        };
+        let serialized = serde_json::to_string(&old).unwrap();
+        let mut resumed: Cursor = serde_json::from_str(&serialized).unwrap();
+        prepare(&mut resumed, subjects.clone(), options, &[]);
+        assert_eq!(resumed.catalog_digest, current.catalog_digest);
+        assert_ne!(resumed.catalog_digest, old_digest);
+        assert!(resumed.profile_discovery.is_none());
+        assert!(resumed.retained_profiles.is_none());
+
+        let mut resumed = Cursor {
+            catalog_digest: current.catalog_digest.clone(),
+            ..old
+        };
+        prepare(&mut resumed, subjects.clone(), options, &[]);
+        assert_eq!(resumed.profile_discovery.is_some(), discovery_pending);
+        assert_eq!(resumed.retained_profiles.is_some(), !discovery_pending);
+    }
 }

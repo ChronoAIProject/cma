@@ -3,6 +3,7 @@ use vstd::prelude::*;
 
 mod binding_cases;
 mod capacity_activation_readback_client;
+mod account_recheck;
 
 include!("completed_turn_client.rs");
 include!("funding_client.rs");

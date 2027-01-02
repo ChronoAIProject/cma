@@ -16,6 +16,7 @@ mod guild_run_schema;
 mod guild_share_schema;
 mod key_order;
 mod ledger_history;
+pub(crate) use ledger_history::ledger_user as fixture_ledger_user;
 mod measured;
 mod opening;
 mod release_identity;

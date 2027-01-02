@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/guards/settlement_rules_spec.rs
++++ b/src/store/account_erasure/guards/settlement_rules_spec.rs
+@@ -20,7 +20,7 @@
+     let latest_clear = observed is None || observed == Some(Removal::Ready);
+     match next {
+         OwnerSettlementNext::ReadSandbox => debts_closed && latest_clear && unread != 0,
+-        OwnerSettlementNext::Finish(Removal::Ready) => debts_closed && latest_clear && unread == 0,
++        OwnerSettlementNext::Finish(Removal::Ready) => debts_closed && latest_clear,
+         OwnerSettlementNext::Finish(Removal::Deferred) => debts_closed && observed == Some(Removal::Deferred),
+         OwnerSettlementNext::Finish(Removal::Blocked) => !debts_closed || observed == Some(Removal::Blocked),
+     }

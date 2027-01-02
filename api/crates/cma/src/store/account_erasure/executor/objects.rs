@@ -4,10 +4,12 @@
 //! object store adapter is not evidence: objects stored under an earlier
 //! configuration may remain, so the step stays pending until the store is
 //! configured and its listing is empty.
+use super::super::erasure_finality_rules::{object_delete_allowed, object_page, ObjectPage};
 use super::*;
 
 /// EraseObjects: delete the owner's document objects in bounded pages until a
 /// fresh complete listing is empty.
+// formal: core — Complete object cleanup only on a fresh complete empty list. | Object provider | Run the checked page probe, require deletion support for a nonempty page, and return pending after deleting its exact keys. | store::account_erasure::erasure_finality_rules::object_delete_allowed
 pub(super) async fn erase_objects(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
@@ -22,7 +24,7 @@ pub(super) async fn erase_objects(
             &checkpoint,
         ));
     };
-    if !blobs.deletion_supported() {
+    if !object_delete_allowed(blobs.deletion_supported()) {
         return Err(refused(ErasureFailureCode::Unsupported));
     }
     for key in &keys {
@@ -51,6 +53,7 @@ fn refused(reason: ErasureFailureCode) -> ErasureFailure {
 
 /// The first nonempty page of the owner's objects, or `None` once a complete
 /// listing is empty. An empty page with a continuation is not the end.
+// formal: core — Continue every empty incomplete object page and keep the first nonempty page. | Object provider | Give the rule the actual page and continuation, and use the exact returned cursor or keys. | store::account_erasure::erasure_finality_rules::object_page
 pub(super) async fn first_objects(
     blobs: &dyn DocumentBlobMaintenance,
     subject: &SubjectId,
@@ -62,12 +65,10 @@ pub(super) async fn first_objects(
             .list(&prefix, cursor.as_deref())
             .await
             .map_err(|_| unavailable())?;
-        if !page.keys.is_empty() {
-            return Ok(Some(page.keys));
-        }
-        match page.next {
-            Some(next) => cursor = Some(next),
-            None => return Ok(None),
+        match object_page(page.keys.len(), page.next) {
+            ObjectPage::Objects => return Ok(Some(page.keys)),
+            ObjectPage::Continue(next) => cursor = Some(next),
+            ObjectPage::Complete => return Ok(None),
         }
     }
 }
@@ -78,4 +79,18 @@ pub(super) fn object_prefix(subject: &SubjectId) -> String {
         "documents/{}/",
         layer2_core::document_artifacts::digest(subject.as_str().as_bytes())
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_final_empty_page_finishes_object_listing() {
+        assert_eq!(object_page(1, Some("next")), ObjectPage::Objects);
+        assert_eq!(object_page(0, Some("next")), ObjectPage::Continue("next"));
+        assert_eq!(object_page::<&str>(0, None), ObjectPage::Complete);
+        assert!(object_delete_allowed(true));
+        assert!(!object_delete_allowed(false));
+    }
 }

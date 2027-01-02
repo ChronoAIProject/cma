@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules_spec.rs
++++ b/src/store/account_erasure/retirement_executor_rules_spec.rs
+@@ -5,3 +5,3 @@
+         RetirementStep::Failed => exhausted,
+-        RetirementStep::Complete => !exhausted && state is Retired,
++        RetirementStep::Complete => state is Retired,
+         RetirementStep::Wait => !exhausted && state is Retiring,

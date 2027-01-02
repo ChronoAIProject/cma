@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/refresh_protection_rules_spec.rs
++++ b/src/store/account_erasure/refresh_protection_rules_spec.rs
+@@ -35,7 +35,3 @@
+ pub open spec fn erasure_refresh_protection_start_rule(fold: RefreshProtectionFold) -> bool {
+-    &&& refresh_protection_valid(fold)
+-    &&& fold.observations().len() == 0
+-    &&& fold.protected_ids() =~= Set::<Seq<char>>::empty()
+-    &&& fold.protected_roots() =~= Set::<Seq<char>>::empty()
+-    &&& fold.organization_roots() =~= Set::<Seq<char>>::empty()
++    refresh_protection_valid(fold)
+ }

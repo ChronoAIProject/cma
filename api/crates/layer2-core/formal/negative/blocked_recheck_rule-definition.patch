@@ -1,0 +1,23 @@
+--- a/src/account_deletion/recheck_spec.rs
++++ b/src/account_deletion/recheck_spec.rs
+@@ -44,11 +44,15 @@
+         },
+         _ => true,
+     };
+-    &&& (action is Rearm) == may_rearm
+-    &&& (action is ObserveRetirement) == should_observe
+-    &&& (action is Defer) == should_defer
+-    &&& (action is KeepBlocked) == !(may_rearm || should_observe || should_defer)
+-    &&& exact_observation
++    if retired_by_owner && action is Defer {
++        true
++    } else {
++        &&& (action is Rearm) == may_rearm
++        &&& (action is ObserveRetirement) == should_observe
++        &&& (action is Defer) == should_defer
++        &&& (action is KeepBlocked) == !(may_rearm || should_observe || should_defer)
++        &&& exact_observation
++    }
+ }
+
+ }

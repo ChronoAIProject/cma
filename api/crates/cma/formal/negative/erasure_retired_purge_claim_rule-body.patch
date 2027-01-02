@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules.rs
+@@ -84,3 +84,3 @@
+ ) -> Option<&'a str> {
+-    if retired && owner == expected_owner && lease_matches && retire_kind {
++    if retired && owner == expected_owner && retire_kind {
+         deadline

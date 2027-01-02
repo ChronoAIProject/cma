@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -165,7 +165,7 @@
+             || (error is QualifiedFinality && parameter@ == "qualified transaction finality"@ && maximum_seconds == 86_400)
+             || (match error {
+                 DrainQualificationError::ObservedLifetime(cap) =>
+-                    parameter@ == "transactionLifetimeLimitSeconds"@ && maximum_seconds == cap,
++                    parameter@ == "transactionLifetimeLimitSeconds"@,
+                 _ => false,
+             })
+             || (error is MinimumDrain && parameter@ == "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS"@

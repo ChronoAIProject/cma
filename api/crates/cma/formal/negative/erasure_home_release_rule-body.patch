@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/retirement_deferral/rules.rs
++++ b/src/store/account_erasure/retirement_deferral/rules.rs
+@@ -55,2 +55,5 @@
+ pub fn unreleased_home(releases: &[bool]) -> bool {
++    if releases.len() > 0 && releases[0] {
++        return false;
++    }
+     let mut index = 0;

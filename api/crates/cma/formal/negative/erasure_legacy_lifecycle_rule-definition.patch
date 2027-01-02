@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/sandbox_claims/archive_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/archive_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn erasure_legacy_lifecycle_rule(has_lifecycle: bool, add: bool) -> bool {
+-    add != has_lifecycle
++    !has_lifecycle || !add
+ }
+
+ pub open spec fn erasure_archive_read_rule<E>(result: Result<bool, E>, holds: bool) -> bool {

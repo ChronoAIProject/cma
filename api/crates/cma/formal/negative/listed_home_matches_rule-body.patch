@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -50,2 +50,3 @@
+     }
++    let _ = matches.pop();
+     matches

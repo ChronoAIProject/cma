@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_content_rules.rs
++++ b/src/store/account_erasure/reference_content_rules.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    recipients || shares || comments || receipts
++    recipients || shares || comments
+ }

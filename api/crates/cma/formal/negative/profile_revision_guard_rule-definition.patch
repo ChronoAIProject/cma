@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules_spec.rs
++++ b/src/store/account_erasure/profile_parent_rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn profile_revision_guard_rule(fields: [&str; 3]) -> bool {
+-    fields@[0]@ == "_id"@ && fields@[1]@ == "profile_id"@ && fields@[2]@ == "record"@
++    fields@[0]@ == "_id"@ && (fields@[1]@ == "profile_id"@ || fields@[1]@ == "owner"@) && fields@[2]@ == "record"@
+ }

@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -271,3 +271,3 @@
+     match paths {
+-        Some(paths) => protected && paths@ =~= seq![
++        Some(paths) => protected && paths@.subrange(0, 5) =~= seq![
+             (Sandboxes, "sandbox_id"),
+@@ -277,3 +277,2 @@
+             (Workspaces, "record.workspace_id"),
+-            (Worktrees, "record.worktree_id"),
+         ],

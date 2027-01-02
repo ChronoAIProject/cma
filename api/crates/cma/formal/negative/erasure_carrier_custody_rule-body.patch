@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -201,3 +201,3 @@
+     }
+-    custody.held |= held_here;
++    custody.held = held_here;
+     #[cfg(verus_keep_ghost)]

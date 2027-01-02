@@ -290,8 +290,12 @@ pub(crate) struct OutboxInventory {
 }
 
 impl SettlementGate {
+    // formal: core — Read the emptiness of the two retained debt lists at their source. | store::outbox_debts::settlement::owner_gate::settlement_is_closed
     pub fn is_closed(&self) -> bool {
-        self.missing.is_empty() && self.unresolved.is_empty()
+        settlement::owner_gate::settlement_is_closed(
+            self.missing.is_empty(),
+            self.unresolved.is_empty(),
+        )
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/completion_rules.rs
++++ b/src/store/account_erasure/completion_rules.rs
+@@ -23,3 +23,3 @@
+ ) -> CompletionProof {
+-    if !present {
++    if !present || stored.is_none() {
+         CompletionProof::Legacy

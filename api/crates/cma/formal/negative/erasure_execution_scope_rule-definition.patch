@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/execution_scope_rules_spec.rs
++++ b/src/store/account_erasure/execution_scope_rules_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    if exists |i: int| 0 <= i < candidates.len() && scope_owner_match(#[trigger] candidates[i], owner, sandbox) {
++    scope_first_actor(candidates, actor, candidates.len() as int, result) || if exists |i: int| 0 <= i < candidates.len() && scope_owner_match(#[trigger] candidates[i], owner, sandbox) {
+         result matches Some(i) && 0 <= i < candidates.len()

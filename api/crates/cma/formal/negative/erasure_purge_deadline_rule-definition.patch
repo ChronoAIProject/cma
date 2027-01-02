@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
+@@ -8,4 +8,4 @@
+
+ pub open spec fn erasure_purge_deadline_rule(deadline: Option<i64>, now: Option<i64>, due: bool) -> bool {
+-    due <==> (deadline matches Some(end) && now matches Some(at) && at >= end)
++    due ==> (deadline matches Some(end) && now matches Some(at) && at >= end)
+ }

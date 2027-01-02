@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
+@@ -56,3 +56,3 @@
+     &&& (next is Blocked) == !readable
+-    &&& (next is NextDebt) == settled_owned_debt
++    &&& settled_owned_debt ==> (next is NextDebt)
+ }

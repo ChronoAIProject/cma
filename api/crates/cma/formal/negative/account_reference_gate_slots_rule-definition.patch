@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules_spec.rs
++++ b/src/store/account_erasure/reference_hold_rules_spec.rs
+@@ -28,3 +28,3 @@
+     match plan {
+-        GateSlots::Wait => live,
++        GateSlots::Wait => live || now == 9,
+         GateSlots::Remove(expired) => !live && expired@ == scoped_expiry_prefix(slots, slots.len()),

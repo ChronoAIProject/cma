@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -279,3 +279,3 @@
+     ))]
+-    while index < prefixes.len() {
++    while index < prefixes.len() && index < 1 {
+         let prefix = prefixes[index].as_bytes();

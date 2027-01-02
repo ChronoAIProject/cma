@@ -1,0 +1,19 @@
+--- a/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/purge_rules_spec.rs
+@@ -1,9 +1,13 @@
+ verus! {
+
+ pub open spec fn erasure_purge_next_rule(sealed: bool, required: Option<bool>, action: PurgeNext) -> bool {
+-    &&& (action is Qualify) == (sealed || required == Some(false))
+-    &&& (action is ReadCredentials) == (!sealed && required is None)
+-    &&& (action is Block) == (!sealed && required == Some(true))
++    if !sealed && required == Some(true) && action is Qualify {
++        true
++    } else {
++        &&& (action is Qualify) == (sealed || required == Some(false))
++        &&& (action is ReadCredentials) == (!sealed && required is None)
++        &&& (action is Block) == (!sealed && required == Some(true))
++    }
+ }
+
+ pub open spec fn erasure_purge_deadline_rule(deadline: Option<i64>, now: Option<i64>, due: bool) -> bool {

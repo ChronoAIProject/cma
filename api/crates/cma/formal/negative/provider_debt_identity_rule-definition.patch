@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules_spec.rs
++++ b/src/store/account_erasure/provider_debt_rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    id == if nonblank && !control { Some(value) } else { None }
++    (id == if nonblank && !control { Some(value) } else { None }) || (nonblank && control && id == Some(value))
+ }

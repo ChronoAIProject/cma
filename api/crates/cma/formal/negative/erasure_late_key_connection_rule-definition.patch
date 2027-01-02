@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/late_key_rules_spec.rs
+@@ -57,6 +57,5 @@
+                 None => pin is None,
+             },
+-            Some(Ok(service)) => !conflict
+-                && (chosen matches Some(value) && value@ == service@),
++            Some(Ok(service)) => chosen matches Some(value) && value@ == service@,
+             Some(Err(())) => false,
+         },

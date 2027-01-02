@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -74,3 +74,3 @@
+ pub fn drain_observation(deadline: Option<i64>, now: i64) -> Option<i64> {
+-    if matches!(deadline, Some(until) if now < until) {
++    if matches!(deadline, Some(until) if now <= until) {
+         None

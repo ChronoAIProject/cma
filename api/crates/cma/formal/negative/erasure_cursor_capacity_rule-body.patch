@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules.rs
++++ b/src/store/account_erasure/record_rules.rs
+@@ -492,3 +492,3 @@
+     if let Some(subject) = matched_preference {
+-        return ErasureCursorCapacity::Cohort(subject);
++        return ErasureCursorCapacity::Cohort(sizes[0].0);
+     }

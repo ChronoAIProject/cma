@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/provider_inventory_rules.rs
++++ b/src/store/account_erasure/provider_inventory_rules.rs
+@@ -39,2 +39,3 @@
+     }
++    let _ = keys.pop();
+     keys

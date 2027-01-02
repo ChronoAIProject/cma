@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -151,3 +151,4 @@
+     &&& candidate_lineage_valid(after)
+-    &&& after.sandboxes.deep_view() == candidate_lineage_bucket(before.sandboxes.deep_view(), kind is Sandbox, identities)
++    &&& (after.sandboxes.deep_view() == candidate_lineage_bucket(before.sandboxes.deep_view(), kind is Sandbox, identities)
++        || kind is Sandbox && after.sandboxes.deep_view() == candidate_lineage_ids_prefix(Set::empty(), identities, identities.len()))
+     &&& after.workspaces.deep_view() == candidate_lineage_bucket(before.workspaces.deep_view(), kind is Workspace, identities)

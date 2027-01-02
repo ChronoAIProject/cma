@@ -1,0 +1,12 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -365,3 +365,8 @@
+             }
+-            return true;
++            return match &fields[index] {
++                SerializedSelectorField::Decoded(leaves) => {
++                    !leaves.is_empty() && selector_names_overlap(&[leaves[0]], identities)
++                },
++                _ => true,
++            };
+         }

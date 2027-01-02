@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_debt_rules_spec.rs
++++ b/src/store/account_erasure/provider_debt_rules_spec.rs
+@@ -43,3 +43,3 @@
+     &&& selected.complete == (observed.len() > 0 && end == observed.len())
+-    &&& end < observed.len() ==> observed[end as int].is_none()
++    &&& end < observed.len() ==> (observed[end as int].is_none() || !selected.complete)
+ }

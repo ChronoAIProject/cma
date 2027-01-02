@@ -1,0 +1,17 @@
+--- a/src/store/account_erasure/sandbox_claims/authority_spec.rs
++++ b/src/store/account_erasure/sandbox_claims/authority_spec.rs
+@@ -25,7 +25,11 @@
+ pub open spec fn erasure_claim_write_rule(
+     matched: u64, present: Option<bool>, action: ClaimWriteAction,
+ ) -> bool {
+-    &&& (action is ReadBack) == (matched == 1 && present is None)
+-    &&& (action is Confirmed) == (matched == 1 && present == Some(true))
+-    &&& (action is Wait) == (matched != 1 || present == Some(false))
++    if matched == 1 && present == Some(false) && action is Confirmed {
++        true
++    } else {
++        &&& (action is ReadBack) == (matched == 1 && present is None)
++        &&& (action is Confirmed) == (matched == 1 && present == Some(true))
++        &&& (action is Wait) == (matched != 1 || present == Some(false))
++    }
+ }

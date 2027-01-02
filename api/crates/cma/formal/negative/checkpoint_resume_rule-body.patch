@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/executor_checkpoint_rules.rs
++++ b/src/store/account_erasure/executor_checkpoint_rules.rs
+@@ -43,3 +43,3 @@
+         None => CheckpointResume::Empty,
+-        Some((Some(revision), Some(payload))) if revision >= 0 && (revision as u64) < claimed => {
++        Some((Some(revision), Some(payload))) if revision >= 0 && (revision as u64) <= claimed => {
+             CheckpointResume::Decode(payload)

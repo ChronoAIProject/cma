@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
++++ b/src/store/account_erasure/retirement_deferral/qualify_rules_spec.rs
+@@ -36,5 +36,5 @@
+ ) -> bool {
+-    &&& (next is ReadReceipt) == (prepared && receipt is None)
++    &&& (prepared && receipt is None) ==> (next is ReadReceipt)
+     &&& (next is NextDebt) == (prepared && receipt == Some(Ok(true)))
+-    &&& (next is Blocked) == (!prepared || receipt == Some(Ok(false)))
++    &&& (next is Blocked) ==> (!prepared || receipt == Some(Ok(false)))
+     &&& (next is Driver) == (prepared && receipt matches Some(Err(_)))

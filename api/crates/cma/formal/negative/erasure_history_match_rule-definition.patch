@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -261,3 +261,3 @@
+ pub open spec fn erasure_history_match_rule(evidence: HistoryAttribution<'_>, attribution: HistoryMatch) -> bool {
+-    attribution.matches_subject() == history_attribution_holds(evidence)
++    attribution.matches_subject() ==> history_attribution_holds(evidence)
+ }

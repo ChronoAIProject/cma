@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_hold_rules.rs
++++ b/src/store/account_erasure/reference_hold_rules.rs
+@@ -62,3 +62,3 @@
+         if slot.scoped {
+-            if slot.expires_at > now {
++            if slot.expires_at >= now {
+                 return GateSlots::Wait;

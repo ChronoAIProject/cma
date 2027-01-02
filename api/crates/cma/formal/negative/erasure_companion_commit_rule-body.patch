@@ -1,0 +1,7 @@
+--- a/src/store/resource_access/execution/erasure/removal_rules.rs
++++ b/src/store/resource_access/execution/erasure/removal_rules.rs
+@@ -22,3 +22,3 @@
+         CommitResolution::Committed => Some(removed),
+-        _ => None,
++        _ => Some(removed),
+     }

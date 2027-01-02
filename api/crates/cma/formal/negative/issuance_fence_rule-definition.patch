@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_custody_rules_spec.rs
++++ b/src/store/account_erasure/provider_custody_rules_spec.rs
+@@ -15,3 +15,3 @@
+         },
+-        Some(Err(())) => marked.is_none(),
++        Some(Err(())) => marked.is_none() || marked == Some(false),
+     }

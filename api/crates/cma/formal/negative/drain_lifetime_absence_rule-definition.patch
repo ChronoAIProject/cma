@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn drain_lifetime_absence_rule(code: Option<i32>, result: bool) -> bool {
+-    result <==> code.is_some() && code->Some_0 == 13
++    !result || (code.is_some() && code->Some_0 == 13)
+ }

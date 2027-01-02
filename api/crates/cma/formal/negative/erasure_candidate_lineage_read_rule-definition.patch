@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -98,4 +98,4 @@
+     &&& read.owner_fields@ =~= seq!["owner", "owner_subject", "audit_owner_subject", "record.owner"]
+-    &&& read.sandbox_paths@ =~= seq![
+-        "sandbox_id", "record.sandbox_id", "record.resolution.sandbox.id", "record.previous.sandbox_id",
++    &&& read.sandbox_paths@.subrange(0, 3) =~= seq![
++        "sandbox_id", "record.sandbox_id", "record.resolution.sandbox.id",
+     ]

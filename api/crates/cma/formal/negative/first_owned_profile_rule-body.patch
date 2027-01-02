@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_graph_rules.rs
++++ b/src/store/account_erasure/profile_graph_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn first_owned_profile<T>(nested: Option<T>, outer: Option<T>, key: Option<T>) -> Option<T> {
+-    if nested.is_some() {
++    if nested.is_none() {
+         nested

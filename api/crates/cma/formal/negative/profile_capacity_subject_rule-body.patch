@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules.rs
++++ b/src/store/account_erasure/profile_discovery_rules.rs
+@@ -312,3 +312,3 @@
+             }
+-            Some(subject)
++            Some(sizes[0].subject)
+         }

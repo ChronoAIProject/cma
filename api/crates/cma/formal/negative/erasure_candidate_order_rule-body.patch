@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -712,2 +712,5 @@
+     proof! { assert(candidates@.take(index as int) =~= candidates@); }
++    if !verdicts.is_empty() {
++        verdicts[0] = true;
++    }
+     verdicts

@@ -137,7 +137,7 @@ impl MongoSandboxCredentialStore {
             .ok_or_else(corrupt)?;
         let expected = doc! {
             "_id": intent.sandbox_id.as_str(), "document_schema_version": 1_i64,
-            "$expr": { "$eq": ["$record", { "$literal": record }] },
+            "$expr": { "$eq": ["$record", { "$literal": &record }] },
         };
         let updated = self
             .intents
@@ -155,13 +155,20 @@ impl MongoSandboxCredentialStore {
             return Err(corrupt().into());
         }
         let database = self.client.database(&self.intents.namespace().db);
-        if schedule_late_mint_revocation(&database, session, &retained, key, connection_ref)
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => IssuanceWriteError::Driver(error),
-                ApplyError::Domain(error) => IssuanceWriteError::Custody(unavailable(error)),
-            })?
-            .is_none()
+        if schedule_late_mint_revocation(
+            &database,
+            session,
+            &retained,
+            &record,
+            key,
+            connection_ref,
+        )
+        .await
+        .map_err(|error| match error {
+            ApplyError::Driver(error) => IssuanceWriteError::Driver(error),
+            ApplyError::Domain(error) => IssuanceWriteError::Custody(unavailable(error)),
+        })?
+        .is_none()
         {
             return Err(corrupt().into());
         }

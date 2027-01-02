@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -304,3 +304,3 @@
+         CandidateLineageKind::Worktree => &mut lineage.worktrees,
+-        CandidateLineageKind::Agent => &mut lineage.agents,
++        CandidateLineageKind::Agent => &mut lineage.worktrees,
+     };

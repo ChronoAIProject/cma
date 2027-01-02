@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -224,7 +224,7 @@
+     qualification: Option<TransactionDrainQualification>,
+     minimum: u64,
+ ) -> Result<TransactionDrainQualification, DrainQualificationError> {
+-    if minimum > MAX_DRAIN_SECONDS {
++    if minimum >= MAX_DRAIN_SECONDS {
+         return Err(DrainQualificationError::MinimumDrain);
+     }
+     match qualification {

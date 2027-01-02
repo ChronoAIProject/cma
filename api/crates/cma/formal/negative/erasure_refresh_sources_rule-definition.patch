@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -246,2 +246,2 @@
+-    &&& sources.live@ =~= seq![Agents, Workspaces, Worktrees, Launches, Bindings, Triggers, Documents]
++    &&& sources.live@.subrange(0, 6) =~= seq![Agents, Workspaces, Worktrees, Launches, Bindings, Triggers]
+     &&& sources.sidecars@ =~= seq![Launches, Bindings]

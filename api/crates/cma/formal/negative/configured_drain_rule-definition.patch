@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification_spec.rs
++++ b/src/store/account_erasure/drain_qualification_spec.rs
+@@ -94,7 +94,7 @@
+     result: Result<TransactionDrainQualification, DrainQualificationError>,
+ ) -> bool {
+     match result {
+-        Err(DrainQualificationError::MinimumDrain) => 86_400 < minimum,
++        Err(DrainQualificationError::MinimumDrain) => 86_400 <= minimum,
+         Err(DrainQualificationError::Required) => minimum <= 86_400 && qualification.is_none(),
+         Ok(q) => minimum <= 86_400 && qualification == Some(q),
+         _ => false,

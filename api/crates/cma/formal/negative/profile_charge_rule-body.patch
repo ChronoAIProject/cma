@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_discovery_rules.rs
++++ b/src/store/account_erasure/profile_discovery_rules.rs
+@@ -115,3 +115,3 @@
+     };
+-    if recorded > limit {
++    if recorded >= limit {
+         ProfileCharge::Exhausted {

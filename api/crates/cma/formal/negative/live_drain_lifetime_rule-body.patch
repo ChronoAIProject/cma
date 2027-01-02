@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/drain_qualification.rs
++++ b/src/store/account_erasure/drain_qualification.rs
+@@ -215,7 +215,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_drain_lifetime_rule(seconds, result)))]
+ pub fn live_lifetime_admitted(seconds: u64) -> bool {
+-    seconds > 0 && seconds <= MAX_LIFETIME_SECONDS
++    seconds > 0 && seconds < MAX_LIFETIME_SECONDS
+ }
+
+ /// Check the configured minimum before consulting the qualification.

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -34,3 +34,3 @@
+             "owner_subject",
+-            Some("audit_owner_subject"),
++            None,
+             false,

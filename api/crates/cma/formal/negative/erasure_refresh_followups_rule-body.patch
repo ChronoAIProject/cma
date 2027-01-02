@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -828,2 +828,2 @@
+-        share_parent_field: "sandbox_id",
++        share_parent_field: "owner",
+     }

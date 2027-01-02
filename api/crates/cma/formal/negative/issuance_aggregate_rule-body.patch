@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_custody_rules.rs
++++ b/src/store/account_erasure/provider_custody_rules.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    observed_owner == Some(owner) && observed_revision == Some(revision)
++    observed_revision == Some(revision)
+ }

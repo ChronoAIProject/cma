@@ -1,5 +1,10 @@
 //! Index-compatible bounded selection and final idempotent delete fences.
 use super::{
+    batch_rules::{
+        redact_as_profile, redaction_effect, redaction_input, remaining_row, removal_route,
+        removed_page, row_membership, RedactionEffect, RedactionInput, RemainingRow, RemovalFilter,
+        RemovalWrite, RowMembership,
+    },
     catalog::{Entry, Erasure},
     context::Context,
     guards,
@@ -13,13 +18,20 @@ use mongodb::bson::{doc, Bson, Document};
 use super::erase_guild_shares::erase_guild_shares;
 use super::erase_source_log::erase_source_log;
 
-pub(super) fn authored(name: &str, rule: Erasure) -> bool {
-    matches!(name, "agent_message_feedback" | "agent_suggestions")
-        && matches!(rule, Erasure::Owner(_))
-}
+// formal: core — Use the exact collection and catalog rule to decide whether to read the selector and include the row. | store::account_erasure::batch_rules::row_membership
 pub(super) fn matches(entry: &Entry, rule: Erasure, row: &Document, context: &Context) -> bool {
-    (!context.protects(row) || authored(entry.collection, rule))
-        && selectors::matches(rule, row, context)
+    let owner_rule = matches!(rule, Erasure::Owner(_));
+    let protected = context.protects(row);
+    match row_membership(entry.collection, owner_rule, protected, None) {
+        RowMembership::ReadSelector => {
+            let selected = selectors::matches(rule, row, context);
+            matches!(
+                row_membership(entry.collection, owner_rule, protected, Some(selected)),
+                RowMembership::Included
+            )
+        }
+        RowMembership::Included | RowMembership::Excluded => false,
+    }
 }
 #[cfg(test)]
 pub(super) async fn select(
@@ -45,6 +57,7 @@ pub(super) struct IdentityScope<'a> {
     pub subjects: &'a BTreeSet<String>,
     pub agents: &'a BTreeSet<String>,
 }
+// formal: core — Follow the proved collection, filter and write route, then use the acknowledged count and attributed hold. | MongoDB retained Agent exclusion and Iterator::find | Exclude each exact Agent ID returned by the primary query and attribute to the first context with a matching catalog rule. | store::account_erasure::batch_rules::removal_route
 pub(super) async fn remove(
     db: &Database,
     entry: &Entry,
@@ -55,10 +68,16 @@ pub(super) async fn remove(
     batch: &mut Batch,
 ) -> Result<(), Error> {
     let DeletePage { rows, ids } = page;
-    if ids.is_empty() {
+    use crate::store::usage_reports::{INVALIDATED_FIELD, JOBS};
+    let route = removal_route(
+        entry.collection,
+        options.retain_legal_consents,
+        ids.is_empty(),
+    );
+    if matches!(route.write, RemovalWrite::Noop) {
         return Ok(());
     }
-    if entry.collection == crate::store::directory::USERS && options.retain_legal_consents {
+    if let RemovalWrite::RetainConsents = route.write {
         use crate::store::retained_consents;
         retained_consents::prepare(db).await?;
         for id in ids {
@@ -72,8 +91,8 @@ pub(super) async fn remove(
         }
         return Ok(());
     }
-    let filter = match entry.collection {
-        crate::store::agent_observation::COLLECTION => {
+    let filter = match route.filter {
+        RemovalFilter::UnretainedObserver => {
             // Lease creation writes its source Agent in the same transaction.
             // Once the source is gone, no delayed acquisition can recreate a
             // deleted observer. Retained sources are not erasure authority.
@@ -87,15 +106,14 @@ pub(super) async fn remove(
             let retained: Vec<_> = present.iter().filter_map(|row| row.get("_id")).collect();
             doc! {"_id":{"$in":ids,"$nin":retained}}
         }
-        "sandboxes" => guards::sandbox_filter(contexts, ids, now)?,
-        "sandbox_usage_events" => {
+        RemovalFilter::Sandbox => guards::sandbox_filter(contexts, ids, now)?,
+        RemovalFilter::Usage => {
             doc! {"$and":[{"_id":{"$in":ids}},guards::usage_filter(options.billing_enabled)]}
         }
-        "sandbox_billing_state" => guards::billing_filter(rows, ids),
-        _ => doc! {"_id":{"$in":ids}},
+        RemovalFilter::Billing => guards::billing_filter(rows, ids),
+        RemovalFilter::Identifiers => doc! {"_id":{"$in":ids}},
     };
-    use crate::store::usage_reports::{CHARTS, INVALIDATED_FIELD, JOBS, ROWS};
-    if [ROWS, CHARTS].contains(&entry.collection) {
+    if route.invalidate_reports {
         let reports = rows
             .iter()
             .filter(|row| row.get("_id").is_some_and(|id| ids.contains(id)))
@@ -114,22 +132,26 @@ pub(super) async fn remove(
             )
             .await?;
     }
-    let removed = if entry.collection == "agent_log" {
-        erase_source_log(db, rows, ids, filter).await?
-    } else if entry.collection == "sandboxes" {
-        super::sandbox_claims::erase_sandbox_page(db, filter).await?
-    } else if entry.collection == crate::store::guild_shares::COLLECTION {
-        erase_guild_shares(db, ids, filter).await?
-    } else {
-        majority_collection::<Document>(db, entry.collection)
-            .delete_many(filter)
-            .await?
-            .deleted_count
+    let removed = match route.write {
+        RemovalWrite::SourceLog => erase_source_log(db, rows, ids, filter).await?,
+        RemovalWrite::Sandbox => super::sandbox_claims::erase_sandbox_page(db, filter).await?,
+        RemovalWrite::GuildShare => erase_guild_shares(db, ids, filter).await?,
+        RemovalWrite::Many => {
+            majority_collection::<Document>(db, entry.collection)
+                .delete_many(filter)
+                .await?
+                .deleted_count
+        }
+        RemovalWrite::Noop | RemovalWrite::RetainConsents => {
+            return Err(Error::InvalidRecord(entry.collection));
+        }
     };
-    if removed > 0 {
-        *batch.deleted.entry(entry.collection.into()).or_default() += removed;
+    let expected = ids.len() as u64;
+    let page = removed_page(removed, expected, None);
+    if let Some(count) = page.count {
+        *batch.deleted.entry(entry.collection.into()).or_default() += count;
     }
-    if removed == ids.len() as u64 {
+    if !page.read_remaining {
         return Ok(());
     }
     let remaining = majority_collection::<Document>(db, entry.collection)
@@ -140,43 +162,55 @@ pub(super) async fn remove(
         .await?;
     // An overlapping worker already deleting a row is success, not debt.
     for row in &remaining {
-        let pending = match entry.collection {
-            "sandbox_usage_events" => guards::undelivered(row, options.billing_enabled),
-            "sandbox_billing_state" => guards::unsettled_billing(row),
-            _ => false,
+        let hold = match route.filter {
+            RemovalFilter::Usage => guards::report_usage(row, options.billing_enabled),
+            RemovalFilter::Billing => guards::report_billing(row),
+            _ => None,
         };
-        if pending {
-            if let Some(context) = contexts.iter().find(|context| {
-                entry
-                    .rules
-                    .iter()
-                    .any(|rule| matches(entry, rule.erasure, row, context))
-            }) {
-                return Err(Error::blocked(
-                    &context.subject,
-                    ErasureBlock::BillingSettlementPending,
-                ));
+        if let RemainingRow::ReadOwner(reason) = remaining_row::<_, &str>(hold, None) {
+            use super::record_rules::{first_selector_match, SelectorObservation, SelectorQuery};
+            let observations: Vec<_> = contexts
+                .iter()
+                .enumerate()
+                .flat_map(|(index, context)| {
+                    entry.rules.iter().map(move |rule| SelectorObservation {
+                        selection: None,
+                        matched: matches(entry, rule.erasure, row, context),
+                        context: index,
+                    })
+                })
+                .collect();
+            let owner = first_selector_match(SelectorQuery::RemainingOwner, &observations)
+                .map(|index| contexts[index].subject.as_str());
+            if let RemainingRow::Block { owner, reason } = remaining_row(Some(reason), Some(owner))
+            {
+                return Err(Error::blocked(owner, reason));
             }
         }
     }
-    if !remaining.is_empty() {
+    if removed_page(removed, expected, Some(remaining.len())).retry {
         batch.waiting = true;
         batch.has_more = true;
     }
     Ok(())
 }
-fn count_redaction(name: &str, outcome: Redaction, batch: &mut Batch, counted: bool) {
-    match outcome {
-        Redaction::Updated if !counted => *batch.redacted.entry(name.into()).or_default() += 1,
-        Redaction::Deleted => *batch.deleted.entry(name.into()).or_default() += 1,
-        Redaction::Conflict => batch.has_more = true,
-        Redaction::Waiting | Redaction::DrainRequired => {
+// formal: core — Apply the proved redaction consequence to the batch and carry a new drain requirement. | store::account_erasure::batch_rules::redaction_effect
+fn count_redaction(name: &str, outcome: Redaction, batch: &mut Batch, counted: bool) -> bool {
+    let effect = redaction_effect(outcome, counted);
+    match effect {
+        RedactionEffect::CountRedacted => *batch.redacted.entry(name.into()).or_default() += 1,
+        RedactionEffect::CountDeleted => *batch.deleted.entry(name.into()).or_default() += 1,
+        RedactionEffect::Retry => batch.has_more = true,
+        RedactionEffect::Wait | RedactionEffect::RestartDrain => {
             batch.waiting = true;
             batch.has_more = true;
         }
-        _ => {}
+        RedactionEffect::None => {}
     }
+    matches!(effect, RedactionEffect::RestartDrain)
 }
+
+// formal: core — Apply the identity result before content redaction. Carry the exact proved row and prior count, use its collection route and apply the final proved effect. | store::account_erasure::batch_rules::redaction_input
 pub(super) async fn redact(
     db: &Database,
     entry: &Entry,
@@ -189,40 +223,53 @@ pub(super) async fn redact(
     let IdentityScope { subjects, agents } = identity_scope;
     let identity = super::identity_refs::redact(db, entry.collection, row, subjects).await?;
     count_redaction(entry.collection, identity, batch, false);
-    if matches!(identity, Redaction::Conflict | Redaction::Waiting) {
-        return Ok(false);
-    }
-    let fresh = if identity == Redaction::Updated {
-        majority_collection::<Document>(db, entry.collection)
-            .find_one(
-                doc! {"_id":row.get("_id").cloned().ok_or(Error::InvalidRecord(entry.collection))?},
-            )
-            .await?
-    } else {
-        None
+    let fresh;
+    let next = match redaction_input(identity, row, None) {
+        RedactionInput::ReadFresh => {
+            fresh = majority_collection::<Document>(db, entry.collection)
+                .find_one(
+                    doc! {"_id":row.get("_id").cloned().ok_or(Error::InvalidRecord(entry.collection))?},
+                )
+                .await?;
+            redaction_input(identity, row, Some(fresh.as_ref()))
+        }
+        next => next,
     };
-    if identity == Redaction::Updated && fresh.is_none() {
+    let RedactionInput::Use {
+        row,
+        already_counted,
+    } = next
+    else {
         return Ok(false);
-    }
-    let row = fresh.as_ref().unwrap_or(row);
-    let outcome = if matches!(
-        entry.collection,
-        "agent_profiles"
-            | "workspace_profiles"
-            | "sandbox_profiles"
-            | "agent_profile_revisions"
-            | "workspace_profile_revisions"
-            | "sandbox_profile_revisions"
-    ) {
+    };
+    let outcome = if redact_as_profile(entry.collection) {
         super::profile_refs::apply(db, entry.collection, row, subjects, retained, now).await?
     } else {
         super::references::redact_content(db, entry.collection, row, subjects, agents, now).await?
     };
-    count_redaction(
+    Ok(count_redaction(
         entry.collection,
         outcome,
         batch,
-        identity == Redaction::Updated,
-    );
-    Ok(outcome == Redaction::DrainRequired)
+        already_counted,
+    ))
+}
+
+#[test]
+fn live_collection_names_select_their_special_removal_routes() {
+    use crate::store::{agent_observation, directory, guild_shares, usage_reports};
+    assert!(matches!(
+        removal_route(agent_observation::COLLECTION, false, false).filter,
+        RemovalFilter::UnretainedObserver
+    ));
+    assert!(matches!(
+        removal_route(directory::USERS, true, false).write,
+        RemovalWrite::RetainConsents
+    ));
+    assert!(matches!(
+        removal_route(guild_shares::COLLECTION, false, false).write,
+        RemovalWrite::GuildShare
+    ));
+    assert!(removal_route(usage_reports::ROWS, false, false).invalidate_reports);
+    assert!(removal_route(usage_reports::CHARTS, false, false).invalidate_reports);
 }
