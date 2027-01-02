@@ -1,12 +1,7 @@
 --- a/src/fenced_timeout/create_prepared_rules_spec.rs
 +++ b/src/fenced_timeout/create_prepared_rules_spec.rs
-@@ -264,5 +264,5 @@
+@@ -264,3 +264,3 @@
  pub open spec fn prepared_publication_wakes_result(confirmation: Confirmed<()>, result: bool) -> bool {
 -    result <==> (confirmation is Applied || confirmation is Replayed)
--}
--
--}
 +    result <==> (confirmation is Applied || confirmation is Replayed || result)
-+}
-+
-+}
+ }

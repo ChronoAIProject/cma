@@ -61,7 +61,7 @@ pub trait PreparedCreatePort: Sync {
     fn resources_confirmed(&mut self);
 }
 
-// formal: core — Require the initial lineage before either effect. Apply the joined reread result before confirming custody or preparing resources. | fenced_timeout::create_prepared_rules::settle_prepared_reread
+// formal: blocked — Execute the ordered Prepared Create reads and effects. | async ports | The initial-lineage and reread rules preserve refusal precedence; the typed caller confirms retained custody before preparation. | fenced_timeout::prepared_create::requires_initial_lineage_before_provider_or_issuer_work, fenced_timeout::prepared_create::joins_observations_before_dispatch
 pub async fn execute_prepared<P: PreparedCreatePort>(port: &mut P) -> Result<P::Receipt, P::Error> {
     let parent = port.parent().await?;
     let lineage = require_prepared_lineage(port.owned(&parent).await?)
@@ -87,7 +87,7 @@ pub async fn execute_prepared<P: PreparedCreatePort>(port: &mut P) -> Result<P::
     Ok(receipt)
 }
 
-// formal: core — Await the Store and use the exact confirmation rule before waking Agents. | fenced_timeout::create_prepared_rules::prepared_publication_wakes
+// formal: blocked — Await the Store and wake Agents only on the result of prepared_publication_wakes. | async Store and wake ports | The pure confirmation rule selects the wake. | fenced_timeout::prepared_create::wakes_agents_only_after_confirmed_publication
 pub async fn publish_prepared<Error>(
     publish: impl Future<Output = Result<Confirmed<()>, Error>>,
     wake: impl AsyncFnOnce(),

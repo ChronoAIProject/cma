@@ -3,6 +3,5 @@
 @@ -508,3 +508,3 @@
  pub fn prepared_publication_wakes(confirmation: Confirmed<()>) -> bool {
 -    matches!(confirmation, Confirmed::Applied(()) | Confirmed::Replayed(()))
--}
 +    matches!(confirmation, Confirmed::Applied(()))
-+}
+ }
