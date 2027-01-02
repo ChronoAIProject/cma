@@ -32,7 +32,11 @@ text = "Use CoreStore for Agent command and lane records, bounded ledger reads, 
 check = "exports"
 text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
 items = [
+    "retained_delete_selection",
     "retained_delete_selection::RemovedAgentMarker",
+    "retained_delete_selection::RemovedAgentMarker::ConflictingAgent",
+    "retained_delete_selection::RemovedAgentMarker::DeletedAgent",
+    "retained_delete_selection::RemovedAgentMarker::OtherDirectory",
     "retained_delete_selection::removed_agent_positions",
     "retained_delete_selection::retained_delete_fence",
     "retained_provider_readback::provider_row_matches_target",

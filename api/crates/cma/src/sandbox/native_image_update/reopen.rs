@@ -313,7 +313,7 @@ impl NativeImageUpdate {
         use crate::sandbox::worker::lifecycle::removed_agent_stops::{
             image_update_stop_error, stop_removed_agents,
         };
-        stop_removed_agents(
+        Box::pin(stop_removed_agents(
             &self.store,
             self.adapter.as_ref(),
             self.owners.as_deref(),
@@ -321,7 +321,7 @@ impl NativeImageUpdate {
             &boot.runtime,
             &batch_identity,
             &batch,
-        )
+        ))
         .await
         .map_err(image_update_stop_error)?;
         let batch = with_confirmed_sandbox_receiver(
