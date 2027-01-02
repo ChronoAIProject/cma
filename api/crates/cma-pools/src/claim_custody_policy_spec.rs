@@ -14,6 +14,14 @@ pub open spec fn pool_claim_adopted_evidence_rule(
     }
 }
 
+pub open spec fn pool_claim_adoption_identity_rule(
+    claim_key: &str, authority_pool: Option<&str>, stored_claim_key: &str, stored_pool: &str,
+    matches: bool,
+) -> bool {
+    matches <==> claim_key@ == stored_claim_key@
+        && (authority_pool matches Some(pool) ==> pool@ == stored_pool@)
+}
+
 pub open spec fn pool_claim_custody_rule(
     existing_guard: Option<OutboxStatus>,
     lease_held: bool,

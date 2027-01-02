@@ -4248,3 +4248,111 @@ fn only_an_unavailable_provider_is_read_again() {
         assert_eq!(cleanup_read_repeats(unavailable, expired), repeats);
     }
 }
+
+#[test]
+fn pool_claim_adoption_binds_claim_and_optional_pool() {
+    use cma_pools::pool_claim_adoption_matches;
+
+    assert!(pool_claim_adoption_matches(
+        "a",
+        Some("pool-a"),
+        "a",
+        "pool-a"
+    ));
+    assert!(pool_claim_adoption_matches("a", None, "a", "pool-a"));
+    assert!(!pool_claim_adoption_matches("b", None, "a", "pool-a"));
+    assert!(!pool_claim_adoption_matches(
+        "a",
+        Some("pool-b"),
+        "a",
+        "pool-a"
+    ));
+}
+
+#[test]
+fn prepared_target_readback_requires_its_exact_snapshot() {
+    use cma_pools::{
+        qualify_prepared_target_readback, PreparedTargetCount, PreparedTargetReadback,
+    };
+
+    let stored = || PreparedTargetReadback {
+        id: Some("target"),
+        kind: Some("target"),
+        target: Some(3),
+        schema: Some(2),
+        same_bson_plan: true,
+    };
+    for different in [
+        PreparedTargetReadback {
+            id: Some("machine-target"),
+            ..stored()
+        },
+        PreparedTargetReadback {
+            kind: None,
+            ..stored()
+        },
+        PreparedTargetReadback {
+            kind: Some("reservation"),
+            ..stored()
+        },
+        PreparedTargetReadback {
+            target: None,
+            ..stored()
+        },
+        PreparedTargetReadback {
+            target: Some(0),
+            ..stored()
+        },
+        PreparedTargetReadback {
+            target: Some(i64::from(i32::MAX) + 1),
+            ..stored()
+        },
+        PreparedTargetReadback {
+            schema: None,
+            ..stored()
+        },
+        PreparedTargetReadback {
+            schema: Some(1),
+            ..stored()
+        },
+        PreparedTargetReadback {
+            same_bson_plan: false,
+            ..stored()
+        },
+    ] {
+        assert_eq!(
+            qualify_prepared_target_readback(
+                "target",
+                2,
+                PreparedTargetCount::Capacity,
+                &different
+            ),
+            None,
+        );
+    }
+    let good = stored();
+    assert_eq!(
+        qualify_prepared_target_readback("target", 2, PreparedTargetCount::Capacity, &good),
+        Some(3)
+    );
+    assert_eq!(
+        qualify_prepared_target_readback("target", 2, PreparedTargetCount::Exact(3), &good),
+        Some(3)
+    );
+    assert_eq!(
+        qualify_prepared_target_readback("target", 2, PreparedTargetCount::Exact(2), &good),
+        None
+    );
+    assert_eq!(
+        qualify_prepared_target_readback(
+            "target",
+            2,
+            PreparedTargetCount::Exact(0),
+            &PreparedTargetReadback {
+                target: Some(0),
+                ..good
+            }
+        ),
+        Some(0),
+    );
+}

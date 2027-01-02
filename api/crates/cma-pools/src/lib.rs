@@ -35,7 +35,10 @@ mod prepared_pass;
 pub mod prepared_plan_set;
 pub mod prepared_ready_health;
 mod prepared_target_identity;
-pub use prepared_target_identity::prepared_target_document_id;
+pub use prepared_target_identity::{
+    prepared_target_document_id, qualify_prepared_target_readback, PreparedTargetCount,
+    PreparedTargetReadback,
+};
 pub mod prepared_retirement;
 mod native_prepared;
 pub mod ready_probe_policy;
@@ -73,6 +76,7 @@ pub use claim_bulk::{pool_claim_bulk_applied, PoolClaimBulkEffect};
 pub use claim_custody_policy::{
     admit_fast_pool_claim, normalize_pool_claim_name, plan_claim_target_admission,
     plan_pool_claim_custody, plan_pool_claim_parent_receipt, pool_claim_adopted_evidence,
+    pool_claim_adoption_matches,
     pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, FastPoolClaimInput,
     PoolClaimCustodyDecision, PoolClaimFenceReadback, PoolClaimIdentity, PoolClaimParentDecision,
     PoolClaimParentReceipt, PoolClaimParentWrite, POOL_CLAIM_ADOPTED_EVIDENCE,
@@ -158,6 +162,7 @@ pub use pools_store::{
     read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
     CanaryPolicyAuthority, CanaryPolicyKind, CanaryPolicyStoreError, CanarySlotReadError,
     CanarySlotWriteError, PoolClaimDetachError, PoolsStore, PreparedTargetSnapshot,
+    prepared_slot_target_capacity,
 };
 pub use prepared_pass::{merge_cause, PreparedPassCause};
 pub use prepared_runtime_authority::{

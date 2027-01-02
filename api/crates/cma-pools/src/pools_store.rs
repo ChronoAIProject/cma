@@ -44,7 +44,7 @@ pub use agent_lifecycle_operations::canary_admission::policy::{
     CanarySlotReadError, CanarySlotWriteError,
 };
 pub use claim_cleanup::PoolClaimDetachError;
-pub use native_v2::prepared_plan::PreparedTargetSnapshot;
+pub use native_v2::prepared_plan::{prepared_slot_target_capacity, PreparedTargetSnapshot};
 
 /// Pool collections of one MongoDB database, opened with majority concerns.
 #[derive(Clone)]

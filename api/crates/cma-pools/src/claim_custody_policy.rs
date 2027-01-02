@@ -71,6 +71,25 @@ pub fn pool_claim_adopted_evidence(
         && matches!(evidence, Some(evidence) if evidence == POOL_CLAIM_ADOPTED_EVIDENCE)
 }
 
+/// Rule — The guard belongs to the requested claim and any supplied authority pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures pool_claim_adoption_identity_rule(claim_key, authority_pool, stored_claim_key, stored_pool, matches),
+))]
+pub fn pool_claim_adoption_matches(
+    claim_key: &str,
+    authority_pool: Option<&str>,
+    stored_claim_key: &str,
+    stored_pool: &str,
+) -> bool {
+    if claim_key != stored_claim_key {
+        return false;
+    }
+    match authority_pool {
+        Some(pool) => pool == stored_pool,
+        None => true,
+    }
+}
+
 /// Plain request and origin facts for a speculative pool claim transaction.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FastPoolClaimInput<'a> {

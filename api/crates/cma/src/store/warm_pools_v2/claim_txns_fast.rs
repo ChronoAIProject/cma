@@ -63,7 +63,7 @@ fn fresh_claim_filter(target: &WarmPoolTarget) -> Document {
 }
 
 impl GuardClaimParams<'_> {
-    // formal: core — Use the decoded target and original policy choices for either claim path. | cma_pools::plan_claim_target_admission
+    // formal: no decision — Forward the decoded target and original policy choices to the Pools claim rule.
     pub(super) fn target_admission(
         &self,
         target: &WarmPoolTarget,

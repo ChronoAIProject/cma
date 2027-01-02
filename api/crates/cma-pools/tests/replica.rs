@@ -594,6 +594,35 @@ async fn prepared_target_snapshot_keeps_the_exact_document_and_session() {
     assert!(!stale_schema.is_current(&reservations).await.unwrap());
     assert!(!stale_target.is_current(&reservations).await.unwrap());
     assert!(!stale_plan.is_current(&reservations).await.unwrap());
+    let target = reservations
+        .find_one(doc! { "_id": "target" })
+        .await
+        .unwrap()
+        .unwrap();
+    let required = Bson::Document(plan.clone());
+    assert_eq!(
+        cma_pools::prepared_slot_target_capacity(WarmPoolLane::Agent, 2, &required, &target),
+        Some(3),
+    );
+    assert_eq!(
+        cma_pools::prepared_slot_target_capacity(WarmPoolLane::Machine, 2, &required, &target),
+        None,
+    );
+    for (field, wrong) in [
+        ("target", Bson::Int64(3)),
+        ("kind", Bson::Array(vec![Bson::from("target")])),
+        ("document_schema_version", Bson::Double(2.0)),
+        ("plan", Bson::Array(vec![required.clone()])),
+        ("plan", Bson::Document(doc! { "runtime_image": "qualified-image", "replicas": 3.0_f64 })),
+    ] {
+        let mut damaged = target.clone();
+        damaged.insert(field, wrong);
+        assert_eq!(
+            cma_pools::prepared_slot_target_capacity(WarmPoolLane::Agent, 2, &required, &damaged),
+            None,
+            "{field}",
+        );
+    }
     let machine_filter = doc! { "_id": "machine-target" };
     let mut missing_plan = machine_row.clone();
     missing_plan.remove("plan");

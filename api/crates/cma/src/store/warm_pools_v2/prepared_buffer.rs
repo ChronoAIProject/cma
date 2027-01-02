@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use cma_pools::prepared_plan_set::prepared_release_matches;
+use cma_pools::{prepared_plan_set::prepared_release_matches, prepared_slot_target_capacity};
 use futures_util::TryStreamExt as _;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::{now_rfc3339, rfc3339_at};
@@ -330,11 +330,13 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
                         .session(&mut *session)
                         .await?
                         .ok_or(WarmPoolV2StoreError::Conflict("prepared_target_changed"))?;
-                    let capacity = target
-                        .get_i32("target")
-                        .ok()
-                        .and_then(|value| u64::try_from(value).ok())
-                        .ok_or(WarmPoolV2StoreError::Invalid("prepared_target_capacity"))?;
+                    let capacity = prepared_slot_target_capacity(
+                        slot.lane,
+                        crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+                        plan,
+                        &target,
+                    )
+                    .ok_or(WarmPoolV2StoreError::Invalid("prepared_target_capacity"))?;
                     let count = self
                         .native_prepared
                         .count_documents(live.clone())

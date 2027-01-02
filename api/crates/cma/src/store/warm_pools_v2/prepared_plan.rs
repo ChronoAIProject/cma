@@ -23,14 +23,17 @@ impl MongoPreparedBufferPort {
             .await
             .map_err(|e| e.to_string())?;
         let capacity = prepared_selected_capacity(
-            selected.as_ref().map(|pool| (pool.image.as_str(), pool.capacity)),
+            selected
+                .as_ref()
+                .map(|pool| (pool.image.as_str(), pool.capacity)),
             image,
         )
         .map_err(|_| "prepared lane release changed")?;
         let plan = capacity
             .map(|capacity| {
                 self.plans.for_release(lane, |plan| {
-                    plan.for_runtime(image, capacity).map_err(|error| error.to_string())
+                    plan.for_runtime(image, capacity)
+                        .map_err(|error| error.to_string())
                 })
             })
             .transpose()?
@@ -52,7 +55,7 @@ impl MongoPreparedBufferPort {
         }
         Ok(())
     }
-    // formal: blocked — Persist the original plan only after the target, captured release and selected lane agree. | MongoDB BSON and session effects | validate_prepared_lane_target fixes the disabled-lane and missing-plan conditions and refusal order, with the original captured release and lane write fences. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
+    // formal: blocked — Persist the original plan only after the target, captured release and selected lane agree. | MongoDB BSON and session effects | validate_prepared_lane_target fixes request refusals. qualify_prepared_target_readback qualifies the observed early success and the original release and selection fences guard writes. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
     pub(super) async fn sync_plan(
         &self,
         lane: WarmPoolLane,
@@ -98,7 +101,9 @@ impl MongoPreparedBufferPort {
                     if let Some(pool) = selected {
                         self.fence_selected(pool, session).await?;
                     }
-                    snapshot.write_in_session(&self.native_prepared, session).await?;
+                    snapshot
+                        .write_in_session(&self.native_prepared, session)
+                        .await?;
                     Ok(())
                 })
             })

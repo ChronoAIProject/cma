@@ -4,13 +4,13 @@
 //! - Txn-1 inserts a `GuardPending` row alongside `pool_claim_leases` and `active_claims += 1`.
 //! - Txn-2 adoption clears the guard (`GuardPending -> Settled`) in the same tx that deletes the lease.
 //! - Abort activates cleanup (`GuardPending -> Pending`) without touching `active_claims`.
-//! - Outbox settlement runs `find_one_and_delete(pool_claim_leases)`, `$inc { active_claims: -1 }`
+//! - Outbox settlement checks and deletes the claim lease, applies `$inc { active_claims: -1 }`
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
 use cma_pools::{
     claim_cleanup_policy::{pool_claim_cleanup_step, PoolClaimCleanupStep, PoolClaimFinish},
-    PoolClaimDetachError,
+    pool_claim_adopted_evidence, PoolClaimDetachError,
 };
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
@@ -192,7 +192,20 @@ impl OutboxDebtStore {
         Ok((debt_key, InsertOutcome::Inserted))
     }
 
+    // formal: blocked — Decode the actual stored adoption receipt. | BSON | pool_claim_adopted_evidence checks the debt key, settled status and scalar evidence. | fast_claim_and_adoption_reject_malformed_storage_atomically
+    pub(in crate::store) fn stored_pool_claim_adoption(debt_key: &str, row: &Document) -> bool {
+        pool_claim_adopted_evidence(
+            debt_key,
+            row.get_str("_id").ok(),
+            row.get_str("status").ok(),
+            row.get_document("settlement")
+                .and_then(|settlement| settlement.get_str("evidence_id"))
+                .ok(),
+        )
+    }
+
     /// Clear `GuardPending -> Settled` inside the caller's Txn-2 adoption transaction.
+    // formal: blocked — Settle an open claim guard or replay actual adoption evidence. | mongodb::ClientSession and BSON | pool_claim_adopted_evidence qualifies the Settled receipt and the same session performs the guarded write. | fast_claim_and_adoption_reject_malformed_storage_atomically
     pub(crate) async fn settle_pool_claim_guard_on_adopt(
         &self,
         tx: &mut ClientSession,
@@ -205,8 +218,10 @@ impl OutboxDebtStore {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
         let current = status(&row)?;
-        if matches!(current, PENDING | OutboxStatus::DeadLetter) {
-            return Err(WriterError::Superseded);
+        match current {
+            GUARD => {}
+            SETTLED if Self::stored_pool_claim_adoption(debt_key, &row) => {}
+            _ => return Err(WriterError::Superseded),
         }
         let payload = decode::<PoolClaimCleanupPayload>(
             row.get_document("payload")
@@ -338,7 +353,7 @@ impl OutboxDebtStore {
 
     /// Atomically settle an outbox `PoolClaimCleanup` claim after K8s absence is proven.
     ///
-    /// Runs outbox CAS settlement + `pool_claim_leases.find_one_and_delete` +
+    /// Runs outbox CAS settlement, verified lease deletion and
     /// `warm_pool_targets_v2.$inc { active_claims: -1 }` inside ONE snapshot transaction.
     pub(crate) async fn settle_pool_claim_cleanup_tx(
         &self,

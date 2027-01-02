@@ -7,8 +7,8 @@ mod claim_txns_fast;
 
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use cma_pools::{
-    pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimDetachError,
-    PoolClaimIdentity, PoolClaimParentWrite,
+    pool_claim_adoption_matches, pool_claim_replay_matches, ClaimBootstrapLane,
+    ClaimTargetAdmission, PoolClaimDetachError, PoolClaimIdentity, PoolClaimParentWrite,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -469,9 +469,12 @@ impl MongoWarmPoolV2Store {
             .outbox
             .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
             .await?;
-        if payload.claim_key != claim_key
-            || authority_pool_id.is_some_and(|pool_id| pool_id != payload.pool_id)
-        {
+        if !pool_claim_adoption_matches(
+            claim_key,
+            authority_pool_id,
+            &payload.claim_key,
+            &payload.pool_id,
+        ) {
             return Err(WarmPoolV2StoreError::Conflict(
                 "pool_claim_adoption_identity",
             ));

@@ -432,7 +432,10 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(adopted_target.get_i64("last_detached_at_ms").unwrap(), now + 5);
+    assert_eq!(
+        adopted_target.get_i64("last_detached_at_ms").unwrap(),
+        now + 5
+    );
     assert_eq!(adopted_target.get_i64("updated_at_ms").unwrap(), now + 5);
     assert_eq!(
         store
@@ -670,25 +673,67 @@ async fn fast_claim_and_adoption_reject_malformed_storage_atomically() {
         .await
         .unwrap()
         .unwrap();
-    let mut malformed = adopted.clone();
-    malformed
-        .get_document_mut("settlement")
-        .unwrap()
-        .insert("evidence_id", vec!["pool_claim_adopted"]);
-    guards
-        .replace_one(guard_filter.clone(), malformed.clone())
-        .bypass_document_validation(true)
+    // Restore an eligible parent with no detached authority. Only the actual adoption
+    // receipt can authorize replay once the lease has been removed.
+    let parent = sandbox.unwrap();
+    sandboxes
+        .replace_one(sandbox_filter.clone(), parent.clone())
         .await
         .unwrap();
-    assert!(matches!(
-        store.tx_select_pool_and_guard_claim(&input).await,
-        Err(WarmPoolV2StoreError::Conflict("pool_claim_custody_closed"))
-    ));
-    assert_eq!(
-        guards.find_one(guard_filter.clone()).await.unwrap(),
-        Some(malformed)
-    );
-    guards.replace_one(guard_filter, adopted).await.unwrap();
+    let after_target = targets.find_one(pool_filter.clone()).await.unwrap();
+    for evidence in [
+        Bson::from("k8s-claim-absent:claim"),
+        Bson::Array(vec![Bson::from("pool_claim_adopted")]),
+    ] {
+        let mut malformed = adopted.clone();
+        malformed
+            .get_document_mut("settlement")
+            .unwrap()
+            .insert("evidence_id", evidence);
+        guards
+            .replace_one(guard_filter.clone(), malformed.clone())
+            .bypass_document_validation(true)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.tx_select_pool_and_guard_claim(&input).await,
+            Err(WarmPoolV2StoreError::Conflict("pool_claim_custody_closed"))
+        ));
+        assert!(matches!(
+            store
+                .tx_commit_adoption_and_detach(
+                    &receipt.claim_key,
+                    &receipt.debt_key,
+                    &ctx,
+                    &authority,
+                    now + 2,
+                )
+                .await,
+            Err(WarmPoolV2StoreError::Outbox(WriterError::Superseded))
+        ));
+        assert_eq!(
+            guards.find_one(guard_filter.clone()).await.unwrap(),
+            Some(malformed)
+        );
+        assert_eq!(
+            sandboxes.find_one(sandbox_filter.clone()).await.unwrap(),
+            Some(parent.clone())
+        );
+        assert_eq!(
+            targets.find_one(pool_filter.clone()).await.unwrap(),
+            after_target
+        );
+        assert_eq!(targets.find_one(other_filter.clone()).await.unwrap(), other);
+        assert!(leases
+            .find_one(lease_filter.clone())
+            .await
+            .unwrap()
+            .is_none());
+    }
+    guards
+        .replace_one(guard_filter.clone(), adopted.clone())
+        .await
+        .unwrap();
     assert!(
         store
             .tx_select_pool_and_guard_claim(&input)
@@ -696,6 +741,29 @@ async fn fast_claim_and_adoption_reject_malformed_storage_atomically() {
             .unwrap()
             .replayed
     );
+    assert_eq!(
+        store
+            .tx_commit_adoption_and_detach(
+                &receipt.claim_key,
+                &receipt.debt_key,
+                &ctx,
+                &authority,
+                now + 2,
+            )
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(guards.find_one(guard_filter).await.unwrap(), Some(adopted));
+    assert_eq!(targets.find_one(pool_filter).await.unwrap(), after_target);
+    assert_eq!(targets.find_one(other_filter).await.unwrap(), other);
+    assert!(leases.find_one(lease_filter).await.unwrap().is_none());
+    assert!(sandboxes
+        .find_one(sandbox_filter)
+        .await
+        .unwrap()
+        .unwrap()
+        .contains_key("warm_pool_v2_detached_authority"));
     db.drop().await.unwrap();
 }
 

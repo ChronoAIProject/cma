@@ -1,0 +1,8 @@
+--- a/src/prepared_target_identity_spec.rs
++++ b/src/prepared_target_identity_spec.rs
+@@ -8,4 +8,3 @@
+         && (observed.kind matches Some(kind) && kind@ == "target"@)
+-        && observed.schema == Some(schema)
+-        && observed.same_bson_plan;
++        && observed.schema == Some(schema);
+     let count_ok = observed.target matches Some(n) && (

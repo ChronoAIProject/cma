@@ -22,7 +22,7 @@ use mongodb::{
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
-    outbox_debts::{GuardOutcome, InsertOutcome},
+    outbox_debts::{GuardOutcome, InsertOutcome, OutboxDebtStore},
     sandbox_admission::atomic_create::cold_allocation_dispatch_forms,
     warm_pools_v2::{
         detached_home::{V2ClaimGuardRecord, V2_CLAIM_GUARD},
@@ -209,16 +209,9 @@ impl MongoWarmPoolV2Store {
             .projection(doc! { "_id": 1, "status": 1, "settlement": 1 })
             .session(&mut *tx)
             .await?;
-        Ok(row.as_ref().is_some_and(|row| {
-            cma_pools::pool_claim_adopted_evidence(
-                debt_key,
-                row.get_str("_id").ok(),
-                row.get_str("status").ok(),
-                row.get_document("settlement")
-                    .and_then(|settlement| settlement.get_str("evidence_id"))
-                    .ok(),
-            )
-        }))
+        Ok(row
+            .as_ref()
+            .is_some_and(|row| OutboxDebtStore::stored_pool_claim_adoption(debt_key, row)))
     }
 
     #[cfg(test)]

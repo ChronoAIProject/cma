@@ -786,6 +786,7 @@ items = [
     "PoolClaimIdentity::op_id",
     "PoolClaimIdentity::origin_fence",
     "pool_claim_adopted_evidence",
+    "pool_claim_adoption_matches",
     "POOL_CLAIM_ADOPTED_EVIDENCE",
     "pool_claim_replay_matches",
     "PoolClaimParentWrite",
@@ -1762,6 +1763,11 @@ text = "Persist the prepared lane target snapshot and fence in the transaction s
 items = [
     "prepared_target_document_id", "PreparedTargetSnapshot", "PreparedTargetSnapshot::new",
     "PreparedTargetSnapshot::is_current", "PreparedTargetSnapshot::write_in_session",
+    "prepared_slot_target_capacity", "qualify_prepared_target_readback",
+    "PreparedTargetCount", "PreparedTargetCount::Exact", "PreparedTargetCount::Exact::0",
+    "PreparedTargetCount::Capacity", "PreparedTargetReadback", "PreparedTargetReadback::id",
+    "PreparedTargetReadback::kind", "PreparedTargetReadback::target", "PreparedTargetReadback::schema",
+    "PreparedTargetReadback::same_bson_plan",
 ]
 
 [[package.metadata.cma.does]]

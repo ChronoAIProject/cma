@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -21,3 +21,3 @@
+     matches <==> claim_key@ == stored_claim_key@
+-        && (authority_pool matches Some(pool) ==> pool@ == stored_pool@)
++
+ }

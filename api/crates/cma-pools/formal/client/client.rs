@@ -95,7 +95,7 @@ use cma_pools::{
 };
 use cma_pools::{
     normalize_pool_claim_name, plan_claim_target_admission, plan_pool_claim_parent_receipt,
-    pool_claim_adopted_evidence, pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimFenceReadback,
+    pool_claim_adopted_evidence, pool_claim_adoption_matches, pool_claim_replay_matches, ClaimBootstrapLane, ClaimTargetAdmission, PoolClaimFenceReadback,
     PoolClaimIdentity, PoolClaimParentDecision, PoolClaimParentReceipt, PoolClaimParentWrite,
 };
 use cma_pools::{plan_pool_claim_custody, PoolClaimCustodyDecision};
@@ -2089,6 +2089,17 @@ pub fn check_pool_claim_replay_identity(stored: PoolClaimIdentity<'_>, requested
     assert(valid && !foreign && !later && (accepted ==> same_origin)); // checks pool_claim_replay_identity_rule as pool-claim-replay-identity with check_pool_claim_replay_identity in pool_claim_replay_preserves_the_exact_provider_name
 }
 
+pub fn check_pool_claim_adoption_identity(claim: &str, authority: Option<&str>, stored_claim: &str, stored_pool: &str) {
+    let accepted = pool_claim_adoption_matches(claim, authority, stored_claim, stored_pool);
+    let kept = pool_claim_adoption_matches("claim", Some("pool"), "claim", "pool");
+    let no_authority = pool_claim_adoption_matches("claim", None, "claim", "pool");
+    let foreign = pool_claim_adoption_matches("claim", Some("pool"), "other", "pool");
+    let wrong_pool = pool_claim_adoption_matches("claim", Some("foreign"), "claim", "pool");
+    proof! { reveal_strlit("claim"); reveal_strlit("other"); reveal_strlit("pool"); reveal_strlit("foreign"); }
+    let ghost exact = claim@ == stored_claim@ && (authority matches Some(pool) ==> pool@ == stored_pool@);
+    assert(kept && no_authority && !foreign && !wrong_pool && (accepted <==> exact)); // checks pool_claim_adoption_identity_rule as pool-claim-adoption-identity with check_pool_claim_adoption_identity in pool_claim_adoption_binds_claim_and_optional_pool
+}
+
 pub fn check_pool_claim_adopted_evidence(key: &str, stored: Option<&str>, status: Option<&str>, evidence: Option<&str>) {
     let accepted = pool_claim_adopted_evidence(key, stored, status, evidence);
     let native = pool_claim_adopted_evidence("debt", Some("debt"), Some("settled"), Some("pool_claim_adopted"));
@@ -3219,6 +3230,26 @@ pub fn check_canary_policy_authority(expected: &cma_pools::canary_policy_fields:
     assert(allowed ==> stored.revision == Some(expected.revision) && stored.open == Some(true));
 }
 
+
+pub fn check_prepared_target_readback(id: &str, schema: i64, observed: &cma_pools::PreparedTargetReadback<'_>) {
+    use cma_pools::{qualify_prepared_target_readback, PreparedTargetCount, PreparedTargetReadback};
+    let capacity = qualify_prepared_target_readback(id, schema, PreparedTargetCount::Capacity, observed);
+    let complete = PreparedTargetReadback {
+        id: Some("target"), kind: Some("target"), target: Some(3), schema: Some(2), same_bson_plan: true,
+    };
+    let admitted = qualify_prepared_target_readback("target", 2, PreparedTargetCount::Capacity, &complete);
+    let current = qualify_prepared_target_readback("target", 2, PreparedTargetCount::Exact(3), &complete);
+    let wrong_count = qualify_prepared_target_readback("target", 2, PreparedTargetCount::Exact(4), &complete);
+    let wrong_plan = PreparedTargetReadback {
+        id: Some("target"), kind: Some("target"), target: Some(3), schema: Some(2), same_bson_plan: false,
+    };
+    let refused = qualify_prepared_target_readback("target", 2, PreparedTargetCount::Capacity, &wrong_plan);
+    let ghost exact = capacity matches Some(n) ==> 0 < n <= i32::MAX as i64
+        && observed.target == Some(n) && observed.schema == Some(schema) && observed.same_bson_plan
+        && (observed.id matches Some(key) && key@ == id@)
+        && (observed.kind matches Some(kind) && kind@ == "target"@);
+    assert(admitted == Some(3) && current == Some(3) && (wrong_count is None) && (refused is None) && exact); // checks prepared_target_readback_rule as prepared-target-readback with check_prepared_target_readback in prepared_target_readback_requires_its_exact_snapshot
+}
 
 pub fn check_prepared_target_document_id(lane: WarmPoolLane) {
     let agent = cma_pools::prepared_target_document_id(WarmPoolLane::Agent);
