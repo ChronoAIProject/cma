@@ -1,4 +1,8 @@
 verus! {
+pub open spec fn proxy_scope_membership(scopes: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < scopes.len() && (#[trigger] scopes[i])@ == "proxy"@
+}
+
 
 pub open spec fn access_evidence_rule(
     active: bool,

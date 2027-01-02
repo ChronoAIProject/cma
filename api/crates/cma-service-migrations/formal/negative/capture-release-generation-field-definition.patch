@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -381,3 +381,3 @@
+             (CaptureReleaseValue::Integer(Some(_)), _) => result == Err(Refusal::OperationField),
+-            _ => result == Err(Refusal::GenerationField),
++            _ => true,
+         }

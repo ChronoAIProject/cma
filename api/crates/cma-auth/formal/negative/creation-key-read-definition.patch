@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -179,2 +179,2 @@
+-                None => Ok(ReaderAction::ResolveKey),
+-                Some(Err(())) => Err(Unavailable),
++                None => Ok(ReaderAction::ResolveKey),
++                Some(Err(())) => Err(Unauthorized),

@@ -69,3 +69,35 @@ pub(super) fn retained_recovery(
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn retained_recovery_uses_durable_evidence() {
+    use AgentOperationDelivery::*;
+    use AgentOperationKind::RefreshContext;
+
+    assert!(matches!(
+        retained_recovery(RefreshContext, DispatchFenced, ReplayEvidence::Pending),
+        RecoveryAction::ReplayContext
+    ));
+    assert!(matches!(
+        retained_recovery(
+            RefreshContext,
+            RecoveryRequired,
+            ReplayEvidence::ExactReceipt
+        ),
+        RecoveryAction::ConfirmContext
+    ));
+    assert!(matches!(
+        retained_recovery(
+            RefreshContext,
+            RecoveryRequired,
+            ReplayEvidence::ContextIdentityChanged
+        ),
+        RecoveryAction::RetireContext
+    ));
+    assert!(matches!(
+        retained_recovery(RefreshContext, WriteConfirmed, ReplayEvidence::ExactReceipt),
+        RecoveryAction::None
+    ));
+}

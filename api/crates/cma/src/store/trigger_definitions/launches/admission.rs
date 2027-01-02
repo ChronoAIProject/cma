@@ -8,7 +8,8 @@ use mongodb::ClientSession;
 use std::time::Duration;
 
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
+    CommitOutcome,
 };
 
 use super::counters::{self, CounterError, CounterUpdate};
@@ -104,9 +105,7 @@ pub(super) async fn admit(
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
-            Err(AttemptError::Driver(error))
-                if is_transient(&error) || is_duplicate_key(&error) =>
-            {
+            Err(AttemptError::Driver(error)) if is_confirmed_body_retry(&error) => {
                 let duplicate = is_duplicate_key(&error);
                 let _ = session.abort_guarded().await;
                 if duplicate {

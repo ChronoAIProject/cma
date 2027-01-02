@@ -1,7 +1,0 @@
---- a/src/stale_turns/rules_spec.rs
-+++ b/src/stale_turns/rules_spec.rs
-@@ -265,3 +265,3 @@
-     &&& match read.transfer {
--        None => remaining is None,
-+        None => true,
-         Some(plan) => remaining is Some && transfer_plan_rule(remaining->Some_0, row_cap, plan),

@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -370,3 +370,3 @@
+                                 } else {
+-                                    result == Err(Refusal::TokenMismatch)
++                                    result == Err(Refusal::TokenMismatch) || result == Ok(actual)
+                                 }

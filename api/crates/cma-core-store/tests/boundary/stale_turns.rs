@@ -1,25 +1,31 @@
-//! Progress rows, proof budgets and scan positions of the stale-turn discovery.
+//! Rows of a turn, the pace of its checks and scan positions of the stale-turn discovery.
 
 use cma_core_store::stale_turns::{
     positive,
-    progress::{projection, Progress},
-    proof_budget::ProofBudget,
+    progress::{fields, TurnReading},
     rules::{
-        budget_charge, budget_transfer_cap, lane_page, lane_status, last_page, other_lane,
-        owned_after, owned_page, owned_step, owned_wraps, point_read, point_row, scan_claim,
-        scan_lease, scan_move, stored_lane, transfer_plan, BudgetCharge, Lane, OwnedStep,
-        OwnedWraps, PointRow, ScanClaim,
+        check_rest, history_page, history_settles, holding_work, lane_page, lane_status, last_page,
+        open_after, other_lane, owned_after, owned_page, owned_step, owned_wraps, same_turn,
+        scan_claim, scan_lease, scan_move, stored_lane, work_after, Lane, OpenWork, OwnedStep,
+        OwnedWraps, ProgressHold, ProgressState, RowChange, ScanClaim, TurnKey,
     },
     scan::{OwnedPosition, Page, Position, ScanStore},
     ScanError,
 };
-use layer2_core::{ids::AgentCommandId, sandbox::store::SandboxStoreError, seconds_from_rfc3339};
-use mongodb::bson::{doc, Document};
+use layer2_core::{
+    ids::AgentCommandId, sandbox::store::SandboxStoreError, seconds_from_rfc3339, AgentId,
+};
+use mongodb::bson::{doc, serialize_to_raw_document_buf, Document, RawDocumentBuf};
 
 const START: &str = "2026-01-01T00:00:00Z";
 const LATER: &str = "2026-01-01T00:14:00Z";
 const NOW: &str = "2026-01-01T00:16:00Z";
-const MIB: i64 = 1024 * 1024;
+const MIB: usize = 1024 * 1024;
+const TURN: TurnKey<'static> = TurnKey {
+    agent: "agt_example",
+    command: "cmd_example",
+    turn: 2,
+};
 
 fn started() -> Document {
     doc! {
@@ -28,18 +34,26 @@ fn started() -> Document {
     }
 }
 
-fn read(rows: &[Document]) -> Result<Progress, ScanError> {
-    let mut progress = Progress::new(2, &AgentCommandId("cmd_example".into()));
+fn unread() -> TurnReading {
+    TurnReading::new(
+        &AgentId(TURN.agent.into()),
+        TURN.turn,
+        &AgentCommandId(TURN.command.into()),
+    )
+}
+
+fn read(rows: &[Document]) -> Result<TurnReading, ScanError> {
+    let mut reading = unread();
     for row in rows {
-        progress.observe(row)?;
+        reading.observe(row)?;
     }
-    Ok(progress)
+    Ok(reading)
 }
 
 fn quiet(rows: &[Document], head: u64) -> Result<u64, &'static str> {
     read(rows)
         .unwrap()
-        .finish(head, seconds_from_rfc3339(NOW).unwrap())
+        .finish(head, seconds_from_rfc3339(NOW).unwrap(), false)
 }
 
 #[test]
@@ -47,7 +61,6 @@ fn each_failure_keeps_its_public_name() {
     let database = ScanError::Mongo(mongodb::error::Error::custom("private host"));
     let evidence = ScanError::Evidence(SandboxStoreError::Conflict);
     assert_eq!(ScanError::Invalid.outcome(), "invalid_scan_state");
-    assert_eq!(ScanError::ProofBudget.outcome(), "proof_byte_budget");
     assert_eq!(database.outcome(), "database_unavailable");
     assert_eq!(evidence.outcome(), "evidence_unavailable");
 }
@@ -93,7 +106,127 @@ fn a_row_moves_the_turn_only_in_order_and_for_its_command() {
     let restarted = doc! {"seq": 3_i64, "at": LATER, "kind": "turn_started", "turn": 3_i64};
     assert_eq!(quiet(&[started(), restarted], 3), Err("identity_changed"));
     let other_result = doc! {"seq": 3_i64, "at": LATER, "kind": "turn_failed", "turn": 1_i64};
-    assert_eq!(quiet(&[started(), other_result], 3), Ok(960));
+    assert_eq!(
+        quiet(&[started(), other_result], 3),
+        Err("identity_changed")
+    );
+}
+
+#[test]
+fn an_open_approval_holds_the_turn_until_it_is_answered() {
+    let row = |seq: i64, kind: &str, approval: &str| {
+        doc! {"seq": seq, "at": START, "kind": kind, "approval": approval}
+    };
+    let asked = row(3, "approval_requested", "one");
+    let held = Err("approval_pending");
+    assert_eq!(quiet(&[started(), asked.clone()], 3), held);
+    let other = row(4, "approval_resolved", "two");
+    assert_eq!(quiet(&[started(), asked.clone(), other], 4), held);
+    let answered = row(4, "approval_resolved", "one");
+    assert_eq!(quiet(&[started(), asked, answered], 4), Ok(960));
+    for kind in ["approval_requested", "approval_resolved"] {
+        let unnamed = doc! {"seq": 3_i64, "at": START, "kind": kind};
+        let read = read(&[started(), unnamed]);
+        assert!(matches!(read, Err(ScanError::Invalid)), "{kind}");
+    }
+}
+
+#[test]
+fn only_a_later_answer_closes_an_approval() {
+    use std::collections::BTreeSet;
+    for (rows, open) in [
+        (&[][..], &[][..]),
+        (&[("ask", "one")], &["one"]),
+        (&[("answer", "one")], &[]),
+        (&[("ask", "one"), ("answer", "one")], &[]),
+        (&[("answer", "one"), ("ask", "one")], &["one"]),
+        (&[("ask", "one"), ("ask", "one"), ("answer", "one")], &[]),
+        (
+            &[("ask", "one"), ("answer", "one"), ("ask", "one")],
+            &["one"],
+        ),
+        (
+            &[("ask", "one"), ("ask", "two"), ("answer", "two")],
+            &["one"],
+        ),
+        (
+            &[
+                ("ask", "one"),
+                ("ask", "two"),
+                ("ask", "three"),
+                ("answer", "one"),
+            ],
+            &["three", "two"],
+        ),
+    ] {
+        let (mut tools, mut approvals) = (Vec::new(), Vec::new());
+        let mut history = vec![started()];
+        // The set of open approvals is the plain meaning of these rows.
+        let mut set = BTreeSet::new();
+        for (kind, id) in rows {
+            let asked = *kind == "ask";
+            let change = if asked {
+                RowChange::Ask(id)
+            } else {
+                RowChange::Answer(id)
+            };
+            work_after(&mut tools, &mut approvals, change);
+            if asked {
+                set.insert(*id);
+            } else {
+                set.remove(id);
+            }
+            let kind = if asked {
+                "approval_requested"
+            } else {
+                "approval_resolved"
+            };
+            let seq = 2 + history.len() as i64;
+            history.push(doc! {"seq": seq, "at": START, "kind": kind, "approval": *id});
+        }
+        let names: BTreeSet<&str> = approvals.iter().map(String::as_str).collect();
+        assert_eq!(names, set, "{rows:?}");
+        assert_eq!(approvals.len(), open.len(), "{rows:?}");
+        assert!(tools.is_empty() && names.iter().eq(open), "{rows:?}");
+        let held = if open.is_empty() {
+            Ok(960)
+        } else {
+            Err("approval_pending")
+        };
+        assert_eq!(quiet(&history, 1 + history.len() as u64), held, "{rows:?}");
+    }
+    let mut running = vec!["a".to_owned(), "b".to_owned()];
+    open_after(&mut running, "a", false);
+    open_after(&mut running, "c", false);
+    open_after(&mut running, "b", true);
+    assert_eq!(running, ["b"]);
+}
+
+#[test]
+fn a_requested_stop_ends_the_wait_for_a_tool() {
+    let tool = doc! {
+        "seq": 3_i64, "at": START, "kind": "tool_call_started", "call": "a", "status": "pending",
+    };
+    let now = seconds_from_rfc3339(NOW).unwrap();
+    let running = read(&[started(), tool.clone()]).unwrap();
+    assert_eq!(running.finish(3, now, false), Err("tool_active"));
+    assert_eq!(running.finish(3, now, true), Ok(960));
+    // The Stop changes nothing for a row that is missing, an approval or an end.
+    assert_eq!(running.finish(4, now, true), Err("history_unavailable"));
+    for (kind, hold) in [
+        ("approval_requested", "approval_pending"),
+        ("conversation_gap", "output_gap"),
+    ] {
+        let row = doc! {"seq": 4_i64, "at": START, "kind": kind, "approval": "one"};
+        let held = read(&[started(), tool.clone(), row]).unwrap();
+        assert_eq!(held.finish(4, now, true), Err(hold), "{kind}");
+    }
+    let open = OpenWork {
+        tools: 2,
+        approvals: 3,
+    };
+    assert_eq!(holding_work(open, false), open);
+    assert_eq!(holding_work(open, true), OpenWork { tools: 0, ..open });
 }
 
 #[test]
@@ -133,58 +266,104 @@ fn a_turn_is_quiet_only_after_its_whole_history() {
         Err("canonical_result")
     );
     let ahead = read(&[started()]).unwrap();
-    assert_eq!(ahead.finish(2, 0), Err("clock_mismatch"));
+    assert_eq!(ahead.finish(2, 0, false), Err("clock_mismatch"));
 }
 
+/// The turn ends only on its own rows, all of them read, and not while an approval is open.
 #[test]
-fn a_charge_never_spends_more_than_the_budget() {
-    let budget = ProofBudget::default();
-    let shared = budget.clone();
-    assert!(matches!(budget.charge(0), Err(ScanError::Invalid)));
-    assert!(matches!(budget.charge(-1), Err(ScanError::Invalid)));
-    assert!(matches!(
-        budget.charge_row(&doc! {"proof_bytes": "9"}),
-        Err(ScanError::Invalid)
-    ));
-    assert_eq!(budget.remaining(), MIB);
-    budget.charge_row(&doc! {"proof_bytes": 24_i32}).unwrap();
-    shared.charge(MIB - 25).unwrap();
-    assert_eq!(budget.remaining(), 1);
-    budget.charge(1).unwrap();
-    assert_eq!(budget.remaining(), 0);
-    let short = ProofBudget::default();
-    assert!(matches!(short.charge(MIB + 1), Err(ScanError::ProofBudget)));
-    assert_eq!(short.remaining(), 0);
-    assert_eq!(
-        budget_charge(0, i64::MAX),
-        BudgetCharge::Exhausted { left: 0 }
-    );
-}
-
-#[test]
-fn an_oversized_row_empties_the_budget() {
-    let budget = ProofBudget::default();
-    let row = doc! {"proof_bytes": 10_i32, "evidence": {"value": 1_i32}};
-    assert_eq!(budget.take_row(row).unwrap(), doc! {"value": 1_i32});
-    assert_eq!(budget.remaining(), MIB - 10);
-    for (cap, sent) in [(5, 5), (MIB, MIB - 10)] {
-        assert_eq!(
-            budget.projection(cap),
-            doc! {
-                "_id": 0,
-                "proof_bytes": {"$bsonSize": "$$ROOT"},
-                "evidence": {"$cond": [
-                    {"$lte": [{"$bsonSize": "$$ROOT"}, sent]}, "$$ROOT", "$$REMOVE",
-                ]},
-            }
-        );
+fn a_turn_settles_only_on_its_own_complete_history() {
+    let asked = doc! {"seq": 3_i64, "at": LATER, "kind": "approval_requested", "approval": "a"};
+    let answered = doc! {"seq": 4_i64, "at": LATER, "kind": "approval_resolved", "approval": "a"};
+    let ended = doc! {"seq": 3_i64, "at": LATER, "kind": "turn_completed", "turn": 2_i64};
+    let gap = doc! {"seq": 3_i64, "at": LATER, "kind": "conversation_gap"};
+    let whole = read(&[started(), asked.clone(), answered]).unwrap();
+    assert!(whole.settles(TURN, 4));
+    for head in [0, 1, 2, 3, 5, u64::MAX] {
+        assert!(!whole.settles(TURN, head), "{head}");
     }
-    assert_eq!(budget_transfer_cap(4, 4), 4);
-    assert!(matches!(
-        budget.take_row(doc! {"proof_bytes": 11_i32}),
-        Err(ScanError::ProofBudget)
-    ));
-    assert_eq!(budget.remaining(), 0);
+    let others = [
+        TurnKey {
+            agent: "agt_other",
+            ..TURN
+        },
+        TurnKey {
+            command: "cmd_other",
+            ..TURN
+        },
+        TurnKey { turn: 3, ..TURN },
+    ];
+    for other in others {
+        assert!(whole.is_of(TURN) && !whole.is_of(other), "{other:?}");
+        assert!(!same_turn(TURN, other) && !same_turn(other, TURN));
+        assert!(!whole.settles(other, 4), "{other:?}");
+    }
+    for (row, head) in [(asked, 3), (ended, 3), (gap, 3)] {
+        let open = read(&[started(), row.clone()]).unwrap();
+        assert!(!open.settles(TURN, head), "{row}");
+    }
+    assert!(!unread().settles(TURN, 1) && !unread().settles(TURN, 2));
+
+    let state = ProgressState {
+        turn: 2,
+        next: 5,
+        latest_at: 0,
+        hold: None,
+    };
+    let none = OpenWork {
+        tools: 0,
+        approvals: 0,
+    };
+    assert!(history_settles(TURN, state, none, TURN, 4));
+    let other_state = ProgressState { turn: 3, ..state };
+    assert!(!history_settles(TURN, other_state, none, TURN, 4));
+    let held = ProgressState {
+        hold: Some(ProgressHold::OutputGap),
+        ..state
+    };
+    assert!(!history_settles(TURN, held, none, TURN, 4));
+    let waiting = OpenWork {
+        approvals: 1,
+        ..none
+    };
+    assert!(!history_settles(TURN, state, waiting, TURN, 4));
+}
+
+#[test]
+fn a_page_goes_on_after_the_last_row_that_was_read() {
+    let page = history_page(None, 7, 900).unwrap();
+    assert_eq!((page.first, page.last, page.limit), (7, 900, -128));
+    assert_eq!(history_page(Some(6), 7, 900), Some(page));
+    assert_eq!(history_page(Some(7), 7, 900), None);
+    assert!(history_page(None, 7, 7).is_some());
+    let last = i64::MAX as u64;
+    assert!(history_page(None, 7, last).is_some());
+    for (next, head) in [(8, 7), (1, 0), (7, last + 1), (u64::MAX, u64::MAX)] {
+        assert_eq!(history_page(None, next, head), None, "{next}");
+    }
+
+    // A later check goes on with the kept reading and comes to the same end.
+    let rows: Vec<_> = (3..300_i64)
+        .map(|seq| match seq % 3 {
+            0 => doc! {"seq": seq, "at": START, "kind": "tool_call_started", "call": "a", "status": "running"},
+            1 => doc! {"seq": seq, "at": LATER, "kind": "tool_call_updated", "call": "a", "status": "completed"},
+            _ => doc! {"seq": seq, "at": START, "kind": "agent_message"},
+        })
+        .collect();
+    let now = seconds_from_rfc3339(NOW).unwrap();
+    let mut reading = unread();
+    assert_eq!(reading.next_page(None, 299).unwrap().first, 2);
+    reading.observe(&started()).unwrap();
+    for (number, row) in rows.iter().enumerate() {
+        let page = reading.next_page(Some(2), 299).unwrap();
+        assert_eq!((page.first, page.last), (number as i64 + 3, 299));
+        assert_eq!(reading.finish(299, now, false), Err("history_unavailable"));
+        reading.observe(row).unwrap();
+        // The same row never counts twice.
+        assert!(matches!(reading.observe(row), Err(ScanError::Invalid)));
+    }
+    assert_eq!(reading.next_page(Some(2), 299), None);
+    assert_eq!(reading.finish(299, now, false), Ok(120));
+    assert!(reading.settles(TURN, 299));
 }
 
 #[test]
@@ -387,37 +566,8 @@ async fn an_empty_owner_page_ends_the_lane_without_the_server() {
 }
 
 #[test]
-fn a_point_read_is_limited_and_charged_only_inside_a_budget() {
-    for snapshot in [false, true] {
-        let plain = point_read(snapshot, None, 7);
-        assert_eq!((plain.snapshot, plain.transfer), (snapshot, None));
-        for (remaining, cap) in [(0, 0), (6, 6), (7, 7), (8, 7)] {
-            let read = point_read(snapshot, Some(remaining), 7);
-            assert_eq!(read.snapshot, snapshot);
-            assert_eq!(read.transfer, Some(transfer_plan(remaining, 7)));
-            assert_eq!(read.transfer.unwrap().cap, cap);
-        }
-    }
-    assert_eq!(point_row(None::<u8>, None::<u8>), PointRow::Missing);
-    assert_eq!(point_row(Some(1), None::<u8>), PointRow::Missing);
-    assert_eq!(point_row(None::<u8>, Some(2)), PointRow::Plain(2));
-    assert_eq!(point_row(Some(1), Some(2)), PointRow::Charged(1, 2));
-}
-
-#[tokio::test]
-async fn a_writer_scope_returns_the_result_of_its_work() {
-    let budget = ProofBudget::default();
-    let shared = budget.clone();
-    let result = budget
-        .with_writer(async move { shared.charge(4).map(|()| 7) })
-        .await;
-    assert_eq!(result.unwrap(), 7);
-    assert_eq!(budget.remaining(), MIB - 4);
-}
-
-#[test]
 fn a_progress_row_returns_only_bounded_texts() {
-    let row = projection();
+    let row = fields();
     let gate = |path: &str, max_bytes: i32| {
         doc! {"$cond": [
             {"$eq": [{"$type": path}, "string"]},
@@ -425,17 +575,66 @@ fn a_progress_row_returns_only_bounded_texts() {
             null,
         ]}
     };
+    let number = |path: &str| doc! {"$cond": [{"$isNumber": path}, path, null]};
     let expected = doc! {
         "_id": 0,
-        "proof_bytes": {"$bsonSize": "$$ROOT"},
-        "seq": 1,
+        "seq": number("$seq"),
         "at": gate("$record.appended_at", 64),
         "kind": gate("$record.kind.type", 64),
-        "turn": "$record.kind.turn_sequence",
+        "turn": number("$record.kind.turn_sequence"),
         "origin": gate("$record.kind.origin_key", 256),
         "call": gate("$record.kind.call_id", 256),
         "status": gate("$record.kind.status", 64),
         "approval": gate("$record.kind.approval_id", 256),
     };
     assert_eq!(row, expected);
+}
+
+/// A stored row of exactly this size.
+fn stored(bytes: usize) -> RawDocumentBuf {
+    let empty = serialize_to_raw_document_buf(&doc! {"pad": ""}).unwrap();
+    let pad = "p".repeat(bytes - empty.as_bytes().len());
+    let row = serialize_to_raw_document_buf(&doc! {"pad": pad}).unwrap();
+    assert_eq!(row.as_bytes().len(), bytes);
+    row
+}
+
+#[test]
+fn a_check_counts_every_row_that_it_reads() {
+    let mut reading = unread();
+    assert_eq!(reading.rest(), 0);
+    let row = reading.take(stored(MIB)).unwrap();
+    assert!(row.get_str("pad").is_ok());
+    assert_eq!(reading.rest(), 0);
+    for (rows, rounds) in [(&[MIB, 20][..], 1), (&[20, MIB, MIB], 2), (&[20], 0)] {
+        for bytes in rows {
+            reading.take(stored(*bytes)).unwrap();
+        }
+        assert_eq!(reading.rest(), rounds, "{rows:?}");
+        // The next check starts from zero.
+        assert_eq!(reading.rest(), 0);
+    }
+    // A row that cannot be decoded was read all the same.
+    let mut broken = stored(2 * MIB).into_bytes();
+    broken[4] = 0x7f;
+    let broken = RawDocumentBuf::from_bytes(broken).unwrap();
+    assert!(matches!(reading.take(broken), Err(ScanError::Invalid)));
+    assert_eq!(reading.rest(), 1);
+}
+
+#[test]
+fn a_check_rests_for_what_it_read_in_excess() {
+    for (read, rounds) in [
+        (0, 0),
+        (1, 0),
+        (8, 0),
+        (9, 1),
+        (16, 1),
+        (17, 2),
+        (24, 2),
+        (25, 3),
+    ] {
+        assert_eq!(check_rest(read, 8), rounds, "{read}");
+        assert_eq!(check_rest(read, 0), 0);
+    }
 }

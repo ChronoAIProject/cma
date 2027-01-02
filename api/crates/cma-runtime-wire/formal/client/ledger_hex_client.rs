@@ -4,6 +4,32 @@ use cma_runtime_wire::runtime_ledger_maintenance::{
 
 verus! {
 
+pub fn check_ledger_receipt_digests(valid: &str, invalid: &str)
+    requires ledger_hex_sha256_rule(valid.spec_bytes()), !ledger_hex_sha256_rule(invalid.spec_bytes()),
+{
+    use cma_runtime_wire::runtime_ledger_maintenance::ledger_receipt_digests_valid;
+    let empty = ledger_receipt_digests_valid(&[]);
+    let one = ledger_receipt_digests_valid(&[Some(valid)]);
+    let several = ledger_receipt_digests_valid(&[Some(valid), None, Some(valid)]);
+    let tail = ledger_receipt_digests_valid(&[Some(valid), None, Some(invalid)]);
+    let head = ledger_receipt_digests_valid(&[Some(invalid), None, Some(valid)]);
+    assert(empty && one && several && !tail && !head); // checks ledger_receipt_digests_rule with check_ledger_receipt_digests in ledger_hex::ledger_receipt_lists_validate_every_present_digest
+}
+
+pub fn check_dns_label_list(valid: &str, invalid: &str)
+    requires
+        cma_runtime_wire::agent_sandbox::model::dns_label_rule(valid.spec_bytes()),
+        !cma_runtime_wire::agent_sandbox::model::dns_label_rule(invalid.spec_bytes()),
+{
+    use cma_runtime_wire::agent_sandbox::model::dns_label_list;
+    let empty = dns_label_list(&[]);
+    let one = dns_label_list(&[valid]);
+    let several = dns_label_list(&[valid, valid, valid]);
+    let tail = dns_label_list(&[valid, valid, invalid]);
+    let head = dns_label_list(&[invalid, valid, valid]);
+    assert(empty && one && several && !tail && !head); // checks dns_label_list_rule with check_dns_label_list in ledger_hex::native_home_identifier_list_validates_all_labels
+}
+
 spec fn ledger_hex_has_forbidden_byte(text: Seq<u8>) -> bool {
     exists |i: int| 0 <= i < text.len()
         && (#[trigger] text[i] < b'0' || (b'9' < text[i] < b'a') || text[i] > b'f')

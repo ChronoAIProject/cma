@@ -1,0 +1,5 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -562,1 +562,1 @@
+-    if !optional_expiry_live(input.initial) {
++    if !optional_expiry_live(input.initial) && input.ceiling == Some(false) {

@@ -3,7 +3,10 @@ use crate::store::{
     agent_log::log_document, agent_log_integrity::INTEGRITY_FIELD,
     mongo_read_telemetry as telemetry,
 };
-use layer2_core::sandbox::{store::AgentLogStore, AgentTranscriptPageRequest};
+use layer2_core::sandbox::{
+    store::{AgentLogStore, SandboxStoreError},
+    AgentTranscriptPageRequest,
+};
 mod fixture;
 use fixture::Fixture;
 
@@ -250,16 +253,53 @@ async fn opening_missing_prerequisites_preserve_compatibility_and_damaged_proof_
         .agent_log_usage_projection(&stale)
         .await
         .is_err());
-    let mut request = first(32);
-    request.turn = Some(3);
-    request.after = Some(4);
-    request.through = Some(5);
-    assert!(fixture
+    let request = AgentTranscriptPageRequest {
+        turn: Some(3),
+        after: Some(4),
+        through: Some(5),
+        limit: 32,
+    };
+    let page = fixture
         .store
         .agent_log_transcript_page(&fixture.agent, &request)
         .await
-        .is_err());
-    fixture.store.agent_log.delete_one(doc! {"agent_id":fixture.agent.id.as_str(),"seq":fixture.agent.conversation.last_seq as i64}).await.unwrap();
+        .unwrap()
+        .expect("the authorized prefix is available");
+    assert_eq!(page.transcript.through_seq, 5);
+    assert!(page.next.is_none());
+    let [turn] = page.transcript.turns.as_slice() else {
+        panic!("expected one turn in the authorized prefix");
+    };
+    assert_eq!(turn.turn_sequence, 3);
+    assert_eq!(turn.owner_message, "question");
+    assert_eq!(
+        turn.metadata.get("mode").map(String::as_str),
+        Some("review")
+    );
+    assert!(turn.messages.is_empty());
+    assert!(turn.agent_messages.is_empty());
+
+    let future = AgentTranscriptPageRequest {
+        through: Some(fixture.agent.conversation.last_seq + 1),
+        ..request
+    };
+    assert_eq!(
+        fixture
+            .store
+            .agent_log_transcript_page(&fixture.agent, &future)
+            .await,
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    let deleted = fixture
+        .store
+        .agent_log
+        .delete_one(doc! {
+            "agent_id": fixture.agent.id.as_str(),
+            "seq": fixture.agent.conversation.last_seq as i64,
+        })
+        .await
+        .unwrap();
+    assert_eq!(deleted.deleted_count, 1);
     assert!(fixture
         .store
         .agent_log_transcript_page(&fixture.agent, &first(32))

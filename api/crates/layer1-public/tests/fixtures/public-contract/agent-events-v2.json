@@ -501,7 +501,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "event_3_at": "/items/0/appended_at",
+        "event_4_at": "/items/1/appended_at"
+      }
     },
     {
       "id": "agent-events-v2-tail-rich",
@@ -790,7 +793,14 @@
         ],
         "bodyKind": "sse"
       },
-      "captures": {}
+      "captures": {
+        "event_3_at": "/2/data/appended_at",
+        "event_4_at": "/3/data/appended_at",
+        "event_5_at": "/4/data/appended_at",
+        "event_6_at": "/5/data/appended_at",
+        "event_7_at": "/6/data/appended_at",
+        "event_8_at": "/7/data/appended_at"
+      }
     },
     {
       "id": "agent-events-v2-tail-shared",
@@ -1051,7 +1061,14 @@
         ],
         "bodyKind": "sse"
       },
-      "captures": {}
+      "captures": {
+        "event_3_at": "/2/data/appended_at",
+        "event_4_at": "/3/data/appended_at",
+        "event_5_at": "/4/data/appended_at",
+        "event_6_at": "/5/data/appended_at",
+        "event_7_at": "/6/data/appended_at",
+        "event_8_at": "/7/data/appended_at"
+      }
     },
     {
       "id": "agent-events-v2-tail-resume",

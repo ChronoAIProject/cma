@@ -1254,6 +1254,28 @@ pub fn check_owner_budget(
     assert(enabled && selected_policy is None ==> selected == default_policy);
 }
 
+pub fn check_owner_budget_list() {
+    use cma_platform::budget::{values::select_owner_budget_from_list, OwnerBudgetPolicy};
+    use cma_types::SubjectId;
+    proof { reveal_strlit("owner"); reveal_strlit("unrelated"); }
+    let owner = SubjectId("owner".to_owned());
+    let single = [OwnerBudgetPolicy { owner: SubjectId("owner".to_owned()), policy: example_policy() }];
+    let mut second = example_policy();
+    second.turn_limit = 20;
+    let mut default = example_policy();
+    default.turn_limit = 10;
+    let none = select_owner_budget_from_list(true, &[], &owner, Some(&default));
+    let one = select_owner_budget_from_list(true, &single, &owner, Some(&default));
+    let candidates = [
+        OwnerBudgetPolicy { owner: SubjectId("unrelated".to_owned()), policy: example_policy() },
+        OwnerBudgetPolicy { owner: SubjectId("owner".to_owned()), policy: example_policy() },
+        OwnerBudgetPolicy { owner: SubjectId("owner".to_owned()), policy: second },
+    ];
+    let multiple = select_owner_budget_from_list(true, &candidates, &owner, Some(&default));
+    let disabled = select_owner_budget_from_list(false, &candidates, &owner, Some(&default));
+    assert(none == Some(&default) && one == Some(&single[0].policy) && multiple == Some(&candidates[1].policy) && disabled is None); // checks owner_budget_list_rule with check_owner_budget_list in budget_owner_override_precedes_the_enabled_default
+}
+
 pub fn check_request_quote() {
     let policy = example_policy();
     let fingerprint = [b'A'; 64];

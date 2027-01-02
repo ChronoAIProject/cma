@@ -1,0 +1,8 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -304,5 +304,4 @@
+         && fingerprint == current_fingerprint
+         && approval == current_approval
+-        && original.1 <= current.1
+         && (original.0.is_none() || original.0 == current.0)
+         && (original.1 != current.1 || original.2 == current.2)

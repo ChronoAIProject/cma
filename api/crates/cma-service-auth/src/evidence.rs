@@ -38,6 +38,24 @@ pub fn is_proxy_scope(scope: &str) -> bool {
     scope == "proxy"
 }
 
+// Rule — A proxy grant is present only if the exact proxy token occurs anywhere in the scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == proxy_scope_membership(scopes@)))]
+pub fn proxy_scope_present(scopes: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= scopes.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] scopes@[i])@ != "proxy"@,
+        decreases scopes.len() - index,
+    ))]
+    while index < scopes.len() {
+        if is_proxy_scope(scopes[index]) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == key_identity_matches(identity, issuer, audience)))]
 pub fn matches_key_identity(identity: &KeyIdentity<'_>, issuer: &str, audience: &str) -> bool {
     let (Some(asserted_issuer), Some(asserted_audience), Some(token_type)) =

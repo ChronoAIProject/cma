@@ -523,3 +523,6 @@ mod retained_custody_client;
 
 #[path = "revive_acquisition_client.rs"]
 mod revive_acquisition;
+
+#[path = "sign_in_wake_client.rs"]
+mod sign_in_wake;

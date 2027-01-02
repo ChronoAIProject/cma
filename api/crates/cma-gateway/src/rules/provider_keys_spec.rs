@@ -83,4 +83,32 @@ pub open spec fn key_list_candidate_rule(active: bool, bot: &str, generation: u6
     candidate == (active && !bot_key_name_rule(bot_bytes, generation, name_bytes, None))
 }
 
+
+pub open spec fn key_candidate_positions_prefix(
+    keys: Seq<(bool, &str)>, bot: &str, generation: u64,
+    end: nat,
+) -> Seq<usize>
+    recommends end <= keys.len(),
+    decreases end,
+{
+    if end == 0 {
+        seq![]
+    } else {
+        let index = (end - 1) as int;
+        let retained = key_candidate_positions_prefix(keys, bot, generation, index as nat);
+        if key_list_candidate_rule(keys[index].0, bot, generation, keys[index].1, true) {
+            retained.push(index as usize)
+        } else {
+            retained
+        }
+    }
+}
+
+
+pub open spec fn key_candidate_positions_rule(
+    keys: Seq<(bool, &str)>, bot: &str, generation: u64, positions: Seq<usize>,
+) -> bool {
+    positions == key_candidate_positions_prefix(keys, bot, generation, keys.len())
+}
+
 }

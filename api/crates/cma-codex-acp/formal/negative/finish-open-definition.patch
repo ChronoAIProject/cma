@@ -1,0 +1,9 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -152,5 +152,5 @@
+             &&& (result matches OpenFinish::Publish { workspace, evict_front, retain } ==> {
+                 &&& publish_open_rule(opening, session, process_alive, dead, Some(*workspace))
+-                &&& *evict_front == (if records >= capacity && order.len() != 0 { Some(0usize) } else { None })
++                &&& (*evict_front is Some <==> records >= capacity && order.len() != 0)
+                 &&& retain@ == finish_open_prefix(order, session.id, *evict_front is Some, order.len())
+             })

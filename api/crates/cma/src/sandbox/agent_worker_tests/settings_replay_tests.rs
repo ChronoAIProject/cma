@@ -51,6 +51,7 @@ async fn pending_settings_recover_after_lost_reply_and_accept_the_next_message()
                     interrupted.clone(),
                     receive,
                     harness.updates.clone(),
+                    false,
                 )
                 .unwrap();
             let result = service

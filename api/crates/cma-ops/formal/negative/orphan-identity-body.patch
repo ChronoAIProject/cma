@@ -1,7 +1,7 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -162,3 +162,3 @@
- pub fn orphan_identity_is_new(prior: bool, current: bool) -> bool {
--    !(prior || current)
-+    !(prior && current)
- }
+@@ -202,3 +202,3 @@
+ ) -> bool {
+-    if scan_history_contains(prior, id) {
++    if !scan_history_contains(prior, id) {
+         return false;

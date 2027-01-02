@@ -1,5 +1,10 @@
 //! Hosted sandbox implementation shared by agent providers.
 
+mod retained_output_identity;
+#[cfg(verus_keep_ghost)]
+pub use retained_output_identity::{
+    retained_control_approval_matches, retained_control_output_covers, retained_ready_matches,
+};
 mod acp;
 mod acp_choice_refusal;
 mod acp_context_refresh;
@@ -93,8 +98,8 @@ pub use deployment::{
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
 pub use hosted_control_transport::{
-    with_hosted_attachment_identity, HostedAttachmentIdentity, HostedControlTransport,
-    HostedMutation, HostedMutationReceipt,
+    with_hosted_attachment_identity, with_retained_control_output, HostedAttachmentIdentity,
+    HostedControlTransport, HostedMutation, HostedMutationReceipt, RetainedControlCheck, RetainedControlOutput,
 };
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
@@ -144,7 +149,10 @@ pub use access_tools::{
     NumberedAccessToolOpen,
 };
 
-pub use cma_runtime_wire::hosted::acp_inbound::observed_permission_id;
+pub use cma_runtime_wire::hosted::acp_inbound::{
+    observed_permission_id, permission_id, permission_locator, valid_call, HostedPermissionLocator,
+    PERMISSION_LOCATOR_VERSION,
+};
 
 /// Trusted provider-rendered maintenance command; never user-supplied exec.
 /// The lifecycle adapter supplies authority for inspection or admitted recovery.

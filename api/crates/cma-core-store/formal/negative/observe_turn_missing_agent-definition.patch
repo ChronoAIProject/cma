@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -247,3 +247,3 @@
+         ObserveStep::AgentRow(found) =>
+-            if found { action is DecodeAgent } else { observation_holds(action, "agent_unavailable"@) },
++            if found { action is DecodeAgent } else { (observation_holds(action, "agent_unavailable"@) || action is DecodeAgent) },
+         ObserveStep::Agent { turn, generation, evidence } =>

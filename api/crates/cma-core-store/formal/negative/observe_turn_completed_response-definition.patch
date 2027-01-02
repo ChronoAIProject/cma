@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -245,3 +245,3 @@
+             exists|reason: Option<HoldReason>| #[trigger] response_hold_rule(candidate, evidence, reason)
+-                && observation_hold_or(action, ObserveAction::ReadAgent, reason),
++                && (observation_hold_or(action, ObserveAction::ReadAgent, reason) || (reason == Some(HoldReason::CanonicalResult) && action is ReadAgent)),
+         ObserveStep::AgentRow(found) =>

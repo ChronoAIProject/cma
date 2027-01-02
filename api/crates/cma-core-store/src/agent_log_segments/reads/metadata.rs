@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     agent_log_segments::{preview_budget::PreviewBudget, AUDITS, HEADS, SEGMENTS},
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
 };
 use std::future::Future;
 
@@ -320,7 +320,7 @@ impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
                     .await
             }
             ReadPath::Point { snapshot } => {
-                let query = find_with_proof_budget(&self.source, filter, self.session, snapshot);
+                let query = find_in_session(&self.source, filter, self.session, snapshot);
                 P::measure_segmented_point(query)
                     .await
                     .map_err(TransactionLogError::Driver)

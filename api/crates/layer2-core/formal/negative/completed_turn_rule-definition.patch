@@ -1,0 +1,8 @@
+--- a/src/sandbox/completed_turn_rules_spec.rs
++++ b/src/sandbox/completed_turn_rules_spec.rs
+@@ -43,3 +43,4 @@
+                 && #[trigger] completion_at(entries, observe, agent, turn, index);
+-            result == if closed && recorded { Some(turn) } else { None }
++            (result == if closed && recorded { Some(turn) } else { None })
++                || (closed && recorded && result is None)
+         },

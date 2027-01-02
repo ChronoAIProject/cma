@@ -51,6 +51,11 @@ impl StartupComposition {
     }
 }
 
+type CreationDispatcher = (
+    Arc<crate::agent_lifecycle::InlineAgentLifecycle>,
+    tokio::sync::mpsc::Receiver<layer2_core::SubjectId>,
+);
+
 pub(crate) struct ControlPlaneComposition {
     pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
@@ -68,7 +73,7 @@ pub(crate) struct ControlPlaneComposition {
     pub runtime_switch_refresh: Option<crate::runtime_policy::Refresh>,
     pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
     pub(super) shard_membership: Option<agent_manager::ShardMembership>,
-    pub(super) creation_dispatcher: Option<Arc<crate::agent_lifecycle::InlineAgentLifecycle>>,
+    pub(super) creation_dispatcher: Option<CreationDispatcher>,
     pub(super) outbox: Option<OutboxDependencies>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
@@ -106,8 +111,8 @@ impl ControlPlaneComposition {
         shutdown: &mut crate::shutdown::ShutdownCoordinator,
     ) {
         self.start_shard_membership(shutdown);
-        if let Some(dispatcher) = self.creation_dispatcher.take() {
-            dispatcher.resume_pending();
+        if let Some((dispatcher, sign_ins)) = self.creation_dispatcher.take() {
+            dispatcher.resume_pending_with_sign_ins(sign_ins);
         }
         if let Some(v2) = self.warm_pool_v2.take() {
             if let Some(outbox) = &mut self.outbox {

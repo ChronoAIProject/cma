@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -112,3 +112,3 @@
+ pub(super) fn lease_admission_ms(deadline: i64, budget_ms: i64) -> i64 {
+-    let admitted = deadline as i128 - budget_ms as i128;
++    let admitted = deadline as i128 + budget_ms as i128;
+     if admitted < i64::MIN as i128 {

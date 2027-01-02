@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_ledger_recovery_validation_spec.rs
++++ b/src/sandbox/agent_ledger_recovery_validation_spec.rs
+@@ -52,3 +52,3 @@
+                 && agent@ != evidence.source_agent@,
+-            (PreserveHeld | SameAgentRetry, None) => true,
++            (SameAgentRetry, _) | (PreserveHeld, None) => true,
+             _ => false,

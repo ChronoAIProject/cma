@@ -1,3 +1,4 @@
+use super::super::InputStatus;
 use super::*;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
@@ -29,29 +30,24 @@ impl LiveAgentRegistry {
         }
     }
 
+    // formal: blocked — Astra, Layer 3 input lifecycle. Render the exact usable-input refusal for the current recovery owner. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     fn unresolved_reason(&self, target: &AgentRuntimeTarget) -> Option<&'static str> {
-        let state = self.lock();
-        Some(match state.entries.get(&target.agent_id) {
-            Some(entry)
-                if entry.runtime_generation != target.runtime_generation
-                    || entry.conversation_id != target.conversation_id =>
-            {
-                "stale_target"
-            }
-            Some(entry)
-                if entry
-                    .manager_authority
-                    .as_ref()
-                    .is_some_and(|owner| !owner.is_current()) =>
-            {
-                "stale_owner"
-            }
-            Some(entry) if !entry.published => "unpublished",
-            Some(entry) if entry.input.sender().is_none() => "closed_sender",
-            Some(_) => return None,
-            None if state.staged.contains_key(&target.agent_id) => "unpublished",
-            None => "missing_receiver",
-        })
+        let owner = layer2_core::agent_ownership::execution_authority();
+        Some(
+            match self.input_status(target, owner.as_ref().map(|owner| &owner.token), None) {
+                InputStatus::WrongGeneration | InputStatus::WrongConversation => "stale_target",
+                InputStatus::WrongOwner
+                | InputStatus::CheckOwner
+                | InputStatus::ExpiredOwner
+                | InputStatus::WrongFence
+                | InputStatus::ClosedAtWrongFence
+                | InputStatus::ClosedAtOlderFence => "stale_owner",
+                InputStatus::Unpublished => "unpublished",
+                InputStatus::RecorderEnded | InputStatus::Missing => "missing_receiver",
+                InputStatus::SenderClosed => "closed_sender",
+                InputStatus::Usable => return None,
+            },
+        )
     }
 }
 

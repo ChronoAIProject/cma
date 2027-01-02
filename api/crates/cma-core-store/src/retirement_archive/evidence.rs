@@ -48,8 +48,7 @@ pub fn pending(
         .transpose()?;
     match receipt_plan(observed) {
         ReceiptPlan::InspectMarkers(markers) => {
-            archive_without_gate(markers.iter().any(|field| row.contains_key(*field)))
-                .ok_or(REFUSED)
+            archive_without_gate(&markers.map(|field| row.contains_key(field))).ok_or(REFUSED)
         }
         ReceiptPlan::Hold => Ok(true),
         ReceiptPlan::Verify {

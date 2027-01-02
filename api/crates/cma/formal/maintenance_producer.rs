@@ -11,3 +11,6 @@ pub mod startup_rules;
 pub mod wake_revision_rules;
 #[path = "../src/sandbox/live_agents/recovery/wake_rule.rs"]
 pub mod wake_rule;
+
+#[path = "../src/sandbox/live_agents/input_rule.rs"]
+pub mod input_rule;

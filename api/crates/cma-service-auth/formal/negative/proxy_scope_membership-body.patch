@@ -1,0 +1,7 @@
+--- a/src/evidence.rs
++++ b/src/evidence.rs
+@@ -49,3 +49,3 @@
+     ))]
+-    while index < scopes.len() {
++    while index < scopes.len() && index == 0 {
+         if is_proxy_scope(scopes[index]) {

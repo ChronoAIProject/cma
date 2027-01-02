@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -62,1 +62,1 @@
+-    accepted == (first && next.ensures((), true) && last.ensures((), true))
++    accepted == (first && next.ensures((), true))

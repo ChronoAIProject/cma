@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -30,3 +30,3 @@
+     ))]
+-    while index < keys.len() {
++    while index < keys.len() && index == 0 {
+         if !historical_checkpoint_key(keys[index]) {

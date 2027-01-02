@@ -1,0 +1,7 @@
+--- a/src/media/transform/outcome.rs
++++ b/src/media/transform/outcome.rs
+@@ -150,3 +150,3 @@
+             Exit::Signal(SIGKILL) => match input.cpu_limit {
+-                Some(sample) if sample.profile_seconds >= sample.hard_seconds => {
++                Some(sample) if sample.profile_seconds > sample.hard_seconds => {
+                     TransformOutcome::CpuLimit

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -38,3 +38,3 @@
+     &&& ids.len() <= 1000
+-    &&& forall |i: int| 0 <= i < ids.len() ==> provider_key_id_rule(vstd::utf8::encode_utf8((#[trigger] ids[i])@))
++    &&& forall |i: int| 0 <= i < ids.len() && i + 1 == ids.len() ==> provider_key_id_rule(vstd::utf8::encode_utf8((#[trigger] ids[i])@))
+     &&& forall |i: int, j: int| #![trigger ids[i], ids[j]]

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -164,2 +164,2 @@
+-                None => Ok(ReaderAction::ReadOwner(subject)),
+-                Some(Err(())) => Err(Unavailable),
++                None => Ok(ReaderAction::ReadOwner(subject)),
++                Some(Err(())) => Err(Unauthorized),

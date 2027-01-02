@@ -1,0 +1,9 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -279,5 +279,5 @@
+     };
+     let evict_front = if evict_open_record(records, capacity) && !order.is_empty() {
+-        Some(0)
++        Some(1)
+     } else {
+         None

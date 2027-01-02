@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -930,5 +930,5 @@
+         decreases next.len() - index,
+     ))]
+-    while index < next.len() {
++    while index < next.len() && index == 0 {
+         let debt = next[index];
+         let retained = previous.iter().any(

@@ -1,0 +1,8 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -94,5 +94,4 @@
+     nonzero_stream
+         && same_stream
+-        && acknowledged.checked_add(1) == Some(retained)
+         && acknowledged <= observed
+         && if acknowledged == 0 {

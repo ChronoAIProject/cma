@@ -1,7 +1,0 @@
---- a/src/agent_log_segments/capture_budget/rules.rs
-+++ b/src/agent_log_segments/capture_budget/rules.rs
-@@ -67,3 +67,3 @@
-         incarnation: ("head.incarnation", incarnation),
--        head_revision: ("head.revision", head),
-+        head_revision: ("head.revision", revision),
-         agent_revision: ("agent_revision", revision),

@@ -7,7 +7,7 @@ pub fn check_measured_writer_floor() {
     let supplied = measured_writer_floor::<u64, ()>(Ok(Some(9)));
     let absent = measured_writer_floor::<u64, ()>(Ok(None));
     let unreadable = measured_writer_floor::<u64, ()>(Err(()));
-    assert(supplied == Ok(Some(9u64)) && absent == Ok(None) && unreadable == Err(())); // checks measured_writer_floor_rule with check_measured_writer_floor in measured_capture_boundary::measured_writer_floor_keeps_absence_distinct_from_unreadable
+    assert(supplied == Ok(Some(9u64)) && absent == Ok(None) && unreadable == Err(())); // checks measured_writer_floor_rule with measured_capture_client::check_measured_writer_floor in measured_capture_boundary::measured_writer_floor_keeps_absence_distinct_from_unreadable
 }
 
 pub fn check_measured_route(arguments: &[String])

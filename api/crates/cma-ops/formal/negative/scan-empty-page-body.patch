@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -463,2 +463,4 @@
+     }
++    let mut page = page;
++    page.insert("unexpected".to_owned(), ());
+     page

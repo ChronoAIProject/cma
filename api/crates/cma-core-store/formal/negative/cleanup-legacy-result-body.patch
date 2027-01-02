@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -883,3 +883,3 @@
+@@ -944,3 +944,3 @@
      let keeps_queue = retains_queued_inputs(mutation.previous_queue, mutation.next_queue);
 -    let adds_first_message = !mutation.prior_first_message && mutation.next_first_message;
 +    let adds_first_message = false;
-     if cleanup_allows_legacy(
+     let (logs_turn_start, logs_owner_message) = classify_cleanup_logs(mutation.logs);

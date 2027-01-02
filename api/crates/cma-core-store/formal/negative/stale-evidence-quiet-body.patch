@@ -1,6 +1,6 @@
 --- a/src/stale_turns/evidence/rules.rs
 +++ b/src/stale_turns/evidence/rules.rs
-@@ -327,3 +327,3 @@
+@@ -316,3 +316,3 @@
      let idle = age >= NO_PROGRESS_SECONDS;
 -    let writer_ended = matches!(operation, Some(OpenSend::Unclear));
 +    let writer_ended = matches!(operation, Some(OpenSend::Unclear | OpenSend::Fenced));

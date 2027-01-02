@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -467,3 +467,3 @@
+     }
+-    row
++    0
+ }

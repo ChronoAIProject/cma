@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules_spec.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules_spec.rs
+@@ -6,3 +6,3 @@
+ pub(super) open spec fn qualifies_rule(attempts: u32, age: u64, emit: bool) -> bool {
+-    (!emit) == (attempts < 5 && age <= 900_000)
++    (!emit) ==> (attempts < 6 && age <= 900_000)
+ }

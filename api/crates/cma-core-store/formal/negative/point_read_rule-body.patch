@@ -1,7 +1,0 @@
---- a/src/stale_turns/rules.rs
-+++ b/src/stale_turns/rules.rs
-@@ -523,3 +523,3 @@
-         transfer: match remaining {
--            Some(remaining) => Some(transfer_plan(remaining, row_cap)),
-+            Some(_) => Some(transfer_plan(row_cap, row_cap)),
-             None => None,

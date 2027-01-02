@@ -29,25 +29,6 @@ pub fn event_sequence(first: u64, offset: u64) -> Option<u64> {
     first.checked_add(offset)
 }
 
-/// Rule — An append found its sequence taken exactly when one of its writes reports code 11000.
-#[cfg_attr(verus_keep_ghost, verus_spec(taken => ensures duplicate_write_rule(codes@, taken)))]
-pub fn duplicate_write_among(codes: &[i32]) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= codes@.len(),
-            forall |seen: int| 0 <= seen < index ==> #[trigger] codes@[seen] != 11_000,
-        decreases codes@.len() - index
-    ))]
-    while index < codes.len() {
-        if codes[index] == 11_000 {
-            return true;
-        }
-        index += 1;
-    }
-    false
-}
-
 /// One event as the grant append reads it. Only a service access revision has a revised scope.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

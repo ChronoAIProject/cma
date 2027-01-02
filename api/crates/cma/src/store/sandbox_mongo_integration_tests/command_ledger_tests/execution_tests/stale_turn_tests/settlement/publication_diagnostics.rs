@@ -5,8 +5,7 @@ use std::{
 
 use layer2_core::{
     ids::AgentCommandId,
-    sandbox::{store::AgentLogStore, AgentLogEntry, AgentLogKind},
-    AgentId,
+    sandbox::{store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind},
 };
 use mongodb::bson::doc;
 use tracing_subscriber::prelude::*;
@@ -69,11 +68,12 @@ impl Log {
     pub(super) async fn assert_terminal(
         &self,
         store: &MongoSandboxStore,
-        agent: &AgentId,
+        before: &Agent,
         id: &AgentCommandId,
         ambiguous: bool,
     ) {
-        let logs = store.agent_log(agent, 0, 100).await.unwrap();
+        let earlier = before.conversation.last_seq;
+        let logs = store.agent_log(&before.id, earlier, 100).await.unwrap();
         let mut terminal = logs.iter().filter(|entry| is_stale_turn_failure(entry));
         let terminal_sequence = terminal.next().unwrap().seq;
         assert!(terminal.next().is_none());

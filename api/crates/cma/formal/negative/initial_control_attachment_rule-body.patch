@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -332,3 +332,3 @@
+ ) -> bool {
+-    generation == Some(attachment_generation) && conversation == attachment_conversation
++    conversation == attachment_conversation
+ }

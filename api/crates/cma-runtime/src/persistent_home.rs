@@ -34,7 +34,7 @@ struct RestoreMarker {
 }
 
 impl Binding {
-    // formal: decision-free — Borrow the four exact identity fields into the comparison record.
+    // formal: no decision — Borrow the four exact identity fields into the comparison record.
     fn identity(&self) -> HomeBindingIdentity<'_> {
         (
             self.version,

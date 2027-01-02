@@ -1,7 +1,7 @@
 //! Provider evidence belongs to the approval and survives request lease writes.
 use super::*;
 use cma_auth::auth::owner_renewal_rules::{
-    renewal_parent_write_applied, retain_renewal_approval_evidence,
+    renewal_parent_write_applied, retain_renewal_approval_evidence, retained_approval_positions,
 };
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Bson, Document};
@@ -31,7 +31,7 @@ fn read_consents(row: &Document) -> Result<Option<&Document>, AgentAccessError> 
     }
 }
 
-// formal: blocked — Read IDs in the approval transaction and write only to its fenced Sandbox. | renewal_evidence_retention
+// formal: blocked — Read IDs and retain the complete current and pending approval map in the fenced Sandbox transaction. | MongoDB session and BSON | retained_approval_positions selects the exact existing pairs before the new evidence is inserted. | renewal_evidence_retention
 pub(super) async fn record(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
@@ -78,15 +78,16 @@ pub(super) async fn record(
                     .to_owned(),
             );
         }
-        consents = consents
+        let mut entries: Vec<_> = consents.into_iter().collect();
+        let ids: Vec<_> = entries.iter().map(|(id, _)| id.as_str()).collect();
+        let retained = retained_approval_positions(
+            &ids,
+            current.as_ref().map(|approval| approval.id.as_str()),
+            &pending,
+        );
+        consents = retained
             .into_iter()
-            .filter(|(id, _)| {
-                retain_renewal_approval_evidence(
-                    id,
-                    current.as_ref().map(|approval| approval.id.as_str()),
-                    &pending,
-                )
-            })
+            .map(|position| std::mem::replace(&mut entries[position], (String::new(), Bson::Null)))
             .collect();
     }
     consents.insert(

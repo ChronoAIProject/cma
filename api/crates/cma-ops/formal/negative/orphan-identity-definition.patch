@@ -1,7 +1,7 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -90,3 +90,3 @@
- pub open spec fn orphan_identity_rule(prior: bool, current: bool, unique: bool) -> bool {
--    unique == (!prior && !current)
-+    unique ==> !prior && !current
- }
+@@ -243,3 +243,3 @@
+ ) -> bool {
+-    &&& unique == !prior.union(current).contains(id)
++    &&& (unique ==> !prior.union(current).contains(id))
+     &&& after =~= if unique { current.insert(id) } else { current }

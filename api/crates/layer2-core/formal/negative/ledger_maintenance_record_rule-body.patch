@@ -1,0 +1,7 @@
+--- a/src/sandbox/ledger_maintenance_validation.rs
++++ b/src/sandbox/ledger_maintenance_validation.rs
+@@ -41,3 +41,3 @@
+             Requested | Draining | AbortedHeld => evidence.receipts[2].is_none(),
+-            Excluded => evidence.receipts[0].is_some() && evidence.receipts[2].is_none(),
++            Excluded => evidence.receipts[2].is_none(),
+             BackedUp | Applying | HeldVerified | RestoreHeld => {

@@ -1,0 +1,5 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -512,1 +512,1 @@
+-    if !grant.sandbox {
++    if !grant.sandbox && !grant.personal {

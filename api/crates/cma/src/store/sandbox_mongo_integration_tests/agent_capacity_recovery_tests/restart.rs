@@ -38,6 +38,8 @@ struct Native {
     fail_ack: Arc<AtomicBool>,
     stale_confirmation: Arc<AtomicBool>,
     activations: Arc<std::sync::Mutex<Vec<RecoveryActivation>>>,
+    advance_during_attach: Option<MongoSandboxStore>,
+    verified_control: bool,
 }
 #[async_trait::async_trait]
 impl CapacityRecoveryRuntime for Native {
@@ -72,6 +74,9 @@ impl CapacityRecoveryRuntime for Native {
                 _ => panic!("activation must require a current live native state"),
             }
         };
+        if let Some(store) = &self.advance_during_attach {
+            later::support::progress(store, &work.request, false).await;
+        }
         Ok(CompletedAttachment::Reattached {
             attachment: activation.clone(),
             confirmation: Box::new(RecoveryConfirmation {
@@ -86,6 +91,10 @@ impl CapacityRecoveryRuntime for Native {
             }),
         })
     }
+    fn has_verified_control(&self, _: &Self::Attachment) -> bool {
+        self.verified_control
+    }
+
     async fn acknowledge(
         &self,
         attachment: Self::Attachment,

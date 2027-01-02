@@ -432,8 +432,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
-        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at"
+        "admin_setting_marketplace_reset_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_reset_at": "/setting_changes/sandboxes_per_user/at"
       }
     },
     {
@@ -601,8 +601,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
-        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at",
+        "admin_setting_marketplace_reset_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_reset_at": "/setting_changes/sandboxes_per_user/at",
         "admin_setting_trigger_orchestration_at": "/setting_changes/trigger_orchestration/at"
       }
     },
@@ -701,9 +701,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "admin_setting_marketplace_at": "/setting_changes/marketplace/at",
-        "admin_setting_sandboxes_per_user_at": "/setting_changes/sandboxes_per_user/at",
-        "admin_setting_trigger_orchestration_at": "/setting_changes/trigger_orchestration/at"
+        "admin_setting_marketplace_reset_at": "/setting_changes/marketplace/at",
+        "admin_setting_sandboxes_per_user_reset_at": "/setting_changes/sandboxes_per_user/at",
+        "admin_setting_trigger_orchestration_resumed_at": "/setting_changes/trigger_orchestration/at"
       }
     },
     {

@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -126,3 +126,3 @@
+@@ -131,3 +131,3 @@
  pub open spec fn owner_link_status_rule(unreadable: bool, missing: bool, result: &str) -> bool {
 -    &&& unreadable ==> result@ == "unknown"@
 +    &&& unreadable && missing ==> result@ == "unknown"@

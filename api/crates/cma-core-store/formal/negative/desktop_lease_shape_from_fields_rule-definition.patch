@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -36,3 +36,3 @@
+     ) -> bool {
+-        let exclusive = exists |i: int| 0 <= i < fields.len() && #[trigger] fields[i];
++        let exclusive = exists |i: int| 0 <= i < fields.len() && i + 1 == fields.len() && #[trigger] fields[i];
+         desktop_lease_shape_rule(version, current, stored, exclusive, shape)

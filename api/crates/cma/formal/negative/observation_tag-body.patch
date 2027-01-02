@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -54,3 +54,3 @@
+         ObservationOutcome::NotAttempted => None,
+-        ObservationOutcome::Applied => Some("applied"),
++        ObservationOutcome::Applied => Some("effort"),
+         ObservationOutcome::ModelAndEffortRefused => Some("model_and_effort"),

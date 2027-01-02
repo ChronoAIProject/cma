@@ -1,0 +1,10 @@
+--- a/src/sandbox/live_agents/input_rule_spec.rs
++++ b/src/sandbox/live_agents/input_rule_spec.rs
+@@ -57,6 +57,6 @@
+     if status is SenderClosed {
+         nonce == observed
+     } else {
+-        nonce is None
++        true
+     }
+ }

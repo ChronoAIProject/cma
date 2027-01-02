@@ -1,9 +1,7 @@
 --- a/src/transactions/rules_spec.rs
 +++ b/src/transactions/rules_spec.rs
-@@ -1,5 +1,5 @@
- verus! {
+@@ -2,3 +2,3 @@
      pub open spec fn duplicate_key_rule(source: DuplicateKeySource, result: bool) -> bool {
--        result == (source == DuplicateKeySource::Write(11_000)
-+        result ==> (source == DuplicateKeySource::Write(11_000)
-             || source == DuplicateKeySource::Command(11_000))
-     }
+-        result == match source {
++        result ==> match source {
+             DuplicateKeySource::Write(code) | DuplicateKeySource::Command(code) => code == 11_000,

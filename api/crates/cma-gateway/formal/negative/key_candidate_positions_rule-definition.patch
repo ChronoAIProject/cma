@@ -1,0 +1,6 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -111,2 +111,2 @@
+-    positions == key_candidate_positions_prefix(keys, bot, generation, keys.len())
++    positions.is_prefix_of(key_candidate_positions_prefix(keys, bot, generation, keys.len()))
+ }

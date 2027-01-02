@@ -1,0 +1,9 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -187,3 +187,3 @@
+-                        Ok(ReaderAction::ReadyKey)
+-                    } else {
+-                        Err(Forbidden)
++                        Ok(ReaderAction::ReadyKey)
++                    } else {
++                        Ok(ReaderAction::ReadyKey)

@@ -7,6 +7,34 @@ fn agent() -> ObservedOwner<'static> {
     }
 }
 
+#[test]
+fn every_observed_session_can_refuse_the_effect() {
+    for (observed, superseded) in [
+        (&[][..], false),
+        (&[true][..], true),
+        (&[false][..], false),
+        (&[false, false, false][..], false),
+        (&[true, false, false][..], true),
+        (&[false, false, true][..], true),
+    ] {
+        assert_eq!(
+            any_observed_session_superseded(observed, |_, state| *state),
+            superseded
+        );
+    }
+
+    let mut reads = 0;
+    assert!(any_observed_session_superseded(
+        &[false, true, false],
+        |position, state| {
+            assert_eq!(position, reads);
+            reads += 1;
+            *state
+        }
+    ));
+    assert_eq!(reads, 2);
+}
+
 fn sandbox() -> ObservedOwner<'static> {
     ObservedOwner {
         protocol: 1, member: "manager", epoch: 7,

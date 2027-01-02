@@ -1,0 +1,9 @@
+--- a/src/observed_share.rs
++++ b/src/observed_share.rs
+@@ -37,3 +37,6 @@
+     while index < rows.len() {
++        if !retained.is_empty() {
++            return retained;
++        }
+         if observed_share_applies(&rows[index].0, &rows[index].1.selector, scope) {
+             retained.push(index);

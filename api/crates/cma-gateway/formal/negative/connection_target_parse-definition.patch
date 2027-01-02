@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -72,3 +72,3 @@
+     } else if !target_parsed {
+-        result == Err(ConnectionIssue::TargetParse)
++        result.is_err()
+     } else if !target_ok {

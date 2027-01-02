@@ -11,6 +11,9 @@ use uuid::Uuid;
 
 use super::sandbox_mongo::MongoSandboxStore;
 
+mod control;
+pub(crate) use control::RetainedControlHandoff;
+
 pub(super) const FIELD: &str = "runtime_attachment";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

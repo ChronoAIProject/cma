@@ -16,7 +16,7 @@ pub(super) async fn apply_mutation(
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<ConversationReceipt, ApplyError> {
-    let current_row = crate::store::stale_turns::find_with_proof_budget(
+    let current_row = cma_core_store::session_point::find_in_session(
         &store.agents,
         doc! { "_id": mutation.agent.id.as_str() },
         session,

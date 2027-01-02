@@ -12,8 +12,9 @@ use super::{agent_ownership::OWNERS, durability::majority_collection, MongoSandb
 use cma_core_store::stale_turns::{evidence, scan};
 mod settlement;
 
-pub(in crate::store) use cma_core_store::stale_turns::proof_budget::find_with_proof_budget;
-pub(crate) use cma_core_store::stale_turns::{proof_budget::ProofBudget, ScanError};
+pub(crate) use cma_core_store::stale_turns::{
+    progress::TurnReading, rules::Lane, visits, ScanError,
+};
 pub(crate) use evidence::{Candidate, QuietTurn};
 pub(crate) use scan::{OwnedPosition, Page};
 
@@ -73,25 +74,26 @@ impl StaleTurnStore {
         &self,
         candidate: &Candidate,
         now: DateTime,
-        budget: &mut ProofBudget,
+        reading: &mut TurnReading,
     ) -> Result<Observation, ScanError> {
-        self.observe_checkpoint(candidate, now, budget, false).await
+        self.observe_checkpoint(candidate, now, reading, false)
+            .await
     }
 
     pub(crate) async fn observe_for_terminal(
         &self,
         candidate: &Candidate,
         now: DateTime,
-        budget: &mut ProofBudget,
+        reading: &mut TurnReading,
     ) -> Result<Observation, ScanError> {
-        self.observe_checkpoint(candidate, now, budget, true).await
+        self.observe_checkpoint(candidate, now, reading, true).await
     }
 
     async fn observe_checkpoint(
         &self,
         candidate: &Candidate,
         now: DateTime,
-        budget: &mut ProofBudget,
+        reading: &mut TurnReading,
         read_existing_seal: bool,
     ) -> Result<Observation, ScanError> {
         let mut snapshot = self.store.client.start_session().snapshot(true).await?;
@@ -111,7 +113,7 @@ impl StaleTurnStore {
                 }
             },
         }
-        .observe(candidate, now, budget, read_existing_seal, &mut snapshot)
+        .observe(candidate, now, reading, read_existing_seal, &mut snapshot)
         .await
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/sign_in_wake_spec.rs
++++ b/src/sign_in_wake_spec.rs
+@@ -17,3 +17,3 @@
+     ) -> bool {
+-        &&& (result is Some) == (committed && sender is Some)
++        &&& (result is Some ==> committed && sender is Some)
+         &&& (result is Some ==> sender is Some && result->Some_0 == (sender->Some_0, subject))

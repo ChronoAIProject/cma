@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -108,5 +108,5 @@
+         decreases payloads.len() - index,
+     ))]
+-    while index < payloads.len() {
++    while index < payloads.len() && index == 0 {
+         #[cfg(verus_keep_ghost)]
+         ::vstd::prelude::proof! {

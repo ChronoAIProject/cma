@@ -216,7 +216,7 @@ impl CollectionObservation {
         retain_if(observation, checked)
     }
 
-    // formal: core — Check the proved batch and evidence field rules, with SHA-256, serde_json, and time RFC3339 observations. | runtime_ledger_collection::decisions::batch_fields_valid
+    // formal: core — Require a valid batch, every aligned row, and the encoded size in order. | runtime_ledger_collection::decisions::collection_checks_pass
     pub fn validate_for(&self, request: &CollectionRequest) -> bool {
         let Some(request_hash) = request.fingerprint() else {
             return false;
@@ -224,13 +224,13 @@ impl CollectionObservation {
         let Ok(binding_sha256) = request.binding.binding_sha256() else {
             return false;
         };
-        batch_fields_valid(self, request, &request_hash)
-            && self
-                .groups
-                .iter()
-                .zip(&self.evidence)
-                .zip(&request.groups)
-                .all(|((authority, bytes), group)| {
+        collection_checks_pass(
+            batch_fields_valid(self, request, &request_hash),
+            || collection_rows_valid(
+                &self.groups,
+                &self.evidence,
+                &request.groups,
+                |authority, bytes, group| {
                     if !observation_wire_size(bytes.len()) {
                         return false;
                     }
@@ -239,27 +239,84 @@ impl CollectionObservation {
                         return false;
                     };
                     let hash = crate::byte_sink::digest_hex(&Sha256::digest(bytes).into());
-                    evidence_fields_valid(
-                        authority,
-                        &evidence,
-                        request,
-                        &group.key(),
-                        &request_hash,
-                        &binding_sha256,
-                        &hash,
-                    ) && time::OffsetDateTime::parse(
-                        &evidence.observed_at,
-                        &time::format_description::well_known::Rfc3339,
+                    collection_checks_pass(
+                        evidence_fields_valid(
+                            authority,
+                            &evidence,
+                            request,
+                            &group.key(),
+                            &request_hash,
+                            &binding_sha256,
+                            &hash,
+                        ),
+                        || time::OffsetDateTime::parse(
+                            &evidence.observed_at,
+                            &time::format_description::well_known::Rfc3339,
+                        ).is_ok(),
+                        || revisions_valid(&evidence.resource_revisions),
                     )
-                    .is_ok()
-                        && revisions_valid(&evidence.resource_revisions)
-                })
-            && serde_json::to_vec(self).is_ok_and(|b| observation_wire_size(b.len()))
+                },
+            ),
+            || serde_json::to_vec(self).is_ok_and(|b| observation_wire_size(b.len())),
+        )
     }
 }
 
 mod decisions {
     use super::*;
+    // Rule — Require every collection check in order and stop at the first refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+        requires collection_checks_have_one_answer(first, next, last),
+        ensures collection_checks_rule(first, next, last, accepted),
+    ))]
+    pub fn collection_checks_pass(
+        first: bool,
+        next: impl FnOnce() -> bool,
+        last: impl FnOnce() -> bool,
+    ) -> bool {
+        first && next() && last()
+    }
+
+    // Rule — Every authority row, retained evidence and request group at the same position must pass the row check.
+    #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+        requires one_answer_per_collection_row(authority, evidence, groups, check),
+        ensures collection_rows_rule(authority, evidence, groups, check, accepted),
+    ))]
+    pub fn collection_rows_valid<A, E, G>(
+        authority: &[A],
+        evidence: &[E],
+        groups: &[G],
+        check: impl Fn(&A, &E, &G) -> bool,
+    ) -> bool {
+        if authority.len() != evidence.len() || authority.len() != groups.len() {
+            return false;
+        }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= authority.len(),
+                authority.len() == evidence.len(), authority.len() == groups.len(),
+                one_answer_per_collection_row(authority, evidence, groups, check),
+                forall |i: int| 0 <= i < index ==> collection_row_matches(authority, evidence, groups, check, i),
+            decreases authority.len() - index,
+        ))]
+        while index < authority.len() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(collection_row_has_one_answer(authority, evidence, groups, check, index as int));
+            }
+            let accepted = check(&authority[index], &evidence[index], &groups[index]);
+            if !accepted {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!collection_row_matches(authority, evidence, groups, check, index as int));
+                }
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
     // Rule — Require the candidate format, a valid binding, positive revision, and consistent cursor progression.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_fields_rule(page)))]
     pub fn page_fields_valid(page: &LedgerCandidatePageV1) -> bool {
@@ -568,6 +625,7 @@ mod decisions {
     }
 }
 
+pub(crate) use decisions::byte_order;
 use decisions::*;
 
 mod collection_encoding {

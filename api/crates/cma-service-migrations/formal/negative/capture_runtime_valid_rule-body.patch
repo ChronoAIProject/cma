@@ -1,0 +1,6 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -448,3 +448,2 @@
+         && valid_boot
+-        && capture_keys_known(&keys(), CaptureKeySet::Runtime)
+ }

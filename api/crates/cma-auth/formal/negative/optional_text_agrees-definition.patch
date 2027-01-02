@@ -1,0 +1,7 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn optional_text_agrees_result(left: Option<&str>, right: Option<&str>, result: bool) -> bool {
+-    result == optional_text_agrees(left, right)
++    result ==> optional_text_agrees(left, right)
+ }

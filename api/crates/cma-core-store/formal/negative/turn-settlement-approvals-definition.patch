@@ -1,7 +1,0 @@
---- a/src/stale_turns/settlement/rules_spec.rs
-+++ b/src/stale_turns/settlement/rules_spec.rs
-@@ -73,3 +73,3 @@
- pub open spec fn settlement_approvals_rule(events: &[ApprovalEvent<'_>], answered: bool) -> bool {
--    answered <==> forall |i: int| 0 <= i < events@.len() ==> approval_is_answered(#[trigger] events@[i], events, i)
-+    answered <==> forall |i: int| 0 <= i < events@.len() && i < 1 ==> approval_is_answered(#[trigger] events@[i], events, i)
- }

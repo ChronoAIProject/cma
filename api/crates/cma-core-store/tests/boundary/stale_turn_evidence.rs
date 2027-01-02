@@ -157,7 +157,7 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
             status,
             command: "source",
             agent: "agent",
-            is_message: true,
+            kind: "send_message",
             dispatch: Some(candidate),
         };
         assert_eq!(response_hold(candidate, response), open);
@@ -189,7 +189,11 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                 ..response
             },
             ResponseEvidence {
-                is_message: false,
+                kind: "interrupt",
+                ..response
+            },
+            ResponseEvidence {
+                kind: "steer",
                 ..response
             },
             ResponseEvidence {
@@ -429,19 +433,6 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
             }
         }
     }
-    for (head, held) in [
-        (9, true),
-        (10, false),
-        (137, false),
-        (138, true),
-        (u64::MAX, true),
-    ] {
-        assert_eq!(
-            history_hold(10, head, 128),
-            held.then_some(HoldReason::HistoryBudget)
-        );
-    }
-
     for (reason, name) in [
         (HoldReason::CanonicalResult, "canonical_result"),
         (HoldReason::DeliveryUncertain, "delivery_uncertain"),
@@ -454,7 +445,6 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
             "runtime_identity_unavailable",
         ),
         (HoldReason::OutputUncommitted, "output_uncommitted"),
-        (HoldReason::HistoryBudget, "history_budget"),
     ] {
         assert_eq!(hold_name(reason), name);
     }

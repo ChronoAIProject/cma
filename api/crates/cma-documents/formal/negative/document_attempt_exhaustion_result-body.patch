@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -242,3 +242,3 @@
+     pub fn exhausted(&self) -> DocumentError {
+-        self.exhausted
++        DocumentError::Conflict
+     }

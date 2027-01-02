@@ -99,7 +99,7 @@ pub(super) async fn read_root(
     start: u64,
     session: &mut ClientSession,
 ) -> Result<Option<PeriodState>, ApplyError> {
-    crate::store::stale_turns::find_with_proof_budget(
+    cma_core_store::session_point::find_in_session(
         rows,
         doc! {"_id": period_key(start)},
         session,

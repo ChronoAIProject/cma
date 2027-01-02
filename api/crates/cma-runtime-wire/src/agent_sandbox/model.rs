@@ -16,3 +16,22 @@ pub fn dns_label(value: &str) -> bool {
         && bytes[0].is_ascii_alphanumeric()
         && bytes[bytes.len() - 1].is_ascii_alphanumeric()
 }
+
+// Rule — Every native home identifier must be a DNS label.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures dns_label_list_rule(values@, accepted)))]
+pub fn dns_label_list(values: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= values.len(),
+            forall |i: int| 0 <= i < index ==> dns_label_rule((#[trigger] values@[i]).spec_bytes()),
+        decreases values.len() - index,
+    ))]
+    while index < values.len() {
+        if !dns_label(values[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

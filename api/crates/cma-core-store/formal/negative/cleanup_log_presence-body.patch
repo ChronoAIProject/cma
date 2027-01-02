@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -910,5 +910,5 @@
+         decreases logs.len() - index,
+     ))]
+-    while index < logs.len() {
++    while index < logs.len() && index == 0 {
+         match logs[index] {
+             CleanupLog::TurnStarted => turn_started = true,

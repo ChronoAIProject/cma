@@ -31,13 +31,11 @@ verus! {
         assert(open && !changed && !settled && !sealed); // checks settlement_source_rule as turn-settlement-source with stale_turn_settlement_client::a_turn_is_settled_once in stale_turn_settlement::a_changed_record_ends_the_settlement
     }
 
-    pub fn a_spent_budget_is_named_first() {
-        let refused = apply_answer(ApplyFailure::Refused, Some(1));
-        let aborted = apply_answer(ApplyFailure::Driver { transient: true }, None);
-        let broken = apply_answer(ApplyFailure::Driver { transient: false }, Some(1));
-        let spent = apply_answer(ApplyFailure::Refused, Some(0));
-        let late = apply_answer(ApplyFailure::Driver { transient: true }, Some(0));
-        assert(refused is Refusal && aborted is Conflict && broken is Unavailable && spent is SpentBudget && late is SpentBudget); // checks settlement_failure_rule as turn-settlement-failure with stale_turn_settlement_client::a_spent_budget_is_named_first in stale_turn_settlement::each_failure_keeps_its_answer
+    pub fn a_failure_keeps_its_answer() {
+        let refused = apply_answer(ApplyFailure::Refused);
+        let aborted = apply_answer(ApplyFailure::Driver { transient: true });
+        let broken = apply_answer(ApplyFailure::Driver { transient: false });
+        assert(refused is Refusal && aborted is Conflict && broken is Unavailable); // checks settlement_failure_rule as turn-settlement-failure with stale_turn_settlement_client::a_failure_keeps_its_answer in stale_turn_settlement::each_failure_keeps_its_answer
     }
 
     pub fn a_stop_moves_the_command_once(revision: u64)
@@ -47,51 +45,6 @@ verus! {
         let stopped = settled_revision(revision, true);
         let last = settled_revision(u64::MAX, true);
         assert(failed == Some(revision) && stopped == Some((revision + 1) as u64) && last is None); // checks settlement_revision_rule as turn-settlement-revision with stale_turn_settlement_client::a_stop_moves_the_command_once in stale_turn_settlement::the_receipt_stands_on_the_settled_command
-    }
-
-    pub fn a_turn_has_a_bounded_length(turn: u64)
-        requires turn < 1000,
-    {
-        let one = turn_length(turn, turn, 128);
-        let most = turn_length(turn, turn + 127, 128);
-        let more = turn_length(turn, turn + 128, 128);
-        let none = turn_length(turn + 1, turn, 128);
-        assert(one == Some(1u64) && most == Some(128u64) && more is None && none is None); // checks settlement_length_rule as turn-settlement-length with stale_turn_settlement_client::a_turn_has_a_bounded_length in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
-    }
-
-    pub fn an_ended_turn_is_never_settled(kind: &str)
-        requires kind@ == "turn_completed"@ || kind@ == "conversation_gap"@,
-    {
-        proof {
-            reveal_strlit("approval_requested"); reveal_strlit("approval_resolved"); reveal_strlit("turn_started");
-            reveal_strlit("turn_completed"); reveal_strlit("conversation_gap"); reveal_strlit("agent_message");
-            reveal_strlit("turn_failed"); reveal_strlit("turn_interrupted");
-        }
-        let started = approval_step("turn_started", 0);
-        let absent = approval_step("agent_message", 0);
-        let again = approval_step("turn_started", 1);
-        let asked = approval_step("approval_requested", 1);
-        let answered = approval_step("approval_resolved", 2);
-        let ended = approval_step(kind, 3);
-        assert(started is Keep && absent is Refuse && again is Refuse && asked is Open && answered is Close && ended is Refuse); // checks settlement_event_rule as turn-settlement-event with stale_turn_settlement_client::an_ended_turn_is_never_settled in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
-    }
-
-    pub fn an_earlier_or_a_later_open_approval_holds(one: &str, two: &str)
-        requires one@ != two@,
-    {
-        let (ask, answer) = (ApprovalEvent { step: ApprovalStep::Open, approval: one }, ApprovalEvent { step: ApprovalStep::Close, approval: one });
-        let (ask_two, answer_two) = (ApprovalEvent { step: ApprovalStep::Open, approval: two }, ApprovalEvent { step: ApprovalStep::Close, approval: two });
-        let none: &[ApprovalEvent<'_>] = &[];
-        let single: &[ApprovalEvent<'_>] = &[ask];
-        let pair: &[ApprovalEvent<'_>] = &[ask, answer];
-        let both: &[ApprovalEvent<'_>] = &[ask, ask_two, answer, answer_two];
-        let first: &[ApprovalEvent<'_>] = &[ask, ask_two, answer_two];
-        let last: &[ApprovalEvent<'_>] = &[answer, ask_two];
-        let (empty, alone, closed) = (every_approval_is_answered(none), every_approval_is_answered(single), every_approval_is_answered(pair));
-        let (all, leading, closing) = (every_approval_is_answered(both), every_approval_is_answered(first), every_approval_is_answered(last));
-        assert(approval_answers(pair@[1], pair@[0]) && approval_answers(both@[2], both@[0]) && approval_answers(both@[3], both@[1]));
-        assert(!approval_is_answered(single@[0], single, 0) && !approval_is_answered(first@[0], first, 0) && !approval_is_answered(last@[1], last, 1));
-        assert(empty && !alone && closed && all && !leading && !closing); // checks settlement_approvals_rule as turn-settlement-approvals with stale_turn_settlement_client::an_earlier_or_a_later_open_approval_holds in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
     }
 
     pub fn the_first_end_of_the_turn_is_taken(turn: u64, other: u64)
@@ -194,4 +147,74 @@ verus! {
         let terms = command_receipt_terms();
         assert(command_selected(terms, exact(read@, kept@), read@) && !command_selected(terms, changed(read@, kept@, SettlementTerm::Id, other@), read@) && !command_selected(terms, changed(read@, kept@, SettlementTerm::Revision, other@), read@) && !command_selected(terms, marked(read@, kept@, "stale_turn_publication"@), read@) && !command_selected(terms, marked(read@, kept@, "channel_history_seal"@), read@)); // checks settlement_command_rule as turn-settlement-command with stale_turn_settlement_client::a_command_takes_one_receipt in stale_turn_settlement::each_row_is_selected_as_it_was_observed
     }
+    fn settlement_steps() {
+        let absent = apply_stale_turn(SettlementStep::ActiveTurn(None));
+        let found = apply_stale_turn(SettlementStep::ActiveTurn(Some(11)));
+        assert(absent is Conflict && (found matches SettlementAction::LocateTerminal(exact) && exact == 11)); // checks apply_stale_turn_rule as apply_stale_turn_active_turn with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::only_two_events_end_a_stale_turn definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_terminal = apply_stale_turn(SettlementStep::Terminal(false));
+        let advance_terminal = apply_stale_turn(SettlementStep::Terminal(true));
+        assert(refuse_terminal is Conflict && advance_terminal is ReadHistory); // checks apply_stale_turn_rule with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::only_two_events_end_a_stale_turn
+        let refuse_history = apply_stale_turn(SettlementStep::History(false));
+        let advance_history = apply_stale_turn(SettlementStep::History(true));
+        assert(refuse_history is Conflict && advance_history is ReadSource); // checks apply_stale_turn_rule as apply_stale_turn_history with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_source_row = apply_stale_turn(SettlementStep::SourceRow(false));
+        let advance_source_row = apply_stale_turn(SettlementStep::SourceRow(true));
+        assert(refuse_source_row is Conflict && advance_source_row is DecodeSource); // checks apply_stale_turn_rule as apply_stale_turn_source_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_source_unsettled = apply_stale_turn(SettlementStep::SourceUnsettled(false));
+        let advance_source_unsettled = apply_stale_turn(SettlementStep::SourceUnsettled(true));
+        assert(refuse_source_unsettled is Conflict && advance_source_unsettled is ReadParent); // checks apply_stale_turn_rule as apply_stale_turn_source_unsettled with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_parent_row = apply_stale_turn(SettlementStep::ParentRow(false));
+        let advance_parent_row = apply_stale_turn(SettlementStep::ParentRow(true));
+        assert(refuse_parent_row is Conflict && advance_parent_row is DecodeParent); // checks apply_stale_turn_rule as apply_stale_turn_parent_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_parent_matches = apply_stale_turn(SettlementStep::ParentMatches(false));
+        let advance_parent_matches = apply_stale_turn(SettlementStep::ParentMatches(true));
+        assert(refuse_parent_matches is Conflict && advance_parent_matches is FenceParent); // checks apply_stale_turn_rule as apply_stale_turn_parent_matches with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_parent_fence = apply_stale_turn(SettlementStep::ParentFence(0));
+        let advance_parent_fence = apply_stale_turn(SettlementStep::ParentFence(1));
+        assert(refuse_parent_fence is Conflict && advance_parent_fence is CheckStop); // checks apply_stale_turn_rule as apply_stale_turn_parent_fence with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let multiple_parent_fence = apply_stale_turn(SettlementStep::ParentFence(2));
+        assert(multiple_parent_fence is Conflict); // checks apply_stale_turn_rule as apply_stale_turn_parent_fence_multiple with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_stop_requested = apply_stale_turn(SettlementStep::StopRequested(false));
+        let advance_stop_requested = apply_stale_turn(SettlementStep::StopRequested(true));
+        assert(refuse_stop_requested is ReadControls && advance_stop_requested is ReadStop); // checks apply_stale_turn_rule as apply_stale_turn_stop_requested with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_settlement_reads_its_message_once definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_stop_row = apply_stale_turn(SettlementStep::StopRow(false));
+        let advance_stop_row = apply_stale_turn(SettlementStep::StopRow(true));
+        assert(refuse_stop_row is Conflict && advance_stop_row is CheckStopIdentity); // checks apply_stale_turn_rule as apply_stale_turn_stop_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_stop_matches = apply_stale_turn(SettlementStep::StopMatches(false));
+        let advance_stop_matches = apply_stale_turn(SettlementStep::StopMatches(true));
+        assert(refuse_stop_matches is Conflict && advance_stop_matches is ReadControls); // checks apply_stale_turn_rule as apply_stale_turn_stop_matches with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_pending_controls = apply_stale_turn(SettlementStep::PendingControls(true));
+        let advance_pending_controls = apply_stale_turn(SettlementStep::PendingControls(false));
+        assert(refuse_pending_controls is Conflict && advance_pending_controls is ReadAgent); // checks apply_stale_turn_rule as apply_stale_turn_pending_controls with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::only_an_unreceived_send_looks_past_a_stop_that_waits_for_it definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_agent_row = apply_stale_turn(SettlementStep::AgentRow(false));
+        let advance_agent_row = apply_stale_turn(SettlementStep::AgentRow(true));
+        assert(refuse_agent_row is Conflict && advance_agent_row is DecodeAgent); // checks apply_stale_turn_rule as apply_stale_turn_agent_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_agent_matches = apply_stale_turn(SettlementStep::AgentMatches(false));
+        let advance_agent_matches = apply_stale_turn(SettlementStep::AgentMatches(true));
+        assert(refuse_agent_matches is Conflict && advance_agent_matches is CheckCheckpoint); // checks apply_stale_turn_rule as apply_stale_turn_agent_matches with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_checkpoint_matches = apply_stale_turn(SettlementStep::CheckpointMatches(false));
+        let advance_checkpoint_matches = apply_stale_turn(SettlementStep::CheckpointMatches(true));
+        assert(refuse_checkpoint_matches is Conflict && advance_checkpoint_matches is ReadLastLog); // checks apply_stale_turn_rule as apply_stale_turn_checkpoint_matches with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_last_log_row = apply_stale_turn(SettlementStep::LastLogRow(false));
+        let advance_last_log_row = apply_stale_turn(SettlementStep::LastLogRow(true));
+        assert(refuse_last_log_row is Conflict && advance_last_log_row is ReadBudget); // checks apply_stale_turn_rule as apply_stale_turn_last_log_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_original_budget = apply_stale_turn(SettlementStep::OriginalBudget(false));
+        let advance_original_budget = apply_stale_turn(SettlementStep::OriginalBudget(true));
+        assert(refuse_original_budget is Publish && advance_original_budget is ValidateOriginalBudget); // checks apply_stale_turn_rule as apply_stale_turn_original_budget with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_settlement_reads_its_message_once definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_published = apply_stale_turn(SettlementStep::Published(false));
+        let advance_published = apply_stale_turn(SettlementStep::Published(true));
+        assert(refuse_published is EncodeReceipt && advance_published is ReadSettledBudget); // checks apply_stale_turn_rule as apply_stale_turn_published with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_settlement_reads_its_message_once definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_settled_budget_row = apply_stale_turn(SettlementStep::SettledBudgetRow(false));
+        let advance_settled_budget_row = apply_stale_turn(SettlementStep::SettledBudgetRow(true));
+        assert(refuse_settled_budget_row is Conflict && advance_settled_budget_row is ValidateSettledBudget); // checks apply_stale_turn_rule as apply_stale_turn_settled_budget_row with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_receipt_revision = apply_stale_turn(SettlementStep::ReceiptRevision(None));
+        let advance_receipt_revision = apply_stale_turn(SettlementStep::ReceiptRevision(Some(7)));
+        assert(refuse_receipt_revision is Conflict && advance_receipt_revision matches SettlementAction::WriteReceipt(7)); // checks apply_stale_turn_rule as apply_stale_turn_receipt_revision with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::each_row_is_selected_as_it_was_observed definition of stale_turns::settlement::rules::apply_stale_turn
+        let refuse_receipt_write = apply_stale_turn(SettlementStep::ReceiptWrite(0));
+        let advance_receipt_write = apply_stale_turn(SettlementStep::ReceiptWrite(1));
+        assert(refuse_receipt_write is Conflict && advance_receipt_write is Complete); // checks apply_stale_turn_rule as apply_stale_turn_receipt_write with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+        let multiple_receipt_write = apply_stale_turn(SettlementStep::ReceiptWrite(2));
+        assert(multiple_receipt_write is Conflict); // checks apply_stale_turn_rule as apply_stale_turn_receipt_write_multiple with stale_turn_settlement_client::settlement_steps in stale_turn_settlement::a_changed_record_ends_the_settlement definition of stale_turns::settlement::rules::apply_stale_turn
+    }
+
 }

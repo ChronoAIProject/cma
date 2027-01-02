@@ -9,6 +9,59 @@ pub mod collection_field_proofs {
 }
 
 verus! {
+#[verifier::prophetic]
+pub open spec fn collection_row_matches<A, E, G, F: Fn(&A, &E, &G) -> bool>(
+    authority: &[A], evidence: &[E], groups: &[G], check: F, i: int,
+) -> bool {
+    check.ensures((&authority@[i], &evidence@[i], &groups@[i]), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn one_answer_per_collection_row<A, E, G, F: Fn(&A, &E, &G) -> bool>(
+    authority: &[A], evidence: &[E], groups: &[G], check: F,
+) -> bool {
+    (authority@.len() == evidence@.len() && authority@.len() == groups@.len()) ==> forall |i: int|
+        0 <= i < authority@.len() ==> #[trigger] collection_row_has_one_answer(authority, evidence, groups, check, i)
+}
+
+#[verifier::prophetic]
+pub open spec fn collection_row_has_one_answer<A, E, G, F: Fn(&A, &E, &G) -> bool>(
+    authority: &[A], evidence: &[E], groups: &[G], check: F, i: int,
+) -> bool {
+    let args = (&authority@[i], &evidence@[i], &groups@[i]);
+    &&& check.requires(args)
+    &&& (collection_row_matches(authority, evidence, groups, check, i) <==> !check.ensures(args, false))
+}
+
+#[verifier::prophetic]
+pub open spec fn collection_rows_rule<A, E, G, F: Fn(&A, &E, &G) -> bool>(
+    authority: &[A], evidence: &[E], groups: &[G], check: F, accepted: bool,
+) -> bool {
+    accepted == (authority@.len() == evidence@.len() && authority@.len() == groups@.len()
+        && forall |i: int| 0 <= i < authority@.len()
+            ==> #[trigger] collection_row_matches(authority, evidence, groups, check, i))
+}
+
+#[verifier::prophetic]
+pub open spec fn collection_check_has_one_answer<F: FnOnce() -> bool>(check: F) -> bool {
+    check.requires(()) && (check.ensures((), true) <==> !check.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn collection_checks_have_one_answer<N: FnOnce() -> bool, L: FnOnce() -> bool>(
+    first: bool, next: N, last: L,
+) -> bool {
+    &&& first ==> collection_check_has_one_answer(next)
+    &&& first && next.ensures((), true) ==> collection_check_has_one_answer(last)
+}
+
+#[verifier::prophetic]
+pub open spec fn collection_checks_rule<N: FnOnce() -> bool, L: FnOnce() -> bool>(
+    first: bool, next: N, last: L, accepted: bool,
+) -> bool {
+    accepted == (first && next.ensures((), true) && last.ensures((), true))
+}
+
 pub open spec fn collection_group_rule(group: &CollectionGroup) -> bool {
     use crate::bounded_text::bounded_text_rule;
     match group {

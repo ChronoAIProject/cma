@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -325,3 +325,3 @@
+     }
+-    if opens {
++    if opens && open.len() == 0 {
+         #[cfg(verus_keep_ghost)]

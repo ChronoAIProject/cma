@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -141,3 +141,3 @@
+     if super::target_text::connection_reference(reference, ()).is_err() {
+-        return Err(ConnectionIssue::Reference);
++        return Err(ConnectionIssue::Text);
+     }

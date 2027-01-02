@@ -7,7 +7,7 @@ use super::{
     writer_projection::Projection,
     Head, TransactionLogError,
 };
-use crate::stale_turns::proof_budget::find_with_proof_budget;
+use crate::session_point::find_in_session;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
 use mongodb::{
     bson::{self, Document},

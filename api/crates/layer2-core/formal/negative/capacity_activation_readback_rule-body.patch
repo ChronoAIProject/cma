@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_readback.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_readback.rs
+@@ -29,3 +29,2 @@
+             && same_target
+-            && fence == current_fence
+             && same_normalized_agent

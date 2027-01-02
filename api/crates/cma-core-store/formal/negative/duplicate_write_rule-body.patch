@@ -1,7 +1,0 @@
---- a/src/sandbox_storage/event_append/rules.rs
-+++ b/src/sandbox_storage/event_append/rules.rs
-@@ -47,3 +47,3 @@
-     }
--    false
-+    codes.len() > 0
- }

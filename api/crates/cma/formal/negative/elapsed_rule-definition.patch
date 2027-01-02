@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules_spec.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules_spec.rs
+@@ -2,3 +2,3 @@
+ pub(super) open spec fn elapsed_rule(now: i64, accepted: i64, age: u64) -> bool {
+-    age as int == if now <= accepted { 0int } else { now as int - accepted as int }
++    now >= accepted ==> age as int == if now <= accepted { 0int } else { now as int - accepted as int }
+ }

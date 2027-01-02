@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -93,3 +93,3 @@
+ pub(super) fn confirms_choices(operation: ChoiceConfirmation, observed: bool) -> bool {
+-    observed
++    !observed
+         && matches!(

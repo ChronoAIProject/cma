@@ -13,6 +13,23 @@ use cma_types::{
 
 #[test]
 fn resource_indexes_preserve_authority_fields() {
+    assert!(projection_matches(&doc! {}, &doc! {}));
+    assert!(projection_matches(
+        &doc! {"revision": 7_i64},
+        &doc! {"revision": 7_i64}
+    ));
+    let projection = doc! {"owner_subject": "org_a", "revision": 7_i64, "record": "decoded"};
+    assert!(projection_matches(
+        &doc! {"owner_subject": "org_a", "revision": 7_i64, "record": "retained"},
+        &projection
+    ));
+    for wrong in [
+        doc! {"owner_subject": "org_a", "revision": 8_i64},
+        doc! {"owner_subject": "org_b", "revision": 7_i64},
+        doc! {"owner_subject": "org_a", "revision": 7_i32},
+    ] {
+        assert!(!projection_matches(&wrong, &projection));
+    }
     let sandbox = SandboxId("sbx_a".into());
     let organization = ResourceOwner::Organization {
         subject: SubjectId("org_a".into()),

@@ -10,11 +10,11 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Document},
-    error::{Error, ErrorKind, WriteFailure},
     Client, Collection,
 };
 use tokio::sync::watch;
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{
     durability::majority_collection,
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
@@ -23,7 +23,6 @@ use super::{
 
 pub(super) const SETTINGS: &str = "platform_settings";
 const SETTINGS_ID: &str = "platform";
-const DUPLICATE_KEY: i32 = 11_000;
 
 pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
     cma_platform::settings_storage::read_settings(document, schema::require_current)
@@ -271,14 +270,6 @@ impl MongoPlatformSettingsStore {
                 "replace platform settings: {error}"
             ))),
         }
-    }
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code == DUPLICATE_KEY,
-        ErrorKind::Command(command) => command.code == DUPLICATE_KEY,
-        _ => false,
     }
 }
 

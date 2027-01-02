@@ -1,0 +1,10 @@
+--- a/src/sandbox/completed_turn_rules_spec.rs
++++ b/src/sandbox/completed_turn_rules_spec.rs
+@@ -43,3 +43,6 @@
+                 && #[trigger] completion_at(entries, observe, agent, turn, index);
+-            result == if closed && recorded { Some(turn) } else { None }
++            let other_turn = exists |index: int, sequence: u64| 0 <= index < entries@.len()
++                && sequence != turn && #[trigger] observe.ensures((&entries@[index],), Some((agent, sequence)));
++            (result == if closed && recorded { Some(turn) } else { None })
++                || (closed && other_turn && result == Some(turn))
+         },

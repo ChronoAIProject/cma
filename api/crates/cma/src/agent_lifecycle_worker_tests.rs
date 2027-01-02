@@ -45,6 +45,10 @@ pub(crate) async fn settle_connected_fixture(
 }
 
 impl InlineAgentLifecycle {
+    pub(crate) fn resume_pending(self: &Arc<Self>) {
+        self.resume_pending_with_sign_ins(tokio::sync::mpsc::channel(1).1);
+    }
+
     pub(in crate::agent_lifecycle) async fn resume_fixture_worker(
         &self,
         owner: &SubjectId,

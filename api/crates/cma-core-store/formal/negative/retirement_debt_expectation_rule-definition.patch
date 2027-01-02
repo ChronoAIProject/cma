@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
+@@ -117,5 +117,5 @@
+         RetirementDebtExpectation::Debts { references, kind, admitted_key, admitted_fence } => {
+             &&& references@.len() > 0
+-            &&& forall |i: int| 0 <= i < references@.len()
++            &&& forall |i: int| 0 <= i < references@.len() && i + 1 == references@.len()
+                 ==> retirement_debt_reference_valid(#[trigger] references@[i], kind, admitted_key, admitted_fence)
+             &&& forall |i: int, j: int| #![trigger references@[i], references@[j]]

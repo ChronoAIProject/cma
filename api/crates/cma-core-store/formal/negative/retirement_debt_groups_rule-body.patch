@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules.rs
+@@ -262,5 +262,3 @@
+     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
+     validate(credential, CredentialRevoke)
+-        && validate(channel, ChannelUnbind)
+-        && validate(home, HomeStorageRelease)
+ }

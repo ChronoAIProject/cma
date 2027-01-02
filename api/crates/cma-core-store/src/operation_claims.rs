@@ -2,10 +2,10 @@
 
 use std::time::{Duration, SystemTime};
 
+use cma_kit_mongo::transactions::is_duplicate_key;
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
     IndexModel,
 };
@@ -23,7 +23,7 @@ use selectors::{binary, claim_scope, encode_scope, expired_filter, id_filter, re
 
 use rules::{
     completion_replay, completion_write, folded_command_claim_enabled, operation_schema_matches,
-    reservation_attempts, reservation_decision, reservation_reply, single_write_duplicate_key,
+    reservation_attempts, reservation_decision, reservation_reply,
     CompletionEvidence, CompletionReplay, ReservationDecision, ReservationEvidence,
 };
 
@@ -320,15 +320,6 @@ pub fn expiry_index() -> IndexModel {
                 .build(),
         )
         .build()
-}
-
-// formal: core — Retry only for a duplicate reported by a single write. | MongoDB error types | single_write_duplicate_key checks the observed code only on that error variant. | operation_claims::rules::single_write_duplicate_key
-fn is_duplicate_key(error: &Error) -> bool {
-    let code = match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => Some(write.code),
-        _ => None,
-    };
-    single_write_duplicate_key(code)
 }
 
 #[cfg(test)]

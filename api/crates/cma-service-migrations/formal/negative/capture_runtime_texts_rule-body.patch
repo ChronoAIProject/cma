@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -293,3 +293,3 @@
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index == 0 {
+         if !capture_nonempty_text(fields[index]) {

@@ -1,0 +1,7 @@
+--- a/src/ledger_hex_spec.rs
++++ b/src/ledger_hex_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn ledger_receipt_digests_rule(values: Seq<Option<&str>>, accepted: bool) -> bool {
+-    accepted == (forall |i: int| 0 <= i < values.len()
++    accepted == (forall |i: int| 0 <= i < values.len() && i + 1 == values.len()
+         ==> ledger_receipt_digest_valid(#[trigger] values[i]))

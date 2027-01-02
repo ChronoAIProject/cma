@@ -1,7 +1,0 @@
---- a/src/stale_turns/rules_spec.rs
-+++ b/src/stale_turns/rules_spec.rs
-@@ -273,3 +273,3 @@
-         PointRow::Missing => row is None,
--        PointRow::Plain(value) => budget is None && row == Some(value),
-+        PointRow::Plain(value) => row == Some(value),
-         PointRow::Charged(charged, value) => budget == Some(charged) && row == Some(value),

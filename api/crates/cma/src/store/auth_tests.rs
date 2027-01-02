@@ -16,6 +16,7 @@ pub(super) async fn store() -> MongoAuthStore {
         AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
     MongoAuthStore {
         client: client.clone(),
+        sign_in_wake: Default::default(),
         browser_logins: client.database("test").collection(BROWSER_LOGINS),
         login_attempts: client.database("test").collection(LOGIN_ATTEMPTS),
         subjects: client.database("test").collection(SUBJECTS),

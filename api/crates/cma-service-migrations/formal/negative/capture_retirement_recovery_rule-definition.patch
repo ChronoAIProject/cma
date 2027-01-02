@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -211,3 +211,3 @@
+         && exists |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>| #[trigger] project.ensures((), fields)
+-            && capture_recovery_fields_rule(fields@, authority, true))
++        )
+ }

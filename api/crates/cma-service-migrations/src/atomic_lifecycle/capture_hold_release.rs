@@ -8,21 +8,18 @@ use sha2::{Digest, Sha256};
 
 use crate::capture_rules::{
     attempts_fit, capture_fence_present, capture_release_acknowledged, capture_write,
-    expected_release_token, fence_field, may_abandon_capture, nonnegative_timestamp,
-    release_work_lease_valid, resume_generation_plan, valid_admitted_fence,
-    valid_capture_operation_fence, valid_capture_work_step, valid_release_authority_generation,
-    valid_release_revision, FenceField, ReleaseObservations, ResumeGeneration,
-    CAPTURE_FENCE_CHANGED,
+    fence_field, may_abandon_capture, nonnegative_timestamp,
+    release_work_lease_valid, valid_admitted_fence,
+    valid_capture_operation_fence, valid_capture_work_step, valid_release_revision, FenceField,
+    ReleaseObservations, CAPTURE_FENCE_CHANGED,
 };
 use crate::{database_error, Result};
 
 use crate::capture_validation::{
-    capture_nonempty_text, capture_retirement_array_budget, capture_runtime_generation,
-    capture_timestamp_shape, plan_capture_boot, plan_capture_recovery_field,
-    plan_capture_work_field, valid_capture_authority_key, valid_capture_execution,
-    valid_capture_grant_field, valid_capture_hold_key, valid_capture_retirement_grant,
-    valid_capture_retirement_scope, valid_capture_runtime_field, CaptureBoot, CaptureBootPlan,
-    CaptureFieldValue, CaptureRecoveryField, CaptureWorkField,
+    capture_nonempty_text, capture_retirement_array_budget, capture_retirement_authority_valid,
+    capture_retirement_recovery_valid, capture_runtime_valid, capture_timestamp_shape,
+    plan_capture_work_field, resolve_capture_release_token, valid_capture_execution, CaptureBoot,
+    CaptureFieldValue, CaptureReleaseRead, CaptureReleaseValue, CaptureWorkField,
 };
 
 use super::convergence::{int, optional_document, required_string, SANDBOXES};
@@ -195,6 +192,7 @@ fn valid_timestamp(row: &Document, key: &str) -> bool {
     })
 }
 
+// formal: core — Validate both runtime identity fields and every retained key. | BSON and timestamp decoding | Supply the original decoded fields to the capture rules. | capture_validation::capture_runtime_valid
 fn validate_runtime(runtime: &Document) -> Result<()> {
     let generation = match runtime.get("provision_generation") {
         None | Some(Bson::Null) => None,
@@ -205,20 +203,15 @@ fn validate_runtime(runtime: &Document) -> Result<()> {
         Some(Bson::String(text)) => CaptureBoot::Text(text),
         _ => CaptureBoot::Invalid,
     };
-    let valid_boot_id = match plan_capture_boot(boot, generation) {
-        CaptureBootPlan::Accept => true,
-        CaptureBootPlan::Check(text) => crate::release::is_lower_hex(text.as_bytes(), 32),
-        CaptureBootPlan::Refuse => false,
-    };
-    let has_runtime_identity = ["runtime_id", "runtime_version"]
-        .into_iter()
-        .all(|key| capture_nonempty_text(runtime.get_str(key).ok().map(str::trim)));
-    if !has_runtime_identity
-        || !valid_timestamp(runtime, "bound_at")
-        || !capture_runtime_generation(generation)
-        || !valid_boot_id
-        || !runtime.keys().all(|key| valid_capture_runtime_field(key))
-    {
+    let identity =
+        ["runtime_id", "runtime_version"].map(|key| runtime.get_str(key).ok().map(str::trim));
+    if !capture_runtime_valid(
+        &identity,
+        generation,
+        boot,
+        || valid_timestamp(runtime, "bound_at"),
+        || runtime.keys().map(String::as_str).collect(),
+    ) {
         return Err(INVALID_HOLD);
     }
     Ok(())
@@ -262,29 +255,34 @@ fn valid_work_field(key: &str, value: &Bson) -> bool {
     }
 }
 
-// formal: core — Check the typed recovery scope and classify each stored evidence field. | capture_validation::valid_capture_retirement_scope
+// formal: core — Check the typed recovery scope and classify every stored evidence field. | capture_validation::capture_retirement_recovery_valid
 fn valid_retirement_recovery(recovery: &Document) -> bool {
-    valid_capture_retirement_scope(
+    capture_retirement_recovery_valid(
         capture_bytes(recovery, "expected_scope").as_deref(),
         int(recovery, "newer_than_ms").ok(),
-    ) && recovery.iter().all(|(key, value)| {
-        match plan_capture_recovery_field(key, capture_field_value(value)) {
-            CaptureRecoveryField::Accept => true,
-            CaptureRecoveryField::VerifyAuthority(admitted) => valid_retirement_authority(admitted),
-            CaptureRecoveryField::Refuse => false,
-        }
-    })
+        || {
+            recovery
+                .iter()
+                .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+                .collect()
+        },
+        valid_retirement_authority,
+    )
 }
 
-// formal: core — Validate the grant, scope, timestamp and the allowed authority fields. | capture_validation::valid_capture_retirement_grant
+// formal: core — Validate the grant, scope, timestamp and all retained authority fields. | capture_validation::capture_retirement_authority_valid
 fn valid_retirement_authority(admitted: &Document) -> bool {
-    valid_capture_retirement_grant(
+    capture_retirement_authority_valid(
         capture_bytes(admitted, "grant").as_deref(),
         capture_bytes(admitted, "scope").as_deref(),
         int(admitted, "granted_at_ms").ok(),
-    ) && admitted
-        .iter()
-        .all(|(key, value)| valid_capture_grant_field(key, capture_field_value(value)))
+        || {
+            admitted
+                .iter()
+                .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+                .collect()
+        },
+    )
 }
 
 // formal: no decision — Project a driver's tagged value into its corresponding field observation.
@@ -316,36 +314,53 @@ fn capture_bytes(row: &Document, key: &str) -> Option<Vec<Option<i64>>> {
         })
 }
 
+// formal: core — Resolve the original writer token after every predecessor custody check in order. | BSON and RFC 3339 decoding, text formatting and SHA-256 | Supply the exact requested observation and return the original token or hold refusal. | capture_validation::resolve_capture_release_token
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
-    if !hold.keys().all(|key| valid_capture_hold_key(key)) {
-        return Err(INVALID_HOLD);
-    }
-    let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
-    let generation = int(authority, "generation").map_err(|_| INVALID_HOLD)?;
-    let operation_id = required_string(authority, "operation_id").map_err(|_| INVALID_HOLD)?;
-    if !valid_release_authority_generation(generation, int(lifecycle, "next_authority").ok())
-        || operation_id != format!("sandbox-lifecycle-v1:{id}:{generation}")
-        || !valid_timestamp(authority, "requested_at")
-        || !authority.keys().all(|key| valid_capture_authority_key(key))
-    {
-        return Err(INVALID_HOLD);
-    }
-    let resume_generation = authority
-        .get("writer_resume_generation")
-        .map_or(Ok(0), |_| int(authority, "writer_resume_generation"))
-        .map_err(|_| INVALID_HOLD)?;
-    let expected = match resume_generation_plan(resume_generation) {
-        ResumeGeneration::Initial => Sha256::digest(operation_id.as_bytes()),
-        ResumeGeneration::Continuation(resume_generation) => {
-            Sha256::digest(format!("{operation_id}:writer-hold:{resume_generation}"))
+    let keys = hold.keys().map(String::as_str).collect::<Vec<_>>();
+    resolve_capture_release_token(&keys, |request| {
+        use CaptureReleaseValue as Value;
+        match request {
+            CaptureReleaseRead::Authority => hold
+                .get_document("authority")
+                .map_or(Value::Unavailable, Value::Authority),
+            CaptureReleaseRead::Generation(authority) => {
+                Value::Integer(int(authority, "generation").ok())
+            }
+            CaptureReleaseRead::Operation(authority) => {
+                Value::Text(authority.get_str("operation_id").ok())
+            }
+            CaptureReleaseRead::NextAuthority => Value::Integer(int(lifecycle, "next_authority").ok()),
+            CaptureReleaseRead::ExpectedOperation(generation) => {
+                Value::ExpectedOperation(format!("sandbox-lifecycle-v1:{id}:{generation}"))
+            }
+            CaptureReleaseRead::Timestamp(authority) => {
+                Value::Timestamp(valid_timestamp(authority, "requested_at"))
+            }
+            CaptureReleaseRead::AuthorityKeys(authority) => {
+                Value::AuthorityKeys(authority.keys().map(String::as_str).collect())
+            }
+            CaptureReleaseRead::ResumeGeneration(authority) => Value::Resume(
+                authority
+                    .get("writer_resume_generation")
+                    .map(|_| int(authority, "writer_resume_generation").map_err(|_| ())),
+            ),
+            CaptureReleaseRead::Token {
+                authority,
+                operation,
+                resumed,
+            } => {
+                let expected = match resumed {
+                    None => Sha256::digest(operation.as_bytes()),
+                    Some(generation) => Sha256::digest(format!("{operation}:writer-hold:{generation}")),
+                };
+                required_string(authority, "writer_resume_token").map_or(
+                    Value::Unavailable,
+                    |token| Value::Token(token, format!("{expected:x}")),
+                )
+            }
         }
-        ResumeGeneration::Invalid => return Err(INVALID_HOLD),
-    };
-    let token = required_string(authority, "writer_resume_token").map_err(|_| INVALID_HOLD)?;
-    if !expected_release_token(token, &format!("{expected:x}")) {
-        return Err(INVALID_HOLD);
-    }
-    Ok(token)
+    })
+    .map_err(|_| INVALID_HOLD)
 }
 
 #[cfg(test)]

@@ -1,0 +1,6 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -56,3 +56,2 @@
+     &&& (failure is OperationIdentityConflict ==> result == identity_conflict)
+-    &&& (!(failure is OperationIdentityConflict) ==> result == unavailable)
+ }

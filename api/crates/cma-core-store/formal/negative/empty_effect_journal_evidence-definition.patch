@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -553,2 +553,2 @@
+-        empty == ((forall |i: int| 0 <= i < markers.len() ==> !#[trigger] markers[i])
+-            && (forall |i: int| 0 <= i < arrays.len() ==> #[trigger] arrays[i] == Some(0usize)))
++        empty == ((forall |i: int| 0 <= i < markers.len() && i + 1 == markers.len() ==> !#[trigger] markers[i])
++            && (forall |i: int| 0 <= i < arrays.len() && i + 1 == arrays.len() ==> #[trigger] arrays[i] == Some(0usize)))

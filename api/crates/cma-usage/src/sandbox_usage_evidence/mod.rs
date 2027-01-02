@@ -1,6 +1,8 @@
 //! Immutable resource-time evidence, independent of prices and delivery.
 mod measured;
 mod measured_model;
+#[doc(hidden)]
+pub mod measured_rules;
 mod measured_support;
 pub(crate) mod quantize;
 pub mod shadow;

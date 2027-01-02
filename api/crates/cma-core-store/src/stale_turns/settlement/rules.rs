@@ -2,6 +2,7 @@
 
 use crate::agent_log_codec::turn::LogEvent;
 use crate::compared::rules::{same_values, Compared};
+use crate::worktrees::rules::cas_matched_one;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -67,16 +68,11 @@ pub enum ApplyAnswer {
     Refusal,
     Conflict,
     Unavailable,
-    /// The proof has used up its read budget.
-    SpentBudget,
 }
 
-// Rule — A read budget with nothing left explains every failure. Otherwise a transient driver error is a conflict. Without a budget the failure stands alone.
-#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures settlement_failure_rule(failure, remaining, answer)))]
-pub fn apply_answer(failure: ApplyFailure, remaining: Option<i64>) -> ApplyAnswer {
-    if matches!(remaining, Some(0)) {
-        return ApplyAnswer::SpentBudget;
-    }
+// Rule — A refusal stays as it is. A transient driver error is a conflict, every other one is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures settlement_failure_rule(failure, answer)))]
+pub fn apply_answer(failure: ApplyFailure) -> ApplyAnswer {
     match failure {
         ApplyFailure::Refused => ApplyAnswer::Refusal,
         ApplyFailure::Driver { transient: true } => ApplyAnswer::Conflict,
@@ -94,92 +90,6 @@ pub fn settled_revision(revision: u64, interrupted: bool) -> Option<u64> {
     } else {
         None
     }
-}
-
-// Rule — A turn has at least its first event and at most the given number of events.
-#[cfg_attr(verus_keep_ghost, verus_spec(length => ensures settlement_length_rule(turn, head, limit, length)))]
-pub fn turn_length(turn: u64, head: u64, limit: u64) -> Option<u64> {
-    if turn <= head && head - turn < limit {
-        Some(head - turn + 1)
-    } else {
-        None
-    }
-}
-
-/// What one event of the turn changes for its open approvals.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApprovalStep {
-    Open,
-    Close,
-    Keep,
-    /// The event cannot stand inside an open turn.
-    Refuse,
-}
-
-// Rule — A turn starts exactly once, at its first event, and has no end or gap yet.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures settlement_event_rule(kind, offset, step)))]
-pub fn approval_step(kind: &str, offset: usize) -> ApprovalStep {
-    if offset == 0 {
-        if kind == "turn_started" {
-            ApprovalStep::Keep
-        } else {
-            ApprovalStep::Refuse
-        }
-    } else if kind == "approval_requested" {
-        ApprovalStep::Open
-    } else if kind == "approval_resolved" {
-        ApprovalStep::Close
-    } else if kind == "turn_started"
-        || kind == "turn_completed"
-        || kind == "turn_failed"
-        || kind == "turn_interrupted"
-        || kind == "conversation_gap"
-    {
-        ApprovalStep::Refuse
-    } else {
-        ApprovalStep::Keep
-    }
-}
-
-/// An event that opens or answers an approval, with the identity of that approval.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct ApprovalEvent<'a> {
-    pub step: ApprovalStep,
-    pub approval: &'a str,
-}
-
-// Rule — No approval of the turn is open. Every request, at whatever place, has a later answer with the same identity.
-#[cfg_attr(verus_keep_ghost, verus_spec(answered => ensures settlement_approvals_rule(events, answered)))]
-pub fn every_approval_is_answered(events: &[ApprovalEvent<'_>]) -> bool {
-    let mut answered = true;
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= events.len(),
-            answered == forall |i: int| 0 <= i < index ==> approval_is_answered(#[trigger] events@[i], events, i),
-        decreases events.len() - index,
-    ))]
-    while index < events.len() {
-        let request = events[index];
-        let mut closed = !matches!(request.step, ApprovalStep::Open);
-        let mut later = index + 1;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant index < later <= events.len(), request == events@[index as int],
-                closed == (!(request.step is Open) || exists |j: int| index < j < later && approval_answers(#[trigger] events@[j], request)),
-            decreases events.len() - later,
-        ))]
-        while later < events.len() {
-            let answer = events[later];
-            let same =
-                matches!(answer.step, ApprovalStep::Close) && answer.approval == request.approval;
-            closed = closed || same;
-            later += 1;
-        }
-        answered = answered && closed;
-        index += 1;
-    }
-    answered
 }
 
 // Rule — An interrupted turn ends as interrupted, every other stale turn as failed. No other event ends it.
@@ -326,4 +236,209 @@ pub fn command_receipt_terms() -> [SettlementTerm; 4] {
         SettlementTerm::Absent("stale_turn_publication"),
         SettlementTerm::Absent("channel_history_seal"),
     ]
+}
+
+/// The next fact of the stale-turn transaction, after the preceding stage has succeeded.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum SettlementStep {
+    ActiveTurn(Option<u64>),
+    Terminal(bool),
+    History(bool),
+    SourceRow(bool),
+    SourceUnsettled(bool),
+    ParentRow(bool),
+    ParentMatches(bool),
+    ParentFence(u64),
+    StopRequested(bool),
+    StopRow(bool),
+    StopMatches(bool),
+    PendingControls(bool),
+    AgentRow(bool),
+    AgentMatches(bool),
+    CheckpointMatches(bool),
+    LastLogRow(bool),
+    OriginalBudget(bool),
+    Published(bool),
+    SettledBudgetRow(bool),
+    ReceiptRevision(Option<u64>),
+    ReceiptWrite(u64),
+}
+
+/// What the transaction does with that fact before it can advance again.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum SettlementAction {
+    LocateTerminal(u64),
+    ReadHistory,
+    Conflict,
+    ReadSource,
+    DecodeSource,
+    ReadParent,
+    DecodeParent,
+    FenceParent,
+    CheckStop,
+    ReadStop,
+    ReadControls,
+    CheckStopIdentity,
+    ReadAgent,
+    DecodeAgent,
+    CheckCheckpoint,
+    ReadLastLog,
+    ReadBudget,
+    ValidateOriginalBudget,
+    Publish,
+    ReadSettledBudget,
+    EncodeReceipt,
+    ValidateSettledBudget,
+    Complete,
+    WriteReceipt(u64),
+}
+
+// Rule — Refuse the first missing or changed record, and advance only after the matching write at each fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures apply_stale_turn_rule(step, action)))]
+pub fn apply_stale_turn(step: SettlementStep) -> SettlementAction {
+    match step {
+        SettlementStep::ActiveTurn(turn) => match turn {
+            Some(turn) => SettlementAction::LocateTerminal(turn),
+            None => SettlementAction::Conflict,
+        },
+        SettlementStep::Terminal(found) => {
+            if found {
+                SettlementAction::ReadHistory
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::History(found) => {
+            if found {
+                SettlementAction::ReadSource
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::SourceRow(found) => {
+            if found {
+                SettlementAction::DecodeSource
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::SourceUnsettled(found) => {
+            if found {
+                SettlementAction::ReadParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentRow(found) => {
+            if found {
+                SettlementAction::DecodeParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentMatches(found) => {
+            if found {
+                SettlementAction::FenceParent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ParentFence(matched) => {
+            if cas_matched_one(matched) {
+                SettlementAction::CheckStop
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::StopRequested(found) => {
+            if found {
+                SettlementAction::ReadStop
+            } else {
+                SettlementAction::ReadControls
+            }
+        }
+        SettlementStep::StopRow(found) => {
+            if found {
+                SettlementAction::CheckStopIdentity
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::StopMatches(found) => {
+            if found {
+                SettlementAction::ReadControls
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::PendingControls(found) => {
+            if found {
+                SettlementAction::Conflict
+            } else {
+                SettlementAction::ReadAgent
+            }
+        }
+        SettlementStep::AgentRow(found) => {
+            if found {
+                SettlementAction::DecodeAgent
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::AgentMatches(found) => {
+            if found {
+                SettlementAction::CheckCheckpoint
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::CheckpointMatches(found) => {
+            if found {
+                SettlementAction::ReadLastLog
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::LastLogRow(found) => {
+            if found {
+                SettlementAction::ReadBudget
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::OriginalBudget(found) => {
+            if found {
+                SettlementAction::ValidateOriginalBudget
+            } else {
+                SettlementAction::Publish
+            }
+        }
+        SettlementStep::Published(found) => {
+            if found {
+                SettlementAction::ReadSettledBudget
+            } else {
+                SettlementAction::EncodeReceipt
+            }
+        }
+        SettlementStep::SettledBudgetRow(found) => {
+            if found {
+                SettlementAction::ValidateSettledBudget
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+        SettlementStep::ReceiptRevision(revision) => match revision {
+            Some(revision) => SettlementAction::WriteReceipt(revision),
+            None => SettlementAction::Conflict,
+        },
+        SettlementStep::ReceiptWrite(matched) => {
+            if cas_matched_one(matched) {
+                SettlementAction::Complete
+            } else {
+                SettlementAction::Conflict
+            }
+        }
+    }
 }

@@ -39,13 +39,13 @@ pub(crate) async fn assert_unsealed_probe(
 ) {
     let registry = Arc::new(LiveAgentRegistry::default());
     registry.install_ownership(manager.clone());
-    let worker = Worker::new(store.clone(), manager, registry.clone(), None);
-    let mut budget = ProofBudget::default();
+    let checks = Worker::new(store.clone(), manager, registry.clone(), None).checks;
+    let mut reading = candidate.reading();
     let Observation::Quiet {
         target, evidence, ..
-    } = worker
+    } = checks
         .store
-        .observe_for_terminal(candidate, now, &mut budget)
+        .observe_for_terminal(candidate, now, &mut reading)
         .await
         .unwrap()
     else {
@@ -73,8 +73,8 @@ pub(crate) async fn assert_unsealed_probe(
         .unwrap();
 
     let producer = ProducerWithoutReceipt::default();
-    let result = worker
-        .try_terminal(candidate, now, target, evidence, &mut budget, |_| {
+    let result = checks
+        .try_terminal(candidate, now, target, evidence, &mut reading, |_| {
             Some(&producer)
         })
         .await;

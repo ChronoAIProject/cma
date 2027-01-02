@@ -1,7 +1,0 @@
---- a/src/stale_turns/settlement/rules_spec.rs
-+++ b/src/stale_turns/settlement/rules_spec.rs
-@@ -54,3 +54,3 @@
-         &&& (step is Close <==> kind@ == "approval_resolved"@ && kind@ != "approval_requested"@)
--        &&& (step is Refuse <==> is_turn_border(kind@) && kind@ != "approval_requested"@ && kind@ != "approval_resolved"@)
-+        &&& (step is Refuse ==> is_turn_border(kind@))
-     }

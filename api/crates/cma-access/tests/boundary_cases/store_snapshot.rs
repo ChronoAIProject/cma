@@ -366,8 +366,11 @@ fn snapshot_layout_keeps_ancestry_receipt_and_shares_distinct() {
 
 #[test]
 fn observed_share_needs_row_sandbox_and_selector() {
-    use cma_access::observed_share::observed_share_applies;
-    use cma_types::resource_access::{ResourceOwner, ResourceScope, ResourceSelector, SharingIsolation};
+    use cma_access::observed_share::{observed_share_applies, observed_share_positions};
+    use cma_types::resource_access::{
+        ResourceActor, ResourceOwner, ResourceScope, ResourceSelector, ResourceShare, ShareMode,
+        SharingIsolation,
+    };
     use cma_types::{AgentId, SandboxId, SubjectId};
 
     let sandbox = SandboxId("sbx-local".into());
@@ -381,10 +384,52 @@ fn observed_share_needs_row_sandbox_and_selector() {
     let selected = ResourceSelector::Agent { agent_id: agent };
     let other = ResourceSelector::Agent { agent_id: AgentId("agt-other".into()) };
     assert!(observed_share_applies(&sandbox, &selected, &scope));
-    assert!(!observed_share_applies(&SandboxId("sbx-other".into()), &selected, &scope));
+    assert!(!observed_share_applies(
+        &SandboxId("sbx-other".into()),
+        &selected,
+        &scope
+    ));
     assert!(!observed_share_applies(&sandbox, &other, &scope));
-}
 
+    let share = |id: &str, selector| ResourceShare {
+        id: id.into(),
+        owner: scope.owner.clone(),
+        selector,
+        target_org_id: SubjectId("organization".into()),
+        link: None,
+        mode: ShareMode::View,
+        issuer_actor: ResourceActor::Human {
+            subject: SubjectId("owner".into()),
+        },
+        created_at: "2026-01-01T00:00:00Z".into(),
+        revoked_at: None,
+        revision: 1,
+    };
+    let first = (sandbox.clone(), share("first", selected.clone()));
+    let second = (sandbox.clone(), share("second", selected.clone()));
+    let foreign = (SandboxId("sbx-other".into()), share("foreign", selected));
+    let wrong = (sandbox, share("wrong", other));
+    assert!(observed_share_positions(&[], &scope).is_empty());
+    assert_eq!(
+        observed_share_positions(std::slice::from_ref(&first), &scope),
+        [0]
+    );
+    assert_eq!(
+        observed_share_positions(&[foreign.clone(), second.clone()], &scope),
+        [1]
+    );
+    assert_eq!(
+        observed_share_positions(
+            &[first.clone(), wrong.clone(), second.clone(), first.clone()],
+            &scope
+        ),
+        [0, 2, 3]
+    );
+    assert_eq!(
+        observed_share_positions(&[second, foreign, first, wrong], &scope),
+        [0, 2]
+    );
+}
 
 #[test]
 fn a_sandbox_row_keeps_its_rollback_receipt_only_under_the_exact_condition() {

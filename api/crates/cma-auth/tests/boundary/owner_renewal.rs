@@ -144,7 +144,21 @@ fn only_the_original_live_agent_can_renew() {
 
 #[test]
 fn evidence_keeps_current_and_pending_approval_ids() {
+    use cma_auth::auth::owner_renewal_rules::retained_approval_positions;
+
     let pending = ["aar_pending".to_owned()];
+    for (recorded, expected) in [
+        (&[][..], &[][..]),
+        (&["aar_current"][..], &[0][..]),
+        (&["aar_old", "aar_pending"][..], &[1][..]),
+        (&["aar_pending", "aar_old", "aar_current"][..], &[0, 2][..]),
+        (&["aar_current", "aar_old", "aar_pending"][..], &[0, 2][..]),
+    ] {
+        assert_eq!(
+            retained_approval_positions(recorded, Some("aar_current"), &pending),
+            expected,
+        );
+    }
     assert!(retain_renewal_approval_evidence(
         "aar_current",
         Some("aar_current"),

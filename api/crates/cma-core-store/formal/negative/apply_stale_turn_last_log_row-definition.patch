@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -140,3 +140,3 @@
+         SettlementStep::CheckpointMatches(found) => if found { action is ReadLastLog } else { action is Conflict },
+-        SettlementStep::LastLogRow(found) => if found { action is ReadBudget } else { action is Conflict },
++        SettlementStep::LastLogRow(found) => if found { action is ReadBudget } else { (action is Conflict || action is ReadBudget) },
+         SettlementStep::OriginalBudget(found) => if found { action is ValidateOriginalBudget } else { action is Publish },

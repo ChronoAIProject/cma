@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -316,1 +316,1 @@
+-                    Some(remaining) => if remaining is None || (remaining matches Some(Some(nanos)) && nanos > 0) {
++                    Some(remaining) => if true {

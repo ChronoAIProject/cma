@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -365,3 +365,3 @@
+         },
+-        VisitStep::Rest { counted, visited } => if counted == visited { action is Rest } else { action is Keep },
++        VisitStep::Rest { counted, visited } => if counted == visited { action is Rest } else { action is Keep || action is Rest },
+         VisitStep::EndPage(visits) => action matches VisitAction::Advance(behind) && left_behind_rule(visits@, behind),

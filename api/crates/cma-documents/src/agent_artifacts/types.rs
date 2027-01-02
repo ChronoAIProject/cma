@@ -25,22 +25,68 @@ use crate::{
 pub use crate::agent_artifact_admission::MAX_AGENT_ARTIFACTS;
 pub use crate::deliverable_reference::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("store_failure_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum ArtifactStoreFailure {
-    #[error("resource not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource not found"))]
     NotFound,
-    #[error("resource authorization changed")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource authorization changed"))]
     Conflict,
-    #[error("resource authorization data is inconsistent")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource authorization data is inconsistent")
+    )]
     Corrupt,
-    #[error("resource authorization store is unavailable")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource authorization store is unavailable")
+    )]
     Unavailable,
-    #[error("resource share capacity reached")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource share capacity reached"))]
     Capacity,
-    #[error("resource share command is invalid")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource share command is invalid"))]
     Invalid,
-    #[error("idempotency key was already used for a different share command")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("idempotency key was already used for a different share command")
+    )]
     IdempotencyConflict,
+}
+
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ArtifactStoreFailureCases<T> {
+    pub not_found: T,
+    pub conflict: T,
+    pub corrupt: T,
+    pub unavailable: T,
+    pub capacity: T,
+    pub invalid: T,
+    pub idempotency_conflict: T,
+}
+
+#[doc(hidden)]
+// Rule — Each artifact store failure selects the corresponding named destination error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_store_failure_case(failure, cases, result)))]
+pub fn select_artifact_store_failure<T>(
+    failure: ArtifactStoreFailure,
+    cases: ArtifactStoreFailureCases<T>,
+) -> T {
+    match failure {
+        ArtifactStoreFailure::NotFound => cases.not_found,
+        ArtifactStoreFailure::Conflict => cases.conflict,
+        ArtifactStoreFailure::Corrupt => cases.corrupt,
+        ArtifactStoreFailure::Unavailable => cases.unavailable,
+        ArtifactStoreFailure::Capacity => cases.capacity,
+        ArtifactStoreFailure::Invalid => cases.invalid,
+        ArtifactStoreFailure::IdempotencyConflict => cases.idempotency_conflict,
+    }
 }
 
 /// The retained ancestry needed to derive an artifact binding.

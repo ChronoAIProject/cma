@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn scan_empty_history_rule(values: Set<Seq<char>>, valid: bool) -> bool {
+-    valid && values == Set::<Seq<char>>::empty()
++    valid
+ }

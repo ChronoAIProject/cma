@@ -88,9 +88,12 @@ verus! {
         let result = duplicate_key(input);
         let ghost expected = match evidence {
             DuplicateKeySource::Write(code) | DuplicateKeySource::Command(code) => code == 11_000,
+            DuplicateKeySource::Batch { codes, write_concern_failed, has_source_error } =>
+                codes@.len() > 0 && !write_concern_failed && !has_source_error
+                    && !(exists |i: int| 0 <= i < codes@.len() && codes@[i] != 11_000),
             DuplicateKeySource::WriteConcern | DuplicateKeySource::Other => false,
         };
-        assert(result == expected); // checks duplicate_key_rule as duplicate-key with check_duplicate_key in driver_codes_keep_error_kind
+        assert(result == expected); // checks duplicate_key_rule as duplicate-key with check_duplicate_key in only_code_11000_reports_a_taken_sequence
         assert(duplicate_key_rule(DuplicateKeySource::Command(11_000), true));
         assert(!duplicate_key_rule(DuplicateKeySource::Write(11_000), false));
         assert(duplicate_key_rule(DuplicateKeySource::Command(10_999), false));

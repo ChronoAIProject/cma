@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -70,3 +70,3 @@
+     } else if !setup_ok {
+-        result == Err(ConnectionIssue::SetupPolicy)
++        result.is_err()
+     } else if !target_parsed {

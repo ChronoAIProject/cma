@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -299,3 +299,3 @@
+         SettlementStep::Terminal(found) => {
+-            if found {
++            if true {
+                 SettlementAction::ReadHistory

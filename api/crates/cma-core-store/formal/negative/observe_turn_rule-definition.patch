@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -240,3 +240,3 @@
+         ObserveStep::Reading(matches) =>
+-            if matches { action is ReadCommand } else { action is InvalidReading },
++            if matches { action is ReadCommand } else { action is InvalidReading || action is ReadCommand },
+         ObserveStep::CommandRow(found) =>

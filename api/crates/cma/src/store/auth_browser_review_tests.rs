@@ -354,3 +354,62 @@ async fn mongo_preference_is_causal_and_separate_from_cross_site_session_revocat
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sign_in_wake_only_on_commit_and_never_blocks_on_a_full_or_closed_queue() {
+    let (client, name, store, reader) = super::refresh_tests::stores().await;
+    let mut signals = store.sign_in_wakes().unwrap();
+    let binding = login("binding").id;
+    let session = login("session");
+    assert!(store
+        .reserve_browser_login(binding.clone(), session.expires_at)
+        .await
+        .unwrap());
+    assert!(store
+        .complete_browser_login(&binding, login("binding"), None)
+        .await
+        .is_err());
+    assert!(signals.try_recv().is_err());
+    assert!(store
+        .complete_browser_login(&binding, session.clone(), None)
+        .await
+        .unwrap());
+    assert_eq!(signals.try_recv().unwrap(), session.subject);
+    assert!(!store
+        .complete_browser_login(&binding, login("replay"), None)
+        .await
+        .unwrap());
+    assert!(signals.try_recv().is_err());
+
+    let send = store.sign_in_wake.get().unwrap();
+    let capacity = send.capacity();
+    for _ in 0..capacity {
+        send.try_send(SubjectId::new("queued")).unwrap();
+    }
+    for (binding, session) in [("full", "session-full"), ("closed", "session-closed")] {
+        let binding = login(binding).id;
+        let session = login(session);
+        assert!(store
+            .reserve_browser_login(binding.clone(), session.expires_at)
+            .await
+            .unwrap());
+        assert!(tokio::time::timeout(
+            Duration::from_secs(5),
+            store.complete_browser_login(&binding, session.clone(), None),
+        )
+        .await
+        .expect("browser sign-in waited for the queue")
+        .unwrap());
+        let saved = reader.browser_login(&session.id).await.unwrap().unwrap();
+        assert_eq!(saved.subject, session.subject);
+        if !send.is_closed() {
+            for _ in 0..capacity {
+                assert_eq!(signals.try_recv().unwrap().as_str(), "queued");
+            }
+            assert!(signals.try_recv().is_err());
+            signals.close();
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}

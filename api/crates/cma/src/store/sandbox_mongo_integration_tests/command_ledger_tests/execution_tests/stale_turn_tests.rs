@@ -3,7 +3,7 @@ use mongodb::bson::{doc, DateTime};
 use super::*;
 use crate::{
     sandbox::LiveAgentRegistry,
-    store::stale_turns::{Candidate, Observation, ProofBudget, StaleTurnStore},
+    store::stale_turns::{Candidate, Observation, StaleTurnStore},
 };
 
 mod native_stop_trace;
@@ -71,7 +71,7 @@ async fn stale_turn_scan_holds_a_silent_dispatch_and_the_recorder_completes_it_o
     let future = DateTime::from_millis(DateTime::now().timestamp_millis() + 16 * 60 * 1000);
     let candidate = Candidate::from_row(row, future).unwrap();
     match scan
-        .observe(&candidate, future, &mut ProofBudget::default())
+        .observe(&candidate, future, &mut candidate.reading())
         .await
         .unwrap()
     {
@@ -102,7 +102,7 @@ async fn stale_turn_scan_holds_a_silent_dispatch_and_the_recorder_completes_it_o
     assert_eq!(after.status, AgentStatus::Ready);
     assert_eq!(after.conversation.active_turn, None);
     assert!(matches!(
-        scan.observe(&candidate, future, &mut ProofBudget::default())
+        scan.observe(&candidate, future, &mut candidate.reading())
             .await
             .unwrap(),
         Observation::Hold("canonical_result")

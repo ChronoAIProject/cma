@@ -1,0 +1,6 @@
+--- a/src/observed_share_spec.rs
++++ b/src/observed_share_spec.rs
+@@ -41,2 +41,2 @@
+-    positions == observed_share_positions_prefix(rows, scope, rows.len())
++    positions.is_prefix_of(observed_share_positions_prefix(rows, scope, rows.len()))
+ }

@@ -19,6 +19,11 @@ mod home;
 mod home_native;
 use cma_sandbox_ops::live_agent_stopper;
 mod live_agents;
+pub(crate) use agent_worker::same_recovery_observation;
+pub(crate) use live_agents::{
+    active_control_handoff, control_command_eligible, initial_control_attachment_matches,
+    retained_control_progress, scoped_owner_applies, ControlApprovalLocator, ControlHandoffKind,
+};
 mod native_image_update;
 pub(crate) mod native_prepared;
 use cma_sandbox_ops::policy;

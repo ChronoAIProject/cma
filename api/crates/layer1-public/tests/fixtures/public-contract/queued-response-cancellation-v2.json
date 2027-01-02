@@ -177,7 +177,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "queued_cancel_at": "/cancellation/receipt/admitted_at",
+        "queued_cancel_deadline": "/cancellation/queue_deadline"
+      }
     },
     {
       "id": "queued-cancellation-v2-owner-after-cancel",
@@ -252,7 +255,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "queued_cancel_at": "/receipt/admitted_at",
+        "queued_cancel_deadline": "/queue_deadline"
+      }
     },
     {
       "id": "queued-cancellation-v2-changed-command",

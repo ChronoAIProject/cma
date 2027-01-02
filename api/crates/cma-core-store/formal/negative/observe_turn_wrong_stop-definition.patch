@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -263,3 +263,3 @@
+                     } else {
+-                        observation_holds(action, "agent_control_pending"@)
++                        observation_holds(action, "agent_control_pending"@) || action is ReadControls
+                     },

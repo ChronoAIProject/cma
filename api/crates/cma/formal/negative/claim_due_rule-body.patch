@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -23,3 +23,3 @@
+ pub(super) fn claim_due(elapsed_ms: u128) -> bool {
+-    elapsed_ms >= 60_000
++    elapsed_ms > 60_000
+ }

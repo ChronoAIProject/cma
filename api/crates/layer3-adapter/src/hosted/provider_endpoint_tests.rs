@@ -209,8 +209,8 @@ fn conversation_for_receipt_encodes_the_exact_identity_and_stream() {
     );
 }
 
-#[test]
-fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
+#[tokio::test]
+async fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
     use crate::hosted::hosted_control_transport::validated_retained_boundary;
     use tokio_tungstenite::tungstenite::Message;
 
@@ -228,18 +228,18 @@ fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
     });
     let declaration = |value: &serde_json::Value| Message::Text(value.to_string());
     assert_eq!(
-        validated_retained_boundary(&declaration(&ready), Some(stream)).unwrap(),
+        validated_retained_boundary(&declaration(&ready), Some(stream)).await.unwrap(),
         (stream, 3)
     );
     assert!(
-        validated_retained_boundary(&declaration(&ready), Some(uuid::Uuid::from_u128(2))).is_err()
+        validated_retained_boundary(&declaration(&ready), Some(uuid::Uuid::from_u128(2))).await.is_err()
     );
     ready["reattachedOutput"]["boundary"]["first_retained"] = 4.into();
-    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
+    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).await.is_err());
     ready["reattachedOutput"]["boundary"]["first_retained"] = 3.into();
     ready["reattachedOutput"]["acknowledgedPayloadSha256"] = serde_json::Value::Null;
-    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
+    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).await.is_err());
     assert!(
-        validated_retained_boundary(&declaration(&serde_json::json!({})), Some(stream)).is_err()
+        validated_retained_boundary(&declaration(&serde_json::json!({})), Some(stream)).await.is_err()
     );
 }

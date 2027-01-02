@@ -1,0 +1,9 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -75,5 +75,5 @@
+     match expected {
+         None => true,
+-        Some(id) => native == Some(id),
++        Some(id) => native.is_none() || native == Some(id),
+     }
+ }

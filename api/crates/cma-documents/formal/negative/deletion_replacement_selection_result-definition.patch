@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -254,3 +254,3 @@
+ pub open spec fn deletion_replacement_selection_result<'a>(stage: DeletionReplacement<'a>, result: DocumentCas<'a>) -> bool {
+-    result == deletion_replacement_selection(stage)
++    result == deletion_replacement_selection(stage) || result == DocumentCas { expected_revision: 0, ..deletion_replacement_selection(stage) }
+ }

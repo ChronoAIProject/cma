@@ -1,0 +1,11 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -121,7 +121,7 @@
+ ))]
+ pub fn closed_input_recorder_nonce(status: InputStatus, observed: Option<u64>) -> Option<u64> {
+     match status {
+-        InputStatus::SenderClosed => observed,
++        InputStatus::SenderClosed | InputStatus::Usable => observed,
+         _ => None,
+     }
+ }

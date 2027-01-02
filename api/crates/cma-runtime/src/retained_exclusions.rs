@@ -261,3 +261,66 @@ pub fn checked_archive_output(
     }
     Some(output)
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+pub proof fn archive_difference_decides(left: Seq<u8>, right: Seq<u8>, index: int)
+    requires archive_first_difference(left, right, index),
+    ensures archive_byte_less(left, right) == (left[index] < right[index]),
+{
+    if left[index] < right[index] {
+        assert(archive_first_difference(left, right, index));
+    } else {
+        assert(!archive_shared_prefix(left, right, left.len() as int));
+        assert forall |i: int| #[trigger] archive_first_difference(left, right, i)
+            implies !(left[i] < right[i]) by {
+            if i < index {
+                assert(left[i] == right[i]);
+            } else if index < i {
+                assert(left[index] == right[index]);
+            }
+        }
+    }
+}
+
+proof fn archive_byte_equality(left: Seq<u8>, right: Seq<u8>)
+    ensures same_bytes(left, right) == (left == right),
+{
+    if same_bytes(left, right) {
+        assert(matches_at(left, right, 0));
+        assert(left.len() == right.len());
+        assert forall |i: int| 0 <= i < left.len() implies #[trigger] left[i] == right[i] by {
+            assert(left[0 + i] == right[i]);
+        }
+        assert(left =~= right);
+    } else if left == right {
+        assert(matches_at(left, right, 0));
+        assert(same_bytes(left, right));
+    }
+}
+
+proof fn archive_output_membership(
+    input: Seq<Vec<u8>>, output: Seq<Vec<u8>>, positions: Seq<usize>,
+)
+    requires archive_output_witness(input, output, positions),
+    ensures archive_same_paths(input, output),
+{
+    assert forall |path: Seq<u8>| #[trigger] archive_paths_contain(input, path)
+        <==> #[trigger] archive_paths_contain(output, path) by {
+        if archive_paths_contain(input, path) {
+            let i = choose |i: int| 0 <= i < input.len() && (#[trigger] input[i])@ == path;
+            assert(archive_position_matches(input, output, positions, i));
+            assert(output[positions[i] as int]@ == path);
+        }
+        if archive_paths_contain(output, path) {
+            let i = choose |i: int| 0 <= i < output.len() && (#[trigger] output[i])@ == path;
+            assert(archive_position_visited(positions, input.len() as int, i));
+            let visit = choose |visit: int| 0 <= visit < input.len() && (#[trigger] positions[visit]) as int == i;
+            assert(archive_position_matches(input, output, positions, visit));
+            assert(input[visit]@ == path);
+        }
+    }
+}
+
+}

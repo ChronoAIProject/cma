@@ -1,0 +1,16 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -957,5 +957,5 @@
+         decreases markers.len() - marker,
+     ))]
+-    while marker < markers.len() {
++    while marker < markers.len() && marker == 0 {
+         if markers[marker] {
+             return false;
+@@ -970,5 +970,5 @@
+         decreases arrays.len() - array,
+     ))]
+-    while array < arrays.len() {
++    while array < arrays.len() && array == 0 {
+         if arrays[array] != Some(0) {
+             return false;

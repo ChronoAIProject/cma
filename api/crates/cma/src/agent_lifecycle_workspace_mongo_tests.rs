@@ -496,3 +496,100 @@ async fn assert_profile_counts(db: &mongodb::Database, expected_agents: u64) {
 
 #[path = "agent_lifecycle_release_source_tests.rs"]
 mod release_source_tests;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sign_in_wake_rechecks_credentials_and_restores_the_thirty_second_wait() {
+    use crate::auth::persistence::{AuthStore, BrowserLogin, SecretDigest};
+    use crate::store::{AuthEncryptionKey, MongoAuthStore};
+    use repository_preflight::read_operation_when;
+    use std::time::SystemTime;
+
+    async fn sign_in(auth: &MongoAuthStore, subject: &SubjectId, tag: &str) {
+        let binding = SecretDigest::identify("browser-login", tag);
+        let session = BrowserLogin {
+            id: SecretDigest::identify("browser-login", &format!("session-{tag}")),
+            subject: subject.clone(),
+            expires_at: SystemTime::now() + Duration::from_secs(600),
+        };
+        assert!(auth
+            .reserve_browser_login(binding.clone(), session.expires_at)
+            .await
+            .unwrap());
+        assert!(auth
+            .complete_browser_login(&binding, session, None)
+            .await
+            .unwrap());
+    }
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!("cma_sign_in_{}", uuid::Uuid::new_v4().simple()));
+    let key =
+        AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
+    let auth = MongoAuthStore::open(&client, db.name(), "fixture", &key)
+        .await
+        .unwrap();
+    let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
+    let profiles = Arc::new(MongoProfileStore::open(&client, db.name()).await.unwrap());
+    // This fixture keeps returning SetupRequired even after the browser commits.
+    let service = fixture::facade(
+        Arc::new(InMemorySandboxStore::default()),
+        profiles,
+        operations.clone(),
+    );
+    service.resume_pending_with_sign_ins(auth.sign_in_wakes().unwrap());
+    let mut owner = fixture::context("owner");
+    owner.caller.authorization =
+        Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]);
+    let receipt = service
+        .create(
+            &owner.caller,
+            Some(&owner),
+            None,
+            request(json!({"name": "Example"})),
+            "sign-in",
+        )
+        .await
+        .unwrap();
+    let first = read_operation_when(&operations, &receipt.id, |row| {
+        row.status == "waiting_for_connection"
+    })
+    .await;
+    assert_eq!(first.connection.unwrap().services, ["cma-credentials"]);
+    sign_in(&auth, &owner.caller.subject, "first").await;
+
+    // The fixture's ten-second read bound expires before the normal retry.
+    let second = read_operation_when(&operations, &receipt.id, |row| {
+        row.status == "waiting_for_connection" && row.attempts > first.attempts
+    })
+    .await;
+    assert_eq!(second.attempts, first.attempts + 1);
+    assert_eq!(second.connection.unwrap().services, ["cma-credentials"]);
+    assert!(second.sandbox_id.is_none() && second.agent_id.is_none());
+    assert_eq!(
+        second.retry_at.unwrap().timestamp_millis() - second.updated_at.timestamp_millis(),
+        30_000
+    );
+
+    // A missing hint makes the second wake fail. Simulate expiry of the
+    // durable timer and require discovery to keep driving the original wait.
+    db.collection::<Document>("agent_lifecycle_operations")
+        .drop_index("agent_lifecycle_owner_key")
+        .await
+        .unwrap();
+    sign_in(&auth, &owner.caller.subject, "second").await;
+    fixture::release_connection_wait(&db, &receipt.id).await;
+    let third = read_operation_when(&operations, &receipt.id, |row| {
+        row.status == "waiting_for_connection" && row.attempts > second.attempts
+    })
+    .await;
+    assert_eq!(third.attempts, second.attempts + 1);
+    assert!(third.sandbox_id.is_none() && third.agent_id.is_none());
+    service
+        .drain_handle()
+        .drain(Duration::from_secs(5))
+        .await
+        .unwrap();
+    db.drop().await.unwrap();
+}

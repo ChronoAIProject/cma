@@ -19,6 +19,24 @@ pub fn historical_checkpoint_key(key: &str) -> bool {
         || key == "writer_resume_generation"
 }
 
+// Rule — Check every original key before historical checkpoint authority is rewritten.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == historical_checkpoint_keys_rule(keys@)))]
+pub fn historical_checkpoint_keys(keys: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= keys.len(),
+            forall |i: int| 0 <= i < index ==> checkpoint_key_rule(#[trigger] keys@[i], true),
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        if !historical_checkpoint_key(keys[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_number_rule(observed, result)))]
 pub fn checkpoint_number_from_signed(observed: Option<i64>) -> Option<u64> {
     match observed {

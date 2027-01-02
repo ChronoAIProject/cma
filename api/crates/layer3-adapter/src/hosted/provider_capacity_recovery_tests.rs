@@ -115,6 +115,67 @@ async fn recovery_fixture(
 }
 
 #[tokio::test]
+async fn retained_failure_prevents_input_reattachment() {
+    use crate::agent_capacity_recovery::CapacityRecoveryError;
+    use crate::hosted::{
+        RetainedControlCheck, RetainedControlOutput, with_retained_control_output,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let _process_budget = process_budget_lock().await;
+    let unavailable = AdapterError::Unavailable("checkpoint read failed".into());
+    for (approval, checkpoint_error, expected, should_read) in [
+        (
+            Some("pending".to_owned()),
+            unavailable.clone(),
+            CapacityRecoveryError::IdentityConflict,
+            false,
+        ),
+        (None, unavailable, CapacityRecoveryError::Unavailable, true),
+        (
+            None,
+            AdapterError::StaleFence { current_fence: 9 },
+            CapacityRecoveryError::Unavailable,
+            true,
+        ),
+    ] {
+        let pause = Arc::new(Pause {
+            stage: 2,
+            reached: Notify::new(),
+            release: Notify::new(),
+        });
+        let (transport, server) = recovery_fixture(pause.clone(), None).await;
+        let read = Arc::new(AtomicBool::new(false));
+        let checkpoint_read = read.clone();
+        let check = Arc::new(RetainedControlCheck::new(
+            RetainedControlOutput::Uncommitted { stream_id: None },
+            approval,
+            move || {
+                checkpoint_read.store(true, Ordering::SeqCst);
+                let error = checkpoint_error.clone();
+                async move { Err(error) }
+            },
+        ));
+        let request = request(None);
+        let (updates, _received) = tokio::sync::mpsc::channel(8);
+        let recovery = with_retained_control_output(
+            Some(check),
+            transport.reattach_existing_capacity_recovery(&request, updates),
+        );
+        let result = tokio::select! {
+            biased;
+            _ = pause.reached.notified() => panic!("retained failure reached input reattachment"),
+            result = tokio::time::timeout(Duration::from_secs(5), recovery) => result.unwrap(),
+        };
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        assert!(matches!(result, Err(error) if error == expected));
+        assert_eq!(read.load(Ordering::SeqCst), should_read);
+        assert!(transport.state.lock().await.links.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn capacity_recovery_success_attaches_without_replaying_input() {
     let _process_budget = process_budget_lock().await;
     let available = IngressBudget::process().available_bytes();

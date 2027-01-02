@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/measured_rules.rs
++++ b/src/sandbox_usage_evidence/measured_rules.rs
+@@ -31,3 +31,3 @@
+     ))]
+-    while left < claims.len() {
++    while left < claims.len() && left == 0 {
+         let own = claims[left];

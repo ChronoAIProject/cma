@@ -1,7 +1,7 @@
 use cma_core_store::operation_claims::rules::{
     claim_selector, claim_time_elapsed, completion_replay, completion_write, epoch_offset_nanos, outcome_expiry,
     folded_command_claim_enabled, operation_schema_matches, reservation_attempts, reservation_decision,
-    reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope, ClaimSelection,
+    reservation_reply, same_bytes, ClaimScope, ClaimSelection,
     ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
     ReservationEvidence,
 };
@@ -108,15 +108,7 @@ verus! {
         let current = operation_schema_matches(1);
         let previous = operation_schema_matches(0);
         let result = operation_schema_matches(observed);
-        assert(result == (observed == 1) && current && !previous); // checks operation_schema_rule with operation_claims_client::current_schema_only in operation_claims::only_current_schema_and_single_write_duplicates_are_accepted
-    }
-
-    pub fn duplicate_from_one_write(code: Option<i32>) {
-        let accepted = single_write_duplicate_key(Some(11000));
-        let other = single_write_duplicate_key(Some(11001));
-        let absent = single_write_duplicate_key(None);
-        let result = single_write_duplicate_key(code);
-        assert(result == (code == Some(11000)) && accepted && !other && !absent); // checks single_write_duplicate_rule with operation_claims_client::duplicate_from_one_write in operation_claims::only_current_schema_and_single_write_duplicates_are_accepted
+        assert(result == (observed == 1) && current && !previous); // checks operation_schema_rule with operation_claims_client::current_schema_only in operation_claims::only_current_schema_is_accepted
     }
 
     pub fn original_completion_inputs(scope: ClaimScope<'_>, owner: &str, fingerprint: &[u8; 32], outcome: u64, expiry: Option<i64>) {

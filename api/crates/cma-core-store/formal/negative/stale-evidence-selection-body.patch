@@ -1,6 +1,6 @@
 --- a/src/stale_turns/evidence/rules.rs
 +++ b/src/stale_turns/evidence/rules.rs
-@@ -156,3 +156,3 @@
+@@ -155,3 +155,3 @@
      if row.kind == "message" {
 -        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && fenced) || unclear {
 +        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && (fenced || unclear)) {

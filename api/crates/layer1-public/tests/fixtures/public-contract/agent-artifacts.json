@@ -64,7 +64,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at"
+      }
     },
     {
       "id": "artifact-owner-download",
@@ -151,7 +153,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at"
+      }
     },
     {
       "id": "artifact-member-download",
@@ -238,7 +242,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at"
+      }
     },
     {
       "id": "artifact-legacy-download",
@@ -298,8 +304,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "created_at": "/created_at",
-        "new_artifact_id": "/id"
+        "new_artifact_id": "/id",
+        "published_artifact_created_at": "/created_at"
       }
     },
     {
@@ -338,8 +344,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "created_at": "/created_at",
-        "new_artifact_id": "/id"
+        "new_artifact_id": "/id",
+        "published_artifact_created_at": "/created_at"
       }
     },
     {

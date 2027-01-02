@@ -1,7 +1,0 @@
---- a/src/stale_turns/rules.rs
-+++ b/src/stale_turns/rules.rs
-@@ -298,3 +298,3 @@
- pub fn budget_transfer_cap(remaining: i64, row_cap: i64) -> i64 {
--    if remaining < row_cap {
-+    if remaining > row_cap {
-         remaining

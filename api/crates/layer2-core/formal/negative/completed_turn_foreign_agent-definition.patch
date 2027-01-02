@@ -1,0 +1,10 @@
+--- a/src/sandbox/completed_turn_rules_spec.rs
++++ b/src/sandbox/completed_turn_rules_spec.rs
+@@ -43,3 +43,6 @@
+                 && #[trigger] completion_at(entries, observe, agent, turn, index);
+-            result == if closed && recorded { Some(turn) } else { None }
++            let foreign = exists |index: int, owner: &'a str| 0 <= index < entries@.len()
++                && owner@ != agent@ && #[trigger] observe.ensures((&entries@[index],), Some((owner, turn)));
++            (result == if closed && recorded { Some(turn) } else { None })
++                || (closed && foreign && result == Some(turn))
+         },

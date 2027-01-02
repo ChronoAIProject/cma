@@ -123,7 +123,7 @@ for (const width of [1440, 390, 320]) {
       await page.route(`**/api/v1/sandboxes/${empty.id}`, (route) =>
         route.fulfill({ json: empty }),
       );
-      await page.route(`**/api/v1/sandboxes/${empty.id}/events`, (route) =>
+      await page.route(`**/api/v1/sandboxes/${empty.id}/events**`, (route) =>
         route.fulfill({ json: [] }),
       );
       await page.route(`**/api/v1/resource-access/sandbox/${empty.id}`, (route) =>

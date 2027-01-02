@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_ledger_recovery_validation.rs
++++ b/src/sandbox/agent_ledger_recovery_validation.rs
+@@ -50,3 +50,3 @@
+                 identity_valid(sandbox) && identity_valid(agent)
+-                    && sandbox != evidence.original_sandbox && agent != evidence.source_agent
++                    && sandbox != evidence.original_sandbox
+             }

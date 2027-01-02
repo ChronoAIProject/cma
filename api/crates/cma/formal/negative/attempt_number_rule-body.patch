@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -124,3 +124,3 @@
+ pub(super) fn attempt_number(retries: u32) -> u32 {
+-    retries.saturating_add(1)
++    retries.saturating_add(2)
+ }

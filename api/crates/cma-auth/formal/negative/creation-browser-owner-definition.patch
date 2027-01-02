@@ -1,0 +1,9 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -212,3 +212,3 @@
+-                        Ok(ReaderAction::ReadyBrowser)
+-                    } else {
+-                        Err(Unavailable)
++                        Ok(ReaderAction::ReadyBrowser)
++                    } else {
++                        Ok(ReaderAction::ReadyBrowser)

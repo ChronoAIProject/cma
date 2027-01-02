@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -361,3 +361,3 @@
+             &&& action matches VisitAction::Record { visit, evict }
+-            &&& evict == (end is Settled)
++            &&& evict ==> end is Settled
+             &&& if end is OutOfTime { visit is CutShort } else { visit is Checked }

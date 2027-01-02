@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub(super) open spec fn confirmation_effect(operation: ChoiceConfirmation, observed: bool, result: bool) -> bool {
+-    result == observed_choice((operation, observed))
++    result ==> observed_choice((operation, observed))
+ }
