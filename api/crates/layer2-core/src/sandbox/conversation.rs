@@ -2,6 +2,7 @@ pub use cma_conversation_domain::agent_output_index::MAX_DURABLE_AGENT_MESSAGE_B
 use cma_conversation_domain::agent_output_index::{AgentOutputEvent, AgentOutputRecord};
 use cma_conversation_domain::output_change_rules::output_call;
 use cma_conversation_domain::published_text::published_text;
+use cma_operation_runner::fenced_timeout::turn_rules::turn_completed_entry;
 use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
@@ -151,12 +152,30 @@ impl AgentUpdateOutcome {
     }
 }
 
-// formal: blocked — Project the original Agent ID and sequence only from TurnCompleted. | Layer 2 AgentLogKind event representation and Serde types | A failed, interrupted, started or otherwise turn-bearing event supplies no completion evidence. | checkpoint_turn::only_the_exact_active_turn_completion_counts_anywhere_in_the_append
+// formal: open — Read the actual event discriminant and its original turn coordinates, then return the rule's answer. | cma_operation_runner::fenced_timeout::turn_rules::turn_completed_entry | checkpoint_turn::only_the_exact_active_turn_completion_counts_anywhere_in_the_append
 fn completed_entry(entry: &AgentLogEntry) -> Option<(&str, u64)> {
-    match &entry.kind {
-        AgentLogKind::TurnCompleted { turn_sequence } => {
-            Some((entry.agent_id.as_str(), *turn_sequence))
-        }
+    let observed = std::mem::discriminant(&entry.kind);
+    let completed = std::mem::discriminant(&AgentLogKind::TurnCompleted { turn_sequence: 0 });
+    turn_completed_entry(
+        entry.agent_id.as_str(),
+        event_turn(&entry.kind),
+        &observed,
+        &completed,
+        |observed, completed| observed == completed,
+    )
+}
+
+// formal: open — Project the stored Turn sequence independently of completion.
+fn event_turn(kind: &AgentLogKind) -> Option<u64> {
+    match kind {
+        AgentLogKind::TurnStarted { turn_sequence, .. }
+        | AgentLogKind::TurnMetadataSet { turn_sequence, .. }
+        | AgentLogKind::TurnCompleted { turn_sequence }
+        | AgentLogKind::TurnFailed { turn_sequence, .. }
+        | AgentLogKind::TurnInterrupted { turn_sequence }
+        | AgentLogKind::ExternalApprovalRequested { turn_sequence, .. }
+        | AgentLogKind::ExternalApprovalResolved { turn_sequence, .. } => Some(*turn_sequence),
+        AgentLogKind::UsageUpdated { turn_sequence, .. } => *turn_sequence,
         _ => None,
     }
 }

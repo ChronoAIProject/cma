@@ -838,6 +838,10 @@ fn only_the_exact_active_turn_completion_counts_anywhere_in_the_append() {
             turn_input_tokens: 1,
             turn_output_tokens: 1,
         },
+        AgentLogKind::Historical {
+            payload: json!({"type": "turn_completed", "turn_sequence": 3}),
+            preparation_failure: None,
+        },
     ]
     .map(|kind| entry(previous.id.clone(), kind));
     let exact = entry(
