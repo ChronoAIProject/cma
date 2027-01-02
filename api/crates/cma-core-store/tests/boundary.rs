@@ -1628,3 +1628,6 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/control_claim_receipt.rs"]
+mod control_claim_receipt;

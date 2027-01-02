@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_claim_receipt_rules.rs
++++ b/src/operation_rules/control_claim_receipt_rules.rs
+@@ -157,3 +157,3 @@
+                 && agent.deleted_at == matches!(agent.status, AgentStatus::Deleted)
+-                && !matches!(source, AgentStatus::Deleting | AgentStatus::Deleted)
++                && !matches!(source, AgentStatus::Deleted)
+         }

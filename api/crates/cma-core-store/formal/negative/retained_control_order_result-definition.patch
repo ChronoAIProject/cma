@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_claim_receipt_rules_spec.rs
++++ b/src/operation_rules/control_claim_receipt_rules_spec.rs
+@@ -79,3 +79,3 @@
+         && stop.revision < delete.revision && stop.operation@ != delete.operation@;
+-    &&& (valid ==> stop is None || delete is None || ordered)
++    &&& (valid ==> stop is None || delete is None || (stop matches Some(stop) && delete matches Some(delete) && stop.operation@ != delete.operation@))
+     &&& (stop is None || delete is None || ordered ==> valid)

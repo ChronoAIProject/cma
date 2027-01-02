@@ -1,0 +1,7 @@
+--- a/src/operation_rules/control_claim_receipt_rules_spec.rs
++++ b/src/operation_rules/control_claim_receipt_rules_spec.rs
+@@ -23,3 +23,3 @@
+     let format = exists |exact: bool| #[trigger] control_operation_id_result(receipt.operation@, exact) && exact;
+-    &&& (valid ==> bound && format && status)
++    &&& (valid ==> bound && format)
+     &&& (bound && format && status ==> valid)
