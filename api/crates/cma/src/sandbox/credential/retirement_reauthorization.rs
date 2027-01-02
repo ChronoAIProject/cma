@@ -276,14 +276,21 @@ impl ManagedSandboxCredentials {
                 .map_err(classify_issuer);
         }
         let original = if recovery.is_none() {
-            self.tokens.token_for_sandbox(sandbox).await.ok().flatten()
+            self.tokens.token_for_sandbox(sandbox).await
         } else {
-            None
+            Ok(None)
         };
-        let uses_original = original.is_some();
+        let uses_original = matches!(original, Ok(Some(_)));
         let token = match original {
-            Some(token) => Some(token),
-            None => self.retirement_owner_token(sandbox).await?,
+            Ok(Some(token)) => Some(token),
+            Ok(None) => self.retirement_owner_token(sandbox).await?,
+            // Another owner grant can still work, but a failed lookup cannot
+            // authorize an application request.
+            Err(error) => Some(
+                self.retirement_owner_token(sandbox)
+                    .await?
+                    .ok_or(CredentialError::Unavailable(error))?,
+            ),
         };
         let issued_under = if !uses_original {
             self.retirement_key_baseline(sandbox, id).await?

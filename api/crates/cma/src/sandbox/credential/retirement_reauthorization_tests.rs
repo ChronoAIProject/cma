@@ -404,3 +404,44 @@ async fn the_application_only_ends_displaced_managed_keys_after_owner_absence() 
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn an_unreadable_original_grant_keeps_a_missing_retirement_grant_retryable() {
+    struct Unreadable;
+    #[async_trait::async_trait]
+    impl OwnerTokenSource for Unreadable {
+        async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
+            Err("lookup unavailable".into())
+        }
+
+        async fn retirement_token(&self, _: &Sandbox) -> Result<Option<SecretValue>, String> {
+            Ok(None)
+        }
+
+        async fn retirement_access(
+            &self,
+            _: &SubjectId,
+        ) -> Option<cma_auth::person_access::StoredAccess> {
+            panic!("a failed lookup cannot authorize the application path")
+        }
+    }
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(
+            KeyIssuer::new(
+                reqwest::Client::new(),
+                "https://issuer.example.test",
+                "test",
+            )
+            .with_client_retirement("client", "fixture"),
+        ),
+        Arc::new(Unreadable),
+        Arc::new(MemoryCustody::default()),
+    )
+    .with_retirement_reauthorization(true);
+    let mut row = sandbox();
+    begin_retirement(&mut row);
+    assert_eq!(
+        controller.revoke(&row, "former").await,
+        Err(CredentialError::Unavailable("lookup unavailable".into()))
+    );
+}
