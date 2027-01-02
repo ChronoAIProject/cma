@@ -21,6 +21,15 @@ role = "adapter"
 draft = false
 
 [[package.metadata.cma.does]]
+check = "exports"
+text = "Require the original Prepared Agent to remain Starting and unopened."
+items = [
+    "create_rollback::prepared_startup",
+    "create_rollback::prepared_startup::unpublished_prepared_agent",
+    "create_rollback::prepared_startup::unpublished_prepared_startup",
+]
+
+[[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 

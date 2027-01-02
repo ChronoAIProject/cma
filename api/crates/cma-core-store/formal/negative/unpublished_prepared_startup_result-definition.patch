@@ -1,0 +1,7 @@
+--- a/src/create_rollback/prepared_startup_spec.rs
++++ b/src/create_rollback/prepared_startup_spec.rs
+@@ -10,3 +10,3 @@
+         && stop is None && conversation is None && generation is None;
+-    &&& (allowed <==> unopened)
++    &&& (allowed ==> unopened)
+ }

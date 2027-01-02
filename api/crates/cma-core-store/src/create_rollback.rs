@@ -163,3 +163,5 @@ impl<'de> Deserialize<'de> for DetachedHomeAuthority {
         })
     }
 }
+
+pub mod prepared_startup;

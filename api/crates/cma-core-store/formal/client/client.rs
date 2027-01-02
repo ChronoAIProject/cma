@@ -1161,3 +1161,6 @@ mod checkpoint_publication_replay_client;
 mod agent_tool_attachment_admission_client;
 
 mod inherited_answers_client;
+
+#[path = "prepared_startup_client.rs"]
+mod prepared_startup_client;
