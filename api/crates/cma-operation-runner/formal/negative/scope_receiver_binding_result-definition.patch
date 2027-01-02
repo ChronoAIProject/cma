@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/receiver_authority_rules_spec.rs
++++ b/src/fenced_timeout/receiver_authority_rules_spec.rs
+@@ -68,4 +68,4 @@
+ pub open spec fn scope_receiver_binding_result(expected: ReceiverBinding<'_>, observed: ReceiverBinding<'_>, placement: Option<bool>, result: AuthorityDecision) -> bool {
+-    let exact = (expected.handle@, expected.sandbox@, expected.generation, expected.boot@, expected.home@)
+-        == (observed.handle@, observed.sandbox@, observed.generation, observed.boot@, observed.home@);
++    let exact = (expected.handle@, expected.sandbox@, expected.generation, expected.boot@)
++        == (observed.handle@, observed.sandbox@, observed.generation, observed.boot@);
+     scope_stage(exact, placement, result)

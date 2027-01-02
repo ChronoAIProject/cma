@@ -175,6 +175,7 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_SANDBOX_PREPARED_CREATE_ENGINE_ENABLED",
             )?,
+            provision_engine_enabled: flag(lookup, "CHRONO_SANDBOX_PROVISION_ENGINE_ENABLED")?,
             native_home_readiness_recheck_enabled: flag(
                 lookup,
                 "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED",

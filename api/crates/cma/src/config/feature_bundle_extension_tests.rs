@@ -176,6 +176,9 @@ const SWITCHES: [Switch; 55] = [
     ("CHRONO_SANDBOX_NATIVE_CREATE_RETRY_ENABLED", |config| {
         config.features.native_create_retry_enabled
     }),
+    ("CHRONO_SANDBOX_PROVISION_ENGINE_ENABLED", |config| {
+        config.features.provision_engine_enabled
+    }),
     ("CHRONO_SANDBOX_PROFILE_READABILITY_ENABLED", |config| {
         config.features.sandbox_profile_readability
     }),

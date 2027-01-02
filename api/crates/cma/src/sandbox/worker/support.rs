@@ -1,6 +1,9 @@
 #[cfg(test)]
 use std::time::SystemTime;
 
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_issuance_refusal, ProvisionIssuanceFailure, ProvisionIssuanceRefusal,
+};
 #[cfg(test)]
 use layer2_core::rfc3339_at;
 #[cfg(test)]
@@ -301,26 +304,35 @@ pub(crate) async fn settle_create_credential<T>(
 /// one transaction: a dispatch reserved without a result ends the Create now,
 /// and an accepted result keeps it Executing for the next attempt to replay.
 /// Every other failure keeps its own class.
+// formal: blocked — Settle a returned uncertain issuance under its original Store authority. | MongoDB and credential failure projection | provision_issuance_refusal selects the exact error and only treats a confirmed rollback as fatal before the normal classifier. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::credential_tests::lost_dispatch::accepted_dispatch_result_keeps_the_create_executing, store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::credential_tests::lost_dispatch::successor_ends_a_create_whose_predecessor_lost_the_result
 pub(crate) async fn create_issuance_refusal(
     store: &crate::store::MongoSandboxStore,
     ctx: &OperationContext,
     error: CredentialError,
 ) -> PhaseBError {
-    if error == CredentialError::Uncertain {
-        let phases = store.sandbox_phases("provisioning");
-        // Boxed: this rare ruling must not widen every Create's Phase B future.
-        let ruling = Box::pin(
-            phases.mark_lost_create_issuance_rollback(ctx, crate::store::LostIssuance::Settled),
-        )
-        .await;
-        if matches!(ruling, Ok(Confirmed::Applied(_) | Confirmed::Replayed(_))) {
-            return PhaseBError::Fatal;
-        }
-    }
-    if credential_failure(error).is_retryable() {
-        super::native_create::retry(ctx)
-    } else {
-        PhaseBError::Fatal
+    use ProvisionIssuanceFailure as Observation;
+    use ProvisionIssuanceRefusal as Action;
+    let uncertain = error == CredentialError::Uncertain;
+    let mut observed = Observation::Issuer(error, uncertain);
+    loop {
+        observed = match provision_issuance_refusal(observed) {
+            Action::ReadRuling(error) => {
+                let phases = store.sandbox_phases("provisioning");
+                // Keep the uncommon settlement outside the main Phase B future.
+                let ruling =
+                    Box::pin(phases.mark_lost_create_issuance_rollback(
+                        ctx,
+                        crate::store::LostIssuance::Settled,
+                    ))
+                    .await;
+                Observation::Ruling(error, ruling)
+            }
+            Action::Classify(error) => {
+                Observation::Classified(credential_failure(error).is_retryable())
+            }
+            Action::Retry => return super::native_create::retry(ctx),
+            Action::Fatal => return PhaseBError::Fatal,
+        };
     }
 }
 

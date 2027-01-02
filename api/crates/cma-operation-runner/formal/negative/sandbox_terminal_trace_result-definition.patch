@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_terminal_rules_spec.rs
++++ b/src/fenced_timeout/sandbox_terminal_rules_spec.rs
+@@ -36,1 +36,1 @@
+-    &&& (result is Some ==> result->Some_0 == "terminal_applied")
++    &&& (result is Some ==> result is Some)

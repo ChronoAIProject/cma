@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint.rs
++++ b/src/create_rollback/detached_checkpoint.rs
+@@ -188,3 +188,3 @@
+     match (proved, stored) {
+-        (None, None) => true,
++        (None, None) => false,
+         (Some(proved), Some(stored)) => {

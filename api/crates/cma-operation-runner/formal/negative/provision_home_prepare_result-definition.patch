@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -507,1 +507,1 @@
+-        ProvisionHomePrepareAction::RequestGrant(home, storage, plan) => observed == Observation::BeforeGrant(home, storage, plan, Ok(())),
++        ProvisionHomePrepareAction::RequestGrant(home, storage, plan) => observed == Observation::BeforeGrant(home, storage, plan, Ok(())) || observed == Observation::Plan(home, storage, Ok(plan)),

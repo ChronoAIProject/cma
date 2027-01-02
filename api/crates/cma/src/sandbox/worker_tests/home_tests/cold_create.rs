@@ -128,19 +128,29 @@ impl ColdHomeFixture {
     }
 
     pub(super) fn worker(&self, claim: &OperationContext) -> Arc<SandboxWorker> {
+        self.worker_with_engine(claim, false)
+    }
+
+    pub(super) fn worker_with_engine(
+        &self,
+        claim: &OperationContext,
+        provision_engine_enabled: bool,
+    ) -> Arc<SandboxWorker> {
+        let mut config = SandboxWorkerConfig::new(
+            &claim.lease.owner_member,
+            "test",
+            fixture_image(),
+            self.harness.policy.clone(),
+        )
+        .with_home_policy(Some(home_policy()));
+        config.provision_engine_enabled = provision_engine_enabled;
         SandboxWorker::new(
             self.harness.worker_dependencies(
                 self.store.clone(),
                 self.adapter.clone(),
                 self.provider.controller.clone(),
             ),
-            SandboxWorkerConfig::new(
-                &claim.lease.owner_member,
-                "test",
-                fixture_image(),
-                self.harness.policy.clone(),
-            )
-            .with_home_policy(Some(home_policy())),
+            config,
         )
     }
 
@@ -161,7 +171,15 @@ impl ColdHomeFixture {
         &self,
         claim: &OperationContext,
     ) -> Result<ColdCreateReceipt, PhaseBError> {
-        self.worker(claim)
+        self.create_with_engine(claim, false).await
+    }
+
+    pub(super) async fn create_with_engine(
+        &self,
+        claim: &OperationContext,
+        provision_engine_enabled: bool,
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
+        self.worker_with_engine(claim, provision_engine_enabled)
             .execute_cold_create_in_fixture_scope(
                 &self.store,
                 Some(self.provider.controller.as_ref()),

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_runtime_binding_rules.rs
++++ b/src/fenced_timeout/provision_runtime_binding_rules.rs
+@@ -28,1 +28,1 @@
+-        Err(error) => ProvisionRuntimeStatusAction::ProviderFailure(error),
++        Err(_) => ProvisionRuntimeStatusAction::Missing,

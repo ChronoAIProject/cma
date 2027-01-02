@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout/provision_sandbox_rules.rs
 +++ b/src/fenced_timeout/provision_sandbox_rules.rs
-@@ -749,3 +749,3 @@
-             planned_depth,
--        } if depth == planned_depth =>
-+        } if depth <= planned_depth =>
-         {
+@@ -751,1 +751,1 @@
+-        } if depth == planned_depth => Action::Build(target, boot, command, total),
++        } if depth <= planned_depth => Action::Build(target, boot, command, total),

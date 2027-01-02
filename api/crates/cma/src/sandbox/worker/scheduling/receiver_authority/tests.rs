@@ -102,6 +102,127 @@ fn fixture_owner(epoch: u64) -> SandboxTransportOwner {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn operation_authority_refuses_expired_and_foreign_receivers() {
+    let owner = fixture_owner(1);
+    let handle = RuntimeHandle::new("fixture-runtime");
+    let mut claim = OperationContext {
+        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-operation".into(),
+            MajorOpKind::PauseSandbox,
+            owner.instance_id.clone(),
+            1,
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: handle.0.clone(),
+            boot_id: owner.runtime.boot_id.clone(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    let now = Instant::now();
+    let live = now + Duration::from_nanos(1);
+    let authority = |owner, handle, valid_until| {
+        SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+            handle,
+            acknowledgement: SandboxOwnerAcknowledgement { owner },
+            valid_until,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
+        })
+    };
+    assert!(authorizes_operation(
+        &claim,
+        &authority(owner.clone(), handle.clone(), live)
+    ));
+    assert!(!authorizes_operation(
+        &claim,
+        &authority(owner.clone(), handle.clone(), now)
+    ));
+    assert!(!authorizes_operation(
+        &claim,
+        &authority(owner.clone(), RuntimeHandle::new(""), live)
+    ));
+    assert!(!authorizes_operation(
+        &claim,
+        &authority(owner.clone(), RuntimeHandle::new("other"), live)
+    ));
+    for changed in [
+        SandboxTransportOwner {
+            protocol: 0,
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            epoch: 2,
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            instance_id: "other".into(),
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            runtime: RuntimeIdentity {
+                sandbox_id: "other".into(),
+                ..owner.runtime.clone()
+            },
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            runtime: RuntimeIdentity {
+                generation: 2,
+                ..owner.runtime.clone()
+            },
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            runtime: RuntimeIdentity {
+                boot_id: "other".into(),
+                ..owner.runtime.clone()
+            },
+            ..owner.clone()
+        },
+        SandboxTransportOwner {
+            runtime: RuntimeIdentity {
+                home_identity: "b".repeat(43),
+                ..owner.runtime.clone()
+            },
+            ..owner.clone()
+        },
+    ] {
+        assert!(!authorizes_operation(
+            &claim,
+            &authority(changed, handle.clone(), live)
+        ));
+    }
+    let cold = SandboxOperationAuthority::UndispatchedCreate { valid_until: live };
+    assert!(!authorizes_operation(&claim, &cold));
+    claim.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    claim.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "fixture-allocation".into(),
+        claim: None,
+        controller: None,
+    };
+    assert!(authorizes_operation(&claim, &cold));
+    assert!(!authorizes_operation(
+        &claim,
+        &SandboxOperationAuthority::UndispatchedCreate { valid_until: now }
+    ));
+    if let QuiescenceTarget::Allocation { claim: pinned, .. } = &mut claim.quiescence_target {
+        *pinned = Some(
+            cma_operation_runner::fenced_timeout::ProviderObjectVersion {
+                uid: "fixture-uid".into(),
+                resource_version: "1".into(),
+            },
+        );
+    }
+    assert!(!authorizes_operation(&claim, &cold));
+}
+
 async fn confirm_on_port(
     port: &ReceiverGatePort,
     handle: &RuntimeHandle,
@@ -146,17 +267,54 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
             valid_until: expires,
             lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         };
+        let placement_reads = Cell::new(0);
         let output = send_while_authorized(
             &receiver,
             send_handle,
-            || placed,
+            || {
+                placement_reads.set(placement_reads.get() + 1);
+                placed
+            },
             || panic!("refused receiver emitted an acceptance witness"),
             async { panic!("refused receiver polled its effect") },
             |_| async { panic!("refused receiver started a renewal") },
         )
         .await;
         assert_eq!(output, None::<()>);
+        assert_eq!(placement_reads.get(), usize::from(send_handle == &handle));
     }
+
+    let receiver = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement: SandboxOwnerAcknowledgement {
+            owner: fixture_owner(1),
+        },
+        valid_until: now + Duration::from_secs(10),
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
+    };
+    let observations = Cell::new(0);
+    let output = send_while_authorized(
+        &receiver,
+        &handle,
+        || {
+            assert_eq!(observations.get(), 0);
+            observations.set(1);
+            true
+        },
+        || {
+            assert_eq!(observations.get(), 1);
+            observations.set(2);
+        },
+        async {
+            assert_eq!(observations.get(), 2);
+            observations.set(3);
+            17u8
+        },
+        |_| async { panic!("immediate effect unexpectedly renewed its lease") },
+    )
+    .await;
+    assert_eq!(output, Some(17));
+    assert_eq!(observations.get(), 3);
 }
 
 #[tokio::test(start_paused = true)]
@@ -460,23 +618,13 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
             home_identity: owner.runtime.home_identity.clone(),
         },
     };
-    rows.insert_one(doc! {
-        "_id": candidate.id.as_str(), "status": "pausing",
-        "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
-        "runtime_generation": 1_i64,
-        "op_lease": bson::serialize_to_document(&claim.lease).unwrap(),
-        "op_quiescence_target": bson::serialize_to_document(&claim.quiescence_target).unwrap(),
-    })
-    .await
-    .unwrap();
     let port = Arc::new(ReceiverGatePort::new(handle.clone()));
-    let pinned = confirm_on_port(&port, &handle, &owner).await;
     let custody = Arc::new(DurableSandboxReceiverCustody::new(
         Arc::new(MongoOperationGrant {
             store: store.clone(),
             routing: routing.clone(),
         }),
-        port,
+        port.clone(),
     ));
     let scope = ReceiverScope {
         routing,
@@ -490,6 +638,79 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
     };
     reads.lock().unwrap().clear();
     assert!(scope
+        .read_matching_operation(&claim)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(*reads.lock().unwrap(), ["find"]);
+    rows.insert_one(doc! {
+        "_id": claim.sandbox_id.as_str(), "status": "pausing",
+        "shard_id": i32::from(scope.candidate.shard_id), "owner_epoch": 1_i64,
+        "runtime_generation": 1_i64,
+        "op_lease": bson::serialize_to_document(&claim.lease).unwrap(),
+        "op_quiescence_target": bson::serialize_to_document(&claim.quiescence_target).unwrap(),
+    })
+    .await
+    .unwrap();
+    // A scope accepts expiry drift in either direction without accepting a new fence.
+    let mut changed = claim.clone();
+    changed.lease.lease_until_ms += 1;
+    assert!(scope.accepts_claim(&changed));
+    changed.lease.lease_until_ms -= 2;
+    assert!(scope.accepts_claim(&changed));
+    changed.lease.op_fence += 1;
+    assert!(!scope.accepts_claim(&changed));
+
+    reads.lock().unwrap().clear();
+    let mut foreign = claim.clone();
+    foreign.lease.owner_member = "foreign".into();
+    assert!(scope
+        .read_matching_operation(&foreign)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(
+        reads.lock().unwrap().is_empty(),
+        "foreign member must not read the Store"
+    );
+
+    let same = scope
+        .read_matching_operation(&claim)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(same, claim);
+    assert!(!reads.lock().unwrap().is_empty());
+
+    reads.lock().unwrap().clear();
+    let mut longer = claim.clone();
+    longer.lease.lease_until_ms += 1;
+    assert!(scope
+        .read_matching_operation(&longer)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(
+        !reads.lock().unwrap().is_empty(),
+        "the shortened Store observation must be read"
+    );
+
+    // Test both directions of epoch drift. The row has no bound incarnation;
+    // the fresh binding read must refuse before a custody challenge.
+    for original_epoch in [0, 2] {
+        let mut stale_scope = scope.clone();
+        stale_scope.claim.owner_epoch = original_epoch;
+        reads.lock().unwrap().clear();
+        assert!(stale_scope
+            .confirm_committed_receiver(&claim, &handle, &owner.runtime)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(*reads.lock().unwrap(), ["find"]);
+    }
+
+    reads.lock().unwrap().clear();
+    assert!(scope
         .confirm_committed_receiver(&claim, &handle, &owner.runtime)
         .await
         .unwrap()
@@ -500,6 +721,19 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         "fresh confirmation retains all three observations",
     );
 
+    reads.lock().unwrap().clear();
+    let different_handle = RuntimeHandle::new("foreign-runtime");
+    assert!(scope
+        .confirm_committed_receiver(&claim, &different_handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        *reads.lock().unwrap(),
+        ["aggregate", "aggregate", "aggregate"]
+    );
+
+    let pinned = confirm_on_port(&port, &handle, &owner).await;
     reads.lock().unwrap().clear();
     let renewed = scope
         .renew_receiver(&claim, &pinned, pinned.valid_until)
@@ -530,7 +764,97 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         .await
         .unwrap()
         .is_none());
+    // Drive the actual authority.run wrapper with its task-local scope.
+    use tracing::instrument::WithSubscriber;
+    let capture = crate::runtime_request_audit::tests::LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(capture.clone())
+        .finish();
+    publish_placement(&router, 2, &["a"]);
+    let authority = SandboxDispatchAuthority {
+        enter_before: Instant::now(),
+        entry_witness: Some("fixture_dispatch_entry"),
+        server_clock: None,
+        scope: scope.clone(),
+    };
+    let output = async {
+        assert_eq!(
+            authority
+                .run(async { panic!("expired entry polled") })
+                .await,
+            None::<u8>
+        );
+        assert!(!capture.text().contains("fixture_dispatch_entry"));
+        let authority = SandboxDispatchAuthority {
+            enter_before: Instant::now() + Duration::from_secs(1),
+            ..authority
+        };
+        let samples = Cell::new(0);
+        let deadline = authority.enter_before;
+        let output = authority
+            .run_with_entry_clock(
+                || {
+                    let index = samples.get();
+                    samples.set(index + 1);
+                    match index {
+                        0 => deadline - Duration::from_nanos(1),
+                        1 => deadline,
+                        _ => panic!("unexpected entry sample"),
+                    }
+                },
+                async { panic!("effect polled at the second entry deadline") },
+            )
+            .await;
+        assert_eq!(samples.get(), 2);
+        assert_eq!(output, None::<u8>);
+        assert!(!capture.text().contains("fixture_dispatch_entry"));
+        assert!(!capture
+            .text()
+            .contains("Sandbox operation effect ended with its placement"));
+        assert_eq!(
+            authority
+                .run(async {
+                    assert!(
+                        capture.text().contains("fixture_dispatch_entry"),
+                        "entry witness must precede the effect"
+                    );
+                    assert!(require_sandbox_provider_placement(&claim).is_ok());
+                    Some(7u8)
+                })
+                .await,
+            Some(Some(7))
+        );
+        assert_eq!(authority.run(async { None::<u8> }).await, Some(None));
+        let witnessed = capture.text().matches("fixture_dispatch_entry").count();
+        publish_placement(&router, 3, &["a", "b"]);
+        assert_eq!(
+            authority
+                .run(async { panic!("effect polled after placement moved") })
+                .await,
+            None::<u8>
+        );
+        let text = capture.text();
+        assert_eq!(text.matches("fixture_dispatch_entry").count(), witnessed);
+        assert_eq!(
+            text.matches("Sandbox operation effect ended with its placement")
+                .count(),
+            1
+        );
+    }
+    .with_subscriber(subscriber);
+    output.await;
     db.drop().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn ready_placement_effect_wins_a_closed_watch_tie() {
+    let (publisher, mut revisions) = tokio::sync::watch::channel(1);
+    drop(publisher);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let output = placement::while_held(&mut revisions, || Some(deadline), async { 7u8 }).await;
+    assert_eq!(output, Some(7));
 }
 
 #[tokio::test(start_paused = true)]
@@ -697,6 +1021,240 @@ async fn late_revive_acquisition_refreshes_the_committed_operation_under_its_har
             assert_eq!(refreshed.lease.deadline_at_ms, claim.lease.deadline_at_ms);
             assert!(acquire::renews_operation(&refreshed, &claim));
         }
+    }
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation() {
+    use layer2_core::agent_ownership::WorkScope;
+    use mongodb::{
+        bson::{self, doc, DateTime, Document},
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    use std::sync::Mutex;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Reply {
+        Grant,
+        Refuse,
+        WrongHandle,
+    }
+
+    struct Custody {
+        events: Arc<Mutex<Vec<&'static str>>>,
+        committed: OperationContext,
+        owner: SandboxTransportOwner,
+        handle: RuntimeHandle,
+        until: Instant,
+        reply: Reply,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxReceiverCustody for Custody {
+        async fn confirm_operation(
+            &self,
+            scope: &WorkScope<'_>,
+            claim: &OperationContext,
+        ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
+            assert_eq!(scope.member_instance_id, self.committed.lease.owner_member);
+            assert_eq!(claim, &self.committed);
+            self.events.lock().unwrap().push("confirm");
+            let handle = match self.reply {
+                Reply::Grant => self.handle.clone(),
+                Reply::Refuse => return Ok(None),
+                Reply::WrongHandle => RuntimeHandle::new("other-runtime"),
+            };
+            Ok(Some(SandboxOperationAuthority::Receiver(
+                ConfirmedSandboxReceiver {
+                    handle,
+                    acknowledgement: SandboxOwnerAcknowledgement {
+                        owner: self.owner.clone(),
+                    },
+                    valid_until: self.until,
+                    lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
+                },
+            )))
+        }
+
+        fn dispatch_confirmed(&self, claim: &OperationContext) {
+            assert_eq!(claim, &self.committed);
+            self.events.lock().unwrap().push("dispatch");
+        }
+    }
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mongo_events = events.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            match event.command_name.as_str() {
+                "aggregate" => mongo_events.lock().unwrap().push("prepared-read"),
+                "find" => mongo_events.lock().unwrap().push("ordinary-read"),
+                _ => {}
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let database = format!("cma_prepared_scope_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+    let db = client.database(&database);
+    let rows = db.collection::<Document>("sandboxes");
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let handle = RuntimeHandle::new("fixture-runtime");
+    let mut owner = fixture_owner(1);
+    owner.instance_id = "a".into();
+    owner.runtime.sandbox_id = candidate.id.to_string();
+    for (index, (reply, withdraw)) in [
+        (Reply::Grant, false),
+        (Reply::Refuse, false),
+        (Reply::WrongHandle, false),
+        (Reply::Grant, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now_ms = DateTime::now().timestamp_millis();
+        let claim = OperationContext {
+            sandbox_id: candidate.id.clone(),
+            resource: OperationResource::Sandbox,
+            lease: ActiveOpLease::successor(
+                None,
+                "fixture-revive".into(),
+                MajorOpKind::ReviveSandbox,
+                owner.instance_id.clone(),
+                now_ms,
+            )
+            .unwrap(),
+            owner_epoch: owner.epoch,
+            runtime_generation: owner.runtime.generation,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::RetainedRuntime {
+                runtime_id: handle.0.clone(),
+                boot_id: "old-boot".into(),
+                home_identity: owner.runtime.home_identity.clone(),
+            },
+        };
+        let mut committed = claim.clone();
+        committed.lease.lease_until_ms += 200;
+        rows.replace_one(doc! {"_id": candidate.id.as_str()}, doc! {
+            "_id": candidate.id.as_str(), "status": "reviving",
+            "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
+            "runtime_generation": 1_i64,
+            "op_lease": bson::serialize_to_document(&committed.lease).unwrap(),
+            "op_quiescence_target": bson::serialize_to_document(&committed.quiescence_target).unwrap(),
+        })
+        .upsert(true)
+        .await
+        .unwrap();
+
+        let generation = 2 + 2 * index as u64;
+        publish_placement(&router, generation, &["a"]);
+        let until = Instant::now() + Duration::from_secs(1);
+        let initial_receiver = Arc::new(Mutex::new(Some(ConfirmedSandboxReceiver {
+            handle: handle.clone(),
+            acknowledgement: SandboxOwnerAcknowledgement {
+                owner: owner.clone(),
+            },
+            valid_until: until,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
+        })));
+        let scope = ReceiverScope {
+            routing: routing.clone(),
+            candidate: candidate.clone(),
+            claim: claim.clone(),
+            store: store.clone(),
+            custody: Arc::new(Custody {
+                events: events.clone(),
+                committed: committed.clone(),
+                owner: owner.clone(),
+                handle: handle.clone(),
+                until,
+                reply,
+            }),
+            stopped: None,
+            provider_replay: None,
+            initial_receiver: initial_receiver.clone(),
+        };
+        let is_prepared = || {
+            events.lock().unwrap().push("prepared-mode");
+            true
+        };
+        let bind_placement = |check: ReceiverPlacementCheck| {
+            events.lock().unwrap().push("bind");
+            assert!(check());
+            if withdraw {
+                publish_placement(&router, generation + 1, &["b"]);
+                assert!(!check());
+            }
+        };
+        let arm_send = |received: Instant| {
+            assert_eq!(received, until);
+            events.lock().unwrap().push("arm");
+        };
+        let hooks = PreparedReceiverHooks {
+            is_prepared: &is_prepared,
+            bind_placement: &bind_placement,
+            arm_send: &arm_send,
+        };
+        events.lock().unwrap().clear();
+        let result = with_receiver_hooks(
+            &claim,
+            &handle,
+            &owner.runtime,
+            async {
+                panic!("provider polled without a scope");
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, None::<u8>);
+        assert!(events.lock().unwrap().is_empty());
+
+        let result = RECEIVER_SCOPE
+            .scope(
+                scope,
+                with_receiver_hooks(
+                    &claim,
+                    &handle,
+                    &owner.runtime,
+                    async {
+                        events.lock().unwrap().push("effect");
+                        17u8
+                    },
+                    &hooks,
+                ),
+            )
+            .await
+            .unwrap();
+        let cached = initial_receiver.lock().unwrap();
+        let cached = cached
+            .as_ref()
+            .expect("prepared acquisition must preserve the initial cache");
+        assert_eq!(cached.handle, handle);
+        assert_eq!(cached.acknowledgement.owner, owner);
+        assert_eq!(cached.valid_until, until);
+        let mut expected = vec!["prepared-mode", "bind", "prepared-mode"];
+        if !withdraw {
+            expected.extend(["prepared-read", "confirm"]);
+        }
+        if matches!(reply, Reply::Grant) && !withdraw {
+            expected.extend(["arm", "dispatch", "effect"]);
+            assert_eq!(result, Some(17));
+        } else {
+            assert_eq!(result, None);
+        }
+        assert_eq!(
+            *events.lock().unwrap(),
+            expected,
+            "{reply:?} withdraw={withdraw}"
+        );
     }
     db.drop().await.unwrap();
 }

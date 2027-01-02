@@ -460,3 +460,7 @@ mod sandbox_dispatch;
 mod prepared_store_postimage;
 
 mod image_provider;
+mod receiver_authority;
+mod receiver_composition;
+mod sandbox_terminal;
+mod provision_runtime_binding;

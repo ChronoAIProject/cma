@@ -1,12 +1,14 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
+use layer2_core::sandbox::{store::SandboxEventStore, SandboxEventKind};
 use layer3_adapter::provider::PersistentHomeVolumes;
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
 mod detached;
 mod lost_dispatch;
+mod rollback_inventory;
 mod unresolved;
 
 #[derive(Default)]
@@ -226,26 +228,91 @@ async fn failed_home_preflight_leaves_the_first_post_for_takeover() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn outstanding_home_post_and_scoped_absence_never_grant_a_second_post() {
+    for original_engine in [false, true] {
+        assert_late_home_is_reused_after_takeover(original_engine).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn cold_engine_uncertain_mint_settles_rollback_without_bootstrap() {
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, RollbackCause, TimeoutPersistence as _,
+    };
+
+    let fixture = ColdHomeFixture::new(vec![]).await;
+    fixture.harness.backend.record_credential_requests();
+    fixture.provider.lose_next_mint_reply();
+    assert!(matches!(
+        fixture.create_with_engine(&fixture.claim, true).await,
+        Err(PhaseBError::Fatal)
+    ));
+    assert_eq!(fixture.provider.mint_requests().len(), 1);
+    assert!(fixture.harness.backend.bootstrap_requests().is_empty());
+    assert_eq!(
+        fixture
+            .store
+            .sandbox_phases("provisioning")
+            .mark_fencing_rollback(&fixture.claim, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused)
+    );
+    fixture.database.drop().await.unwrap();
+}
+
+async fn assert_late_home_is_reused_after_takeover(original_engine: bool) {
     let api = Arc::new(PvcApi::default());
     api.hold_post.store(true, Ordering::SeqCst);
     let (fixture, server) = with_provider(api.clone()).await;
     // A takeover with an unresolved credential dispatch independently fences the Create.
     fixture.accept_managed_key().await;
-    let mut original = Box::pin(fixture.create(&fixture.claim));
+    let mut original = Box::pin(fixture.create_with_engine(&fixture.claim, original_engine));
     tokio::select! {
         _ = api.arrived.notified() => (),
         result = &mut original => panic!("expected blocked PVC POST: {:?}",result.err()),
     }
     let next = take_over(&fixture).await;
+    assert_eq!(next.lease.op_id, fixture.claim.lease.op_id);
+    assert_eq!(
+        next.lease.originating_fence(),
+        fixture.claim.lease.originating_fence()
+    );
+    assert_eq!(
+        next.lease.deadline_at_ms,
+        fixture.claim.lease.deadline_at_ms
+    );
+    assert!(next.lease.op_fence > fixture.claim.lease.op_fence);
     assert!(matches!(
-        fixture.create(&next).await,
+        fixture.create_with_engine(&next, !original_engine).await,
         Err(PhaseBError::RetryAfter(_))
     ));
     assert_eq!(api.sends.load(Ordering::SeqCst), 1);
     api.release.notify_one();
     assert!(original.await.is_err());
-    let result = fixture.create(&next).await.unwrap();
+    let result = fixture
+        .create_with_engine(&next, !original_engine)
+        .await
+        .unwrap();
     let active = fixture.publish(&next, result).await;
+    let events = fixture
+        .store
+        .sandbox_events(&next.sandbox_id, 0, 50)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Provisioning,
+                    to: SandboxStatus::Active
+                }
+            ))
+            .count(),
+        1,
+    );
     assert_eq!(
         active
             .lifecycle

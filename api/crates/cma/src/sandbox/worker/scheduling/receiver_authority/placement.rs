@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 use super::{while_placed, ReceiverScope};
 use crate::agent_manager::shard_router::DispatchRouting;
+use cma_operation_runner::fenced_timeout::receiver_authority_rules::scope_assigns_shard;
 
 impl ReceiverScope {
     pub(super) fn placement_deadline(&self) -> Option<Instant> {
@@ -62,14 +63,18 @@ pub(super) fn held_placement(
     Some(view.valid_until())
 }
 
+// formal: blocked — Check the current assignment for the exact lease member and canonical Sandbox shard. | Layer 2 shard key and Runner rule | Project the observed member, candidate shard and canonical Sandbox shard into the proved Runner comparison. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
 fn assigns_shard(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<SandboxId>,
     member: &str,
 ) -> bool {
-    scope.member_instance_id == member
-        && candidate.shard_id == layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str())
-        && scope.buckets.binary_search(&candidate.shard_id).is_ok()
+    scope_assigns_shard(
+        scope,
+        member,
+        candidate.shard_id,
+        layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+    )
 }
 
 /// Run `effect` while `placement` holds, checking it again at every placement

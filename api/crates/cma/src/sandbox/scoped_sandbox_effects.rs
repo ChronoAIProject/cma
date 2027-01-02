@@ -4,6 +4,10 @@ use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cma_operation_runner::fenced_timeout::create_prepared::publish_prepared;
+use cma_operation_runner::fenced_timeout::sandbox_terminal_rules::{
+    sandbox_forward_receipt, sandbox_rollback_receipt, sandbox_terminal_trace,
+    SandboxForwardReceipt, SandboxRollbackReceipt,
+};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
@@ -122,6 +126,7 @@ impl RetainedSandboxEffects {
         self.worker().map_err(|_| PhaseBError::CustodyLost)
     }
 
+    // formal: blocked — Route the exact receipt with the sampled publication timestamp, then trace only Applied. | Async Store and wall clock | sandbox_forward_receipt and sandbox_terminal_trace select the writer and trace. Prepared attachment and Revive timestamp keep their existing owners. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     async fn commit_phase_c_with(
         &self,
         ctx: &OperationContext,
@@ -131,11 +136,16 @@ impl RetainedSandboxEffects {
         let now = SystemTime::now();
         let at = layer2_core::rfc3339_at(now);
         let (store, custody) = (&self.store, &self.credential_store);
-        let publication = match (ctx.lease.op_kind, receipt) {
-            (MajorOpKind::ProvisionSandbox, RetainedReceipt::ColdCreate(receipt)) => {
+        let receipt = sandbox_forward_receipt(ctx.lease.op_kind, receipt).ok_or(
+            SandboxStoreError::InvalidTransaction(
+                "receipt does not match the admitted Sandbox operation",
+            ),
+        )?;
+        let publication = match receipt {
+            RetainedReceipt::ColdCreate(receipt) => {
                 constructed(|| store.commit_cold_create(ctx, custody, *receipt, &at)).await
             }
-            (MajorOpKind::ClaimPreparedSandbox, RetainedReceipt::PreparedCreate(receipt)) => {
+            RetainedReceipt::PreparedCreate(receipt) => {
                 let prepared =
                     AgentWorker::prepared_ready_targets(&receipt, ctx.runtime_generation);
                 let write = constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at));
@@ -165,11 +175,11 @@ impl RetainedSandboxEffects {
                     result
                 }
             }
-            (MajorOpKind::PauseSandbox, RetainedReceipt::Pause(receipt)) => {
+            RetainedReceipt::Pause(receipt) => {
                 let worker = self.worker()?;
                 constructed(|| worker.publish_admitted_pause(store, ctx, receipt, &at)).await
             }
-            (MajorOpKind::ReviveSandbox, RetainedReceipt::Revive(receipt)) => {
+            RetainedReceipt::Revive(receipt) => {
                 let now_ms = now
                     .duration_since(UNIX_EPOCH)
                     .ok()
@@ -179,34 +189,30 @@ impl RetainedSandboxEffects {
                     ))?;
                 constructed(|| receipt.publish(store, ctx, now_ms, &at)).await
             }
-            (MajorOpKind::UpdateSandboxImage, RetainedReceipt::ImageUpdate(receipt)) => {
+            RetainedReceipt::ImageUpdate(receipt) => {
                 constructed(|| self.image_update.commit_target(ctx, *receipt)).await
             }
-            _ => Err(SandboxStoreError::InvalidTransaction(
-                "receipt does not match the admitted Sandbox operation",
-            )),
         };
-        if matches!(&publication, Ok(Confirmed::Applied(()))) {
-            trace_dispatch(ctx, "terminal_applied");
+        if let Some(event) = sandbox_terminal_trace(&publication) {
+            trace_dispatch(ctx, event);
         }
         publication
     }
 }
 
-pub(super) enum RetainedReceipt {
-    ColdCreate(Box<ColdCreateReceipt>),
-    PreparedCreate(Box<PreparedCreateReceipt>),
-    Pause(RetainedPauseReceipt),
-    Revive(Box<RetainedReviveBatch>),
-    ImageUpdate(Box<ImageUpdateReceipt>),
-}
+pub(super) type RetainedReceipt = SandboxForwardReceipt<
+    Box<ColdCreateReceipt>,
+    Box<PreparedCreateReceipt>,
+    RetainedPauseReceipt,
+    Box<RetainedReviveBatch>,
+    Box<ImageUpdateReceipt>,
+>;
 
-pub(super) enum RetainedRollbackReceipt {
-    Pause,
-    Revive(Box<RetainedReviveRollback>),
-    ImageUpdate(Box<ImageUpdateRollbackReceipt>),
-    Create(Box<CreateRollbackReceipt>),
-}
+pub(super) type RetainedRollbackReceipt = SandboxRollbackReceipt<
+    Box<CreateRollbackReceipt>,
+    Box<RetainedReviveRollback>,
+    Box<ImageUpdateRollbackReceipt>,
+>;
 
 #[async_trait::async_trait]
 impl SandboxOperationEffects for RetainedSandboxEffects {
@@ -366,11 +372,8 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
                     .capture_prepared_rollback(&self.store, ctx, proof, confirmed)
                     .await?
             } else {
-                let Some(proof) = worker.fence_create_allocation(&self.store, ctx).await? else {
-                    return Ok(None);
-                };
                 worker
-                    .capture_create_rollback(&self.store, ctx, proof)
+                    .fence_and_capture_create_rollback(&self.store, ctx)
                     .await?
             };
             return Ok(captured.map(|(proof, receipt)| {
@@ -411,6 +414,7 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
         self.commit_phase_c_with(ctx, receipt, None).await
     }
 
+    // formal: blocked — Present the matched rollback receipt and original proof and cause to the corresponding guarded writer. | Async Store and wall clock | sandbox_rollback_receipt selects the receipt after the original clock sample. | sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::expired_cold_create_uses_exact_local_rollback_authority
     async fn commit_phase_r(
         &self,
         ctx: &OperationContext,
@@ -420,33 +424,32 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let at = layer2_core::now_rfc3339();
         let (store, custody) = (&self.store, &self.credential_store);
-        match (ctx.lease.op_kind, receipt) {
-            (
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
-                RetainedRollbackReceipt::Create(receipt),
-            ) => {
+        let receipt = sandbox_rollback_receipt(ctx.lease.op_kind, receipt).ok_or(
+            SandboxStoreError::InvalidTransaction(
+                "rollback receipt does not match the admitted Sandbox operation",
+            ),
+        )?;
+        match receipt {
+            RetainedRollbackReceipt::Create(receipt) => {
                 constructed(|| store.commit_create_rollback(ctx, proof, cause, *receipt, &at)).await
             }
-            (MajorOpKind::PauseSandbox, RetainedRollbackReceipt::Pause) => {
+            RetainedRollbackReceipt::Pause => {
                 let worker = self.worker()?;
                 constructed(|| {
                     worker.publish_cancelled_retained_pause(store, ctx, proof, cause, &at)
                 })
                 .await
             }
-            (MajorOpKind::ReviveSandbox, RetainedRollbackReceipt::Revive(receipt)) => {
+            RetainedRollbackReceipt::Revive(receipt) => {
                 constructed(|| receipt.publish(store, custody, ctx, cause, &at)).await
             }
-            (MajorOpKind::UpdateSandboxImage, RetainedRollbackReceipt::ImageUpdate(receipt)) => {
+            RetainedRollbackReceipt::ImageUpdate(receipt) => {
                 constructed(|| {
                     self.image_update
                         .commit_rollback(ctx, proof, *receipt, cause)
                 })
                 .await
             }
-            _ => Err(SandboxStoreError::InvalidTransaction(
-                "rollback receipt does not match the admitted Sandbox operation",
-            )),
         }
     }
 }

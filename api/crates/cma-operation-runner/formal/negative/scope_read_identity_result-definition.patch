@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/receiver_authority_rules_spec.rs
++++ b/src/fenced_timeout/receiver_authority_rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn scope_read_identity_result(placed: bool, claim: &OperationContext, candidate: &str, member: &str, result: bool) -> bool {
+-    result <==> placed && claim.sandbox_id.0@ == candidate@ && lease_facts(&claim.lease).4 == member@
++    result <==> claim.sandbox_id.0@ == candidate@ && lease_facts(&claim.lease).4 == member@
+ }

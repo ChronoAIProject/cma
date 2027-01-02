@@ -134,9 +134,62 @@ fn cold_bootstrap_passes_only_the_original_supplied_key() {
 }
 
 #[test]
+fn cold_bootstrap_managed_credential_checks_fingerprint_before_expiry() {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use layer2_core::sandbox::binding::ProvidedCredential;
+
+    let sandbox = lifecycle_sandbox(None, None);
+    let key = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
+    let mut material =
+        ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], &key)
+            .unwrap();
+    material.source = sandbox.credential.source.clone();
+    material.authority.grant_fingerprint =
+        content_digest(&sandbox.credential.effective_reaches()).unwrap();
+    let original_fingerprint = material.authority.grant_fingerprint.clone();
+    let calls = Cell::new(0);
+    let sample = || {
+        calls.set(calls.get() + 1);
+        SystemTime::UNIX_EPOCH + Duration::from_secs(100_000)
+    };
+
+    let exact_margin = sample() + crate::sandbox::worker::CREDENTIAL_EXPIRY_MARGIN;
+    calls.set(0);
+    material.authority.expires_at = layer2_core::rfc3339_at(exact_margin);
+    assert!(matches!(
+        bootstrap_credential_at(&sandbox, material.clone(), sample),
+        Err(PhaseBError::CreateCredentialExpiry)
+    ));
+    assert_eq!(calls.get(), 1);
+
+    material.authority.grant_fingerprint = "changed-fingerprint".into();
+    assert!(matches!(
+        bootstrap_credential_at(&sandbox, material.clone(), sample),
+        Err(PhaseBError::Fatal)
+    ));
+    material.authority.grant_fingerprint = original_fingerprint;
+    material.authority.expires_at = "malformed-expiry".into();
+    assert!(matches!(
+        bootstrap_credential_at(&sandbox, material.clone(), sample),
+        Err(PhaseBError::Fatal)
+    ));
+    material.authority.expires_at = layer2_core::rfc3339_at(exact_margin + Duration::from_secs(1));
+    let plan = bootstrap_credential_at(&sandbox, material, sample).unwrap();
+    assert_eq!(plan.custody_generation, Some(1));
+    assert_eq!(plan.value.expose(), key.expose());
+    assert_eq!(calls.get(), 4);
+}
+
+#[test]
 fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     let mut sandbox = lifecycle_sandbox(None, None);
-    sandbox.work.execution = Some(layer2_core::sandbox::ProvisioningExecution::default());
+    sandbox.work.execution = Some(layer2_core::sandbox::ProvisioningExecution {
+        command_timeout_seconds: 250,
+        total_timeout_seconds: 350,
+        clone_depth: 42,
+    });
     sandbox.profile.content.software_install_commands = vec!["fixture-setup".into()];
     sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
         runtime_id: "fixture-runtime".into(),
@@ -212,10 +265,29 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     assert_eq!(first.provenance, second.provenance);
     assert_eq!(second.request.default_workspace, workspace);
     assert_eq!(second.request.install.commands, ["fixture-setup"]);
+    assert_eq!(second.request.install.timeout_seconds, 250);
+    assert_eq!(second.request.install.total_timeout_seconds, 350);
+    assert_eq!(
+        second.request.install.output_limit_bytes,
+        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES
+    );
     let provenance = second.provenance.as_ref().unwrap();
     assert_eq!(provenance.originating_fence, 1);
+    assert_eq!(provenance.runtime.sandbox_id, sandbox.id.as_str());
     assert_eq!(provenance.runtime.generation, 3);
     assert_eq!(provenance.runtime.boot_id, "a".repeat(32));
+    assert_eq!(
+        provenance.runtime.home_identity,
+        sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap()
+    );
 
     let receipt = BootstrapRuntimeResponse::new(
         second.authority_fence,
@@ -261,7 +333,18 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     };
     let mut snapshot_receipt = receipt.clone();
     snapshot_receipt.receipt.default_workspace.source_commit = Some("f".repeat(40));
-    assert!(require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).is_err());
+    assert!(matches!(
+        require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt),
+        Err(AdapterError::Rejected(message))
+            if message == "Bootstrap receipt does not prove the admitted Sandbox startup"
+    ));
+    let mut wrong_fence_and_pin = snapshot_receipt.clone();
+    wrong_fence_and_pin.authority_fence = first.authority_fence;
+    assert!(matches!(
+        require_cold_bootstrap_receipt(&snapshot, &wrong_fence_and_pin),
+        Err(AdapterError::Rejected(message))
+            if message == "runtime bootstrap receipt does not match the admitted operation"
+    ));
     snapshot_receipt.receipt.default_workspace.source_commit = Some(pinned);
     require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).unwrap();
     let mut incomplete = receipt;
@@ -286,6 +369,22 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
         workspace.clone()
     )
     .is_err());
+    let mut wrong_depth = workspace.clone();
+    wrong_depth.clone_depth += 1;
+    assert!(cold_bootstrap_request(&sandbox, &ctx, credential.clone(), wrong_depth).is_err());
+    sandbox
+        .work
+        .execution
+        .as_mut()
+        .unwrap()
+        .total_timeout_seconds = 249;
+    assert!(cold_bootstrap_request(&sandbox, &ctx, credential.clone(), workspace.clone()).is_err());
+    sandbox
+        .work
+        .execution
+        .as_mut()
+        .unwrap()
+        .total_timeout_seconds = 350;
     sandbox.runtime.as_mut().unwrap().boot_id = None;
     assert!(cold_bootstrap_request(&sandbox, &ctx, credential, workspace).is_err());
 }

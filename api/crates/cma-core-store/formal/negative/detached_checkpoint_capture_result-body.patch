@@ -1,0 +1,7 @@
+--- a/src/create_rollback/detached_checkpoint.rs
++++ b/src/create_rollback/detached_checkpoint.rs
+@@ -157,3 +157,3 @@
+ ) -> bool {
+-    if revision != observed_revision {
++    if revision == observed_revision {
+         return false;

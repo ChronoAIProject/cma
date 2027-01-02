@@ -2,9 +2,18 @@
 
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::provision_sandbox::{
+    execute_provision_sandbox, ProvisionSandboxPort,
+};
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_issuance, provision_roster, provision_sandbox_executes, ProvisionCredentialSource,
+    ProvisionIssuanceAction, ProvisionIssuanceObservation, ProvisionRosterAction,
+    ProvisionRosterObservation,
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::SandboxCredentialSource;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, WarmSandbox};
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
@@ -20,6 +29,7 @@ use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, issue_create_credential};
 pub(crate) use super::support::{create_issuance_refusal, settle_create_credential};
 use super::{with_confirmed_sandbox_receiver, SandboxWorker};
+use crate::sandbox::credential::CredentialMaterial;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
@@ -241,7 +251,36 @@ impl SandboxWorker {
         })
     }
 
+    // formal: blocked — Run the cold Create through the provision port. | timing and async effects | provision_sandbox_executes checks the exact admitted kind and phase before recording time. The Runner then orders the real storage, issuer and runtime effects. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install, sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
     pub(in crate::sandbox) async fn execute_cold_create(
+        &self,
+        store: &MongoSandboxStore,
+        credentials: Option<&ManagedSandboxCredentials>,
+        custody: &MongoSandboxCredentialStore,
+        ctx: &OperationContext,
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
+        if !self.config.provision_engine_enabled {
+            return self
+                .execute_legacy_cold_create(store, credentials, custody, ctx)
+                .await;
+        }
+        if !provision_sandbox_executes(ctx.lease.op_kind, ctx.lease.phase) {
+            return Err(PhaseBError::CustodyLost);
+        }
+        let mut effects = ColdCreateEffects {
+            worker: self,
+            store,
+            credentials,
+            custody,
+            ctx,
+            timing: ProvisionTiming::new(),
+        };
+        let effects = &mut effects;
+        constructed(move || execute_provision_sandbox(effects, ctx.lease.op_kind, ctx.lease.phase))
+            .await
+    }
+
+    async fn execute_legacy_cold_create(
         &self,
         store: &MongoSandboxStore,
         credentials: Option<&ManagedSandboxCredentials>,
@@ -299,35 +338,47 @@ impl SandboxWorker {
     /// A Workspace that pins Agents publishes with every one of them or not
     /// at all. An unsupported runtime or an unresolvable pin fails the Create
     /// closed before allocation; only an unavailable read is retried.
+    // formal: blocked — Read the admitted Agent revisions only after checking runtime support. | MongoDB and provider capabilities | provision_roster selects the next read and preserves the capability grant and ordered revisions. | sandbox::worker_tests::base_creation::profile_roster::cold_create_unresolved_pinned_revision_never_publishes_pause_eligible
     async fn pinned_agents(
         &self,
         store: &MongoSandboxStore,
         profile: &WorkspaceProfileSnapshot,
         ctx: &OperationContext,
     ) -> Result<Option<PinnedAgents>, PhaseBError> {
-        if profile.content.agent_profiles.is_empty() {
-            return Ok(None);
+        use ProvisionRosterAction as Action;
+        use ProvisionRosterObservation as Observation;
+
+        let mut observation = Observation::Pins(profile.content.agent_profiles.len());
+        loop {
+            observation = match provision_roster(observation) {
+                Action::Empty => return Ok(None),
+                Action::ReadCapabilities => {
+                    let capabilities = crate::sandbox::runtime_mapping::runtime_capabilities(
+                        self.dependencies.adapter.capabilities(),
+                    );
+                    let conversation =
+                        capabilities.supports(layer2_core::RuntimeCapability::Conversation);
+                    Observation::Capabilities(capabilities, conversation)
+                }
+                Action::ReadRevisions(capabilities) => {
+                    match store.read_pinned_agent_revisions(profile).await {
+                        Ok(revisions) => Observation::Revisions(capabilities, revisions),
+                        Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(_)) => {
+                            Observation::Unavailable
+                        }
+                        Err(_) => Observation::Invalid,
+                    }
+                }
+                Action::Ready(capabilities, revisions) => {
+                    return Ok(Some(PinnedAgents {
+                        capabilities,
+                        revisions,
+                    }))
+                }
+                Action::Retry => return Err(retry(ctx)),
+                Action::Refuse => return Err(PhaseBError::Fatal),
+            };
         }
-        let capabilities = crate::sandbox::runtime_mapping::runtime_capabilities(
-            self.dependencies.adapter.capabilities(),
-        );
-        if capabilities
-            .require([layer2_core::RuntimeCapability::Conversation])
-            .is_err()
-        {
-            return Err(PhaseBError::Fatal);
-        }
-        let revisions = store
-            .read_pinned_agent_revisions(profile)
-            .await
-            .map_err(|error| match error {
-                layer2_core::sandbox::store::SandboxStoreError::Unavailable(_) => retry(ctx),
-                _ => PhaseBError::Fatal,
-            })?;
-        Ok(Some(PinnedAgents {
-            capabilities,
-            revisions,
-        }))
     }
 
     pub(in crate::sandbox) async fn cold_provision_request(
@@ -361,6 +412,161 @@ impl SandboxWorker {
             ));
         request.released = selected.released;
         Ok((request, selected.requires_current_release))
+    }
+}
+
+struct ColdCreateEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    credentials: Option<&'a ManagedSandboxCredentials>,
+    custody: &'a MongoSandboxCredentialStore,
+    ctx: &'a OperationContext,
+    timing: ProvisionTiming,
+}
+
+impl ProvisionSandboxPort for ColdCreateEffects<'_> {
+    type Parent = Sandbox;
+    type Workspace = ColdWorkspaceSeed;
+    type Roster = Option<PinnedAgents>;
+    type Plan = WorkspacePlan;
+    type Material = CredentialMaterial;
+    type Bootstrapped = (
+        Sandbox,
+        SandboxCredentialAuthority,
+        BootstrapRuntimeResponse,
+    );
+    type Receipt = ColdCreateReceipt;
+    type Error = PhaseBError;
+
+    fn lost_custody(&self) -> PhaseBError {
+        PhaseBError::CustodyLost
+    }
+
+    async fn admitted(&self) -> Result<(Sandbox, ColdWorkspaceSeed), PhaseBError> {
+        let (parent, id, profile) = self
+            .store
+            .read_cold_create_workspace(self.ctx)
+            .await
+            .map_err(|_| retry(self.ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
+        Ok((parent, ColdWorkspaceSeed { id, profile }))
+    }
+
+    async fn pinned_roster(
+        &self,
+        workspace: &ColdWorkspaceSeed,
+    ) -> Result<Option<PinnedAgents>, PhaseBError> {
+        self.worker
+            .pinned_agents(self.store, &workspace.profile, self.ctx)
+            .await
+    }
+
+    fn clone_depth(&self, parent: &Sandbox) -> (Option<u32>, u32) {
+        (
+            parent.work.execution.map(|execution| execution.clone_depth),
+            self.worker.config.execution.clone_depth,
+        )
+    }
+
+    fn plan(
+        &self,
+        workspace: &ColdWorkspaceSeed,
+        clone_depth: u32,
+    ) -> Result<WorkspacePlan, PhaseBError> {
+        workspace.plan(clone_depth)
+    }
+
+    async fn bind(&self, parent: &Sandbox) -> Result<Option<Sandbox>, PhaseBError> {
+        // Binding and mint custody both write the parent. A failed allocation
+        // must leave the one credential dispatch available for recovery.
+        crate::sandbox::home_native::COLD_CREATE_ALLOCATION
+            .scope(
+                (),
+                self.worker
+                    .bind_cold_runtime(self.store, self.ctx, parent.clone()),
+            )
+            .await
+    }
+
+    fn credential_source(&self, parent: &Sandbox) -> ProvisionCredentialSource {
+        provision_credential_source(&parent.credential.source)
+    }
+
+    // formal: blocked — Issue through the admitted managed credential controller. | custody and issuer effects | provision_issuance selects the exact issuer and carries its first refusal to the original settlement. | sandbox::worker_tests::home_tests::preflight_takeover::cold_engine_uncertain_mint_settles_rollback_without_bootstrap
+    async fn issue_managed(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
+        use ProvisionIssuanceAction as Action;
+        use ProvisionIssuanceObservation as Observation;
+
+        let mut observed = Observation::Issuer(self.credentials);
+        loop {
+            observed = match provision_issuance::<_, _, _, ()>(observed) {
+                Action::Issue(credentials) => Observation::Managed(
+                    issue_create_credential(credentials, self.custody, parent, self.ctx).await,
+                ),
+                Action::Ready(material) => return Ok(material),
+                Action::Settle(error) => {
+                    return Err(create_issuance_refusal(self.store, self.ctx, error).await);
+                }
+                Action::MissingIssuer => return Err(PhaseBError::Fatal),
+                Action::Retry => return Err(retry(self.ctx)),
+            };
+        }
+    }
+
+    // formal: blocked — Read generation one from the original admitted custody path. | custody effect | provision_issuance keeps the original material and retries absent or unavailable custody. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::supplied_key_bootstrap_replays_without_issuer_or_mint_guard
+    async fn read_provided(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
+        let read = self.custody.get(&parent.id, 1).await;
+        match provision_issuance::<(), _, (), _>(ProvisionIssuanceObservation::Supplied(read)) {
+            ProvisionIssuanceAction::Ready(material) => Ok(material),
+            ProvisionIssuanceAction::Retry => Err(retry(self.ctx)),
+            _ => unreachable!("supplied custody can only return material or retry"),
+        }
+    }
+
+    async fn bootstrap(
+        &self,
+        plan: WorkspacePlan,
+        material: CredentialMaterial,
+        freshly_bound: Option<Sandbox>,
+    ) -> Result<Self::Bootstrapped, PhaseBError> {
+        self.worker
+            .execute_cold_bootstrap_with_bound(self.store, self.ctx, plan, material, freshly_bound)
+            .await
+    }
+
+    fn runtime_and_credential_ready(&mut self) {
+        self.timing.completed("cold_runtime_and_credential_ready");
+    }
+
+    fn bootstrap_confirmed(&mut self) {
+        self.timing.completed("cold_bootstrap_confirmed");
+    }
+
+    fn receipt(
+        &self,
+        (parent, credential, bootstrap): Self::Bootstrapped,
+        workspace: ColdWorkspaceSeed,
+        pinned_agents: Option<PinnedAgents>,
+    ) -> ColdCreateReceipt {
+        ColdCreateReceipt {
+            parent,
+            credential,
+            bootstrap,
+            workspace,
+            pinned_agents,
+        }
+    }
+}
+
+// formal: blocked — Project each admitted credential source to the corresponding Runner tag. | Layer 2 credential enum | The exact four projections feed provision_uses_issuer. | sandbox::worker::native_create::tests::provision_credential_source_keeps_every_admitted_route
+fn provision_credential_source(source: &SandboxCredentialSource) -> ProvisionCredentialSource {
+    match source {
+        SandboxCredentialSource::Managed => ProvisionCredentialSource::Managed,
+        SandboxCredentialSource::ManagedConnection { .. } => {
+            ProvisionCredentialSource::ManagedConnection
+        }
+        SandboxCredentialSource::Provided { .. } => ProvisionCredentialSource::Provided,
+        SandboxCredentialSource::Binding { .. } => ProvisionCredentialSource::Binding,
     }
 }
 
@@ -469,6 +675,55 @@ impl SettledCreateRollbackDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provision_credential_source_keeps_every_admitted_route() {
+        use cma_operation_runner::fenced_timeout::provision_sandbox_rules::provision_uses_issuer;
+        use layer2_core::sandbox::{
+            InitialServiceConnection, RepositoryCredentialRequirement, ServiceConnectionSelection,
+        };
+
+        let managed = SandboxCredentialSource::Managed;
+        let connection = SandboxCredentialSource::ManagedConnection {
+            initial: InitialServiceConnection {
+                selection: ServiceConnectionSelection {
+                    service: layer2_core::ids::ServiceId("fixture-service".into()),
+                    connection_id: "fixture-connection".into(),
+                },
+                requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+                repository: "owner/repository".into(),
+            },
+        };
+        let provided = SandboxCredentialSource::Provided {
+            key_sha256: "a".repeat(64),
+        };
+        let binding = SandboxCredentialSource::Binding {
+            binding_id: "fixture-binding".into(),
+            tool_endpoint: None,
+        };
+        assert!(matches!(
+            provision_credential_source(&managed),
+            ProvisionCredentialSource::Managed
+        ));
+        assert!(matches!(
+            provision_credential_source(&connection),
+            ProvisionCredentialSource::ManagedConnection
+        ));
+        assert!(matches!(
+            provision_credential_source(&provided),
+            ProvisionCredentialSource::Provided
+        ));
+        assert!(matches!(
+            provision_credential_source(&binding),
+            ProvisionCredentialSource::Binding
+        ));
+        for source in [managed, connection, provided, binding] {
+            assert_eq!(
+                provision_uses_issuer(provision_credential_source(&source)),
+                source.is_managed()
+            );
+        }
+    }
 
     #[test]
     fn create_retry_delay_caps_at_two_seconds_across_takeover() {
