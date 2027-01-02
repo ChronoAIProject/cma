@@ -75,3 +75,95 @@ pub fn stop_slot(
 ) -> bool {
     authority == fence && slot == agent && action == effect && live_processes == 0
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopFence {
+    Current,
+    Stale,
+    Superseded,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopPublication {
+    Recorded,
+    MissingHistory,
+    Conflict,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub struct StopSettlement {
+    pub fence: StopFence,
+    pub parents: Option<bool>,
+    pub row_matched: Option<bool>,
+    pub history: Option<StopPublication>,
+    pub effect_fenced: bool,
+    pub lineage_fenced: bool,
+    pub keep_receipt: bool,
+    pub removed: Option<StopFence>,
+    pub companions: Option<StopFence>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopSettleStep {
+    ReadParents,
+    MatchRow,
+    PublishHistory,
+    FenceEffect,
+    FenceLineage,
+    RemoveReceipt,
+    WriteCompanions,
+    Stale,
+    Superseded,
+    SequenceConflict,
+    Settled,
+}
+
+// Rule — Publish an exact Stop only under its original hierarchy and guarded Agent row. Fence the effect and lineage before the receipt and companion writes.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures stop_settlement_step_rule(facts, step)))]
+pub fn stop_settlement_step(facts: &StopSettlement) -> StopSettleStep {
+    match facts.fence {
+        StopFence::Current => {}
+        StopFence::Stale => return StopSettleStep::Stale,
+        StopFence::Superseded => return StopSettleStep::Superseded,
+    }
+    match facts.parents {
+        None => return StopSettleStep::ReadParents,
+        Some(false) => return StopSettleStep::Superseded,
+        Some(true) => {}
+    }
+    match facts.row_matched {
+        None => return StopSettleStep::MatchRow,
+        Some(false) => return StopSettleStep::Superseded,
+        Some(true) => {}
+    }
+    match facts.history {
+        None => return StopSettleStep::PublishHistory,
+        Some(StopPublication::MissingHistory) => return StopSettleStep::SequenceConflict,
+        Some(StopPublication::Conflict) => return StopSettleStep::Superseded,
+        Some(StopPublication::Recorded) => {}
+    }
+    if !facts.effect_fenced {
+        return StopSettleStep::FenceEffect;
+    }
+    if !facts.lineage_fenced {
+        return StopSettleStep::FenceLineage;
+    }
+    if !facts.keep_receipt {
+        match facts.removed {
+            None => return StopSettleStep::RemoveReceipt,
+            Some(StopFence::Stale) => return StopSettleStep::Stale,
+            Some(StopFence::Superseded) => return StopSettleStep::Superseded,
+            Some(StopFence::Current) => {}
+        }
+    }
+    match facts.companions {
+        None => StopSettleStep::WriteCompanions,
+        Some(StopFence::Stale) => StopSettleStep::Stale,
+        Some(StopFence::Superseded) => StopSettleStep::Superseded,
+        Some(StopFence::Current) => StopSettleStep::Settled,
+    }
+}

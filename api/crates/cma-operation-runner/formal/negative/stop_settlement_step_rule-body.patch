@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -144,3 +144,3 @@
+         None => return StopSettleStep::PublishHistory,
+-        Some(StopPublication::MissingHistory) => return StopSettleStep::SequenceConflict,
++        Some(StopPublication::MissingHistory) => return StopSettleStep::Superseded,
+         Some(StopPublication::Conflict) => return StopSettleStep::Superseded,

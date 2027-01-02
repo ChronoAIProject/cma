@@ -56,3 +56,45 @@ fn stop_requires_the_current_slot_and_fence() {
     assert!(!stop_slot("a", "stop", 7, "a", "other", 7, 0));
     assert!(!stop_slot("a", "stop", 7, "a", "stop", 7, 1));
 }
+
+#[test]
+fn stop_does_not_settle_without_history_and_lineage() {
+    let mut facts = StopSettlement {
+        fence: StopFence::Current,
+        parents: None,
+        row_matched: None,
+        history: None,
+        effect_fenced: false,
+        lineage_fenced: false,
+        keep_receipt: false,
+        removed: None,
+        companions: None,
+    };
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::ReadParents);
+    facts.parents = Some(false);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::Superseded);
+    facts.parents = Some(true);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::MatchRow);
+    facts.row_matched = Some(false);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::Superseded);
+    facts.row_matched = Some(true);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::PublishHistory);
+    facts.history = Some(StopPublication::MissingHistory);
+    assert_eq!(
+        stop_settlement_step(&facts),
+        StopSettleStep::SequenceConflict
+    );
+    facts.history = Some(StopPublication::Recorded);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::FenceEffect);
+    facts.effect_fenced = true;
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::FenceLineage);
+    facts.lineage_fenced = true;
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::RemoveReceipt);
+    facts.removed = Some(StopFence::Current);
+    assert_eq!(
+        stop_settlement_step(&facts),
+        StopSettleStep::WriteCompanions
+    );
+    facts.companions = Some(StopFence::Current);
+    assert_eq!(stop_settlement_step(&facts), StopSettleStep::Settled);
+}

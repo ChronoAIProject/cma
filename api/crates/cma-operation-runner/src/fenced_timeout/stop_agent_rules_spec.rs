@@ -37,4 +37,11 @@ pub open spec fn stop_wait_result(
     &&& (result matches Some(ms) ==> ms as int == (if remaining > i64::MAX as int { i64::MAX as int } else { remaining }))
 }
 
+pub open spec fn stop_validation_result<L, Receipt, E>(
+    lease: L, receipt: Result<Receipt, E>, plan: StopContinuation<L, Receipt, E>,
+) -> bool {
+    &&& (receipt matches Ok(exact) ==> plan == StopContinuation::Settle { lease, receipt: exact })
+    &&& (receipt matches Err(error) ==> plan == StopContinuation::Refuse(error))
+}
+
 }
