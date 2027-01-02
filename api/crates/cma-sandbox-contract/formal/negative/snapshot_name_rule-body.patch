@@ -1,6 +1,7 @@
 --- a/src/home_snapshot_authority.rs
 +++ b/src/home_snapshot_authority.rs
-@@ -192,2 +192,2 @@
-     }
--    true
-+    false
+@@ -385,3 +385,3 @@
+ pub fn snapshot_name(kind: HistoricalName, hash: &[u8], observed: &[u8]) -> bool {
+-    matches_snapshot_name(kind, hash, observed)
++    !matches_snapshot_name(kind, hash, observed)
+ }

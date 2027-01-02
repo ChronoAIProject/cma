@@ -324,3 +324,38 @@ async fn complete_job_inventory_includes_failed_and_deleting_attempts() {
     assert!(fixture.store.export_job_inventory().await.is_err());
     assert_eq!(fixture.finish().await.len(), 2);
 }
+
+#[test]
+fn export_attempt_and_each_stored_generation_must_be_admitted() {
+    let original = request();
+    let receipt = ready().receipt;
+    assert_eq!(original.validate(), Ok(()));
+    assert_eq!(receipt.validate_for(&original), Ok(()));
+
+    let mut unnumbered = original.clone();
+    unnumbered.attempt = 0;
+    assert_eq!(
+        unnumbered.validate(),
+        Err(crate::AdapterError::Rejected(
+            "snapshot export job authority is inconsistent".into()
+        ))
+    );
+
+    let mut invalid_view = original.clone();
+    invalid_view.view.volume_generation = "view-one ".into();
+    let view_refusal = crate::AdapterError::Rejected(
+        "snapshot export view does not match its source authority".into(),
+    );
+    assert_eq!(invalid_view.validate(), Err(view_refusal.clone()));
+    invalid_view.attempt = 0;
+    assert_eq!(invalid_view.validate(), Err(view_refusal));
+
+    let mut invalid_pod = receipt;
+    invalid_pod.pod_generation = "pod-one ".into();
+    assert_eq!(
+        invalid_pod.validate_for(&original),
+        Err(crate::AdapterError::Rejected(
+            "snapshot export job authority is inconsistent".into()
+        ))
+    );
+}

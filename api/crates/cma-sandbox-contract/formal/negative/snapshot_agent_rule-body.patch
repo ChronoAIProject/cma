@@ -1,7 +1,8 @@
 --- a/src/home_snapshot_authority.rs
 +++ b/src/home_snapshot_authority.rs
-@@ -74,3 +74,3 @@
+@@ -394,3 +394,3 @@
  pub fn snapshot_agent(agent: &[u8]) -> bool {
--    if agent.is_empty() || agent.len() > 64 || agent[0] == b'.' {
-+    if agent.is_empty() || agent.len() > 1 || agent[0] == b'.' {
-         return false;
+-    matches_snapshot_agent(agent)
+-}
++    !matches_snapshot_agent(agent)
++}

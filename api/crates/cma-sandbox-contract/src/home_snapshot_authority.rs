@@ -69,9 +69,9 @@ pub fn snapshot_export(observation: ExportObservation<'_>) -> ExportStep<'_> {
 // Rule — Every Agent id has a non-dot first byte and uses only the admitted
 // ASCII alphabet within its 64-byte limit.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures snapshot_agent_rule(agent@, valid),
+    ensures valid == snapshot_agent_matches(agent@),
 ))]
-pub fn snapshot_agent(agent: &[u8]) -> bool {
+fn matches_snapshot_agent(agent: &[u8]) -> bool {
     if agent.is_empty() || agent.len() > 64 || agent[0] == b'.' {
         return false;
     }
@@ -109,7 +109,7 @@ pub fn snapshot_roster(rows: &[(&str, &str)]) -> bool {
     ))]
     while index < rows.len() {
         let (agent, conversation) = rows[index];
-        if !snapshot_agent(agent.as_bytes()) || !identifier(conversation) {
+        if !matches_snapshot_agent(agent.as_bytes()) || !identifier(conversation) {
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(!snapshot_roster_row(rows@, index as int));
@@ -158,12 +158,12 @@ pub enum HistoricalName {
     SnapshotView,
 }
 
-// Rule — Archive, Pod and view names use their own framing and the original
-// digest bytes. The Pod keeps 48 bytes and the view keeps 52.
+// Both receipt rules use the exact name relation independently of the public
+// wrapper. Archive, Pod and view names retain their original digest widths.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures snapshot_name_rule(kind, hash@, observed@, valid),
+    ensures valid == snapshot_name_matches(kind, hash@, observed@),
 ))]
-pub fn snapshot_name(kind: HistoricalName, hash: &[u8], observed: &[u8]) -> bool {
+fn matches_snapshot_name(kind: HistoricalName, hash: &[u8], observed: &[u8]) -> bool {
     let (prefix, width, suffix): (&[u8], usize, &[u8]) = match kind {
         HistoricalName::Archive => (b"home-", 64, b".cma"),
         HistoricalName::ExportPod => (b"cma-export-", 48, b""),
@@ -223,7 +223,7 @@ pub fn snapshot_archive(archive: ExportArchive<'_>) -> bool {
         && archive.archive_epoch == archive.snapshot_epoch
         && archive.resumed
         && digest(archive.archive_digest)
-        && snapshot_name(HistoricalName::Archive, archive.archive_digest.as_bytes(), archive.reference.as_bytes())
+        && matches_snapshot_name(HistoricalName::Archive, archive.archive_digest.as_bytes(), archive.reference.as_bytes())
         && archive.bytes > 0
         && archive.bytes <= 17 * 1024 * 1024 * 1024
 }
@@ -285,9 +285,9 @@ pub fn snapshot_destination(
     }
     let valid = match target {
         SnapshotDestination::ExportPod =>
-            snapshot_name(HistoricalName::ExportPod, stored.as_bytes(), reference.as_bytes()),
+            matches_snapshot_name(HistoricalName::ExportPod, stored.as_bytes(), reference.as_bytes()),
         SnapshotDestination::SnapshotView { source_volume } =>
-            snapshot_name(HistoricalName::SnapshotView, stored.as_bytes(), reference.as_bytes())
+            matches_snapshot_name(HistoricalName::SnapshotView, stored.as_bytes(), reference.as_bytes())
                 && reference != source_volume,
     };
     valid && generation.len() <= 253 && identifier(generation)
@@ -375,4 +375,22 @@ pub fn snapshot_encoded<T, E>(result: Result<T, E>) -> Option<T> {
         Ok(bytes) => Some(bytes),
         Err(_) => None,
     }
+}
+
+// Rule — Archive, Pod and view names use their own framing and the original
+// digest bytes. The Pod keeps 48 bytes and the view keeps 52.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures snapshot_name_rule(kind, hash@, observed@, valid),
+))]
+pub fn snapshot_name(kind: HistoricalName, hash: &[u8], observed: &[u8]) -> bool {
+    matches_snapshot_name(kind, hash, observed)
+}
+
+// Rule — A roster Agent must have a non-dot first byte, an admitted ASCII
+// alphabet and between one and 64 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures snapshot_agent_rule(agent@, valid),
+))]
+pub fn snapshot_agent(agent: &[u8]) -> bool {
+    matches_snapshot_agent(agent)
 }

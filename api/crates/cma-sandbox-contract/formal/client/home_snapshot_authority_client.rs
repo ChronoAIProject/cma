@@ -34,7 +34,7 @@ pub fn check_snapshot_export(stamp: &str) {
 }
 
 pub fn check_snapshot_agent(name: &[u8])
-    requires snapshot_agent_rule(name@, true),
+    requires snapshot_agent_matches(name@),
 {
     let valid = snapshot_agent(name);
     let dot = snapshot_agent(b".a");
@@ -46,7 +46,7 @@ pub fn check_snapshot_agent(name: &[u8])
 
 pub fn check_snapshot_roster(first: &str, second: &str, x: &str, y: &str)
     requires
-        snapshot_agent_rule(first.spec_bytes(), true), snapshot_agent_rule(second.spec_bytes(), true),
+        snapshot_agent_matches(first.spec_bytes()), snapshot_agent_matches(second.spec_bytes()),
         volume_identifier_rule(x), volume_identifier_rule(y), x@ != y@,
         bytes_less(first.spec_bytes(), second.spec_bytes()),
         !bytes_less(second.spec_bytes(), first.spec_bytes()),
@@ -72,9 +72,9 @@ pub fn check_snapshot_roster(first: &str, second: &str, x: &str, y: &str)
 
 pub fn check_snapshot_name(hash: &[u8], pod: &[u8], view: &[u8], archive: &[u8])
     requires
-        snapshot_name_rule(HistoricalName::ExportPod, hash@, pod@, true),
-        snapshot_name_rule(HistoricalName::SnapshotView, hash@, view@, true),
-        snapshot_name_rule(HistoricalName::Archive, hash@, archive@, true),
+        snapshot_name_matches(HistoricalName::ExportPod, hash@, pod@),
+        snapshot_name_matches(HistoricalName::SnapshotView, hash@, view@),
+        snapshot_name_matches(HistoricalName::Archive, hash@, archive@),
 {
     let pod_name = snapshot_name(HistoricalName::ExportPod, hash, pod);
     let view_name = snapshot_name(HistoricalName::SnapshotView, hash, view);
@@ -87,7 +87,7 @@ pub fn check_snapshot_name(hash: &[u8], pod: &[u8], view: &[u8], archive: &[u8])
 pub fn check_snapshot_archive(digest: &str, reference: &str)
     requires
         provider_finality_digest_rule(digest.spec_bytes()),
-        snapshot_name_rule(HistoricalName::Archive, digest.spec_bytes(), reference.spec_bytes(), true),
+        snapshot_name_matches(HistoricalName::Archive, digest.spec_bytes(), reference.spec_bytes()),
 {
     let original = ExportArchive {
         stored_request: "request", computed_request: "request", snapshot_epoch: 3,
@@ -126,8 +126,8 @@ pub fn check_snapshot_archive_roster(first: &str, second: &str, digest: &str)
 pub fn check_snapshot_destination(hash: &str, pod: &str, view: &str, generation: &str, source: &str)
     requires
         snapshot_coordinate(generation), source@ != view@,
-        snapshot_name_rule(HistoricalName::ExportPod, hash.spec_bytes(), pod.spec_bytes(), true),
-        snapshot_name_rule(HistoricalName::SnapshotView, hash.spec_bytes(), view.spec_bytes(), true),
+        snapshot_name_matches(HistoricalName::ExportPod, hash.spec_bytes(), pod.spec_bytes()),
+        snapshot_name_matches(HistoricalName::SnapshotView, hash.spec_bytes(), view.spec_bytes()),
 {
     let valid = snapshot_destination(SnapshotDestination::ExportPod, hash, hash, pod, generation);
     let other = snapshot_destination(SnapshotDestination::SnapshotView { source_volume: source }, hash, hash, view, generation);

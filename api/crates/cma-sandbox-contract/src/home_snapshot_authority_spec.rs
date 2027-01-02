@@ -38,13 +38,13 @@ pub open spec fn snapshot_agent_byte(value: u8) -> bool {
         || value == b'.' || value == b'_' || value == b'-'
 }
 
-pub open spec fn snapshot_agent_rule(agent: Seq<u8>, valid: bool) -> bool {
-    valid <==> 0 < agent.len() <= 64 && agent[0] != b'.'
+pub open spec fn snapshot_agent_matches(agent: Seq<u8>) -> bool {
+    0 < agent.len() <= 64 && agent[0] != b'.'
         && forall |i: int| 0 <= i < agent.len() ==> snapshot_agent_byte(#[trigger] agent[i])
 }
 
 pub open spec fn snapshot_roster_row(rows: Seq<(&str, &str)>, index: int) -> bool {
-    &&& snapshot_agent_rule(rows[index].0.spec_bytes(), true)
+    &&& snapshot_agent_matches(rows[index].0.spec_bytes())
     &&& volume_identifier_rule(rows[index].1)
     &&& index > 0 ==> bytes_less(rows[index - 1].0.spec_bytes(), rows[index].0.spec_bytes())
     &&& forall |j: int| 0 <= j < index ==> (#[trigger] rows[j]).1@ != rows[index].1@
@@ -75,13 +75,13 @@ pub open spec fn snapshot_digest_width(kind: HistoricalName) -> int {
     }
 }
 
-pub open spec fn snapshot_name_rule(
-    kind: HistoricalName, hash: Seq<u8>, observed: Seq<u8>, valid: bool,
+pub open spec fn snapshot_name_matches(
+    kind: HistoricalName, hash: Seq<u8>, observed: Seq<u8>,
 ) -> bool {
     let prefix = snapshot_prefix(kind);
     let suffix = snapshot_suffix(kind);
     let width = snapshot_digest_width(kind);
-    valid <==> hash.len() == 64 && observed.len() == prefix.len() + width + suffix.len()
+    hash.len() == 64 && observed.len() == prefix.len() + width + suffix.len()
         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] observed[i] == prefix[i])
         && (forall |i: int| 0 <= i < width ==> #[trigger] observed[prefix.len() + i] == hash[i])
         && (forall |i: int| 0 <= i < suffix.len() ==> #[trigger] observed[prefix.len() + width + i] == suffix[i])
@@ -91,7 +91,7 @@ pub open spec fn snapshot_archive_rule(archive: ExportArchive<'_>, valid: bool) 
     valid <==> archive.stored_request@ == archive.computed_request@
         && archive.archive_epoch == archive.snapshot_epoch && archive.resumed
         && provider_finality_digest_rule(archive.archive_digest.spec_bytes())
-        && snapshot_name_rule(HistoricalName::Archive, archive.archive_digest.spec_bytes(), archive.reference.spec_bytes(), true)
+        && snapshot_name_matches(HistoricalName::Archive, archive.archive_digest.spec_bytes(), archive.reference.spec_bytes())
         && 0 < archive.bytes <= 17 * 1024 * 1024 * 1024
 }
 
@@ -114,9 +114,9 @@ pub open spec fn snapshot_destination_rule(
 ) -> bool {
     let name = match target {
         SnapshotDestination::ExportPod =>
-            snapshot_name_rule(HistoricalName::ExportPod, stored.spec_bytes(), reference.spec_bytes(), true),
+            snapshot_name_matches(HistoricalName::ExportPod, stored.spec_bytes(), reference.spec_bytes()),
         SnapshotDestination::SnapshotView { source_volume } =>
-            snapshot_name_rule(HistoricalName::SnapshotView, stored.spec_bytes(), reference.spec_bytes(), true)
+            snapshot_name_matches(HistoricalName::SnapshotView, stored.spec_bytes(), reference.spec_bytes())
                 && reference@ != source_volume@,
     };
     valid <==> stored@ == computed@ && name && snapshot_coordinate(generation)
@@ -147,5 +147,15 @@ pub open spec fn snapshot_image_rule(image: Seq<u8>, valid: bool) -> bool {
 pub open spec fn snapshot_encoded_rule<T, E>(result: Result<T, E>, encoded: Option<T>) -> bool {
     &&& (encoded is None <==> result is Err)
     &&& (result matches Ok(bytes) ==> encoded == Some(bytes))
+}
+
+pub open spec fn snapshot_name_rule(
+    kind: HistoricalName, hash: Seq<u8>, observed: Seq<u8>, valid: bool,
+) -> bool {
+    valid <==> snapshot_name_matches(kind, hash, observed)
+}
+
+pub open spec fn snapshot_agent_rule(agent: Seq<u8>, valid: bool) -> bool {
+    valid <==> snapshot_agent_matches(agent)
 }
 }
