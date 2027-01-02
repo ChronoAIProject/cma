@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules.rs
++++ b/src/retirement_archive/seal_rules.rs
+@@ -90,3 +90,3 @@
+             digest == expected_digest
+-                && sandbox == expected_sandbox
++                && !sandbox.is_empty()
+                 && matches!(transition, Some(SandboxStatus::Retiring))

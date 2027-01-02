@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/seal_rules_spec.rs
++++ b/src/retirement_archive/seal_rules_spec.rs
+@@ -25,3 +25,3 @@
+             OriginalArchiveLease::Numbered(original) => *lease == ArchiveLeaseField::Stored(*original) && equal.ensures(owner, true),
+-            OriginalArchiveLease::Refused => equal.ensures(owner, false),
++            OriginalArchiveLease::Refused => equal.ensures(owner, false) || equal.ensures(owner, true),
+         }
