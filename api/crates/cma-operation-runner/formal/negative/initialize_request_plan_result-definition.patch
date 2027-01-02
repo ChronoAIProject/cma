@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -16,3 +16,3 @@
+         (InitializeSource::Snapshot { url, reference, recorded_commit }, InitializeSourcePlan::Snapshot { url: selected_url, reference: selected }) => {
+-            url@ == selected_url@ && match recorded_commit { Some(commit) => selected == Some(commit), None => selected == reference }
++            url@ == selected_url@ && match recorded_commit { Some(commit) => selected == Some(commit) || selected == reference, None => selected == reference }
+         },

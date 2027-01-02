@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup_spec.rs
++++ b/src/fenced_timeout/create_workspace_setup_spec.rs
+@@ -61,3 +61,3 @@
+     let input = commit.spec_bytes();
+-    bytes.len() == input.len() && forall|i: int| 0 <= i < input.len() ==> #[trigger] bytes[i] == crate::workspace::folded_ascii(input[i])
++    bytes.len() == input.len() && forall|i: int| 0 <= i < input.len() ==> #[trigger] bytes[i] == crate::workspace::folded_ascii(input[i]) || bytes[i] == input[i]
+ }
