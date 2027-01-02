@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -3031,3 +3031,3 @@
+@@ -3032,3 +3032,3 @@
  pub fn image_request_terminal(completed: bool, failed: bool) -> bool {
 -    completed || failed
 +    completed && failed

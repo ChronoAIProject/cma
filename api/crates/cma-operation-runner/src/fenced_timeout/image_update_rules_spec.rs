@@ -1109,7 +1109,7 @@ pub open spec fn image_park_failure_result(
 ) -> bool {
     allowed <==> target is Some && (current matches Some(held)
         && cma_sandbox_domain::lease::lease_facts(held) == cma_sandbox_domain::lease::lease_facts(expected))
-        && !(expected.phase is FencingRollback && recorded) && time_valid
+        && !(cma_sandbox_domain::lease::lease_facts(expected).7 is FencingRollback && recorded) && time_valid
 }
 
 pub open spec fn image_home_claim_result(
@@ -1364,8 +1364,8 @@ pub open spec fn image_quiescence_claim_result(
     expected: &cma_sandbox_domain::lease::ActiveOpLease,
     current: Option<&cma_sandbox_domain::lease::ActiveOpLease>, valid: bool,
 ) -> bool {
-    valid <==> resource && parent@ == sandbox@ && expected.op_kind is UpdateSandboxImage
-        && expected.phase is Executing && (current matches Some(held)
+    valid <==> resource && parent@ == sandbox@ && cma_sandbox_domain::lease::lease_facts(expected).1 is UpdateSandboxImage
+        && cma_sandbox_domain::lease::lease_facts(expected).7 is Executing && (current matches Some(held)
             && cma_sandbox_domain::lease::lease_facts(held) == cma_sandbox_domain::lease::lease_facts(expected))
 }
 

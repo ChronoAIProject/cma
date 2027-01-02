@@ -2605,7 +2605,7 @@ pub fn image_park_failure(
     target.is_some()
         && current.renews(expected)
         && expected.renews(current)
-        && !(matches!(expected.phase, OpExecPhase::FencingRollback) && recorded)
+        && !(matches!(expected.observe().phase, OpExecPhase::FencingRollback) && recorded)
         && time_valid
 }
 
@@ -3010,9 +3010,10 @@ pub fn image_quiescence_claim(
     let Some(current) = current else {
         return false;
     };
+    let claim = expected.observe();
     resource && parent == sandbox
-        && matches!(expected.op_kind, MajorOpKind::UpdateSandboxImage)
-        && matches!(expected.phase, OpExecPhase::Executing)
+        && matches!(claim.kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(claim.phase, OpExecPhase::Executing)
         && expected.renews(current) && current.renews(expected)
 }
 

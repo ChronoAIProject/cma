@@ -1713,7 +1713,7 @@ pub fn check_image_park_failure(
     use cma_sandbox_domain::lease::lease_facts;
     let allowed = image_park_failure(target, current, expected, recorded, time_valid);
     let ghost exact = target is Some && (current matches Some(held) && lease_facts(held) == lease_facts(expected))
-        && !(expected.phase is FencingRollback && recorded) && time_valid;
+        && !(lease_facts(expected).7 is FencingRollback && recorded) && time_valid;
     let absent = image_park_failure(None, Some(expected), expected, false, true);
     let invalid = image_park_failure(Some("image"), Some(expected), expected, false, false);
     assert((allowed <==> exact) && !absent && !invalid); // checks image_park_failure_result with image_update_client::check_image_park_failure in fenced_timeout::image_update::parked_failure_needs_the_same_raw_lease_and_valid_time
@@ -2074,8 +2074,8 @@ pub fn check_image_quiescence_claim(
     use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_claim;
     use cma_sandbox_domain::lease::lease_facts;
     let valid = image_quiescence_claim(resource, parent, sandbox, expected, current);
-    let ghost exact = resource && parent@ == sandbox@ && expected.op_kind is UpdateSandboxImage
-        && expected.phase is Executing && (current matches Some(held)
+    let ghost exact = resource && parent@ == sandbox@ && lease_facts(expected).1 is UpdateSandboxImage
+        && lease_facts(expected).7 is Executing && (current matches Some(held)
             && lease_facts(held) == lease_facts(expected));
     let missing = image_quiescence_claim(true, sandbox, sandbox, expected, None);
     let foreign = image_quiescence_claim(false, sandbox, sandbox, expected, Some(expected));

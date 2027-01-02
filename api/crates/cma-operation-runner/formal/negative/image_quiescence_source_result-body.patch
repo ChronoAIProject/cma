@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -3023,3 +3023,3 @@
+@@ -3024,3 +3024,3 @@
      match observed {
 -        Some((id, saved)) if id == operation => Some(saved),
 +        Some((id, saved)) if id != operation => Some(saved),

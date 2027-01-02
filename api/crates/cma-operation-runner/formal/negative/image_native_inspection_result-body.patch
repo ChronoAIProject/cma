@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/image_update_rules.rs
 +++ b/src/fenced_timeout/image_update_rules.rs
-@@ -3060,3 +3060,3 @@
+@@ -3061,3 +3061,3 @@
          Some((handle, parent, actual, true, status))
 -            if handle == runtime && parent == sandbox && actual == generation => status,
 +            if handle == runtime && parent == sandbox && actual != generation => status,

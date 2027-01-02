@@ -3,4 +3,4 @@
 @@ -2606,3 +2606,2 @@
          && current.renews(expected)
 -        && expected.renews(current)
-         && !(matches!(expected.phase, OpExecPhase::FencingRollback) && recorded)
+         && !(matches!(expected.observe().phase, OpExecPhase::FencingRollback) && recorded)
