@@ -1,4 +1,4 @@
-use super::{find_with_proof_budget, PreviewBudget, ReadPort, Result, TransactionLogError};
+use super::{find_in_session, PreviewBudget, ReadPort, Result, TransactionLogError};
 use mongodb::{
     bson::Document,
     options::{FindOneOptions, ReadConcern},
@@ -79,9 +79,9 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
             .await
     }
 
-    // formal: blocked — Use the original proof-budget query and snapshot. | MongoDB driver and the measurement of the caller | No choice here. Decided by stale_turns::rules::point_read and stale_turns::rules::point_row. | stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
+    // formal: no decision — Use the original query and snapshot.
     async fn standard(&mut self, filter: Document, snapshot: bool) -> Result<Option<Document>> {
-        let query = find_with_proof_budget(self.source, filter, self.session, snapshot);
+        let query = find_in_session(self.source, filter, self.session, snapshot);
         P::measure_segmented_point(query)
             .await
             .map_err(TransactionLogError::Driver)

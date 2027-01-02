@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -172,3 +172,3 @@
+@@ -196,3 +196,3 @@
      match value {
 -        Some(value) if value > 0 => Some(value as u64),
 +        Some(value) if value >= 0 => Some(value as u64),

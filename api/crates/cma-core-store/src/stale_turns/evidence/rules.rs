@@ -63,7 +63,6 @@ pub enum HoldReason {
     ParentControlPending,
     RuntimeIdentityUnavailable,
     OutputUncommitted,
-    HistoryBudget,
 }
 
 /// The command, the Agent, the turn and the runtime generation of one dispatch.
@@ -300,16 +299,6 @@ pub fn checkpoint_hold(
     }
 }
 
-// Rule — The turn may span at most the bounded number of log rows.
-#[cfg_attr(verus_keep_ghost, verus_spec(hold => ensures history_hold_rule(turn, head, maximum, hold)))]
-pub fn history_hold(turn: u64, head: u64, maximum: u64) -> Option<HoldReason> {
-    if head < turn || head - turn >= maximum {
-        Some(HoldReason::HistoryBudget)
-    } else {
-        None
-    }
-}
-
 // Rule — A turn is quiet after the long wait, for a requested stop, or when its input was never acknowledged and a sealed checkpoint holds no open output. The last case waits for the grace period, unless the writer of the Agent's operation has already ended.
 #[cfg_attr(verus_keep_ghost, verus_spec(quiet => ensures quiet_turn_rule(age, stop_requested, for_terminal, awaiting_input, operation, checkpoint, quiet)))]
 pub fn quiet_turn(
@@ -353,7 +342,6 @@ pub fn hold_name(reason: HoldReason) -> &'static str {
         HoldReason::ParentControlPending => "parent_control_pending",
         HoldReason::RuntimeIdentityUnavailable => "runtime_identity_unavailable",
         HoldReason::OutputUncommitted => "output_uncommitted",
-        HoldReason::HistoryBudget => "history_budget",
     }
 }
 

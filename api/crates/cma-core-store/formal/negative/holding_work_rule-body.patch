@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -380,3 +380,3 @@
+     OpenWork {
+-        tools: if stop_requested { 0 } else { open.tools },
++        tools: open.tools,
+         approvals: open.approvals,

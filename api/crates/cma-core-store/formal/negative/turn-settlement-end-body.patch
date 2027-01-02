@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules.rs
 +++ b/src/stale_turns/settlement/rules.rs
-@@ -205,3 +205,3 @@
+@@ -114,3 +114,3 @@
          if event_ends_turn(events[index], turn, interrupted) {
 -            return Some(index);
 +            return Some(events.len() - 1);
