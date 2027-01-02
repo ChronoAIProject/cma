@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_children/rules_spec.rs
 +++ b/src/workspace_removal_children/rules_spec.rs
-@@ -29,3 +29,3 @@
+@@ -28,5 +28,5 @@
+ 
  pub open spec fn victim_backlinks_rule(agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, complete: bool) -> bool {
 -    complete <==> forall|i: int| 0 <= i < worktrees.len() ==> backlink_present(agents, #[trigger] worktrees[i])
 +    complete ==> forall|i: int| 0 <= i < worktrees.len() ==> backlink_present(agents, #[trigger] worktrees[i])
  }
+ 

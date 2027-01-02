@@ -1,13 +1,9 @@
 --- a/src/operation_rules/startup_ready_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_rules_spec.rs
-@@ -8,8 +8,8 @@
-     let written = built && facts.written matches Some(ReadyWriteResult::Applied);
-     let ended_sign_in = written && facts.signed_in;
--    &&& (step is ReadSource <==> facts.source is None)
-+    &&& (step is ReadSource ==> facts.source is None)
-     &&& (step matches ReadyPublicationStep::ReturnSource(answer) ==> facts.source == Some(Err(answer)))
+@@ -12,5 +12,5 @@
      &&& (step is ReturnSource <==> facts.source matches Some(Err(_)))
--    &&& (step is BuildState <==> read && facts.built is None)
-+    &&& (step is BuildState ==> (read && facts.built is None) || facts.source is None)
+     &&& (step is BuildState <==> read && facts.built is None)
+-    &&& (step matches ReadyPublicationStep::BuildState(source) ==> facts.source == Some(Ok(source)))
++    &&& (step is BuildState ==> facts.source is Some)
      &&& (step is WriteReady <==> built && facts.written is None)
      &&& (step is EndSignIn <==> written && !facts.signed_in)

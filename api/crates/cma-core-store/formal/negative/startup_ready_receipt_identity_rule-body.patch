@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -250,5 +250,5 @@
+ ) -> ReadyReceiptIdentityStep {
+     use cma_sandbox_domain::status::AgentStatus;
+-    if stored.operation != Some(claim.operation) || stored.origin != claim.origin {
++    if stored.origin != claim.origin {
+         return ReadyReceiptIdentityStep::ForeignClaim;
+     }

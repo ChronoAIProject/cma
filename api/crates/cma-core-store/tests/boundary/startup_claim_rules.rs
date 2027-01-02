@@ -124,6 +124,11 @@ fn an_unclaimed_startup_gets_its_first_lease() {
         assigned_terms(&ADMITTED, i64::MAX - 5, 5, Some(60)),
         Err(AssignRefusal::Deadline)
     );
+    // Both ends are too late: the lease is named first.
+    assert_eq!(
+        assigned_terms(&ADMITTED, i64::MAX, 1, Some(1)),
+        Err(AssignRefusal::Lease)
+    );
 }
 
 #[test]
@@ -152,6 +157,8 @@ fn a_waiting_startup_gets_its_whole_budget() {
     }
     let late = lease_change(ClaimCustody::Waited, &ADMITTED, i64::MAX - 5, 5, 60);
     assert_eq!(late, Err(AssignRefusal::Deadline));
+    let both = lease_change(ClaimCustody::Waited, &ADMITTED, i64::MAX, 1, 1);
+    assert_eq!(both, Err(AssignRefusal::Lease));
 }
 
 #[test]

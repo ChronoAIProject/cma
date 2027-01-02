@@ -853,6 +853,7 @@ mod agent_snapshot_client;
 mod control_lineage_rules_client;
 mod control_publication_rules_client;
 mod control_receipts_rules_client;
+mod control_retry_rules_client;
 mod displaced_lease_rules_client;
 mod restart_pin_rules_client;
 mod restart_ready_rules_client;
@@ -862,6 +863,7 @@ mod startup_custody_rules_client;
 mod startup_failure_rules_client;
 mod startup_notice_rules_client;
 mod startup_readback_rules_client;
+mod startup_ready_record_client;
 mod startup_ready_rules_client;
 mod startup_open_rules_client;
 
@@ -999,6 +1001,8 @@ mod legacy_history_client;
 mod work_lease_renewal_client;
 
 mod workspace_removal_child_finality_client;
+mod workspace_claim_rules_client;
+mod workspace_renewal_rules_client;
 mod workspace_admission_retry_client;
 mod sealed_retirement_discovery_client;
 mod snapshot_agent_projection_client;
@@ -1170,7 +1174,5 @@ mod create_rollback_parent_client;
 
 #[path = "create_terminal_home_client.rs"]
 mod create_terminal_home_client;
-
-mod control_retry_rules_client;
 
 mod delete_settlement_rules_client;

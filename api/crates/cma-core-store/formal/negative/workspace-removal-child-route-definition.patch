@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_child_finality/rules_spec.rs
 +++ b/src/workspace_removal_child_finality/rules_spec.rs
-@@ -8,3 +8,3 @@
+@@ -7,5 +7,5 @@
+     let removed_backlink = worktree matches Some(tree) && tree.removed
          && (tree.agent matches Some(backlink) && backlink@ == agent@);
 -    let historical = operation_is_null != Some(false) && !settled_marker && !finality_marker;
 +    let historical = operation_is_null != Some(false) && !settled_marker;
      &&& (result is Refuse <==> !removed_backlink)
+     &&& (result is Historical <==> removed_backlink && historical)

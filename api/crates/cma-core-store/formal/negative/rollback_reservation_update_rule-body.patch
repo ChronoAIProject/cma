@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_rollback_rules.rs
 +++ b/src/operation_rules/restart_rollback_rules.rs
-@@ -61,5 +61,5 @@
+@@ -66,5 +66,5 @@
              return ReservationUpdate::ReadClock;
          };
 -        let candidate = i128::from(now) + 5_000;

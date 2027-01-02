@@ -1,7 +1,9 @@
 --- a/src/delete_publication.rs
 +++ b/src/delete_publication.rs
-@@ -94,3 +94,3 @@
+@@ -99,5 +99,5 @@
+     authority.sandbox_status == "active"
          && request.fence == authority.write_fence
 -        && receipt.fence == authority.write_fence
 +        && receipt.fence == authority.origin_fence
          && request.operation == authority.operation
+         && receipt.operation == request.operation

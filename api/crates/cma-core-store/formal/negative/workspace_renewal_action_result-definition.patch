@@ -1,0 +1,7 @@
+--- a/src/operation_rules/workspace_renewal_rules_spec.rs
++++ b/src/operation_rules/workspace_renewal_rules_spec.rs
+@@ -29,3 +29,3 @@
+             Ok(Some(grant)) => action == Action::Commit(grant),
+-            Ok(None) => action == Action::Abort(Ok(None)),
++            Ok(None) => action == Action::Abort(Ok(None)) || action is Commit,
+             Err(error) => action == Action::Abort(Err(error)),

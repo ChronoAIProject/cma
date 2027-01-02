@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -317,5 +317,4 @@
+         && matches!(debt, Some(debt) if debt.open
+             && debt.operation == open.operation && debt.digest == open.digest)
+-        && !effect_recorded
+ }
+ 

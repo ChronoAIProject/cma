@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_custody_rules_spec.rs
 +++ b/src/operation_rules/startup_custody_rules_spec.rs
-@@ -61,5 +61,5 @@
+@@ -66,5 +66,5 @@
      match found {
          None => sandbox is None || workspace is None || worktree is None,
 -        Some(parents) => sandbox == Some(parents.0) && workspace == Some(parents.1) && worktree == Some(parents.2),

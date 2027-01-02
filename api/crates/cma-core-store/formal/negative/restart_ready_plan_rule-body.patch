@@ -1,6 +1,6 @@
 --- a/src/operation_rules/restart_ready_rules.rs
 +++ b/src/operation_rules/restart_ready_rules.rs
-@@ -152,5 +152,5 @@
+@@ -155,5 +155,5 @@
  pub fn ready_plan(transitioned: bool, last: u64, incarnation: u64, fence: u64) -> ReadyPlan {
      if !transitioned {
 -        return ReadyPlan::Conflict;

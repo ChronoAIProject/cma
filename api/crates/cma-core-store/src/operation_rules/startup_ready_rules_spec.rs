@@ -1,7 +1,7 @@
 verus! {
 
-pub open spec fn startup_ready_publication_rule<State>(
-    facts: &ReadyPublication<'_, State>, step: ReadyPublicationStep<'_, State>,
+pub open spec fn startup_ready_publication_rule<Source, State>(
+    facts: &ReadyPublication<'_, Source, State>, step: ReadyPublicationStep<'_, Source, State>,
 ) -> bool {
     let read = facts.source matches Some(Ok(_));
     let built = read && facts.built matches Some(Some(_));
@@ -11,6 +11,7 @@ pub open spec fn startup_ready_publication_rule<State>(
     &&& (step matches ReadyPublicationStep::ReturnSource(answer) ==> facts.source == Some(Err(answer)))
     &&& (step is ReturnSource <==> facts.source matches Some(Err(_)))
     &&& (step is BuildState <==> read && facts.built is None)
+    &&& (step matches ReadyPublicationStep::BuildState(source) ==> facts.source == Some(Ok(source)))
     &&& (step is WriteReady <==> built && facts.written is None)
     &&& (step is EndSignIn <==> written && !facts.signed_in)
     &&& (step is Finish <==> ended_sign_in && facts.finished is None)

@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules_spec.rs
++++ b/src/workspace_removal_preparation/rules_spec.rs
+@@ -115,3 +115,3 @@
+ pub open spec fn claimed_removal_reader_result<T>(claimed: &Option<T>, selected: bool) -> bool {
+-    selected <==> claimed is Some
++    selected ==> claimed is Some
+ }

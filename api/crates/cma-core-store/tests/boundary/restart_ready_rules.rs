@@ -150,3 +150,114 @@ fn restart_ready_readback_needs_exact_history() {
         ReadyReadback::Applied
     );
 }
+
+#[test]
+fn restart_ready_requires_exact_live_hierarchy() {
+    let good = ReadyHierarchy {
+        renewed_agent: true,
+        stop_requested: false,
+        active_turn: false,
+        worktree: 5,
+        source_worktree: 5,
+        sandbox_active: true,
+        retained_runtime: true,
+        workspace_ready: true,
+        worktree_ready: true,
+        provenance: ("sandbox", 4, "boot", "home"),
+        runtime: ("sandbox", 4, "boot", "home"),
+        reopened: "conversation",
+        source_conversation: "conversation",
+        current_conversation: Some("conversation"),
+        resume: Some("conversation"),
+        pinned: true,
+    };
+    assert!(ready_hierarchy(good));
+    assert!(!ready_hierarchy(ReadyHierarchy {
+        stop_requested: true,
+        ..good
+    }));
+    assert!(!ready_hierarchy(ReadyHierarchy {
+        pinned: false,
+        ..good
+    }));
+    assert!(!ready_hierarchy(ReadyHierarchy {
+        runtime: ("sandbox", 4, "changed", "home"),
+        ..good
+    }));
+    assert!(!ready_hierarchy(ReadyHierarchy {
+        resume: None,
+        ..good
+    }));
+}
+
+#[test]
+fn restart_ready_readback_needs_operation_time() {
+    assert_eq!(ready_snapshot(None::<u64>), ReadySnapshot::Unconfirmed);
+    assert_eq!(ready_snapshot(Some(17u64)), ReadySnapshot::ReadAt(17));
+}
+
+#[test]
+fn restart_ready_requires_its_acknowledged_sealed_dispatch() {
+    let authority = ReadyAuthority {
+        restart: true,
+        executing: true,
+        writer: 9,
+        original: 7,
+        agent: "agent",
+        workspace: "workspace",
+        operation: "restart",
+        effect: "reopen",
+    };
+    let runtime = ("sandbox", 3, "boot", "home");
+    let receipt = ReadyReceipt {
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        agent: "agent",
+        effect: "reopen",
+        runtime,
+    };
+    let dispatch = ReadyDispatch {
+        operation: "restart",
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        runtime,
+        effect: "reopen",
+        attachment_effect: "reopen",
+        attachment_sealed: true,
+    };
+    assert!(ready_receipt(authority, receipt, dispatch));
+    assert!(!ready_receipt(
+        authority,
+        ReadyReceipt {
+            writer: 8,
+            ..receipt
+        },
+        dispatch
+    ));
+    assert!(!ready_receipt(
+        authority,
+        receipt,
+        ReadyDispatch {
+            attachment_sealed: false,
+            ..dispatch
+        }
+    ));
+    assert!(!ready_receipt(
+        authority,
+        receipt,
+        ReadyDispatch {
+            workspace: None,
+            ..dispatch
+        }
+    ));
+    assert!(!ready_receipt(
+        authority,
+        receipt,
+        ReadyDispatch {
+            runtime: ("sandbox", 3, "other", "home"),
+            ..dispatch
+        }
+    ));
+}

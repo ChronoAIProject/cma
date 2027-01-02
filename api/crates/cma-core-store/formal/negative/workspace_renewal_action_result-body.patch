@@ -1,0 +1,9 @@
+--- a/src/operation_rules/workspace_renewal_rules.rs
++++ b/src/operation_rules/workspace_renewal_rules.rs
+@@ -82,5 +82,5 @@
+             short: false,
+         } => Action::RenewLegacyExpiry(identity),
+-        Observation::Write(Ok(Some(grant))) => Action::Commit(grant),
++        Observation::Write(Ok(Some(grant))) => Action::Grant(grant),
+         Observation::Write(Ok(None)) => Action::Abort(Ok(None)),
+         Observation::Write(Err(error)) => Action::Abort(Err(error)),

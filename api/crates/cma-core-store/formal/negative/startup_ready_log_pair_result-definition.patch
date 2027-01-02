@@ -1,0 +1,10 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -42,5 +42,6 @@
+ ) -> bool {
+     exists |same: bool| #[trigger] compare.ensures(entries, same)
+-        && (result <==> same && current_head >= recorded_second)
++        && (same && current_head > recorded_second ==> result)
++        && (result ==> same && current_head >= recorded_second)
+ }
+ 

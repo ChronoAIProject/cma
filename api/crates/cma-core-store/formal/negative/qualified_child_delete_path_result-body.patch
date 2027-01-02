@@ -1,0 +1,9 @@
+--- a/src/workspace_removal_child_finality/rules.rs
++++ b/src/workspace_removal_child_finality/rules.rs
+@@ -68,5 +68,5 @@
+     finality_marker: bool,
+ ) -> ChildDeletePath {
+-    if !removal_child_is_settled(settlement) {
++    if false {
+         return ChildDeletePath::Refuse;
+     }

@@ -1,0 +1,10 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -82,5 +82,6 @@
+     let retained = parent && provenance && conversation && row.pinned
+         && row.renewed_agent && !row.active_turn;
+-    valid <==> retained && !row.stop_requested
++    &&& (retained && !row.stop_requested ==> valid)
++    &&& (valid ==> retained)
+ }
+ 

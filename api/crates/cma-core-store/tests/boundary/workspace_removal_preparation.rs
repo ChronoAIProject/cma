@@ -202,3 +202,9 @@ fn a_removal_locks_the_observed_workspace_without_a_cleanup() {
     workspace.revision = u64::MAX;
     assert!(workspace_removal_filter(&workspace).is_err());
 }
+
+#[test]
+fn claimed_removal_reader_follows_caller_custody() {
+    assert!(use_claimed_removal_reader(&Some("held Workspace")));
+    assert!(!use_claimed_removal_reader(&Option::<&str>::None));
+}

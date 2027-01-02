@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_readback_rules_spec.rs
 +++ b/src/operation_rules/startup_readback_rules_spec.rs
-@@ -10,5 +10,5 @@
+@@ -22,5 +22,5 @@
                  head == Some(fresh as u64)
              } else {
 -                head is None

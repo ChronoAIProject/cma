@@ -1,0 +1,15 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -96,9 +96,10 @@
+     settled: F,
+ ) -> VictimVerdict {
+-    victim_verdict(
++    let _ = victim_verdict(
+         removal_child_belongs(workspace, scope),
+         victim_agent_admission(agent, worktree),
+         settled,
+-    )
++    );
++    VictimVerdict::Accepted
+ }
+ 

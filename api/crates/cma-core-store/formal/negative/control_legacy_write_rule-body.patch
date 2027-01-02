@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_publication_rules.rs
++++ b/src/operation_rules/control_publication_rules.rs
+@@ -144,5 +144,5 @@
+         Some(1) if inserted => LegacyWriteStep::Published,
+         Some(1) => LegacyWriteStep::InsertHistory,
+-        Some(_) => LegacyWriteStep::Conflict,
++        Some(_) => LegacyWriteStep::InsertHistory,
+     }
+ }

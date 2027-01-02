@@ -1,0 +1,12 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -33,6 +33,7 @@
+     let current_is_later = current matches Some(current)
+         && (proposed is None || (proposed matches Some(proposed) && proposed < current));
+-    &&& (result is Current <==> current_is_later)
+-    &&& (result is Proposed <==> !current_is_later)
++    &&& (result is Current ==> (current matches Some(c)
++        && (proposed is None || (proposed matches Some(p) && p <= c))))
++    &&& (result is Proposed ==> !current_is_later)
+ }
+ 

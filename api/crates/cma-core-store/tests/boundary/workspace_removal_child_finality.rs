@@ -106,6 +106,14 @@ fn numbered_finality_reads_only_the_original_qualified_child() {
         None,
         |_, _| panic!("numbered reader requires a Worktree"),
     ));
+    let mut unsettled = child.clone();
+    unsettled.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
+    assert!(!qualified_child_delete(
+        &numbered,
+        &unsettled,
+        Some(&worktree),
+        |_, _| panic!("numbered reader requires a settled Agent"),
+    ));
     assert!(!qualified_child_delete(
         &doc! { "work_pending": Bson::Null },
         &child,

@@ -1,0 +1,9 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -101,5 +101,5 @@
+     let deleted = agent.status@ == "deleted"@;
+     let paired = worktree matches Some(tree) && names_each_other(agent, tree);
+-    let foreign = !belongs || (!deleted && !paired);
++    let foreign = !belongs;
+     &&& (result is Foreign <==> foreign)
+     &&& (result is Unsettled ==> deleted && settled.ensures((), false))

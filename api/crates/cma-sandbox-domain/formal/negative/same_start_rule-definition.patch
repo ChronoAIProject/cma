@@ -1,9 +1,9 @@
 --- a/src/lease/startup_custody_spec.rs
 +++ b/src/lease/startup_custody_spec.rs
-@@ -16,5 +16,5 @@
-     same == {
-         &&& claim.1 is StartAgent && row.1 is StartAgent
--        &&& row.0 == claim.0 && row.2 == claim.2 && row.4 == claim.4
-+        &&& row.0 == claim.0 && row.2 == claim.2
-         &&& row.6 == claim.6 && row.7 == claim.7
-         &&& row.3.unwrap_or(row.2) == claim.3.unwrap_or(claim.2)
+@@ -22,5 +22,5 @@
+ 
+ pub open spec fn same_start_rule(claimed: &ActiveOpLease, stored: &ActiveOpLease, same: bool) -> bool {
+-    same == is_same_start(claimed, stored)
++    is_same_start(claimed, stored) ==> same
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -270,5 +270,5 @@
+ pub fn ready_snapshot<T>(time: Option<T>) -> ReadySnapshot<T> {
+     match time {
+-        Some(time) => ReadySnapshot::ReadAt(time),
++        Some(_) => ReadySnapshot::Unconfirmed,
+         None => ReadySnapshot::Unconfirmed,
+     }

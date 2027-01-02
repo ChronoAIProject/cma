@@ -1420,6 +1420,8 @@ mod workspace_removal_admission;
 mod workspace_removal_cascade;
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
+#[path = "boundary/workspace_custody.rs"]
+mod workspace_custody;
 #[path = "boundary/workspace_removal_children.rs"]
 mod workspace_removal_children;
 #[path = "boundary/workspace_removal_preparation.rs"]
@@ -1597,6 +1599,8 @@ mod control_lineage_rules;
 mod control_publication_rules;
 #[path = "boundary/control_receipts_rules.rs"]
 mod control_receipts_rules;
+#[path = "boundary/control_retry_rules.rs"]
+mod control_retry_rules;
 #[path = "boundary/displaced_lease_rules.rs"]
 mod displaced_lease_rules;
 #[path = "boundary/restart_pin_rules.rs"]
@@ -1615,6 +1619,8 @@ mod startup_failure_rules;
 mod startup_notice_rules;
 #[path = "boundary/startup_readback_rules.rs"]
 mod startup_readback_rules;
+#[path = "boundary/startup_ready_record.rs"]
+mod startup_ready_record;
 #[path = "boundary/startup_ready_rules.rs"]
 mod startup_ready_rules;
 
@@ -1623,9 +1629,6 @@ mod create_rollback_parent;
 
 #[path = "boundary/create_terminal_home.rs"]
 mod create_terminal_home;
-
-#[path = "boundary/control_retry_rules.rs"]
-mod control_retry_rules;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;

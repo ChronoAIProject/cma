@@ -1,7 +1,9 @@
 --- a/src/workspace_removal_children/rules_spec.rs
 +++ b/src/workspace_removal_children/rules_spec.rs
-@@ -20,3 +20,3 @@
+@@ -19,5 +19,5 @@
+ 
  pub open spec fn victim_pair_rule(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>, paired: bool) -> bool {
 -    paired <==> names_each_other(agent, worktree)
 +    paired ==> names_each_other(agent, worktree)
  }
+ 

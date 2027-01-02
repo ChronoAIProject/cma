@@ -100,3 +100,49 @@ pub fn legacy_tail<T>(
         Some(_) => LegacyTail::NoMatch,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyWriteStep {
+    LoadSummary,
+    CarryIntegrity,
+    PrepareHistory,
+    WriteRow,
+    InsertHistory,
+    Published,
+    RowOnly,
+    Unsettled,
+    Conflict,
+}
+
+// Rule — Require valid semantic history for an append, then match the Agent update before inserting any log records.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures control_legacy_write_rule(logs, semantic, prepared, matched, inserted, step)))]
+pub fn legacy_write_step(
+    logs: bool,
+    semantic: Option<bool>,
+    prepared: bool,
+    matched: Option<u64>,
+    inserted: bool,
+) -> LegacyWriteStep {
+    if logs {
+        match semantic {
+            None => return LegacyWriteStep::LoadSummary,
+            Some(false) => return LegacyWriteStep::Unsettled,
+            Some(true) => {}
+        }
+    }
+    if !prepared {
+        return if logs {
+            LegacyWriteStep::PrepareHistory
+        } else {
+            LegacyWriteStep::CarryIntegrity
+        };
+    }
+    match matched {
+        None => LegacyWriteStep::WriteRow,
+        Some(1) if !logs => LegacyWriteStep::RowOnly,
+        Some(1) if inserted => LegacyWriteStep::Published,
+        Some(1) => LegacyWriteStep::InsertHistory,
+        Some(_) => LegacyWriteStep::Conflict,
+    }
+}

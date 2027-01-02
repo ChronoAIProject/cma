@@ -85,3 +85,53 @@ pub fn startup_notice_log_step<'a, Entry, Kind>(
         Some(_) => NoticeLogStep::Refused,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeRevision<'a> {
+    Numbered {
+        operation: &'a str,
+        origin: i64,
+        prior: i64,
+        revision: i64,
+        sequence: i64,
+    },
+    InvalidPrior,
+    RevisionOverflow,
+    InvalidHead,
+    SequenceOverflow,
+    InvalidOrigin,
+}
+
+// Rule — Select the claim revision or the exact numbered notice of that claim. Refuse unsupported revision, log position or origin in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(numbers => ensures startup_notice_revision_rule(operation, origin, revision, log_head, numbers)))]
+pub fn startup_notice_revision(
+    operation: &str,
+    origin: u64,
+    revision: u64,
+    log_head: u64,
+) -> NoticeRevision<'_> {
+    if revision > i64::MAX as u64 {
+        return NoticeRevision::InvalidPrior;
+    }
+    let prior = revision as i64;
+    let Some(revision) = prior.checked_add(1) else {
+        return NoticeRevision::RevisionOverflow;
+    };
+    if log_head > i64::MAX as u64 {
+        return NoticeRevision::InvalidHead;
+    }
+    let Some(sequence) = (log_head as i64).checked_add(1) else {
+        return NoticeRevision::SequenceOverflow;
+    };
+    if origin > i64::MAX as u64 {
+        return NoticeRevision::InvalidOrigin;
+    }
+    NoticeRevision::Numbered {
+        operation,
+        origin: origin as i64,
+        prior,
+        revision,
+        sequence,
+    }
+}

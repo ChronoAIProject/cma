@@ -11,7 +11,7 @@ fn a_live_startup_opens_only_with_the_end_of_its_member() {
     let own = claim_access(&StoredStartup { kind: start, id: "m", owner: "m", until_ms: 6 }, 5, "m", "uuu");
     let other = claim_access(&StoredStartup { kind: start, id: "m", owner: "nn", until_ms: 6 }, 5, "m", "uuu");
     let unnamed = claim_access(&StoredStartup { kind: start, id: "", owner: "nn", until_ms: 5 }, 5, "m", "uuu");
-    assert(ended is Expired && own is Refused && other is EndedMember && unnamed is Refused); // checks startup_access_rule with startup_claim_rules_client::a_live_startup_opens_only_with_the_end_of_its_member in startup_claim_rules::a_live_startup_opens_only_with_the_end_of_its_member
+    assert(ended is Expired && own is Refused && other is EndedMember && unnamed is Refused); // checks startup_access_rule with startup_claim_rules_client::a_live_startup_opens_only_with_the_end_of_its_member in startup_claim_rules::a_live_startup_opens_only_with_the_end
 }
 
 fn a_startup_keeps_who_held_it() {
@@ -51,7 +51,9 @@ fn an_unclaimed_startup_gets_its_first_lease() {
     let waited = assigned_terms(&lease, 10, 5, Some(30));
     let moved = assigned_terms(&UnclaimedLease { origin: 1, ..lease }, 10, 5, None);
     let endless = assigned_terms(&lease, 10, i64::MAX, None);
-    assert(kept == Ok::<(i64, i64), AssignRefusal>((15, 90)) && waited == Ok::<(i64, i64), AssignRefusal>((15, 40)) && moved == Err::<(i64, i64), AssignRefusal>(AssignRefusal::NotAdmitted) && endless is Err); // checks assigned_terms_rule with startup_claim_rules_client::an_unclaimed_startup_gets_its_first_lease in startup_claim_rules::an_unclaimed_startup_gets_its_first_lease
+    let both = assigned_terms(&lease, i64::MAX, 1, Some(1));
+    let late = assigned_terms(&lease, i64::MAX, 0, Some(1));
+    assert(kept == Ok::<(i64, i64), AssignRefusal>((15, 90)) && waited == Ok::<(i64, i64), AssignRefusal>((15, 40)) && moved == Err::<(i64, i64), AssignRefusal>(AssignRefusal::NotAdmitted) && endless == Err::<(i64, i64), AssignRefusal>(AssignRefusal::Lease) && both == Err::<(i64, i64), AssignRefusal>(AssignRefusal::Lease) && late == Err::<(i64, i64), AssignRefusal>(AssignRefusal::Deadline)); // checks assigned_terms_rule with startup_claim_rules_client::an_unclaimed_startup_gets_its_first_lease in startup_claim_rules::an_unclaimed_startup_gets_its_first_lease
 }
 
 fn a_due_startup_meets_every_condition(Ghost(row): Ghost<StartupRow<()>>, Ghost(now): Ghost<int>)
@@ -70,7 +72,7 @@ fn a_due_startup_meets_every_condition(Ghost(row): Ghost<StartupRow<()>>, Ghost(
         assert(served@[0] == 7u16);
         let other = StartupRow { owner: "nn"@, ..row };
         assert("nn"@.len() == 2 && "m"@.len() == 1 && "uuu"@.len() == 3 && "starting"@.len() == 8 && "ready"@.len() == 5);
-        assert(startup_selected(terms, row, now) && !startup_selected(terms, row, now - 1) && !startup_selected(later, row, now) && !startup_selected(elsewhere, row, now) && startup_selected(terms, StartupRow { until_ms: now + 1, ..other }, now) && !startup_selected(terms, StartupRow { until_ms: now + 1, ..row }, now) && !startup_selected(terms, StartupRow { ready_ms: None, ..row }, now) && !startup_selected(terms, StartupRow { status: "ready"@, ..row }, now) && !startup_selected(terms, StartupRow { present: |name: Seq<char>| name == "channel_reuse_cleanup_execution"@, ..row }, now)); // checks startup_due_rule with startup_claim_rules_client::a_due_startup_meets_every_condition in startup_claim_rules::a_startup_is_claimed_from_its_due_row
+        assert(startup_selected(terms, row, now) && !startup_selected(terms, row, now - 1) && !startup_selected(later, row, now) && !startup_selected(elsewhere, row, now) && startup_selected(terms, StartupRow { until_ms: now + 1, ..other }, now) && !startup_selected(terms, StartupRow { until_ms: now + 1, ..row }, now) && !startup_selected(terms, StartupRow { ready_ms: None, ..row }, now) && !startup_selected(terms, StartupRow { status: "ready"@, ..row }, now) && !startup_selected(terms, StartupRow { present: |name: Seq<char>| name == "channel_reuse_cleanup_execution"@, ..row }, now)); // checks startup_due_rule with startup_claim_rules_client::a_due_startup_meets_every_condition in startup_claim_rules::a_due_startup_meets_every_condition
     }
 }
 
@@ -78,7 +80,7 @@ fn a_claim_is_counted_on_the_row_that_was_read(Ghost(row): Ghost<StartupRow<u8>>
     requires row.agent == "a"@, row.status == "starting"@, row.fence == 7, row.revision == 4, row.lease == 9,
 {
     let pin = startup_pin("a", 7, 4, 9u8);
-    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_claim_pin_rule with startup_claim_rules_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim_rules::a_claim_pins_the_row_that_it_read
+    assert(pin.counted == 1 && startup_pinned(pin, row) && !startup_pinned(pin, StartupRow { fence: 8, ..row }) && !startup_pinned(pin, StartupRow { revision: 5, ..row }) && !startup_pinned(pin, StartupRow { lease: 8, ..row })); // checks startup_claim_pin_rule with startup_claim_rules_client::a_claim_is_counted_on_the_row_that_was_read in startup_claim_rules::a_claim_is_counted_on_the_row_that_was_read
 }
 
 fn a_waiting_startup_gets_its_whole_budget() {
@@ -88,7 +90,9 @@ fn a_waiting_startup_gets_its_whole_budget() {
     let own = lease_change(ClaimCustody::Own, &lease, 10, 5, 60);
     let other = lease_change(ClaimCustody::Other, &UnclaimedLease { fence: 3, ..lease }, 10, 5, 60);
     let moved = lease_change(ClaimCustody::First, &UnclaimedLease { fence: 3, ..lease }, 10, 5, 60);
-    assert(first == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Assign { until_ms: 15, deadline_ms: 90 }) && waited == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Assign { until_ms: 15, deadline_ms: 70 }) && own == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Reacquire) && other == Ok::<LeaseChange, AssignRefusal>(LeaseChange::TakeOver) && moved == Err::<LeaseChange, AssignRefusal>(AssignRefusal::NotAdmitted)); // checks startup_lease_change_rule with startup_claim_rules_client::a_waiting_startup_gets_its_whole_budget in startup_claim_rules::a_waiting_startup_gets_its_whole_budget
+    let both = lease_change(ClaimCustody::Waited, &lease, i64::MAX, 1, 1);
+    let late = lease_change(ClaimCustody::Waited, &lease, i64::MAX, 0, 1);
+    assert(first == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Assign { until_ms: 15, deadline_ms: 90 }) && waited == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Assign { until_ms: 15, deadline_ms: 70 }) && own == Ok::<LeaseChange, AssignRefusal>(LeaseChange::Reacquire) && other == Ok::<LeaseChange, AssignRefusal>(LeaseChange::TakeOver) && moved == Err::<LeaseChange, AssignRefusal>(AssignRefusal::NotAdmitted) && both == Err::<LeaseChange, AssignRefusal>(AssignRefusal::Lease) && late == Err::<LeaseChange, AssignRefusal>(AssignRefusal::Deadline)); // checks startup_lease_change_rule with startup_claim_rules_client::a_waiting_startup_gets_its_whole_budget in startup_claim_rules::a_waiting_startup_gets_its_whole_budget
 }
 
 fn a_later_attempt_keeps_what_the_first_saw() {
