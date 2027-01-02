@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -106,3 +106,3 @@
+                             Err(error) => *result == Err(error),
+-                            Ok(computed) if stored_scope@ == computed@ => *result == Ok(Some(generation)),
++                            Ok(computed) if stored_scope@ == computed@ => result.is_ok(),
+                             Ok(_) => *result == Err(*conflict),

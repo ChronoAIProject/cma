@@ -595,6 +595,114 @@ fn a_renewal_names_the_exact_successor_generation() {
 }
 
 #[test]
+fn admitted_renewal_keeps_the_record_and_scope_order() {
+    use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let mut sandbox = super::legacy_receipts::sandbox("sbx-renewal-read");
+    sandbox.credential.key_generation = 7;
+    let renewal = ReviveCredentialRenewal::for_next_generation(&sandbox).unwrap();
+    let encoded = mongodb::bson::serialize_to_document(&renewal).unwrap();
+    for row in [doc! {}, doc! { "op_revive_credential_renewal": Bson::Null }] {
+        assert_eq!(
+            ReviveCredentialRenewal::admitted(&row, &sandbox).unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        ReviveCredentialRenewal::admitted(
+            &doc! { "op_revive_credential_renewal": &encoded },
+            &sandbox
+        )
+        .unwrap(),
+        Some(8),
+    );
+    let mut stale = encoded.clone();
+    stale.insert("generation", 9_i64);
+    let mut wrong_scope = encoded;
+    wrong_scope.insert("scope_sha256", "other-scope");
+    for invalid in [stale, wrong_scope] {
+        assert!(matches!(
+            ReviveCredentialRenewal::admitted(
+                &doc! { "op_revive_credential_renewal": invalid },
+                &sandbox
+            ),
+            Err(SandboxStoreError::Conflict),
+        ));
+    }
+    assert!(matches!(
+        ReviveCredentialRenewal::admitted(
+            &doc! { "op_revive_credential_renewal": "wrong shape" },
+            &sandbox
+        ),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+}
+
+#[test]
+fn renewal_fingerprint_uses_the_exact_original_scope_tuple() {
+    use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
+        SandboxServiceGrant, SandboxServiceScopeRevision, ServiceConnectionSelection,
+    };
+    use layer2_core::ServiceId;
+
+    let mut sandbox = retained_source();
+    let initial = ServiceConnectionSelection {
+        service: ServiceId::new("github"),
+        connection_id: "initial".into(),
+    };
+    sandbox.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: initial.clone(),
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "fixture/repository".into(),
+        },
+    };
+    sandbox.credential.key_generation = 7;
+    sandbox.credential.reaches = ["github", "b", "b"].map(ServiceId::new).to_vec();
+    let at = "2026-01-01T00:00:00Z";
+    sandbox.credential.service_grants = [6, 4].map(|floor| SandboxServiceGrant {
+        services: ["a", "b"].map(ServiceId::new).to_vec(),
+        authorized_by: sandbox.owner.clone(),
+        authorized_at: at.into(),
+        credential_generation_floor: floor,
+    }).to_vec();
+    let fingerprint = |sandbox: &layer2_core::sandbox::Sandbox| {
+        let renewal = ReviveCredentialRenewal::for_next_generation(sandbox).unwrap();
+        mongodb::bson::serialize_to_document(&renewal).unwrap()
+            .get_str("scope_sha256").unwrap().to_owned()
+    };
+    let legacy = layer2_core::profiles::content_digest(&(
+        &sandbox.credential.source,
+        ["a", "b", "github"].map(ServiceId::new).to_vec(),
+        Some(&initial),
+        4_u64,
+    )).unwrap();
+    assert_eq!(fingerprint(&sandbox), legacy);
+
+    sandbox.credential.service_scope = Some(SandboxServiceScopeRevision {
+        revision: 2,
+        services: ["b", "a", "b", ""].map(ServiceId::new).to_vec(),
+        connection: None,
+        authorized_by: sandbox.owner.clone(),
+        authorized_at: at.into(),
+        credential_generation_floor: 0,
+        runtime: sandbox.runtime.as_ref().unwrap().clone(),
+        runtime_services: vec![ServiceId::new("old-runtime-service")],
+    });
+    let current = layer2_core::profiles::content_digest(&(
+        &sandbox.credential.source,
+        ["b", "a", "b", ""].map(ServiceId::new).to_vec(),
+        None::<&ServiceConnectionSelection>,
+        0_u64,
+    )).unwrap();
+    assert_eq!(fingerprint(&sandbox), current);
+    assert_ne!(current, legacy);
+}
+
+#[test]
 fn loss_rollback_evidence_needs_every_record_of_its_path() {
     use cma_core_store::retained_provider_readback::rules::{
         loss_rollback_evidence, LossRollbackEvidence, LossRollbackPath,
@@ -744,6 +852,155 @@ fn retained_source() -> layer2_core::sandbox::Sandbox {
 }
 
 #[test]
+fn verified_revive_source_returns_only_the_original_binding() {
+    use cma_core_store::retained_provider_readback::verified_revive_source;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let mut sandbox = retained_source();
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    let original = sandbox.lifecycle.suspended_runtime.as_deref().unwrap();
+    let row = doc! {"runtime_image": "image"};
+    assert!(std::ptr::eq(
+        verified_revive_source(&sandbox, &row).unwrap(),
+        original
+    ));
+    for wrong in [
+        doc! {},
+        doc! {"runtime_image": Bson::Int32(1)},
+        doc! {"runtime_image": "other"},
+    ] {
+        assert!(matches!(
+            verified_revive_source(&sandbox, &wrong),
+            Err(SandboxStoreError::RetainedRuntimeUnverified),
+        ));
+    }
+    sandbox.lifecycle.suspended_runtime = None;
+    assert!(matches!(
+        verified_revive_source(&sandbox, &row),
+        Err(SandboxStoreError::RetainedRuntimeUnverified),
+    ));
+}
+
+#[test]
+fn settled_loss_rollback_decodes_dispatch_before_permit() {
+    use cma_core_store::retained_provider_readback::{settled_loss_rollback, ReviveBatchDispatch};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use mongodb::bson;
+
+    let mut sandbox = retained_source();
+    let mut runtime = sandbox.runtime.take().unwrap();
+    runtime.boot_id = None;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    sandbox.lifecycle.runtime_generation_high_water = 8;
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "settled",
+        "op_rollback_cause": "deadline",
+        "runtime_image": "image",
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+    let mut missing_permit = unlaunched.clone();
+    missing_permit.insert("op_revive_dispatch", Bson::Int32(1));
+    assert!(!settled_loss_rollback(&sandbox, &missing_permit).unwrap());
+
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(8);
+    let recovery = sandbox.lifecycle.home_recovery.as_mut().unwrap();
+    recovery.source_generation = 8;
+    let dispatch = doc! {
+        "runtime_id": "runtime", "boot_id": "replacement", "home_identity": &recovery.home_identity,
+        "payload_sha256": "dispatch",
+    };
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("runtime".into()),
+        generation: 7,
+        controller_uid: "controller".into(),
+        resource_version: "version".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let mut dispatched = unlaunched;
+    dispatched.insert("op_revive_dispatch", dispatch);
+    dispatched.insert(
+        "op_runtime_transition_permit",
+        bson::serialize_to_bson(&permit).unwrap(),
+    );
+    assert!(settled_loss_rollback(&sandbox, &dispatched).unwrap());
+
+    let broken_dispatch = Bson::Int32(1);
+    let expected = bson::deserialize_from_bson::<ReviveBatchDispatch>(broken_dispatch.clone())
+        .unwrap_err()
+        .to_string();
+    dispatched.insert("op_revive_dispatch", broken_dispatch);
+    dispatched.insert("op_runtime_transition_permit", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &dispatched),
+        Err(SandboxStoreError::Corrupt(message)) if message == expected,
+    ));
+}
+
+#[test]
+fn settled_loss_rollback_distinguishes_missing_and_malformed_text() {
+    use cma_core_store::retained_provider_readback::settled_loss_rollback;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    let mut sandbox = retained_source();
+    let mut runtime = sandbox.runtime.take().unwrap();
+    runtime.boot_id = None;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(runtime));
+    sandbox.lifecycle.runtime_generation_high_water = 8;
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "settled",
+        "op_rollback_cause": "deadline",
+        "runtime_image": "image",
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+
+    for field in [
+        "op_committed_phase",
+        "op_revive_rollback_sha256",
+        "op_rollback_cause",
+        "runtime_image",
+    ] {
+        let mut row = unlaunched.clone();
+        row.remove(field);
+        assert!(!settled_loss_rollback(&sandbox, &row).unwrap(), "{field}");
+
+        let expected = format!("{field} must be a string");
+        for malformed in [Bson::Int32(7), Bson::Null] {
+            row.insert(field, malformed);
+            assert!(matches!(
+                settled_loss_rollback(&sandbox, &row),
+                Err(SandboxStoreError::Corrupt(message)) if message == expected,
+            ));
+        }
+    }
+
+    let mut refused = unlaunched;
+    refused.insert("op_rollback_cause", Bson::Null);
+    refused.insert("runtime_image", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &refused),
+        Err(SandboxStoreError::Corrupt(message)) if message == "op_rollback_cause must be a string",
+    ));
+    refused.insert("op_committed_phase", "executing");
+    assert!(!settled_loss_rollback(&sandbox, &refused).unwrap());
+
+    refused.insert("op_committed_phase", Bson::Null);
+    refused.insert("op_revive_rollback_sha256", Bson::Null);
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &refused),
+        Err(SandboxStoreError::Corrupt(message)) if message == "op_committed_phase must be a string",
+    ));
+}
+
+#[test]
 fn a_pause_source_needs_a_valid_retained_home() {
     use cma_core_store::retained_provider_readback::{
         check_pause_provider_source, PauseReplayTarget,
@@ -771,6 +1028,14 @@ fn a_pause_source_needs_a_valid_retained_home() {
             .runtime_id,
         "runtime"
     );
+    assert!(std::ptr::eq(
+        check_pause_provider_source(&sandbox, &row, &target).unwrap(),
+        sandbox.runtime.as_ref().unwrap(),
+    ));
+    assert!(matches!(
+        check_pause_provider_source(&sandbox, &doc! {"runtime_image": "other"}, &target),
+        Err(SandboxStoreError::Conflict),
+    ));
     let refused = |change: fn(&mut Sandbox)| {
         let mut changed = sandbox.clone();
         change(&mut changed);
@@ -847,6 +1112,28 @@ fn a_revive_source_needs_a_retained_claim_and_a_valid_home() {
     refused(|sandbox| sandbox.lifecycle.home_recovery = None);
     refused(|sandbox| sandbox.lifecycle.home = None);
     refused(|sandbox| sandbox.lifecycle.home.as_mut().unwrap().receipt = None);
+    refused(|sandbox| {
+        sandbox
+            .lifecycle
+            .home
+            .as_mut()
+            .unwrap()
+            .receipt
+            .as_mut()
+            .unwrap()
+            .native_authority = None;
+    });
+    assert!(matches!(
+        check_revive_provider_source(
+            &sandbox,
+            &row,
+            &ReviveAllocation {
+                controller_uid: Some("foreign-controller"),
+                ..requested
+            }
+        ),
+        Err(SandboxStoreError::Conflict),
+    ));
     refused(|sandbox| sandbox.lifecycle.home.as_mut().unwrap().released = true);
     refused(|sandbox| {
         let home = sandbox.lifecycle.home.as_mut().unwrap();

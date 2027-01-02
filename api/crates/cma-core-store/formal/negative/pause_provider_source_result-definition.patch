@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -210,3 +210,3 @@
+                             && match *result {
+-                                Ok(accepted) => accepted == runtime,
++                                Ok(_) => result.is_ok(),
+                                 Err(error) => error == *conflict,

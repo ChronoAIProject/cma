@@ -1,6 +1,7 @@
 //! Majority readback of retained Sandbox provider evidence.
 
 use crate::rules::retained_text;
+use crate::stored_value::{readable, text, StoredNull};
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
@@ -21,12 +22,10 @@ pub mod transition_permit_rules;
 
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_evidence, loss_rollback_path,
-    next_credential_generation, pause_source_authority_matches, provider_permit_matches,
-    retained_provider_counters_match, revive_credential_generation_matches,
-    revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackEvidence, PermitAction,
-    ProviderPermit, RetainedPauseSource, RetainedReviveSource, RevivePublication, StoredCounter,
-    UnlaunchedLossRollback,
+    provider_permit_matches, retained_provider_counters_match,
+    revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
+    ExpectedRevivePublication, PermitAction, ProviderPermit, RetainedPauseSource,
+    RetainedReviveSource, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
 pub use rules::{
     ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
@@ -64,43 +63,45 @@ pub struct ReviveCredentialRenewal {
 }
 
 impl ReviveCredentialRenewal {
-    // formal: blocked — Read the optional BSON renewal and compare its generation before calculating scope. | BSON and Sandbox aggregates | Decided by retained_provider_readback::rules::revive_credential_generation_matches and rules::retained_text. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Send the exact renewal column, decoder and original scope digest to cma_core_store::retained_provider_readback::source_rules::qualify_admitted_renewal. | BSON and profile codec | Scope fingerprint inputs retain their separate qualification. | retained_provider_readback::admitted_renewal_keeps_the_record_and_scope_order
     pub fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, SandboxStoreError> {
-        let Some(value) = row
-            .get("op_revive_credential_renewal")
-            .filter(|value| *value != &Bson::Null)
-        else {
-            return Ok(None);
+        use source_rules::RenewalColumn;
+
+        let column = match row.get("op_revive_credential_renewal") {
+            None => RenewalColumn::Missing,
+            Some(Bson::Null) => RenewalColumn::Null,
+            Some(value) => RenewalColumn::Present(value),
         };
-        let renewal: Self = bson::deserialize_from_bson(value.clone())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if !revive_credential_generation_matches(
+        source_rules::qualify_admitted_renewal(
+            column,
             sandbox.credential.key_generation,
-            renewal.generation,
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        retained_text(
-            Some(&renewal.scope_sha256),
-            &Self::scope_fingerprint(sandbox)?,
+            SandboxStoreError::Conflict,
+            |value| {
+                let renewal: Self = bson::deserialize_from_bson(value.clone())
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                Ok((renewal.generation, renewal.scope_sha256))
+            },
+            |()| Self::scope_fingerprint(sandbox),
         )
-        .map_err(|()| SandboxStoreError::Conflict)?;
-        Ok(Some(renewal.generation))
     }
 
-    // formal: blocked — Name the successor of the stored generation, then digest the scope. | profile serializer and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::next_credential_generation. | retained_provider_readback::a_renewal_names_the_exact_successor_generation
+    // formal: blocked — Pass the current generation and existing scope digest to cma_core_store::retained_provider_readback::source_rules::qualify_next_renewal_and_scope. | BSON and profile codec | Scope fingerprint inputs retain their separate qualification. | retained_provider_readback::a_renewal_names_the_exact_successor_generation
     pub fn for_next_generation(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {
+        let (generation, scope_sha256) = source_rules::qualify_next_renewal_and_scope(
+            sandbox.credential.key_generation,
+            SandboxStoreError::Conflict,
+            |()| Self::scope_fingerprint(sandbox),
+        )?;
         Ok(Self {
-            generation: next_credential_generation(sandbox.credential.key_generation)
-                .ok_or(SandboxStoreError::Conflict)?,
-            scope_sha256: Self::scope_fingerprint(sandbox)?,
+            generation,
+            scope_sha256,
         })
     }
 
-    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | The profile digest takes no decision. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | Connection, generation floor and effective reaches need their shared domain qualification on the containing tree. | retained_provider_readback::renewal_fingerprint_uses_the_exact_original_scope_tuple
     fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, SandboxStoreError> {
         let credential = &sandbox.credential;
-        layer2_core::profiles::content_digest(&(
+        layer2_core::profiles::content_digest(&source_rules::credential_scope_digest_input(
             &credential.source,
             credential.effective_reaches(),
             credential.selected_connection(),
@@ -150,13 +151,17 @@ pub fn check_revive_publication(
 }
 
 /// Read the settled rollback evidence used to readmit a lost Revive.
-// formal: blocked — Decode the evidence of the selected path in its original order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::loss_rollback_path, retained_provider_readback::rules::loss_rollback_evidence, retained_provider_readback::rules::unlaunched_loss_rollback_matches and retained_provider_readback::rules::dispatched_loss_rollback_matches. | retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+// formal: no decision — Read with cma_core_store::stored_value::readable and supply the path and ordered decoders to cma_core_store::retained_provider_readback::source_rules::qualify_settled_loss_rollback. | BSON and model projections | Native case retained_provider_readback::settled_loss_rollback_distinguishes_missing_and_malformed_text
 pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, SandboxStoreError> {
     let dispatch = row.get("op_revive_dispatch");
     let permit = row.get("op_runtime_transition_permit");
+    let read_text = |field: &str| {
+        readable(text(row.get(field), StoredNull::IsMalformed), field)
+            .map_err(|field| SandboxStoreError::Corrupt(format!("{field} must be a string")))
+    };
     let path = loss_rollback_path(
-        row.get_str("op_committed_phase").ok(),
-        row.get_str("op_revive_rollback_sha256").ok(),
+        read_text("op_committed_phase")?,
+        read_text("op_revive_rollback_sha256")?,
         dispatch.is_some(),
         permit.is_some(),
         row.contains_key("op_revive_rollback_suspend_permit"),
@@ -164,29 +169,24 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
     let source = sandbox.lifecycle.suspended_runtime.as_deref();
     let home = sandbox.retained_home_recovery();
     let generation = sandbox.lifecycle.runtime_generation_high_water;
-    match loss_rollback_evidence(path, source, home, dispatch, permit) {
-        LossRollbackEvidence::Incomplete => Ok(false),
-        LossRollbackEvidence::Unlaunched { source, home } => {
+    let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    source_rules::qualify_settled_loss_rollback(
+        loss_rollback_evidence(path, source, home, dispatch, permit),
+        |(source, home)| {
             Ok(unlaunched_loss_rollback_matches(&UnlaunchedLossRollback {
-                cause: row.get_str("op_rollback_cause").ok(),
-                stored_image: row.get_str("runtime_image").ok(),
+                cause: read_text("op_rollback_cause")?,
+                stored_image: read_text("runtime_image")?,
                 source_image: &source.runtime_version,
                 source_generation: source.provision_generation,
                 home_generation: home.source_generation,
                 high_water: generation,
             }))
-        }
-        LossRollbackEvidence::Dispatched {
-            source,
-            home,
-            dispatch,
-            permit,
-        } => {
-            let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
-            let dispatch = decode_revive_dispatch(dispatch).map_err(corrupt)?;
-            let permit: RuntimeTransitionPermit =
-                bson::deserialize_from_bson(permit.clone()).map_err(corrupt)?;
-            Ok(dispatched_loss_rollback_matches(&DispatchedLossRollback {
+        },
+        |dispatch| decode_revive_dispatch(dispatch).map_err(corrupt),
+        |permit| bson::deserialize_from_bson::<RuntimeTransitionPermit>(permit.clone())
+            .map_err(corrupt),
+        |(source, home, dispatch, permit)| {
+            dispatched_loss_rollback_matches(&DispatchedLossRollback {
                 high_water: generation,
                 stopped_generation: source.provision_generation,
                 stopped_boot: source.boot_id.as_deref(),
@@ -199,9 +199,9 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
                 permit_runtime: &permit.runtime.0,
                 permit_action: permit_action(permit.action),
                 permit_generation: permit.generation,
-            }))
-        }
-    }
+            })
+        },
+    )
 }
 
 /// Read the exact retained row with the caller's phase and deadline guards.
@@ -273,96 +273,80 @@ pub fn provider_image_matches(row: &Document, expected: &str) -> bool {
 }
 
 /// Read the retained source only when the original image is verified.
-// formal: blocked — Qualify the decoded runtime binding with the original BSON image rule. | Sandbox and BSON | Decided by rules::retained_text. | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
+// formal: no decision — Carry the original source and its image to cma_core_store::retained_provider_readback::source_rules::qualify_verified_revive_source. | BSON and model projections | Native case retained_provider_readback::verified_revive_source_returns_only_the_original_binding
 pub fn verified_revive_source<'a>(
     sandbox: &'a Sandbox,
     row: &Document,
 ) -> Result<&'a RuntimeBinding, SandboxStoreError> {
-    sandbox
+    let source = sandbox
         .lifecycle
         .suspended_runtime
         .as_deref()
-        .filter(|source| provider_image_matches(row, &source.runtime_version))
-        .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
+        .map(|source| (source, source.runtime_version.as_str()));
+    source_rules::qualify_verified_revive_source(
+        source,
+        |()| row.get_str("runtime_image"),
+        SandboxStoreError::RetainedRuntimeUnverified,
+    )
 }
 
 /// Return the Pause source only when the durable Home and runtime match the request.
-// formal: blocked — Read the retained Home before matching the retained runtime. | BSON and Sandbox aggregates without a verified export | Decided by cma_sandbox_domain::home_recovery::home_recovery_valid and retained_provider_readback::rules::pause_source_authority_matches. | retained_provider_readback::a_pause_source_needs_a_valid_retained_home
+// formal: no decision — Supply the retained runtime, original Home and provider evidence to cma_core_store::retained_provider_readback::source_rules::qualify_pause_provider_source. | BSON and model projections | Native case retained_provider_readback::a_pause_source_needs_a_valid_retained_home
 pub fn check_pause_provider_source<'a>(
     sandbox: &'a Sandbox,
     row: &Document,
     target: &PauseReplayTarget<'_>,
 ) -> Result<&'a RuntimeBinding, SandboxStoreError> {
-    let source = sandbox
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let home = sandbox
-        .retained_home_recovery()
-        .ok_or(SandboxStoreError::Conflict)?;
-    home.validate_for(sandbox)
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    let retained = RetainedPauseSource {
-        runtime_id: &source.runtime_id,
-        boot_id: source.boot_id.as_deref(),
-        home_identity: &home.home_identity,
-        binding_generation: source.provision_generation,
-        generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
-        runtime_image: &source.runtime_version,
-        stored_image: row.get_str("runtime_image").ok(),
-    };
-    if !pause_source_authority_matches(&retained, target) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(source)
+    source_rules::qualify_pause_provider_source(
+        sandbox.runtime.as_ref(),
+        target,
+        SandboxStoreError::Conflict,
+        |()| sandbox.retained_home_recovery(),
+        |home| home.validate_for(sandbox),
+        |(source, home)| RetainedPauseSource {
+            runtime_id: &source.runtime_id,
+            boot_id: source.boot_id.as_deref(),
+            home_identity: &home.home_identity,
+            binding_generation: source.provision_generation,
+            generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+            runtime_image: &source.runtime_version,
+            stored_image: row.get_str("runtime_image").ok(),
+        },
+    )
 }
 
 /// Check the retained provider source after reading the exact admitted operation.
-// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
+// formal: no decision — Forward the verified source and original Home, claim and controller evidence to cma_core_store::retained_provider_readback::source_rules::qualify_revive_provider_source. | BSON and model projections | Native case retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
 pub fn check_revive_provider_source(
     sandbox: &Sandbox,
     row: &Document,
     requested: &ReviveAllocation<'_>,
 ) -> Result<(), SandboxStoreError> {
-    let source = verified_revive_source(sandbox, row)?;
-    let recovery = sandbox
-        .retained_home_recovery()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let native = home
-        .receipt
-        .as_ref()
-        .and_then(|receipt| receipt.native_authority.as_ref())
-        .ok_or(SandboxStoreError::Conflict)?;
-    let claim = home
-        .retained_native_claim()
-        .ok_or(SandboxStoreError::Conflict)?;
-    let retained = RetainedReviveSource {
-        allocation_id: sandbox.id.as_str(),
-        runtime_present: sandbox.runtime.is_some(),
-        generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
-        binding_generation: source.provision_generation,
-        home_source_generation: recovery.source_generation,
-        claim: ProviderClaimVersion {
+    source_rules::qualify_revive_provider_source(
+        verified_revive_source(sandbox, row),
+        requested,
+        SandboxStoreError::Conflict,
+        |()| sandbox.retained_home_recovery(),
+        |()| sandbox.lifecycle.home.as_ref(),
+        |home| home.receipt.as_ref()
+            .and_then(|receipt| receipt.native_authority.as_ref())
+            .map(|native| native.sandbox_uid.as_str()),
+        |home| home.retained_native_claim().map(|claim| ProviderClaimVersion {
             uid: &claim.uid,
             resource_version: &claim.resource_version,
+        }),
+        |(source, recovery, controller_uid, claim)| RetainedReviveSource {
+            allocation_id: sandbox.id.as_str(),
+            runtime_present: sandbox.runtime.is_some(),
+            generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+            binding_generation: source.provision_generation,
+            home_source_generation: recovery.source_generation,
+            claim,
+            controller_uid,
         },
-        controller_uid: &native.sandbox_uid,
-    };
-    if !revive_source_authority_matches(&retained, requested) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    recovery
-        .validate_for(sandbox)
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    sandbox
-        .require_unpublished_runtime_quiescence()
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    Ok(())
+        |recovery| recovery.validate_for(sandbox),
+        |()| sandbox.require_unpublished_runtime_quiescence(),
+    )
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.
@@ -395,14 +379,15 @@ pub fn check_provider_permit(
 }
 
 /// Decode the forward permit and qualify it for the original provider effect.
-// formal: blocked — Preserve BSON shape and typed decode errors before the verified identity check. | BSON | Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::retained_forward_permit_binds_provider_authority
+// formal: no decision — Pass the decoded permit unchanged to cma_core_store::retained_provider_readback::source_rules::qualify_forward_provider_permit. | BSON and model projections | Native case retained_provider_readback::retained_forward_permit_binds_provider_authority
 pub fn read_forward_provider_permit(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
-    let permit = decode_forward_provider_permit(row)?;
-    check_provider_permit(&permit, expected)?;
-    Ok(permit)
+    source_rules::qualify_forward_provider_permit(
+        decode_forward_provider_permit(row),
+        |permit| check_provider_permit(permit, expected),
+    )
 }
 
 // formal: no decision — Pass the exact document read and decoder to cma_core_store::retained_provider_readback::source_rules::decode_forward_permit_observation. | BSON and Serde codecs | Native case retained_provider_readback::retained_forward_permit_binds_provider_authority

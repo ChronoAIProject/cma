@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -262,3 +262,3 @@
+     };
+-    Ok(())
++    Err(conflict)
+ }

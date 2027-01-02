@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -126,3 +126,3 @@
+             if stored matches Ok(image) && image@ == expected@ {
+-                *result == Ok(source)
++                result.is_ok()
+             } else {

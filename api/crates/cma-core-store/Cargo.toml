@@ -1,4 +1,3 @@
-
 [package]
 name = "cma-core-store"
 version.workspace = true
@@ -9442,9 +9441,61 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Preserve exact forward permit and replay digest results from retained provider readback."
+text = "Qualify the retained Pause and Revive source observations and return the original provider evidence."
 items = [
     "retained_provider_readback::source_rules",
+    "retained_provider_readback::source_rules::RenewalColumn",
+    "retained_provider_readback::source_rules::RenewalColumn::Missing",
+    "retained_provider_readback::source_rules::RenewalColumn::Null",
+    "retained_provider_readback::source_rules::RenewalColumn::Present",
+    "retained_provider_readback::source_rules::RenewalColumn::Present::0",
+    "retained_provider_readback::source_rules::credential_scope_digest_input",
+    "retained_provider_readback::source_rules::qualify_admitted_renewal",
+    "retained_provider_readback::source_rules::qualify_next_renewal_and_scope",
+    "retained_provider_readback::source_rules::qualify_verified_revive_source",
+    "retained_provider_readback::source_rules::qualify_forward_provider_permit",
     "retained_provider_readback::source_rules::decode_forward_permit_observation",
+    "retained_provider_readback::source_rules::qualify_pause_provider_source",
+    "retained_provider_readback::source_rules::qualify_revive_provider_source",
+    "retained_provider_readback::source_rules::qualify_settled_loss_rollback",
     "retained_provider_readback::revive_forward_replay::revive_forward_readback_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read one stored field and keep a missing value apart from an unreadable one."
+items = [
+    "stored_value",
+    "stored_value::StoredNull",
+    "stored_value::StoredNull::IsAbsent",
+    "stored_value::StoredNull::IsMalformed",
+    "stored_value::StoredValue",
+    "stored_value::StoredValue::Absent",
+    "stored_value::StoredValue::Malformed",
+    "stored_value::StoredValue::Present",
+    "stored_value::StoredValue::Present::0",
+    "stored_value::boolean",
+    "stored_value::document",
+    "stored_value::int64",
+    "stored_value::integer",
+    "stored_value::readable",
+    "stored_value::stored_value",
+    "stored_value::text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "What one stored field says about its value."
+items = [
+    "stored_value::rules",
+    "stored_value::rules::StoredNull",
+    "stored_value::rules::StoredNull::IsAbsent",
+    "stored_value::rules::StoredNull::IsMalformed",
+    "stored_value::rules::StoredValue",
+    "stored_value::rules::StoredValue::Absent",
+    "stored_value::rules::StoredValue::Malformed",
+    "stored_value::rules::StoredValue::Present",
+    "stored_value::rules::StoredValue::Present::0",
+    "stored_value::rules::readable",
+    "stored_value::rules::stored_value",
 ]

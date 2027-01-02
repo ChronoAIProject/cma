@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/source_rules.rs
 +++ b/src/retained_provider_readback/source_rules.rs
-@@ -18,3 +18,3 @@
+@@ -112,3 +112,3 @@
      match document {
 -        Ok(document) => decode(document),
 +        Ok(_) => Err(missing),

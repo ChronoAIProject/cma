@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -162,3 +162,3 @@
+             #[trigger] verify.ensures((&permit,), checked) && match checked {
+-                Ok(()) => *result == Ok(permit),
++                Ok(()) => result.is_ok(),
+                 Err(error) => *result == Err(error),

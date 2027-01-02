@@ -101,6 +101,7 @@ pub mod startup_open;
 pub mod startup_open_rules;
 pub mod store_error_name;
 mod stored_enum;
+pub mod stored_value;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;

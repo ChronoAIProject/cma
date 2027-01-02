@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -68,3 +68,3 @@
+                 Ok(fingerprint) => result matches Ok((generation, actual))
+-                    && *generation as int == current as int + 1 && actual@ == fingerprint@,
++                    && *generation as int <= current as int + 1 && actual@ == fingerprint@,
+             }

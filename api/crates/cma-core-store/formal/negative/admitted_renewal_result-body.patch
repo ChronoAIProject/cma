@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -72,3 +72,3 @@
+     if retained_text(Some(stored_scope.as_str()), scope.as_str()).is_ok() {
+-        Ok(Some(generation))
++        Ok(None)
+     } else {

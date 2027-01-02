@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules.rs
++++ b/src/retained_provider_readback/source_rules.rs
+@@ -48,3 +48,3 @@
+     };
+-    Ok((generation, scope(())?))
++    Ok((current, scope(())?))
+ }
