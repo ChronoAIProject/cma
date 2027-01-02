@@ -196,7 +196,6 @@ pub fn check_native_home_receipt_authority() {
     assert(failed_reference == Err(9u8));
 }
 
-#[verifier::prophetic]
 proof fn scoped_home_is_native_has_one_answer<F: FnOnce() -> bool, G: FnOnce() -> bool>(
     local_recognizes: F, native_recognizes: G, one: Option<bool>, other: Option<bool>,
 )
@@ -209,7 +208,6 @@ proof fn scoped_home_is_native_has_one_answer<F: FnOnce() -> bool, G: FnOnce() -
 {
 }
 
-#[verifier::prophetic]
 proof fn classify_home_reservation_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
     scope: Option<&str>, requested_native: bool, recorded_native: F, one: Result<HomeReservation, E>, other: Result<HomeReservation, E>,
 )
@@ -222,7 +220,6 @@ proof fn classify_home_reservation_has_one_answer<E, F: FnOnce() -> Result<bool,
 {
 }
 
-#[verifier::prophetic]
 proof fn home_acknowledgement_matches_has_one_answer<F: FnOnce() -> bool>(
     recorded_operation: &str, expected_operation: &str, same_original: F, one: bool, other: bool,
 )
@@ -235,7 +232,6 @@ proof fn home_acknowledgement_matches_has_one_answer<F: FnOnce() -> bool>(
 {
 }
 
-#[verifier::prophetic]
 proof fn shared_legacy_home_scope_has_one_answer<S, N, F: FnOnce(S, N) -> bool>(
     local: Option<S>, native: Option<N>, recognize: F, one: bool, other: bool,
 )
@@ -248,7 +244,6 @@ proof fn shared_legacy_home_scope_has_one_answer<S, N, F: FnOnce(S, N) -> bool>(
 {
 }
 
-#[verifier::prophetic]
 proof fn check_original_home_scope_has_one_answer<S, F: FnOnce(S) -> bool>(
     scope: S, recognizes: F, one: Result<(), &'static str>, other: Result<(), &'static str>,
 )
@@ -261,7 +256,6 @@ proof fn check_original_home_scope_has_one_answer<S, F: FnOnce(S) -> bool>(
 {
 }
 
-#[verifier::prophetic]
 proof fn check_home_finality_acknowledgement_has_one_answer<F: FnOnce() -> bool>(
     same_delete: F, one: Result<(), &'static str>, other: Result<(), &'static str>,
 )
@@ -274,7 +268,6 @@ proof fn check_home_finality_acknowledgement_has_one_answer<F: FnOnce() -> bool>
 {
 }
 
-#[verifier::prophetic]
 proof fn home_receipt_matches_allocation_has_one_answer<F: FnOnce() -> bool>(
     recorded_volume: &str, expected_volume: &str, digest_matches: F, reference: &str, generation: &str, one: bool, other: bool,
 )
@@ -287,7 +280,6 @@ proof fn home_receipt_matches_allocation_has_one_answer<F: FnOnce() -> bool>(
 {
 }
 
-#[verifier::prophetic]
 proof fn native_home_receipt_matches_has_one_answer<E, F: FnOnce() -> bool, G: FnOnce() -> Result<bool, E>>(
     recorded_uid: &str, receipt_uid: &str, same_request: F, same_reference: G, one: Result<bool, E>, other: Result<bool, E>,
 )

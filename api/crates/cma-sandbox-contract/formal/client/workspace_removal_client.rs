@@ -75,7 +75,6 @@ pub fn check_removal_observation(boot: &str, stale_boot: &str, digest: &str, oth
     assert(matches);
 }
 
-#[verifier::prophetic]
 proof fn accepts_removal_request_has_one_answer<F: FnOnce() -> bool>(
     installation_ready: bool, credential_ready: bool, restore_pending: bool, operation: &[u8], workspace: &[u8], digest_current: F, one: bool, other: bool,
 )

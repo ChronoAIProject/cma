@@ -38,7 +38,6 @@ pub fn check_snapshot_view_receipt(digest: &str, volume: &str, source: &str, gen
     assert(exact);
 }
 
-#[verifier::prophetic]
 proof fn home_snapshot_view_receipt_has_one_answer<'a, F: FnOnce(&'a str) -> bool>(
     digest: &str, expected: &str, volume: &str, source: &str, generation: &'a str, valid_generation: F, one: bool, other: bool,
 )

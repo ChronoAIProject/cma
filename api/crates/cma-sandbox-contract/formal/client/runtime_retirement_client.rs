@@ -8,7 +8,7 @@ verus! {
 
 pub fn check_retirement_pod_uid_only(receiver: &RetirementPod) {
     let actual = receiver.is_uid_only();
-    let ghost expected = match (receiver.container_id, receiver.restart_count) {
+    let ghost expected = match (&receiver.container_id, receiver.restart_count) {
         (None, None) => true,
         _ => false,
     };

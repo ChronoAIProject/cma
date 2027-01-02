@@ -39,7 +39,6 @@ pub fn check_home_original_match() {
     assert(!other_request);
 }
 
-#[verifier::prophetic]
 proof fn matches_home_original_has_one_answer<F: FnOnce() -> bool>(
     validated: bool, recorded_operation: &str, requested_operation: &str, native_authority: bool, requested_scope: Option<&str>, recorded_scope: &str, compare_request: F, one: bool, other: bool,
 )

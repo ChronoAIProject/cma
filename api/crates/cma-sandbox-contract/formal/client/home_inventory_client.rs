@@ -43,7 +43,6 @@ pub fn check_home_inventory_row() {
     assert(accepted is Accept);
 }
 
-#[verifier::prophetic]
 proof fn home_inventory_answers_agree<F: FnOnce() -> bool, G: FnOnce() -> bool>(
     route: HomeInventoryRoute,
     recorded_native: bool,

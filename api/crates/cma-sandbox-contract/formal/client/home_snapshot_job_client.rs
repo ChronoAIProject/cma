@@ -39,7 +39,6 @@ pub fn check_snapshot_job_receipt(digest: &str, different_digest: &str, pod: &st
     assert(original);
 }
 
-#[verifier::prophetic]
 proof fn home_snapshot_job_receipt_has_one_answer<'a, F: FnOnce(&'a str) -> bool>(
     digest: &str, expected: &str, pod: &str, generation: &'a str, valid_generation: F, one: bool, other: bool,
 )

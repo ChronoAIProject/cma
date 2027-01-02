@@ -46,7 +46,6 @@ pub fn check_snapshot_receipt_identity(reference: &str, generation: &str)
     assert(original);
 }
 
-#[verifier::prophetic]
 proof fn check_capture_has_one_answer<'a, C: FnOnce(&'a str) -> bool, S: FnOnce(&'a str) -> bool>(
     epoch: u64, capture: &'a str, class: &'a str, valid_capture: C, valid_class: S, one: bool, other: bool,
 )
@@ -59,7 +58,6 @@ proof fn check_capture_has_one_answer<'a, C: FnOnce(&'a str) -> bool, S: FnOnce(
 {
 }
 
-#[verifier::prophetic]
 proof fn home_snapshot_receipt_has_one_answer<
     'a, D: FnOnce() -> bool, R: FnOnce(&'a str) -> bool, G: FnOnce(&'a str) -> bool,
 >(
