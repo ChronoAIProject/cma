@@ -85,4 +85,34 @@ pub open spec fn tombstone_path_read(
     }
 }
 
+
+pub open spec fn tombstone_clear_plan_rule<'a>(
+    home: &str, confirmed: &'a [(&'a str, &'a str, &'a str)],
+    plan: TombstoneClear<'a, (&'a str, &'a str, &'a str)>,
+) -> bool {
+    let foreign = exists|i: int| 0 <= i < confirmed.len() && (#[trigger] confirmed[i]).0@ != home@;
+    match plan {
+        TombstoneClear::Empty => confirmed.len() == 0,
+        TombstoneClear::Conflict => foreign,
+        TombstoneClear::Pull(rows) => confirmed.len() > 0 && !foreign && rows@ == confirmed@,
+    }
+}
+
+pub open spec fn pending_tombstones_prefix<T>(rows: Seq<Option<T>>, end: int) -> Seq<T>
+    decreases end
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let prior = pending_tombstones_prefix(rows, end - 1);
+        match rows[end - 1] {
+            Some(row) => prior.push(row),
+            None => prior,
+        }
+    }
+}
+
+pub open spec fn select_pending_tombstones_rule<T>(rows: Seq<Option<T>>, selected: Seq<T>) -> bool {
+    selected == pending_tombstones_prefix(rows, rows.len() as int)
+}
 }

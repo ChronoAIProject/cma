@@ -137,3 +137,60 @@ fn tombstone_text_preserves_home_and_component_rules() {
     );
     assert!(parse_dir_tombstones(Some(&Bson::Null), "home-a").is_err());
 }
+
+#[test]
+fn confirmed_directories_keep_their_order_and_complete_identity() {
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use cma_core_store::workspace_admission_retry::ApplyError;
+
+    let first = DirTombstone {
+        home_identity: "home-a".into(),
+        incarnation_id: "old".into(),
+        path: "/home/cma/shared".into(),
+    };
+    let second = DirTombstone {
+        incarnation_id: "new".into(),
+        ..first.clone()
+    };
+    let foreign = DirTombstone {
+        home_identity: "home-b".into(),
+        path: "/foreign".into(),
+        ..second.clone()
+    };
+    let old = mongodb::bson::serialize_to_bson(&first).unwrap();
+    let new = mongodb::bson::serialize_to_bson(&second).unwrap();
+    let other = mongodb::bson::serialize_to_bson(&foreign).unwrap();
+    assert_eq!(clear_dir_tombstones("home-a", &[]).ok().unwrap(), None);
+    assert_eq!(
+        clear_dir_tombstones("home-a", &[second.clone(), first.clone(), second.clone()])
+            .ok().unwrap(),
+        Some(doc! {"$pull": {"pending_dir_tombstones": {"$in": [
+            new.clone(), old.clone(), new.clone()
+        ]}}})
+    );
+    assert!(matches!(
+        clear_dir_tombstones("home-a", &[first.clone(), foreign]),
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    let pending = Bson::Array(vec![new.clone(), other.clone(), old, new]);
+    assert_eq!(
+        parse_dir_tombstones(Some(&pending), "home-a").ok().unwrap(),
+        [second.clone(), first.clone(), second]
+    );
+    let invalid = mongodb::bson::serialize_to_bson(&DirTombstone {
+        path: "/outside".into(),
+        ..first
+    }).unwrap();
+    let malformed = Bson::String("bad".into());
+    for (pending, is_path_error) in [
+        (Bson::Array(vec![invalid.clone(), malformed.clone()]), true),
+        (Bson::Array(vec![malformed, invalid]), false),
+    ] {
+        let result = parse_dir_tombstones(Some(&pending), "home-a");
+        if is_path_error {
+            assert!(matches!(result, Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(_)))));
+        } else {
+            assert!(matches!(result, Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))));
+        }
+    }
+}
