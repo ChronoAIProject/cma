@@ -1,5 +1,5 @@
 use cma_core_store::agent_log_codec::turn::{
-    canonical_turn_digits, indexed_turn_read, turn_digits, turn_event, turn_write, LogEvent,
+    canonical_turn_digits, indexed_turn_read, stored_turn_read, turn_digits, turn_event, turn_write, LogEvent, StoredOrdinal,
     TurnEvent, TurnWrite,
 };
 use vstd::prelude::*;
@@ -50,6 +50,16 @@ fn only_the_three_turn_endings_finish_their_own_turn() {
         && completed == TurnEvent::Finished(5) && failed == TurnEvent::Finished(6)
         && interrupted == TurnEvent::Finished(7) && stopped is StoppedOrDeleted
         && deleted is StoppedOrDeleted && other is Other);
+}
+
+fn only_a_missing_or_null_ordinal_keeps_the_unindexed_form(event: TurnEvent) {
+    proof { reveal_strlit("5"); }
+    let missing = stored_turn_read(7, StoredOrdinal::Missing, None, TurnEvent::Finished(5));
+    let null = stored_turn_read(7, StoredOrdinal::Null, None, TurnEvent::Finished(5));
+    let narrow = stored_turn_read(7, StoredOrdinal::Int32(3), None, TurnEvent::Finished(5));
+    let wide = stored_turn_read(7, StoredOrdinal::Int64(3), None, TurnEvent::Finished(5));
+    let other = stored_turn_read(7, StoredOrdinal::Other, Some("5"), event);
+    assert(missing && null && !narrow && !wide && !other); // checks stored_turn_read_rule with only_a_missing_or_null_ordinal_keeps_the_unindexed_form in agent_log_bson_views::a_log_row_is_read_by_the_type_of_its_ordinal
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn published_profile_rule(origin: AdmissionKind, read: bool) -> bool {
+-    read <==> !(origin is Trigger)
++    read ==> !(origin is Trigger)
+ }

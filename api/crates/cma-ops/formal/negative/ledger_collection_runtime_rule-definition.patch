@@ -1,0 +1,6 @@
+--- a/src/ledger_collection_snapshot_rules_spec.rs
++++ b/src/ledger_collection_snapshot_rules_spec.rs
+@@ -23,3 +23,2 @@
+         && observed.revision == expected.revision
+-        && observed.generation == Some(expected.generation)
+         && (observed.boot matches Some(boot) && boot@ == expected.boot@)

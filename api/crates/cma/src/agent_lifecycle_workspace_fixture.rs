@@ -85,7 +85,7 @@ pub(super) async fn creation_routes(
     service: Arc<InlineAgentLifecycle>,
 ) -> axum::Router {
     let records = Arc::new(
-        crate::store::MongoOperationStore::open_for_test(database.client(), database.name())
+        crate::store::open_operation_ledger(database.client(), database.name())
             .await
             .unwrap(),
     );

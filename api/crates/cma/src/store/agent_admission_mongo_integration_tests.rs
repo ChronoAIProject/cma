@@ -80,7 +80,7 @@ async fn c3b_admission_persists_agent_worktree_and_first_command() {
         .await
         .unwrap()
         .is_some());
-    super::commit::assert_startup_admission_custody(&store, &admission).await;
+    super::startup_fixtures::assert_startup_admission_custody(&store, &admission).await;
     client.database(&database).drop().await.unwrap();
 }
 
@@ -477,6 +477,8 @@ async fn fresh_admission_rejects_a_noncolliding_orphan_log() {
     client.database(&database).drop().await.unwrap();
 }
 
+#[path = "agent_admission_mongo_integration_tests/credit_standing.rs"]
+mod credit_standing;
 #[path = "agent_admission_mongo_integration_tests/receipt_tests.rs"]
 mod receipt_tests;
 

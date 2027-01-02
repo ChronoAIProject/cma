@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -204,3 +204,3 @@
+     if takeover {
+-        Cadence::Refresh
++        Cadence::RefreshAfterEnd
+     } else {

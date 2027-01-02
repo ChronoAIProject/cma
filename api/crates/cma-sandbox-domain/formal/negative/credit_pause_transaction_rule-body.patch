@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit.rs
++++ b/src/owner_pause/stop_commit.rs
+@@ -39,3 +39,3 @@
+         }
+-        Ok(CreditPauseStage::Staged(receipt)) => CreditPauseTransaction::Commit(receipt),
++        Ok(CreditPauseStage::Staged(_)) => CreditPauseTransaction::AbortAndWait,
+         Err(

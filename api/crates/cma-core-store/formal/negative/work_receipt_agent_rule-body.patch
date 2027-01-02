@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn agent_confirmed(adopted: bool, same: bool) -> bool {
+-    adopted || same
++    same
+ }

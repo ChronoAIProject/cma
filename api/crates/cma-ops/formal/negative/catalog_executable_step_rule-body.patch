@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -70,3 +70,3 @@
+     match total.checked_add(count) {
+-        Some(next) if next <= 512 * 1024 * 1024 => Ok(Some(next)),
++        Some(next) if next <= 511 * 1024 * 1024 => Ok(Some(next)),
+         _ => Err("catalog_export_executable_unavailable"),

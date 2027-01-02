@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -212,3 +212,3 @@
+     }
+-    if names.len() != 2 {
++    if names.len() < 2 {
+         return PublishedEvents::Other;

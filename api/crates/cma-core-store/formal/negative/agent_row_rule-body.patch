@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules.rs
++++ b/src/sandbox_storage/agent_records/rules.rs
+@@ -66,3 +66,3 @@
+ pub fn agent_row_agrees(columns: AgentRowColumns) -> bool {
+-    columns.texts && columns.shard && columns.state && columns.lease && columns.numbers
++    columns.texts && columns.shard && columns.state && columns.lease || columns.numbers
+ }

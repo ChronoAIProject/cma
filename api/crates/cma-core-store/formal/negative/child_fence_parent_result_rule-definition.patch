@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules_spec.rs
+@@ -37,3 +37,3 @@
+     ) -> bool {
+-        &&& (result == Ok(true) <==> observed == Ok(None))
++        &&& true
+         &&& (result == Ok(false) <==> (observed matches Ok(Some(_))))

@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/startup_failure/scope_answer/rules.rs
++++ b/src/agent_log_segments/startup_failure/scope_answer/rules.rs
+@@ -25,3 +25,4 @@
+     } else {
+-        lapsed
++        let _ = lapsed;
++        current
+     }

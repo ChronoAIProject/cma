@@ -61,6 +61,22 @@ pub(super) fn error(
     }
     response
 }
+// formal: no decision — Construct the fixed HTTP 402 from the shared refusal and configured recovery.
+fn credit_restricted() -> Response {
+    let mut problem = serde_json::json!({
+        "type": "invalid_request_error",
+        "code": "insufficient_credits",
+        "message": layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+        "param": null,
+    });
+    cma_api_rest::credit_recovery::add_to_problem(&mut problem);
+    (
+        StatusCode::PAYMENT_REQUIRED,
+        Json(serde_json::json!({ "error": problem })),
+    )
+        .into_response()
+}
+
 pub(super) fn field(field: &str, code: &str, message: &str) -> Response {
     error(StatusCode::UNPROCESSABLE_ENTITY, code, message, Some(field))
 }
@@ -312,6 +328,10 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "model_mismatch",
             "model must match the current Agent conversation settings.",
         ),
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted)
+        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => {
+            credit_restricted()
+        }
         CommandAdmissionError::Input(_) => field(
             "input",
             "invalid_response_input",
@@ -351,7 +371,6 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "The Agent command queue is full. Retry the same request after capacity is available.",
             None,
         ),
-        // A final 402: the helper adds Retry-After only to 429 and 503.
         CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => error(
             StatusCode::PAYMENT_REQUIRED,
             reason.code(),
@@ -442,6 +461,25 @@ async fn unavailable_admission_reasons_stay_distinct_and_private() {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["error"]["code"], "response_unavailable");
         assert!(!body.to_string().contains(reason));
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn insufficient_credit_is_payment_required_for_ledger_and_direct_input() {
+    for failure in [
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted),
+        CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted),
+    ] {
+        let response = admission(failure);
+        assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+        assert!(!response.headers().contains_key("retry-after"));
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "insufficient_credits");
+        assert_eq!(body["error"]["param"], serde_json::Value::Null);
     }
 }
 

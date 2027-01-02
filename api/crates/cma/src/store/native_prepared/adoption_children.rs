@@ -7,12 +7,13 @@ use super::settlement;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::agent_admission::helper_error::HelperError;
-use crate::store::sandbox_admission::atomic_create::{
-    matches_prepared_workspace, matches_unpublished_prepared_agent, read_prepared_publication_agent,
-};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
+use cma_core_store::agent_worker_transaction::startup_write::{append_startup, StartupAppend};
+use cma_core_store::create_progress::{
+    matches_prepared_workspace, matches_unpublished_prepared_agent, read_prepared_publication_agent,
+};
+use cma_core_store::guarded::{lifecycle_admission_filter, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxEventKind, SandboxStoreError,
@@ -52,9 +53,12 @@ impl MongoSandboxStore {
             crate::store::workspaces::read_workspace(&workspace_row).map_err(ApplyError::Domain)?;
         let mut tree =
             crate::store::worktrees::read_worktree(&tree_row).map_err(ApplyError::Domain)?;
-        let mut agent =
-            read_prepared_publication_agent(&agent_row, &completed.lineage.agent_profile)
-                .map_err(ApplyError::Domain)?;
+        let mut agent = read_prepared_publication_agent(
+            &agent_row,
+            &completed.lineage.agent_profile,
+            crate::store::agents::read_agent,
+        )
+        .map_err(ApplyError::Domain)?;
         let provider = &completed.resources.receipt;
         let conversation: &str = provider.conversation_id.0.as_ref();
         if workspace.owner != parent.owner
@@ -247,17 +251,16 @@ impl MongoSandboxStore {
             },
         )
         .map_err(create_guarded_error)?;
-        let publication = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
-            self,
-            session,
-            &previous_agent,
-            &agent,
-            &logs,
-            agent_fields,
-            agent_filter,
-        )
-        .await
-        .map_err(create_guarded_error)?;
+        let append = StartupAppend {
+            current: &previous_agent,
+            next: &agent,
+            logs: &logs,
+            fields: agent_fields,
+            filter: agent_filter,
+        };
+        let publication = append_startup((self.logs(), self.core()), append, session)
+            .await
+            .map_err(create_guarded_error)?;
         if publication != TransitionOutcome::Applied {
             return Err(conflict());
         }

@@ -120,14 +120,56 @@ check = "exports"
 text = "Bind a database and open consistent snapshots without a collection lock."
 items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Guard updates by lease fence, status and generation under the field names and terminal statuses that the caller supplies."
+items = [
+    "guarded",
+    "guarded::FenceCheck",
+    "guarded::FenceCheck::Current",
+    "guarded::FenceCheck::StaleFence",
+    "guarded::FenceCheck::Superseded",
+    "guarded::GuardedWriteError",
+    "guarded::GuardedWriteError::Invalid",
+    "guarded::GuardedWriteError::Invalid::0",
+    "guarded::GuardedWriteError::Mongo",
+    "guarded::GuardedWriteError::Mongo::0",
+    "guarded::LifecycleSchema",
+    "guarded::LifecycleSchema::generation",
+    "guarded::LifecycleSchema::nested_generations",
+    "guarded::LifecycleSchema::terminal",
+    "guarded::NestedGeneration",
+    "guarded::NestedGeneration::First",
+    "guarded::NestedGeneration::Second",
+    "guarded::PreemptionOutcome",
+    "guarded::PreemptionOutcome::Applied",
+    "guarded::PreemptionOutcome::Applied::fence",
+    "guarded::PreemptionOutcome::StaleFence",
+    "guarded::PreemptionOutcome::Superseded",
+    "guarded::TransitionOutcome",
+    "guarded::TransitionOutcome::Applied",
+    "guarded::TransitionOutcome::StaleFence",
+    "guarded::TransitionOutcome::Superseded",
+    "guarded::check_fence",
+    "guarded::lifecycle_admission_filter",
+    "guarded::preempt_with_fence",
+    "guarded::preempt_with_known_fence",
+    "guarded::side_write_generation_filter",
+    "guarded::side_write_on_terminal",
+    "guarded::side_write_with_generation",
+    "guarded::side_write_with_generation_where",
+    "guarded::transition_with_fence",
+    "guarded::transition_with_fence_where",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep ownership of collections, record envelopes, lifecycle predicates, service diagnostics, and migration policy with their callers."
+text = "Keep ownership of collections, record envelopes, lifecycle field names, terminal statuses, further admission predicates, service diagnostics, and migration policy with their callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-mongo-primitives", "cma-core-store", "cma-gateway", "cma-platform"]
+crates = ["cma", "cma-am-mongo-primitives", "cma-core-store", "cma-gateway", "cma-notifications", "cma-platform"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -140,5 +182,5 @@ instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
-instead = ["cma-am-mongo-primitives", "cma"]
+text = "Use cma-core-store for the stored Agent, Sandbox and Workspace lifecycle names, cma-am-mongo-primitives for the Agent Manager driver paths, and cma for Agent Manager collection and session wiring."
+instead = ["cma-core-store", "cma-am-mongo-primitives", "cma"]

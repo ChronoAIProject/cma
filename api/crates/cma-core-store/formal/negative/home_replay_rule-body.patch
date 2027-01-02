@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -155,5 +155,5 @@
+ pub fn home_replay_step<A>(marker: HomeMarker, answer: Option<A>) -> HomeReplayStep<A> {
+     if !home_marker_is_sent(marker) {
+-        return HomeReplayStep::Refuse;
++        return HomeReplayStep::Observe;
+     }
+     match answer {

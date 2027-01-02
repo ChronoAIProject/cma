@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -164,3 +164,3 @@
+ pub open spec fn published_end_rule<T>(written: Option<T>, observed: Option<T>, end: Option<T>) -> bool {
+-    end == if written is Some { written } else { observed }
++    written is Some ==> end == written
+ }

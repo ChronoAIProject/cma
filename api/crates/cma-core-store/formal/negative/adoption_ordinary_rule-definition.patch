@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn adoption_ordinary_rule<W>(replaced: Option<W>, result: bool) -> bool {
+-    result <==> replaced is None
++    replaced is None ==> result
+ }

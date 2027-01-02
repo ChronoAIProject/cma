@@ -27,6 +27,7 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         &request.command.envelope.agent_id,
         None,
         session,
+        false,
     )
     .await?;
     request.validate_current_identity(&agent, &parent)?;

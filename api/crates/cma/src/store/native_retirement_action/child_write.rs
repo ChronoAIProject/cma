@@ -1,8 +1,6 @@
 use super::*;
 use crate::store::sandbox_mongo::is_duplicate_key;
-use cma_am_mongo_primitives::guarded::{
-    side_write_on_terminal, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{side_write_on_terminal, GuardedWriteError, TransitionOutcome};
 
 /// Low-level child creation follows the same parent fence as public admissions.
 pub(in crate::store) async fn insert_child(
@@ -94,13 +92,6 @@ pub(in crate::store) async fn settle_retired_agent(
     }
 }
 
-pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
-    next.work
-        .cleanup_debt
-        .iter()
-        .any(|debt| !previous.work.cleanup_debt.contains(debt))
-}
-
 /// Serialize publication of a new obligation with the deletion admission.
 /// Both writers update the same parent in their own transactions. A snapshot
 /// read alone would allow a writer that started before custody to publish.
@@ -109,30 +100,8 @@ pub(in crate::store) async fn fence_obligation(
     sandbox: &SandboxId,
     session: &mut ClientSession,
 ) -> Result<bool, mongodb::error::Error> {
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": sandbox.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                FIELD: { "$exists": false },
-                "retirement_seal": { "$exists": false },
-                "status": { "$nin": ["retiring", "retired"] },
-            }),
-            doc! { "$inc": { CHILD_WRITE_FENCE: 1_i64 } },
-        )
-        .session(&mut *session)
-        .await?;
-    if result.matched_count == 1 {
-        return Ok(true);
-    }
-    // The low-level Agent store also supports rows whose parent was already
-    // absent. Only absence in this transaction permits that legacy operation.
-    let parent = store
-        .sandboxes
-        .find_one(doc! { "_id": sandbox.as_str() })
-        .projection(doc! { "_id": 1 })
-        .session(session)
-        .await?;
-    Ok(parent.is_none())
+    store
+        .core()
+        .fence_retirement_obligation(sandbox.as_str(), session, crate::store::work_schema::query)
+        .await
 }

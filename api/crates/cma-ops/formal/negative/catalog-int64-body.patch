@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -36,3 +36,3 @@
+     const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+-    if value < -MAX_SAFE_INTEGER || value > MAX_SAFE_INTEGER {
++    if value < -MAX_SAFE_INTEGER || value > MAX_SAFE_INTEGER + 1 {
+         Err("catalog_export_numeric_range")

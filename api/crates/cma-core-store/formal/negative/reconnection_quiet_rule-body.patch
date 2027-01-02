@@ -1,0 +1,10 @@
+--- a/src/connection_recovery_activity/rules.rs
++++ b/src/connection_recovery_activity/rules.rs
+@@ -129,5 +129,4 @@
+         Some(
+-            RecoveryOperation::DispatchFenced
+-                | RecoveryOperation::WriteConfirmed
+-                | RecoveryOperation::RecoveryRequired
++            RecoveryOperation::DispatchFenced
++                | RecoveryOperation::WriteConfirmed
+         )

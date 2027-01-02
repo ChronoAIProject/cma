@@ -1,0 +1,7 @@
+--- a/src/agent_admission/parent/rules_spec.rs
++++ b/src/agent_admission/parent/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn child_parent_step_rule(status: SandboxStatus, step: ParentStep) -> bool {
+-    step is Revive <==> status is Paused
++    step is Raise ==> !(status is Paused)
+ }

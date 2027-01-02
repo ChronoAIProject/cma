@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/transactions/rules_spec.rs
++++ b/src/agent_capacity_recovery/transactions/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn recovery_repeated_completion_rule(phase: ResultPhase, recorded: bool, repeated: bool) -> bool {
+-    repeated == (recorded && phase is Completed)
++    repeated ==> recorded
+ }

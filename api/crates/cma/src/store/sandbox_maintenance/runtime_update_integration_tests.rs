@@ -465,7 +465,8 @@ async fn runtime_update_mongo_preserves_deleted_turn_output_and_removed_worktree
         .expect("the image update lease was committed");
     assert_eq!(operation.lease, lease);
     let participants = store
-        .read_image_update_participants(&operation)
+        .core()
+        .read_image_update_participants(&store, &operation)
         .await
         .unwrap()
         .expect("the image update still owns its participant snapshot");

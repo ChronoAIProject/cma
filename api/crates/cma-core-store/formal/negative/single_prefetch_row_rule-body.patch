@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -114,7 +114,4 @@
+ ))]
+ pub fn single_prefetch_row<R>(first: Option<R>, second: bool) -> Result<Option<R>, SecondSandbox> {
+-    if second {
+-        return Err(SecondSandbox);
+-    }
+     Ok(first)
+ }

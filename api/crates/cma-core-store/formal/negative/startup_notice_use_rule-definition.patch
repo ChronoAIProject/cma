@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
+@@ -92,3 +92,3 @@
+         },
+-        NoticeUse::Continue { revision: next, position } => revision && stored(notice.position, claim.position + 1)
++        NoticeUse::Continue { revision: next, position } => revision
+             && (next as int, position as int) == (claim.revision + 1, claim.position + 1),

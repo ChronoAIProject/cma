@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_fence/rules.rs
++++ b/src/sandbox_storage/retirement_child_fence/rules.rs
+@@ -57,3 +57,3 @@
+         action: ACTION_FIELD,
+-        seal: "retirement_seal",
++        seal: "retirement_action",
+         exists: ("$exists", false),

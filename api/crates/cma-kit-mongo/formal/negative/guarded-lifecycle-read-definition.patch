@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -5,3 +5,3 @@
+     &&& result.projection@[0] == ("_id", 0)
+-    &&& result.projection@[1] == ("op_lease", 1)
++    &&& (result.projection@[1] == ("op_lease", 1) || result.projection@[1] == ("op_lease", 0))
+     &&& result.projection@[2] == ("status", 1)

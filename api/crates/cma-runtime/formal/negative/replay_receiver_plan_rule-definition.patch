@@ -1,7 +1,5 @@
 --- a/src/ledger_admission_spec.rs
 +++ b/src/ledger_admission_spec.rs
-@@ -22,4 +22,2 @@
-     &&& same_bytes(prior.0@, next.0@)
--    &&& prior.1.is_some() == next.1.is_some()
--    &&& (prior.1.is_some() ==> same_bytes(prior.1.unwrap().spec_bytes(), next.1.unwrap().spec_bytes()))
- }
+@@ -31,1 +31,1 @@
+-    let same = same_receiver_binding(prior, next);
++    let same = same_bytes(prior.0@, next.0@);

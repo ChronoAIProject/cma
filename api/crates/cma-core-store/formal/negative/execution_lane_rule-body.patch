@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -81,3 +81,3 @@
+     let fence_is_new = match proof.expired_fence {
+-        Some(expired) => proof.next_fence > expired,
++        Some(expired) => proof.next_fence >= expired,
+         None => true,

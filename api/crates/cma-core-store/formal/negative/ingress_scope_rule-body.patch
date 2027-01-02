@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/winner/rules.rs
++++ b/src/agent_lifecycle_operations/winner/rules.rs
+@@ -30,3 +30,3 @@
+         IngressScope::Legacy(Some(stored_key)) => stored_key == key,
+-        IngressScope::Scoped(Some(stored_scope)) => stored_scope == scope,
++        IngressScope::Scoped(Some(stored_scope)) => stored_scope != scope,
+         _ => false,

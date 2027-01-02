@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -102,3 +102,3 @@
+         Some(Err(error)) => attempt == Attempt::<T, W, D, E, P>::UnconfirmedAbort(BodyError::Driver(error)),
+-        None => attempt == Attempt::<T, W, D, E, P>::UnconfirmedAbort(BodyError::Domain(late)),
++        None => attempt is UnconfirmedAbort,
+     }

@@ -1,0 +1,7 @@
+--- a/src/credit_hint_rules_spec.rs
++++ b/src/credit_hint_rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    result == if 0 < episode <= revision && received@ == canonical@ { Some(episode) } else { None }
++    result == if 0 < episode < revision && received@ == canonical@ { Some(episode) } else { None }
+ }

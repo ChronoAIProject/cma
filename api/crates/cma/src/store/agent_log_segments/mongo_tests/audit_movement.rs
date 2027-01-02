@@ -32,7 +32,11 @@ async fn audit_recaptures_changed_tail_without_restarting_sealed_prefix() {
     store.segment_logs.heads.update_one(doc! {"_id":agent.id.as_str()}, doc! {"$inc":{"revision":1_i64,"last_seq":1_i64,"active_count":1_i64,"active_bytes":bytes,"lifetime_count":1_i64,"lifetime_bytes":bytes,"projection_through":1_i64}}).await.unwrap();
     store.agents.update_one(doc! {"_id":agent.id.as_str()}, doc! {
         "$inc":{"last_seq":1_i64,"record.conversation.last_seq":1_i64,"agent_log_head_revision":1_i64},
-        "$set":{"record.conversation.conversation_id":"fixture-native","record.conversation.runtime_generation":1_i64},
+        "$set": {
+            "record.conversation.conversation_id": "fixture-native",
+            "record.conversation.runtime_generation": 1_i64,
+            "runtime_generation": 1_i64,
+        },
     }).await.unwrap();
     let source_work = crate::store::mongo_read_telemetry::isolated_test(async {
         for expected in ["running", "complete"] {

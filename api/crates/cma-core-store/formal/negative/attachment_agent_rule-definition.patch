@@ -1,0 +1,8 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -58,4 +58,3 @@
+         &&& status is Ready || status is Working || status is WaitingApproval
+-        &&& !stopping
+-        &&& !deleted
++        &&& !deleted
+         &&& agent@ == owned@

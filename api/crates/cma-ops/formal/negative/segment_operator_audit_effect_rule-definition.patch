@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules_spec.rs
++++ b/src/segment_operator_execution_rules_spec.rs
+@@ -13,3 +13,3 @@
+         OperatorAuditEffect::RunUnit { cancel, label } => {
+-            if cancel {
++            if cancel || label@ == "audit_cancel"@ {
+                 action is Cancel && label@ == "audit_cancel"@

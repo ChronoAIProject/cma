@@ -1,0 +1,9 @@
+--- a/src/triggers/resource_copy.rs
++++ b/src/triggers/resource_copy.rs
+@@ -22,5 +22,5 @@
+         AutomaticCopySource::Agent
+     } else if kind == "credit_used_up" {
+-        AutomaticCopySource::Usage
++        AutomaticCopySource::Sandbox
+     } else {
+         AutomaticCopySource::Sandbox

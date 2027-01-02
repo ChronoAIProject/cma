@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules_spec.rs
++++ b/src/agent_restart_predecessor/rules_spec.rs
+@@ -36,3 +36,3 @@
+     match result {
+-        Some(numbers) => admitted && numbers.0 == accepted.revision && numbers.1 == accepted.incarnation - 1,
++        Some(numbers) => admitted && numbers.0 == accepted.revision,
+         None => !admitted,

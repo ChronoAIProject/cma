@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/maintenance_reconciliation/rules.rs
++++ b/src/sandbox_storage/maintenance_reconciliation/rules.rs
+@@ -25,3 +25,3 @@
+     match observed {
+-        Some(observed) if equal(observed, expected) => event,
++        Some(observed) if equal(observed, expected) => None,
+         _ => None,

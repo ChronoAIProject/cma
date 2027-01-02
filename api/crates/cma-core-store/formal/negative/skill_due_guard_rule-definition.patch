@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -175,3 +175,3 @@
+     &&& guard.skill_source@ == "$record.work.live_skills"@
+-    &&& guard.skill_index == -1
++    &&& guard.skill_index <= 0
+     &&& guard.skill_status@ == "pending"@

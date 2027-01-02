@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/claim_rules.rs
++++ b/src/agent_log_segments/startup_failure/claim_rules.rs
+@@ -101,3 +101,3 @@
+         OpExecPhase::Executing => LeaseClock::LiveBeforeDeadline,
+-        OpExecPhase::FencingRollback => LeaseClock::Live,
++        OpExecPhase::FencingRollback => LeaseClock::LiveBeforeDeadline,
+     }

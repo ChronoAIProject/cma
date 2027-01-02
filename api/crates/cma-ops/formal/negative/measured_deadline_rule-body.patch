@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -196,3 +196,3 @@
+     match kind {
+-        MeasuredDeadline::Preview => 30,
++        MeasuredDeadline::Preview => 31,
+         MeasuredDeadline::Capture => 90,

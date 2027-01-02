@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -73,5 +73,5 @@
+ ) -> bool {
+     match (status, original_image) {
+-        (SandboxStatus::Paused, Some(original_image)) => update_names_complete(
++        (SandboxStatus::Paused | SandboxStatus::Active, Some(original_image)) => update_names_complete(
+             UpdateNames {
+                 request_id: request.request_id,

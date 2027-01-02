@@ -1,7 +1,7 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -705,3 +705,3 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (
--    navigate && destination && !purpose && !speculative
-+    navigate && destination && !purpose
- )))]
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -504,3 +504,3 @@
+ ) -> bool {
+-    result == (navigate && destination && !purpose && !speculative)
++    result ==> (navigate && destination && !purpose)
+ }

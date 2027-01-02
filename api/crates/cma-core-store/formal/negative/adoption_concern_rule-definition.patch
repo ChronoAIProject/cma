@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn adoption_concern_rule(publication: bool, pending: bool, marked: bool, result: bool) -> bool {
+-    result <==> publication || (pending && marked)
++    publication || (pending && marked) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_pin/rules.rs
++++ b/src/agent_control_transaction/restart_pin/rules.rs
+@@ -86,3 +86,3 @@
+         revision,
+-        status: "restarting",
++        status: "ready",
+         lease_types: ["long", "int"],

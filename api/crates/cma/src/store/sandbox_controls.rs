@@ -1,11 +1,16 @@
 //! Explicit lifecycle intents use an additive ledger. A terminal receipt and the
 //! existing model's lifecycle transition/event commit together; no runtime IO is
 //! performed here. Restarted workers cannot apply the same intent twice.
+use super::sandbox_credit_admission_rules::{
+    control_credit_target, fresh_credit_lookup, is_revive_control,
+};
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
+use cma_core_store::sandbox_control_storage::preparation;
 use futures_util::TryStreamExt;
 use layer2_core::ids::SandboxCommandId;
 use layer2_core::sandbox::control::*;
@@ -14,8 +19,23 @@ use mongodb::bson::doc;
 use std::sync::Arc;
 #[path = "sandbox_transactions/atomic_pause_revive.rs"]
 pub(super) mod atomic_pause_revive;
-mod preparation;
-pub(super) mod records;
+/// The ledger codec lives in Core Store. Startup keeps its own index build policy.
+pub(super) mod records {
+    pub(super) use cma_core_store::sandbox_control_storage::records::document;
+    pub(in crate::store) use cma_core_store::sandbox_control_storage::records::read;
+    use mongodb::{bson::Document, Collection};
+
+    pub(in crate::store) async fn ensure_indexes(
+        collection: &Collection<Document>,
+    ) -> Result<(), layer2_core::StoreError> {
+        let indexes = cma_core_store::sandbox_control_storage::records::indexes();
+        crate::store::schema::startup_indexes(collection, indexes)
+            .await
+            .map_err(|_| {
+                layer2_core::StoreError::Unavailable("create Sandbox control indexes".into())
+            })
+    }
+}
 mod transaction;
 pub(super) use records::ensure_indexes;
 
@@ -24,14 +44,19 @@ enum Change<'a> {
         &'a SandboxControlRecord,
         &'a SandboxControlAuthorization,
         Result<(), layer2_core::admission::AdmissionRefusal>,
+        Option<&'a CreditPreflight>,
     ),
-    Apply(&'a SandboxControlRecord, &'a SandboxControlAuthorization),
+    Apply(
+        &'a SandboxControlRecord,
+        &'a SandboxControlAuthorization,
+        Option<&'a CreditPreflight>,
+    ),
     Reject(&'a SandboxControlRecord, SandboxControlFailure),
 }
 impl Change<'_> {
     fn require_current(&self) -> Result<(), SandboxControlError> {
         match self {
-            Self::Reserve(_, proof, _) | Self::Apply(_, proof) => proof
+            Self::Reserve(_, proof, _, _) | Self::Apply(_, proof, _) => proof
                 .require_current()
                 .map_err(|_| SandboxControlError::Conflict),
             Self::Reject(..) => Ok(()),
@@ -76,8 +101,11 @@ impl SandboxControlStore for MongoSandboxStore {
         authorization: Arc<SandboxControlAuthorization>,
         new_commitment: Result<(), layer2_core::admission::AdmissionRefusal>,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
+        let credit = self
+            .control_reservation_credit(&record, &authorization)
+            .await;
         self.change_sandbox_control(
-            Change::Reserve(&record, &authorization, new_commitment),
+            Change::Reserve(&record, &authorization, new_commitment, credit.as_ref()),
             None,
         )
         .await
@@ -152,11 +180,8 @@ impl SandboxControlStore for MongoSandboxStore {
         id: &SandboxCommandId,
         attempt: &str,
     ) -> Result<Option<SandboxControlRecord>, SandboxControlError> {
-        let mut filter = preparation::available();
-        filter.insert("_id", id.as_str());
-        filter.insert("revision", 1_i64);
         self.sandbox_controls
-            .find_one_and_update(filter, preparation::lease(attempt))
+            .find_one_and_update(preparation::claim_filter(id), preparation::lease(attempt))
             .await
             .map_err(|_| SandboxControlError::Unavailable)?
             .as_ref()
@@ -176,7 +201,7 @@ impl SandboxControlStore for MongoSandboxStore {
             )
             .await
             .map_err(|_| SandboxControlError::Unavailable)?;
-        if result.matched_count != 1 {
+        if !preparation::rules::preparation_renewal(result.matched_count) {
             return Err(SandboxControlError::Conflict);
         }
         Ok(())
@@ -189,7 +214,7 @@ impl SandboxControlStore for MongoSandboxStore {
         self.sandbox_controls
             .update_one(
                 preparation::held(id, Some(attempt)),
-                doc! {"$unset":{"preparation":""}},
+                preparation::release_update(),
             )
             .await
             .map_err(|_| SandboxControlError::Unavailable)?;
@@ -201,8 +226,23 @@ impl SandboxControlStore for MongoSandboxStore {
         attempt: Option<&str>,
         decision: SandboxControlDecision,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
+        let credit = match &decision {
+            SandboxControlDecision::Apply(proof)
+                if record.envelope.command == SandboxControl::Revive
+                    && self.credit_standing().is_some() =>
+            {
+                match proof.current_snapshot().await {
+                    Ok(snapshot) => {
+                        self.lifecycle_revive_credit(&snapshot.lineage.sandbox)
+                            .await
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
         let change = match &decision {
-            SandboxControlDecision::Apply(proof) => Change::Apply(record, proof),
+            SandboxControlDecision::Apply(proof) => Change::Apply(record, proof, credit.as_ref()),
             SandboxControlDecision::Reject(reason) => Change::Reject(record, *reason),
         };
         let result = self.change_sandbox_control(change, attempt).await?;
@@ -214,6 +254,35 @@ impl SandboxControlStore for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — Read the qualified owner and refresh standing only for a new Revive on Paused or Pausing. | MongoDB and authorization | Apply is_revive_control before the snapshot, control_credit_target before the lookup, and fresh_credit_lookup to the lookup result. | durable_revive_reservation_checks_fresh_credit_after_exact_replay
+    async fn control_reservation_credit(
+        &self,
+        record: &SandboxControlRecord,
+        authorization: &SandboxControlAuthorization,
+    ) -> Option<CreditPreflight> {
+        self.credit_standing()?;
+        if !is_revive_control(record.envelope.command) {
+            return None;
+        }
+        let snapshot = authorization.current_snapshot().await.ok()?;
+        let parent = snapshot.lineage.sandbox;
+        if !control_credit_target(record.envelope.command, parent.status) {
+            return None;
+        }
+        let lookup = self
+            .sandbox_controls
+            .find_one(doc! { "scope": record.envelope.scope(), "key_sha256": &record.key_sha256 })
+            .projection(doc! { "_id": 1 })
+            .await;
+        if !fresh_credit_lookup(&lookup) {
+            return None;
+        }
+        self.fresh_runtime_credit(&parent.owner)
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn change_sandbox_control(
         &self,
         change: Change<'_>,

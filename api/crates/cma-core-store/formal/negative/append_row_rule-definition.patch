@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules_spec.rs
++++ b/src/agent_log_storage/legacy_append/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn append_row_rule(owner: &str, agent: &str, sequence: u64, head: u64, offset: u64, follows: bool) -> bool {
+-    follows == (owner@ == agent@ && sequence == head + offset + 1)
++    follows == (sequence == head + offset + 1)
+ }

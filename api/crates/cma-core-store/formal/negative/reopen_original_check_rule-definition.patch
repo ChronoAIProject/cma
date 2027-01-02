@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -38,3 +38,3 @@
+         OriginalCheck::Complete => numbered is Some || pointer is Absent,
+-        OriginalCheck::Later(event) => numbered is None && event > 0
++        OriginalCheck::Later(event) => numbered is None
+             && (pointer matches StoredSequence::Long(value) && value as int == event as int),

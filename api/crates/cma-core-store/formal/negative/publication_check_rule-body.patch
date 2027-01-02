@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules.rs
++++ b/src/agent_worker_transaction/publication_apply/rules.rs
+@@ -175,3 +175,3 @@
+         None => {
+-            if without_receipt {
++            if !without_receipt {
+                 PublicationCheck::WithSandbox

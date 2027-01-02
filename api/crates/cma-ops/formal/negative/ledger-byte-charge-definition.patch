@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -65,3 +65,3 @@
+         LedgerByteCharge::Overflow => total > usize::MAX,
+-        LedgerByteCharge::OverLimit(bytes) => limit < total && total <= usize::MAX && bytes == total,
++        LedgerByteCharge::OverLimit(bytes) => limit <= total && total <= usize::MAX && bytes == total,
+         LedgerByteCharge::Charged(bytes) => total <= limit && bytes == total,

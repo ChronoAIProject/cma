@@ -25,7 +25,7 @@ async fn empty_tail_and_empty_history_still_prove_malformed_key_absence() {
         let (agent, entries) = segmented_with_width(&store, closed, 2, 0).await;
         certify(&store, &agent, &entries).await;
         let mut session = client.start_session().snapshot(true).await.unwrap();
-        let proof = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+        let proof = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
             .await
             .unwrap();
         assert!(proof.active_leaf_digests().bytes.is_empty());
@@ -44,7 +44,7 @@ async fn empty_tail_and_empty_history_still_prove_malformed_key_absence() {
                 .unwrap();
             let mut session = client.start_session().snapshot(true).await.unwrap();
             assert!(domain_refusal(
-                &capture(&store, &agent, &mut session, CaptureMode::Snapshot).await
+                &capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot).await
             ));
             assert!(refused(
                 &store
@@ -96,7 +96,7 @@ async fn malformed_probes_share_old_snapshots_and_observe_new_snapshots() {
         Some(6_i32.into()),
     ] {
         let mut session = client.start_session().snapshot(true).await.unwrap();
-        let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+        let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
             .await
             .unwrap();
         let filter = doc! {"agent_id":agent.id.as_str(),"seq":6_i64};
@@ -120,7 +120,7 @@ async fn malformed_probes_share_old_snapshots_and_observe_new_snapshots() {
             .unwrap();
         assert_eq!(
             points(
-                &store,
+                store.logs(),
                 &captured,
                 &[1, 6, 8],
                 &mut session,
@@ -132,7 +132,7 @@ async fn malformed_probes_share_old_snapshots_and_observe_new_snapshots() {
         );
         let mut seen = Vec::new();
         visit_range(
-            &store,
+            store.logs(),
             captured.active_head(),
             LogRange {
                 after: 0,
@@ -152,7 +152,7 @@ async fn malformed_probes_share_old_snapshots_and_observe_new_snapshots() {
         assert!(refused(&store.agent_log_range(&agent.id, 0, 2, 2).await));
         let mut fresh = client.start_session().snapshot(true).await.unwrap();
         assert!(domain_refusal(
-            &capture(&store, &agent, &mut fresh, CaptureMode::Snapshot).await
+            &capture(store.logs(), &agent, &mut fresh, CaptureMode::Snapshot).await
         ));
         assert_eq!(
             store.agent_log.find_one(id.clone()).await.unwrap(),
@@ -176,7 +176,7 @@ async fn retained_heads_and_captured_points_recheck_transaction_local_source_wri
     for seq in [Bson::Null, "bad".into(), 6_i32.into()] {
         let mut session = client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let captured = capture_transaction(&store, &agent, &mut scope)
+        let captured = capture_transaction(store.logs(), &agent, &mut scope)
             .await
             .unwrap();
         store
@@ -190,12 +190,12 @@ async fn retained_heads_and_captured_points_recheck_transaction_local_source_wri
             .await
             .unwrap();
         assert!(domain_refusal(
-            &points_transaction(&store, &captured, &[1], &mut scope).await
+            &points_transaction(store.logs(), &captured, &[1], &mut scope).await
         ));
         let mut visits = 0;
         assert!(domain_refusal(
             &visit_range(
-                &store,
+                store.logs(),
                 captured.active_head(),
                 LogRange {
                     after: 0,
@@ -213,7 +213,7 @@ async fn retained_heads_and_captured_points_recheck_transaction_local_source_wri
         ));
         assert_eq!(visits, 0);
         assert!(domain_refusal(
-            &capture_transaction(&store, &agent, &mut scope).await
+            &capture_transaction(store.logs(), &agent, &mut scope).await
         ));
         scope.release().abort_transaction().await.unwrap();
         assert_eq!(

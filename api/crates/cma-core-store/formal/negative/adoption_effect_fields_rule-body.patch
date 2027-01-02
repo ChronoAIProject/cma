@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -376,3 +376,3 @@
+         revision: 0,
+-        updated_at: String::new(),
++        updated_at: String::from("changed"),
+     }

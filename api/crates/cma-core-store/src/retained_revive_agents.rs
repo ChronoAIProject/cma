@@ -11,6 +11,9 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+use crate::agent_log_segments::transaction_scope::TransactionScope;
+use crate::sandbox_transactions::ApplyError;
+
 mod retained_page;
 mod roster;
 pub mod rules;
@@ -25,7 +28,7 @@ use rules::{
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
-const CAPACITY: u32 = {
+pub(crate) const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
     MAX_SANDBOX_LIFECYCLE_AGENTS as u32
 };
@@ -34,6 +37,16 @@ const CAPACITY: u32 = {
 pub enum RetainedReviveAgentReadError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<RetainedReviveAgentReadError> for ApplyError {
+    // formal: blocked — Keep the category of a failed page read. | Layer 2 store error and MongoDB driver error | Both categories keep their own error. | phase_write::an_error_keeps_its_kind_and_its_text
+    fn from(error: RetainedReviveAgentReadError) -> Self {
+        match error {
+            RetainedReviveAgentReadError::Domain(error) => Self::Domain(error),
+            RetainedReviveAgentReadError::Driver(error) => Self::Driver(error),
+        }
+    }
 }
 
 /// Read through the caller's current transaction with its collection schema and page limits.
@@ -52,6 +65,29 @@ pub trait RetainedAgentReadScope {
         filter: Document,
         projection: Document,
     ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
+}
+
+impl RetainedAgentReadScope for TransactionScope<'_> {
+    // formal: no decision — Forward the original read through the same transaction.
+    async fn read_page(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        sort: Document,
+        limit: u32,
+    ) -> mongodb::error::Result<Vec<Document>> {
+        self.find_page(collection, filter, sort, limit).await
+    }
+
+    // formal: no decision — Forward the original projection through the same transaction.
+    async fn read_projected(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        projection: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        self.find_projected(collection, filter, projection).await
+    }
 }
 
 /// The extra row distinguishes a full valid roster from an oversized one.

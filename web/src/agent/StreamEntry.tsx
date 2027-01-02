@@ -25,7 +25,7 @@ import type { Entry } from './timeline';
 import { AnswerDeliverables } from './AnswerDeliverables';
 import { answerProse } from './answerDeliveries';
 import type { ConversationState, RecoveryNotice } from './model';
-import type { TaskAcceptance } from '@cma/client';
+import { creditTopUpLink, type TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
@@ -275,7 +275,9 @@ function RunFailureCard({
   const creditsUrl = useModelCreditsManagementUrl();
   const creditsLabel = 'Check credits in NyxID';
   const url =
-    details.category === 'insufficient_credits' ? creditsManagementPage(creditsUrl) : undefined;
+    details.category === 'insufficient_credits'
+      ? creditTopUpLink(creditsUrl, creditsUrl)
+      : undefined;
   return (
     <article className={cardStyles.card} aria-labelledby={titleId}>
       <span aria-hidden="true" className={cardStyles.icon}>
@@ -322,13 +324,6 @@ function RunFailureCard({
       </div>
     </article>
   );
-}
-
-function creditsManagementPage(value: string | undefined): string | undefined {
-  const safeUrl = safeHttpUrl(value);
-  if (safeUrl === undefined) return undefined;
-  const url = new URL(safeUrl);
-  return url.protocol === 'https:' && url.href === `${url.origin}/billing` ? url.href : undefined;
 }
 
 export const StreamEntry = memo(StreamEntryView, (previous, next) => {

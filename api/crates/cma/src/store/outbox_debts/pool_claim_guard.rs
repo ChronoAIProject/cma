@@ -8,6 +8,7 @@
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
+use cma_core_store::create_progress::cold_allocation::OlderClaimCleanup;
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,6 @@ use crate::store::{
 use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 
 mod rollback;
-pub(crate) use rollback::RollbackClaimGuardState;
 
 pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
 
@@ -40,6 +40,19 @@ pub(crate) struct PoolClaimCleanupPayload {
     pub last_known_sandbox_uid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_known_pvc_uid: Option<String>,
+}
+
+/// Read the claim of a cleanup debt that is older than the claim guard.
+pub(crate) fn pre_upgrade_cleanup(payload: &Document) -> Option<OlderClaimCleanup> {
+    let payload: PoolClaimCleanupPayload =
+        mongodb::bson::deserialize_from_document(payload.clone()).ok()?;
+    Some(OlderClaimCleanup {
+        claim_key: payload.claim_key,
+        claim_name: payload.claim_name,
+        pool_id: payload.pool_id,
+        sandbox_id: payload.sandbox_id,
+        is_prepared_refill: payload.is_prepared_refill,
+    })
 }
 
 impl PoolClaimCleanupPayload {

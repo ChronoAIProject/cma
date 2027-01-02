@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/rules_spec.rs
++++ b/src/agent_log_segments/conversation/rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn conversation_splice_rule(before: usize, after: usize, spliced: bool) -> bool {
+-    spliced <==> after > before
++    spliced ==> after > before
+ }

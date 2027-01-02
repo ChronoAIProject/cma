@@ -1,5 +1,7 @@
 //! Validated snapshot reads for conversation projections.
-use cma_core_store::conversation_pending_approvals as core;
+use cma_core_store::{
+    agent_log_reads::integrity::read_head, conversation_pending_approvals as core,
+};
 
 use super::*;
 
@@ -8,11 +10,10 @@ pub(in crate::store) async fn pending_approvals_snapshot(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut mongodb::ClientSession,
+    standalone_snapshot: bool,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     use crate::store::agent_log_integrity::scan_collection;
-    use crate::store::agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity};
-    let head = PreparedIntegrity
-        .read_head(store, id, session)
+    let (head, _) = read_head(store.logs(), id, session, None, standalone_snapshot)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     let head = &head;
@@ -20,19 +21,20 @@ pub(in crate::store) async fn pending_approvals_snapshot(
         session,
         core::ApprovalHead {
             bounded_reads: store.bounded_approval_reads,
-            verified_prefix: head.trusted,
+            verified_prefix: head.prefix_proved,
             segmented: head.segmented.is_some(),
             last: head.last_seq,
         },
         |session, suffix| async move {
             let entries = crate::store::agent_log_reads::read_bounded(
-                store,
+                store.logs(),
                 id,
                 suffix.after,
                 suffix.through,
                 head,
                 &mut *session,
                 suffix.bytes,
+                standalone_snapshot,
             )
             .await?;
             let pending = entries
@@ -49,7 +51,10 @@ pub(in crate::store) async fn pending_approvals_snapshot(
                 id,
                 through,
                 session,
-                crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
+                crate::store::agent_log_integrity::ScanOptions::new(
+                    standalone_snapshot,
+                    store.scan_cooperation,
+                ),
                 |entry| {
                     head.validate_lineage(&entry)?;
                     pending.observe(&entry);

@@ -1,0 +1,5 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -185,1 +185,1 @@
+-    same <==> (agent_sandbox@, agent_owner@) == (sandbox@, owner@)
++    same <==> agent_sandbox@ == sandbox@

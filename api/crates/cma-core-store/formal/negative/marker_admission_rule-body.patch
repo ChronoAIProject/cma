@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -72,5 +72,5 @@
+ ) -> MarkerAdmission {
+     let plan = match (recorded, named) {
+-        (Some(cause), _) => MarkerPlan {
++        (Some(_), Some(cause)) | (Some(cause), None) => MarkerPlan {
+             cause,
+             phase: OpExecPhase::FencingRollback,

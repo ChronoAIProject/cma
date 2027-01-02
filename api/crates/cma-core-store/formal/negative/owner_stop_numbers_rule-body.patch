@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules.rs
++++ b/src/agent_worker_transaction/owner_stop/rules.rs
+@@ -129,3 +129,3 @@
+         Some(entry) => StopNumbers::Next { revision, entry },
+-        None => StopNumbers::LogFull,
++        None => StopNumbers::RevisionFull,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -657,3 +657,3 @@
+     let held = lease.observe();
+-    owner_agent == claimed && held.owner == instance && held.id != "" && held.fence != 0
++    owner_agent == claimed && held.id != "" && held.fence != 0
+ }

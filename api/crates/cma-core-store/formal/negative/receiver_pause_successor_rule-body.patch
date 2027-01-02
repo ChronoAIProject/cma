@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -188,3 +188,3 @@
+     let restarted = match (original.boot, successor.boot) {
+-        (Some(before), Some(after)) => !before.is_empty() && !after.is_empty() && after != before,
++        (Some(before), Some(after)) => !before.is_empty() && !after.is_empty(),
+         _ => false,

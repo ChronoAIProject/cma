@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "attachment_witness::a_stored_recovery_attaches_with_its_waiting_command"
+}

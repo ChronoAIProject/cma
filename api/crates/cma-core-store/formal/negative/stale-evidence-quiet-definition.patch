@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -123,3 +123,3 @@
+ ) -> bool {
+-    quiet == if age >= 900 || stop_requested {
++    quiet is Quiet ==> quiet == if age >= 900 || stop_requested {
+         TurnQuiet::Quiet { prewrite_only: false }

@@ -38,6 +38,8 @@ struct Native {
     fail_ack: Arc<AtomicBool>,
     stale_confirmation: Arc<AtomicBool>,
     activations: Arc<std::sync::Mutex<Vec<RecoveryActivation>>>,
+    advance_during_attach: Option<MongoSandboxStore>,
+    verified_control: bool,
 }
 #[async_trait::async_trait]
 impl CapacityRecoveryRuntime for Native {
@@ -72,6 +74,9 @@ impl CapacityRecoveryRuntime for Native {
                 _ => panic!("activation must require a current live native state"),
             }
         };
+        if let Some(store) = &self.advance_during_attach {
+            later::support::progress(store, &work.request, false).await;
+        }
         Ok(CompletedAttachment::Reattached {
             attachment: activation.clone(),
             confirmation: Box::new(RecoveryConfirmation {
@@ -86,6 +91,10 @@ impl CapacityRecoveryRuntime for Native {
             }),
         })
     }
+    fn has_verified_control(&self, _: &Self::Attachment) -> bool {
+        self.verified_control
+    }
+
     async fn acknowledge(
         &self,
         attachment: Self::Attachment,
@@ -195,7 +204,7 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
     };
     // Crash before activation; no in-memory attachment survives this point.
     let saved = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let carrier = records::collection(&store)
+    let carrier = records::collection(store.core())
         .find_one(doc! {"_id": request.key().unwrap()})
         .await
         .unwrap();
@@ -342,7 +351,7 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         Some(saved.clone())
     );
     assert_eq!(
-        records::collection(&store)
+        records::collection(store.core())
             .find_one(doc! {"_id": request.key().unwrap()})
             .await
             .unwrap(),

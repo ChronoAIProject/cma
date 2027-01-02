@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules_spec.rs
+@@ -70,5 +70,5 @@
+         deadline is None
+     } else {
+-        deadline is Some && deadline->0 as int == if budget < leg { budget } else { leg }
++        deadline is Some
+     }
+ }

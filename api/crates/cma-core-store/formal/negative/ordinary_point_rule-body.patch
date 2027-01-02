@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules.rs
++++ b/src/agent_log_segments/ordinary/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn point_range(sequence: u64, last: u64) -> Option<(u64, u64)> {
+-    if sequence == 0 || sequence > last {
++    if sequence == 0 {
+         None

@@ -1,10 +1,13 @@
+use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementReceipt};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 
 pub(super) async fn apply_after_snapshot(
@@ -98,7 +101,10 @@ pub(in crate::store) async fn prepare_reviewed_retirement(
         Candidate::Stale => return Ok(ControlFlow::Break((NotEligible, None))),
         Candidate::Eligible => {}
     }
-    let agents = load_sandbox_agents(store, &sandbox.id, session).await?;
+    let agents = store
+        .core()
+        .load_sandbox_agents(&sandbox.id, session, Read::find, read_agent)
+        .await?;
     if !fence_eligibility(store, member, &sandbox, &agents, sources, now, session).await? {
         return Ok(ControlFlow::Break((NotEligible, None)));
     }

@@ -7,6 +7,9 @@ mod account_access;
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
 
+#[path = "boundary/credit_hint.rs"]
+mod credit_hint;
+
 #[path = "boundary/owner_renewal.rs"]
 mod owner_renewal;
 
@@ -23,6 +26,27 @@ fn provider_key_identifiers_follow_the_ascii_alphabet_and_byte_limit() {
     for refused in ["", "a b", "a/b", "é", "a\n", &"a".repeat(257)] {
         assert!(!valid_provider_key_id(refused), "{refused:?}");
     }
+}
+
+#[test]
+fn scope_key_ids_require_a_distinct_valid_list() {
+    use cma_auth::rules::scope_key_ids_valid;
+
+    for (ids, expected) in [
+        (vec![], true),
+        (vec!["a"], true),
+        (vec!["a", "b", "A"], true),
+        (vec!["a", "b", "bad/id"], false),
+        (vec!["bad/id", "a", "b"], false),
+        (vec!["a", "b", "a"], false),
+    ] {
+        let ids: Vec<_> = ids.into_iter().map(str::to_owned).collect();
+        assert_eq!(scope_key_ids_valid(&ids), expected);
+    }
+    let mut ids: Vec<_> = (0..1000).map(|index| index.to_string()).collect();
+    assert!(scope_key_ids_valid(&ids));
+    ids.push("1000".into());
+    assert!(!scope_key_ids_valid(&ids));
 }
 
 #[test]
@@ -703,3 +727,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
         assert_eq!(decode_prefill_bytes(invalid), None);
     }
 }
+
+#[path = "boundary/notification_credential.rs"]
+mod notification_credential;

@@ -15,7 +15,9 @@ use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 
 mod missing;
+mod retry_wake;
 mod selection;
+mod wake_rule;
 
 use selection::{reconnect_source, ConnectionEnd};
 
@@ -29,12 +31,14 @@ const MAX_ON_DEMAND_ATTACHMENTS: usize = 1024;
 pub(crate) struct OnDemandAttachments {
     requested: Mutex<HashMap<AgentId, Instant>>,
     wake: Arc<Notify>,
+    retained_wakes: Mutex<HashMap<AgentId, retry_wake::RetainedWake>>,
 }
 
 impl OnDemandAttachments {
     pub(crate) fn new(wake: Arc<Notify>) -> Self {
         Self {
             requested: Mutex::new(HashMap::new()),
+            retained_wakes: Mutex::new(HashMap::new()),
             wake,
         }
     }
@@ -62,7 +66,13 @@ impl OnDemandAttachments {
             .is_some_and(|until| now < *until)
     }
 
+    // formal: blocked — The lock cancels any timer chosen by wake_rule::connection_retry_wake before clearing resolved attachment demand. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(crate) fn clear(&self, agent_id: &AgentId) {
+        let mut retained = self
+            .retained_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        retained.remove(agent_id);
         self.requested
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -164,6 +174,7 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             "Claimed command attachment recovery decision");
     }
 
+    // formal: blocked — Astra, paced settings wait. Subscribe before requesting recovery and recheck the exact owner and usable input after a wake. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn await_missing_attachment(
         &self,
         target: &AgentRuntimeTarget,
@@ -180,15 +191,10 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             return;
         }
         demand.request(&target.agent_id);
-        let live_target = super::LiveAgentTarget {
-            agent_id: target.agent_id.clone(),
-            conversation_id: target.conversation_id.clone(),
-            runtime_generation: target.runtime_generation,
-        };
         // A wake only prompts a recheck. Subscribe before scheduling so an
         // immediately published receiver cannot be missed.
         loop {
-            if registry.owned_target_is_recording(&live_target, owner) {
+            if registry.owned_input_is_usable(target, owner) {
                 return;
             }
             match events.recv().await {

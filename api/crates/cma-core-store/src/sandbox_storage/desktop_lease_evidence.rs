@@ -14,8 +14,8 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     desktop_evidence_clock as stamp_ms, desktop_lease_authority, desktop_lease_clear,
-    desktop_lease_expiry, desktop_lease_identity, desktop_lease_shape, desktop_query_readiness,
-    desktop_row_refusal, desktop_scan_row, LeaseShape, ObservedVersion,
+    desktop_lease_expiry, desktop_lease_identity, desktop_lease_shape_from_fields,
+    desktop_query_readiness, desktop_row_refusal, desktop_scan_row, LeaseShape, ObservedVersion,
 };
 
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
@@ -112,17 +112,21 @@ pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Opti
     let expiry = stamp_ms(row.get_str("lease_expires_at").ok()?)?;
     // A projection can hide unknown fields from the exact legacy shape check.
     let stored_fields = row.get_i32("stored_field_count").ok();
-    let exclusive = [
+    let exclusive_fields = [
         "issued_at_ms",
         "expires_at_ms",
         "epoch",
         "runtime_id",
         "boot_id",
     ]
-    .into_iter()
-    .any(|field| row.contains_key(field));
+    .map(|field| row.contains_key(field));
     let database_now = row.get_datetime("database_now").ok()?.timestamp_millis();
-    match desktop_lease_shape(version, DOCUMENT_SCHEMA_VERSION, stored_fields, exclusive) {
+    match desktop_lease_shape_from_fields(
+        version,
+        DOCUMENT_SCHEMA_VERSION,
+        stored_fields,
+        &exclusive_fields,
+    ) {
         LeaseShape::Legacy => {
             return desktop_lease_expiry(expiry, observed_at_ms, database_now, None)
         }

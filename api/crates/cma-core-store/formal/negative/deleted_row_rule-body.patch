@@ -1,0 +1,8 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -133,4 +133,4 @@
+         && deleted.is_some()
+         && stored_text(row.agent, agent.agent)
+-        && stored_text(row.owner, agent.owner)
++        && stored_text(row.owner, agent.agent)
+         && stored_text(row.sandbox, agent.sandbox)

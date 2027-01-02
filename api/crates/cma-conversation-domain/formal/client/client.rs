@@ -2,11 +2,23 @@ mod title_fold_client;
 mod title_transcript_client;
 
 use cma_conversation_domain::{
-    allows_attachment_upload, attachment_upload, attachment_write_link, is_attachment_write_link,
+    allows_attachment_upload, allows_snapshot_attachment_upload, attachment_upload,
+    attachment_write_link, is_attachment_write_link, snapshot_attachment_candidate,
 };
+use cma_types::{resource_access::ResourceShare, SubjectId};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_deliverable_status_wire(status: cma_conversation_domain::DeliverableStatus) {
+    use cma_conversation_domain::{deliverable_status_wire, DeliverableStatus::*};
+    let selected = deliverable_status_wire(status);
+    let retained = deliverable_status_wire(VersionChanged);
+    let failed = deliverable_status_wire(Unavailable);
+    let ghost fits = selected.0 < 9 && (selected.0 == 3) == (status is VersionChanged);
+    assert(fits && retained.0 == 3 && retained.1@ == "version_changed"@ && failed.0 == 8 && failed.1@ == "unavailable"@); // checks deliverable_status_wire_result with check_deliverable_status_wire in deliverable_status_keeps_every_wire_label
+}
+
 
 pub fn check_attachment_write_link(
     view_write: bool,
@@ -33,6 +45,33 @@ pub fn check_attachment_upload(
     };
     let actual = allows_attachment_upload(owns_home, shares, selected);
     assert(actual == (owns_home || linked_write)); // checks attachment_upload with check_attachment_upload in owner_or_accepted_write_link
+}
+
+pub fn check_snapshot_attachment_upload(
+    selected: &[(String, u64)], subject: &SubjectId,
+    singleton: &[ResourceShare], last_match: &[ResourceShare], first_match: &[ResourceShare],
+    no_match: &[ResourceShare],
+)
+    requires
+        singleton@.len() == 1,
+        snapshot_attachment_candidate(&singleton@[0], selected@, subject),
+        last_match@.len() == 2,
+        !snapshot_attachment_candidate(&last_match@[0], selected@, subject),
+        snapshot_attachment_candidate(&last_match@[1], selected@, subject),
+        first_match@.len() == 2,
+        snapshot_attachment_candidate(&first_match@[0], selected@, subject),
+        !snapshot_attachment_candidate(&first_match@[1], selected@, subject),
+        no_match@.len() == 2,
+        !snapshot_attachment_candidate(&no_match@[0], selected@, subject),
+        !snapshot_attachment_candidate(&no_match@[1], selected@, subject),
+{
+    let empty = allows_snapshot_attachment_upload(false, &[], selected, subject);
+    let owner = allows_snapshot_attachment_upload(true, &[], selected, subject);
+    let single = allows_snapshot_attachment_upload(false, singleton, selected, subject);
+    let last = allows_snapshot_attachment_upload(false, last_match, selected, subject);
+    let first = allows_snapshot_attachment_upload(false, first_match, selected, subject);
+    let none = allows_snapshot_attachment_upload(false, no_match, selected, subject);
+    assert(!empty && owner && single && last && first && !none); // checks snapshot_attachment_upload with check_snapshot_attachment_upload in snapshot_authority_keeps_all_selected_revisions
 }
 
 pub proof fn attachment_boundaries() {

@@ -98,6 +98,8 @@ pub fn assemble(
     document.merge(super::super::browser_telemetry::document());
     document.merge(super::super::signed_deliveries::document());
     document.merge(super::super::documents::document());
+    document.merge(super::super::notifications::document());
+    document.merge(super::super::notifications::inbox::document());
     document.merge(super::super::guild_shares::document());
     document.merge(super::super::desktop_creation::document());
     document.merge(super::super::agent_filesystem::browser::document());

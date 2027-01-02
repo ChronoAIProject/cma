@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -165,5 +165,5 @@
+ {
+     match operation {
+-        SegmentOperation::Role(access) => *access,
++        SegmentOperation::Role(_) => SegmentAccess::LegacyAnswer,
+         SegmentOperation::Gate(command) => segment_operator_gate_access(observe_status(command)),
+         SegmentOperation::Audit { .. } => SegmentAccess::Audit,

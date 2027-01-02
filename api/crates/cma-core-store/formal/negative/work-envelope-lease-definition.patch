@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    complete <==> operation@.len() > 0 && owner@.len() > 0 && 1 <= originating <= fence
++    complete ==> operation@.len() > 0 && owner@.len() > 0 && 1 <= originating <= fence
+ }

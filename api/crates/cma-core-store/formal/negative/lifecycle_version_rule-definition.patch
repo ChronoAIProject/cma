@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn lifecycle_version_rule(version: i64, current: bool) -> bool {
+-    current == (version == 1)
++    (version == 1) ==> current
+ }

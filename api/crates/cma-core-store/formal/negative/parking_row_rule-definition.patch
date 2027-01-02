@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -84,5 +84,5 @@
+         ParkingRow::Unneeded => !(kind is UpdateSandboxImage),
+         ParkingRow::Recorded(row) => kind is UpdateSandboxImage && recorded == Some(row),
+-        ParkingRow::Ready => kind is UpdateSandboxImage && recorded is None,
++        ParkingRow::Ready => true,
+     }
+ }

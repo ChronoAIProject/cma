@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn catalog_hex(bytes: &[u8], length: usize) -> bool {
+-    bytes.len() == length
++    bytes.len() != length
+         && bytes.iter().all(

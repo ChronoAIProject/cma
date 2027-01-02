@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/authority/rules.rs
++++ b/src/sandbox_control_storage/authority/rules.rs
+@@ -25,3 +25,3 @@
+         Some(true) => ControlAuthority::Proved,
+-        Some(false) => ControlAuthority::Refused,
++        Some(false) => ControlAuthority::Proved,
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules_spec.rs
++++ b/src/workspace_admission/rules_spec.rs
+@@ -88,3 +88,3 @@
+         Some(stored) => (equal.ensures((stored, expected), true) && found)
+-            || (equal.ensures((stored, expected), false) && !found),
++            || equal.ensures((stored, expected), false),
+     }

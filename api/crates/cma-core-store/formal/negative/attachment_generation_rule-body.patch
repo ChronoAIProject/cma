@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -190,3 +190,3 @@
+     match stored {
+-        Some(number) if number >= 0 => Some(number as u64),
++        Some(number) if number > 0 => Some(number as u64),
+         _ => None,

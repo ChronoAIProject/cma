@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules.rs
++++ b/src/agent_failure_pacing/ownership/query_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn hint_event_level(event: &str) -> EventLevel {
+-    if event == "unavailable" {
++    if event == "held" {
+         EventLevel::Warn

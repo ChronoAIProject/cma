@@ -7,6 +7,7 @@ use vstd::prelude::*;
 include!("runtime_ledger_retirement_spec.rs");
 
 pub const LEDGER_RETIREMENT_SNAPSHOT_FORMAT: &str = "runtime-ledger-retirement-observation-v1";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_LEDGER_RETIREMENT_RESOURCES: usize = 16_384;
 pub const MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -128,10 +129,45 @@ impl RuntimeLedgerRetirementSnapshot {
     }
 }
 
-fn ordered(values: &[String]) -> bool {
-    values.len() <= MAX_LEDGER_RETIREMENT_RESOURCES
-        && values.iter().all(|value| valid_sha256(value))
-        && values.windows(2).all(|pair| pair[0] < pair[1])
+// Rule — Every retirement digest is canonical and the complete bounded list is strictly ascending.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == retirement_digest_order(values@)))]
+pub fn ordered(values: &[String]) -> bool {
+    if values.len() > MAX_LEDGER_RETIREMENT_RESOURCES {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= values.len(), values.len() <= MAX_LEDGER_RETIREMENT_RESOURCES,
+            forall |i: int| 0 <= i < index ==> retirement_digest_valid(#[trigger] values@[i]),
+            forall |i: int| 0 < i < index ==> retirement_digest_less(values@[i - 1], #[trigger] values@[i]),
+        decreases values.len() - index,
+    ))]
+    while index < values.len() {
+        let current = values[index].as_str();
+        if !valid_sha256(current) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!retirement_digest_valid(values@[index as int]));
+            }
+            return false;
+        }
+        if index != 0 {
+            let previous = values[index - 1].as_str();
+            if !crate::runtime_ledger_collection::byte_order(
+                previous.as_bytes(),
+                current.as_bytes(),
+            ) {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!retirement_digest_less(values@[index as int - 1], values@[index as int]));
+                }
+                return false;
+            }
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg(test)]

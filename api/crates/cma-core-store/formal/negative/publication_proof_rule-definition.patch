@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn publication_proof_rule(retry: bool, marked: bool, same_marker: bool, result: ReadDecision) -> bool {
+-    result == if retry && marked && !same_marker { ReadDecision::MarkerConflict } else { ReadDecision::Proof }
++    result is MarkerConflict || result is Proof
+ }

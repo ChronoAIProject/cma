@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -79,3 +79,3 @@
+     id_bytes(id, b"doc_")
+-        && revision > 0
++        && revision >= 0
+         && media == "text/markdown"

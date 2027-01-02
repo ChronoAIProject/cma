@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -383,3 +383,3 @@
+ ) -> bool {
+-    digest_kept(tail, last) && digest_kept(raw, head) && proved == sequence
++    digest_kept(tail, last) && digest_kept(raw, head)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -63,3 +63,3 @@
+         CommandReplay::Conflict => same && payload@ != record.payload@,
+-        CommandReplay::Original(item) => same && payload@ == record.payload@ && item@ == record.item_id@,
++        CommandReplay::Original(item) => same && item@ == record.item_id@,
+     }

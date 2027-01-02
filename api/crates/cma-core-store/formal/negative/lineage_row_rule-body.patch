@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -162,3 +162,3 @@
+         if value != expected[index] {
+-            return false;
++            return true;
+         }

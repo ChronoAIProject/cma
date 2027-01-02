@@ -1,0 +1,7 @@
+--- a/src/creation_startup/rules.rs
++++ b/src/creation_startup/rules.rs
+@@ -74,3 +74,3 @@
+             held: true,
+-            pending_hold: true,
++            pending_hold: false,
+         },

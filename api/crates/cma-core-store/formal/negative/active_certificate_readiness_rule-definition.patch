@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/stored_rules_spec.rs
++++ b/src/agent_log_segments/active_proof/stored_rules_spec.rs
+@@ -17,3 +17,3 @@
+     &&& (next is Inspect) == (enabled && missing_indexes is None)
+-    &&& (next is Migrate) == (enabled && (missing_indexes matches Some(count) && count > 0))
++    &&& (next is Migrate) ==> (enabled && (missing_indexes matches Some(count) && count > 0))
+ }

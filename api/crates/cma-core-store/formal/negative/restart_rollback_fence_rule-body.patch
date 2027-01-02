@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn stop_authority(fence: u64) -> Option<u64> {
+-    fence.checked_add(1)
++    Some(fence.saturating_add(1))
+ }

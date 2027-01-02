@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules_spec.rs
++++ b/src/ledger_read_rules_spec.rs
+@@ -49,3 +49,3 @@
+     match plan {
+-        Some(plan) => read as int <= capacity as int && plan.limit as int == capacity as int - read as int + 1 && plan.max_seconds == 2,
++        Some(plan) => read as int <= capacity as int && plan.max_seconds == 2,
+         None => read as int > capacity as int,

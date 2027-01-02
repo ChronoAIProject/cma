@@ -1,0 +1,10 @@
+--- a/src/trigger_first_messages/projection/rules.rs
++++ b/src/trigger_first_messages/projection/rules.rs
+@@ -17,5 +17,4 @@
+     match state {
+-        FirstMessageDelivery::Queued => true,
+-        FirstMessageDelivery::DispatchFenced
+-        | FirstMessageDelivery::WriteConfirmed
++        FirstMessageDelivery::Queued | FirstMessageDelivery::DispatchFenced => true,
++        FirstMessageDelivery::WriteConfirmed
+         | FirstMessageDelivery::ExecutionObserved

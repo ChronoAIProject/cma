@@ -27,6 +27,7 @@ pub(super) enum RetainedRun<T> {
 }
 
 impl AgentWorker {
+    // formal: blocked — Scope the retained runtime IO and pass the actual hold to sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(super) async fn reconcile_retained_connection(
         &self,
         store: &MongoSandboxStore,
@@ -92,15 +93,22 @@ impl AgentWorker {
         let work = async {
             let attempt_started = tokio::time::Instant::now();
             let now = SystemTime::now();
-            let ConnectionRetryAdmission::Due(retry) =
-                store.admit_connection_retry(observed, now).await?
-            else {
-                return Ok(false);
+            let retry = match store.admit_connection_retry(observed, now).await? {
+                ConnectionRetryAdmission::Due(retry) => retry,
+                ConnectionRetryAdmission::PacedUntil(until) => {
+                    self.schedule_message_connection_wake(store, &target.agent_id, now, until)
+                        .await;
+                    return Ok(false);
+                }
+                ConnectionRetryAdmission::Superseded | ConnectionRetryAdmission::Held => {
+                    return Ok(false)
+                }
             };
             if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
                 if authority.is_current() {
                     self.record_retained_refusal(
                         store,
+                        &target.agent_id,
                         &retry,
                         ConnectionRetryRefusal::ParentNotReady,
                         now + attempt_started.elapsed(),
@@ -158,10 +166,21 @@ impl AgentWorker {
                     }
                     Ok(installed)
                 }
+                Err(AttachmentFailure::PacedUntil { observed_at, until }) => {
+                    self.schedule_message_connection_wake(
+                        store,
+                        &target.agent_id,
+                        observed_at,
+                        until,
+                    )
+                    .await;
+                    Ok(false)
+                }
                 Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
                 Err(AttachmentFailure::RetryAttachment(_)) if authority.is_current() => {
                     self.record_retained_refusal(
                         store,
+                        &target.agent_id,
                         retry,
                         ConnectionRetryRefusal::RuntimeUnavailable,
                         now + attempt_started.elapsed(),
@@ -301,16 +320,45 @@ impl AgentWorker {
         Ok(())
     }
 
+    // formal: blocked — The MongoDB writer supplies the committed deadline to schedule_message_connection_wake, which calls sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     async fn record_retained_refusal(
         &self,
         store: &MongoSandboxStore,
+        agent_id: &AgentId,
         observation: &ConnectionRetryObservation,
         refusal: ConnectionRetryRefusal,
         completed_at: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        store
-            .record_connection_retry(observation, refusal, completed_at, self.config.retry_delay)
-            .await
-            .map(|_| ())
+        let committed = store
+            .record_connection_retry_deadline(
+                observation,
+                refusal,
+                completed_at,
+                self.config.retry_delay,
+            )
+            .await?;
+        if let Some(until) = committed
+            .as_deref()
+            .and_then(layer2_core::seconds_from_rfc3339)
+        {
+            self.schedule_message_connection_wake(store, agent_id, completed_at, until)
+                .await;
+        }
+        Ok(())
+    }
+
+    // formal: blocked — The configured Agent scheduler and MongoDB ledger feed sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    async fn schedule_message_connection_wake(
+        &self,
+        store: &MongoSandboxStore,
+        agent_id: &AgentId,
+        observed_at: SystemTime,
+        until: u64,
+    ) {
+        if let Some(demand) = &self.config.lazy_idle_attachments {
+            demand
+                .schedule_retained_retry(store, agent_id, observed_at, until)
+                .await;
+        }
     }
 }

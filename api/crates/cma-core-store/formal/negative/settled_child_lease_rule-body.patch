@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -108,3 +108,3 @@
+     match (settled_operation, settled_fence) {
+-        (Some(settled), Some(at)) => settled == operation && at == fence,
++        (Some(settled), Some(at)) => settled == operation && at <= fence,
+         _ => false,

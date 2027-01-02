@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -200,3 +200,3 @@
+ pub fn held_status(status: &str) -> bool {
+-    status == "running" || status == "ready"
++    status == "running"
+ }

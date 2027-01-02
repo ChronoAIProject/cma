@@ -45,6 +45,7 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixtu
 };
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::ImageUpdateRows;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::agent_io::{
@@ -542,7 +543,8 @@ impl Revival {
             .seed_worker_image_update_fixture(super::super::TARGET, false, "fixture-member")
             .await;
         let (rotating, _) = store
-            .read_image_update_target(&update)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &update)
             .await
             .unwrap()
             .unwrap();

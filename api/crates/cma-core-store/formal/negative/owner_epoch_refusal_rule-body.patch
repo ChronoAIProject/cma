@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -298,5 +298,5 @@
+     let durable = match receiver_durable_epoch(watermark, reserved.predecessor_epoch) {
+         Ok(epoch) => epoch,
+-        Err(ReceiverWatermarkRefusal::Retired) => return Err(OwnerEpochRefusal::Retired),
++        Err(ReceiverWatermarkRefusal::Retired) => return Err(OwnerEpochRefusal::Missing),
+         Err(ReceiverWatermarkRefusal::Missing) => return Err(OwnerEpochRefusal::Missing),
+     };

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -393,3 +393,3 @@
+     match reserved {
+-        Reserved::New(command) => Ok(command),
++        Reserved::New(_) => Err(EarlierCommand),
+         Reserved::Earlier => Err(EarlierCommand),

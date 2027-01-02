@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -37,3 +37,3 @@
+     match at {
+-        None => forall |i: int| 0 <= i < events@.len() ==> settlement_terminal_rule(#[trigger] events@[i], turn, interrupted, false),
++        None => forall |i: int| 0 <= i < events@.len() && i < 1 ==> settlement_terminal_rule(#[trigger] events@[i], turn, interrupted, false),
+         Some(place) => place < events@.len() && settlement_terminal_rule(events@[place as int], turn, interrupted, true)

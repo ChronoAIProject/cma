@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/append/rules.rs
++++ b/src/agent_log_segments/keyed/append/rules.rs
+@@ -121,3 +121,3 @@
+         Sent::Answered(CommitResolution::Retry(_)) => CommitEnd::Again,
+-        Sent::Answered(CommitResolution::Unknown(_)) => CommitEnd::ReadBack,
++        Sent::Answered(CommitResolution::Unknown(_)) => CommitEnd::Again,
+         Sent::Aborted(refusal) => CommitEnd::Refuse(refusal),

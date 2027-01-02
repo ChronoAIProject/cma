@@ -1,0 +1,9 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -132,5 +132,5 @@
+             &&& pin_field(fields[1], "repository_commit", PinValue::Absent, None)
+             &&& pin_field(fields[2], "input.behavior", PinValue::Text("repository_choice"), Some(PinValue::Text("public_repository")))
+-            &&& pin_field(fields[3], "repository_access_pin", PinValue::Absent, None)
++            &&& fields[3] is Some
+             &&& pin_field(fields[4], "public_repository", PinValue::Absent, Some(PinValue::Stored(pin)))
+         },

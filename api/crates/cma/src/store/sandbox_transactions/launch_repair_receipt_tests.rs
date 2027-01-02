@@ -1,11 +1,11 @@
 //! Existing receipt and MongoDB snapshot fixtures for launch repair.
 mod tests {
-    use super::super::readback::{
-        LAUNCH_ADDITIONAL_WORKSPACES, LAUNCH_WORKSPACE_LINEAGE, LAUNCH_WORKSPACE_PIN,
-    };
     use super::super::{launch_guard_read, LaunchRepairReceipt};
     use crate::store::sandbox_mongo::MongoSandboxStore;
     use crate::store::sandbox_mongo_integration_tests::sandbox;
+    use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+        LAUNCH_ADDITIONAL_WORKSPACES, LAUNCH_WORKSPACE_LINEAGE, LAUNCH_WORKSPACE_PIN,
+    };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::Sandbox;
     use layer2_core::sandbox::SandboxCredentialSource;

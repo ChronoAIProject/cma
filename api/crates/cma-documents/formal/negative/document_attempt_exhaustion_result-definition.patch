@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -262,3 +262,3 @@
+ pub open spec fn document_attempt_exhaustion_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: DocumentError) -> bool {
+-    result == document_attempt_exhaustion(plan)
++    result == document_attempt_exhaustion(plan) || result == DocumentError::Conflict
+ }

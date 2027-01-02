@@ -1,0 +1,8 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -91,1 +91,1 @@
+-    result <==> (enabled && read is Refreshed && effective_answer(standing, now)
++    read is Refreshed ==> (result <==> (enabled && read is Refreshed && effective_answer(standing, now)
+@@ -95,1 +95,1 @@
+-        && now as int - standing.last.unwrap().observed_at_ms as int <= 10_000)
++        && now as int - standing.last.unwrap().observed_at_ms as int <= 10_000))

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -35,5 +35,5 @@
+ pub fn missing_claim<T>(fence: FenceCheck) -> Confirmed<T> {
+     match fence {
+-        FenceCheck::StaleFence => Confirmed::StaleFence,
++        FenceCheck::StaleFence => Confirmed::Superseded,
+         FenceCheck::Current | FenceCheck::Superseded => Confirmed::Superseded,
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn setup_prefix_membership(bytes: Seq<u8>, prefixes: Seq<String>) -> bool {
+-    exists |i: int| 0 <= i < prefixes.len() && setup_prefix_at(bytes, #[trigger] prefixes[i])
++    exists |i: int| 0 <= i < prefixes.len() && i + 1 == prefixes.len() && setup_prefix_at(bytes, #[trigger] prefixes[i])
+ }

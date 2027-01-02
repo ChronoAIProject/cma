@@ -89,7 +89,7 @@ impl Replica {
             None => AgentOperationService::new(store.clone(), runtime.clone()),
         };
         let records = Arc::new(
-            crate::store::operation::MongoOperationStore::open_for_test(&client, name)
+            crate::store::open_operation_ledger(&client, name)
                 .await
                 .unwrap(),
         );

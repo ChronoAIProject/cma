@@ -391,3 +391,64 @@ fn runtime_update_on_resume_failure_retries_exact_phase_after_deploy_changes() {
             .map(|runtime| runtime.runtime_version.as_str())
     );
 }
+
+#[test]
+fn only_a_started_and_open_update_in_its_rotation_changes_the_image() {
+    let mut value = native();
+    assert_eq!(value.admitted_runtime_update_target(), None);
+    admit(&mut value);
+    let target = image('b');
+    assert_eq!(
+        value.admitted_runtime_update_target(),
+        Some(target.as_str())
+    );
+    fn request(value: &mut Sandbox) -> &mut SandboxRuntimeUpdateRequest {
+        let update = value.lifecycle.runtime_update.as_mut().unwrap();
+        update.request.as_mut().unwrap()
+    }
+    let changes: [(&str, fn(&mut Sandbox)); 7] = [
+        ("status", |value| value.status = SandboxStatus::Active),
+        ("no operation", |value| value.hydrate_operation_lease(None)),
+        ("another operation", |value| {
+            let mut lease = value.operation_lease().unwrap().clone();
+            lease.op_kind = MajorOpKind::PauseSandbox;
+            value.hydrate_operation_lease(Some(lease));
+        }),
+        ("no request", |value| {
+            value.lifecycle.runtime_update.as_mut().unwrap().request = None;
+        }),
+        ("not started", |value| request(value).started_at = None),
+        ("completed", |value| {
+            request(value).completed_at = Some(NOW.into());
+        }),
+        ("failed", |value| {
+            request(value).failed_at = Some(NOW.into());
+        }),
+    ];
+    for (name, change) in changes {
+        let mut changed = value.clone();
+        change(&mut changed);
+        assert_eq!(changed.admitted_runtime_update_target(), None, "{name}");
+    }
+}
+
+#[test]
+fn an_image_names_its_lane_only_when_it_is_managed() {
+    use crate::released_runtime::ReleasedLane::{Agent, Machine};
+    use SandboxRuntimeImageOrigin::{ManagedDesktop, ManagedMachine, UserSelected};
+    for (origin, named, lane) in [
+        (None, false, Some(Agent)),
+        (None, true, None),
+        (Some(ManagedDesktop), false, Some(Agent)),
+        (Some(ManagedDesktop), true, Some(Agent)),
+        (Some(ManagedMachine), false, Some(Machine)),
+        (Some(ManagedMachine), true, Some(Machine)),
+        (Some(UserSelected), false, None),
+        (Some(UserSelected), true, None),
+    ] {
+        let mut value = native();
+        value.lifecycle.runtime_image_origin = origin;
+        value.profile.content.runtime_image = named.then(|| image('a'));
+        assert_eq!(value.managed_runtime_lane(), lane, "{origin:?} {named}");
+    }
+}

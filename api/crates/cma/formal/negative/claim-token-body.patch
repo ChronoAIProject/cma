@@ -1,0 +1,7 @@
+--- a/src/store/creation_outcomes/publication/claim_rules.rs
++++ b/src/store/creation_outcomes/publication/claim_rules.rs
+@@ -85,3 +85,3 @@
+     }
+-    if fence == 0 || fence > i64::MAX as u64 {
++    if fence > i64::MAX as u64 {
+         return None;

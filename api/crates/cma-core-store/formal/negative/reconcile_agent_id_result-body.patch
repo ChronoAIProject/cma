@@ -1,6 +1,6 @@
 --- a/src/agent_commands/command_row_rules.rs
 +++ b/src/agent_commands/command_row_rules.rs
-@@ -221,3 +221,3 @@
+@@ -276,3 +276,3 @@
  pub fn reconcile_agent_id(id: &str) -> Option<&str> {
 -    if id.is_empty() {
 +    if !id.is_empty() {

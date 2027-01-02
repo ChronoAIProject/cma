@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/claim_rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/claim_rules_spec.rs
+@@ -28,3 +28,3 @@
+     };
+-    &&& (!(rows && bound) ==> !matches)
++    &&& (!rows ==> !matches)
+     &&& (crate::rules::single_answer(same_lease, leases) && rows && bound ==> same_lease.ensures(leases, matches))

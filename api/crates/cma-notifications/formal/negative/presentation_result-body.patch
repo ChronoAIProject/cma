@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -128,3 +128,3 @@
+     let first = match class {
+-        CredentialClass::PersonBrowser => times.browser,
++        CredentialClass::PersonBrowser => times.key,
+         CredentialClass::Key => times.key,

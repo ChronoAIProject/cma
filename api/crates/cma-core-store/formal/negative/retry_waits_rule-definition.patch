@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules_spec.rs
++++ b/src/agent_worker_transaction/contention/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn retry_waits_rule(attempt: usize, result: bool) -> bool {
+-    result <==> attempt != 0
++    result ==> attempt != 0
+ }

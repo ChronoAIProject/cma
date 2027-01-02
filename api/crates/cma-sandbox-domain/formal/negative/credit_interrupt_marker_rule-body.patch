@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -21,3 +21,3 @@
+         Ok(Some(original)) => CreditInterruptMarker::Credit(original),
+-        Ok(None) if !dispatch => CreditInterruptMarker::Ordinary,
++        Ok(None) => CreditInterruptMarker::Ordinary,
+         Ok(None) | Err(()) => CreditInterruptMarker::Corrupt,

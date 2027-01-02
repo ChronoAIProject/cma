@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    same_parents && same(held, claimed_worktree)
++    same(held, claimed_worktree)
+ }

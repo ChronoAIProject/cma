@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/publication/rules_spec.rs
++++ b/src/agent_control_transaction/publication/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn control_interruption_rule(entries: &[CapacityLog<'_>], interrupts: bool) -> bool {
+-    interrupts <==> exists |i: int| 0 <= i < entries@.len() && (#[trigger] entries@[i]) is TurnInterrupted
++    interrupts <==> !exists |i: int| 0 <= i < entries@.len() && (#[trigger] entries@[i]) is TurnInterrupted
+ }

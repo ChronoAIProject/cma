@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -22,3 +22,3 @@
+     let bytes = name.spec_bytes();
+-    reserved == {
++    reserved <== {
+         ||| name@ == "_id"@

@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn catalog_home_fields_rule<T>(released: T, receipt: T, result: [(&str, T); 2]) -> bool {
+-    &&& result[0].0@ == "released"@ && result[0].1 == released
++    &&& result[0].0@ == "released"@
+     &&& result[1].0@ == "receipt"@ && result[1].1 == receipt

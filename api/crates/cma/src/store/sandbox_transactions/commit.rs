@@ -1,13 +1,13 @@
 use super::*;
 
-pub(super) mod operation_completion;
-mod operator_retirement;
-pub(in crate::store) use operation_completion::settled_revive_mint;
+pub(in crate::store) use takeover_guards::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
-    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+    use crate::store::sandbox_credit_admission_rules::launch_repair_needs_credit;
+    use cma_core_store::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
     use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
     use mongodb::bson::{self, Bson, Document};
@@ -66,6 +66,32 @@ pub(super) mod launch_grant_repair {
         .ok_or_else(conflict)
     }
 
+    // formal: blocked — Refresh standing outside the transaction for an eligible repair of the exact persisted predecessor. | MongoDB | Apply launch_repair_needs_credit to both owners and origins, the observed and expected revisions, and the aggregate repair result. | launch_grant_repair_checks_fresh_credit_and_replays_without_rechecking
+    pub(super) async fn credit_preflight(
+        store: &MongoSandboxStore,
+        candidate: &Sandbox,
+        expected_revision: u64,
+    ) -> Option<CreditPreflight> {
+        store.credit_standing()?;
+        let current = store.get_sandbox(&candidate.id).await.ok()??;
+        if !launch_repair_needs_credit(
+            current.owner.as_str(),
+            candidate.owner.as_str(),
+            &current.origin,
+            &candidate.origin,
+            current.revision,
+            expected_revision,
+            current.service_grant_failure_is_repairable(),
+        ) {
+            return None;
+        }
+        store
+            .fresh_runtime_credit(&current.owner)
+            .await
+            .ok()
+            .flatten()
+    }
+
     // Reapply the aggregate transition to the transaction's predecessor. The
     // proposed lease has no authority until this guarded write and event commit.
     pub(in crate::store::sandbox_transactions) fn guard(
@@ -102,16 +128,20 @@ pub(super) mod launch_grant_repair {
         if &expected != next {
             return Err(conflict());
         }
-        let epoch = super::super::readback::launch_repair_epoch(
-            row.get("owner_epoch"),
-            current.operation_lease().is_some(),
-        )?;
+        let epoch =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_epoch(
+                row.get("owner_epoch"),
+                current.operation_lease().is_some(),
+            )?;
         let generation = signed(
             current.lifecycle.runtime_generation_high_water,
             "runtime_generation",
         )
         .map_err(SandboxStoreError::Corrupt)?;
-        let target = super::super::readback::launch_repair_target(row, current)?;
+        let target =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_target(
+                row, current,
+            )?;
         let serialize = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
         fields.insert(
             "op_lease",
@@ -144,15 +174,16 @@ pub(super) mod launch_grant_repair {
                 },
             ] },
         )
-        .map_err(super::super::sandbox_save::operation_phase::guarded_error)?;
+        .map_err(cma_core_store::sandbox_transactions::operation_phase::guarded_error)?;
         Ok(Some(filter))
     }
 }
 
-mod operation_claims;
-pub(crate) use operation_claims::{LostIssuance, OwnedLeaseRenewal};
+pub(super) mod takeover_guards;
+#[cfg(test)]
+mod terminal_fixtures;
 
-use super::sandbox_save::operation_phase::abort_attempt;
+use super::abort_attempt;
 use crate::telemetry::work::lifecycle::{
     MajorOpKind, Transaction, TransactionOutcome, TransactionPhase,
 };
@@ -191,7 +222,15 @@ impl SandboxTransactionStore for MongoSandboxStore {
         sandbox: &layer2_core::sandbox::Sandbox,
         requested_at: &str,
     ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
-        operator_retirement::admit(self, sandbox, requested_at).await
+        self.retire_sandbox_by_id(
+            &sandbox.owner,
+            &sandbox.id,
+            requested_at,
+            false,
+            Some(sandbox),
+            |id, _| self.notify_sandbox_admitted(id),
+        )
+        .await
     }
 
     async fn launch_grant_repair_lease(
@@ -315,15 +354,33 @@ impl MongoSandboxStore {
     ) -> Result<Option<RetirementReceipt>, SandboxTransactionError> {
         validate_transaction(&transaction)?;
         use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
-        let launch_repair = matches!(
-            &transaction,
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
-                if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
-                    && sandbox.status == SandboxStatus::Provisioning
-                    && matches!(event, SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Failed, to: SandboxStatus::Provisioning
-                    })
-        );
+        let (launch_repair, credit) = match &transaction {
+            SandboxTransaction::SaveSandboxAndAppend {
+                sandbox,
+                expected_revision,
+                event:
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Failed,
+                        to: SandboxStatus::Provisioning,
+                    },
+                ..
+            } if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
+                && sandbox.status == SandboxStatus::Provisioning =>
+            {
+                (
+                    true,
+                    launch_grant_repair::credit_preflight(self, sandbox, *expected_revision).await,
+                )
+            }
+            SandboxTransaction::SaveSandboxAndAppend {
+                command_revival: Some(authorization),
+                ..
+            } => (
+                false,
+                command_revival::credit_preflight(self, authorization).await,
+            ),
+            _ => (false, None),
+        };
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
@@ -352,7 +409,8 @@ impl MongoSandboxStore {
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
-            let receipt = match apply_transaction(self, scope, &transaction).await {
+            let receipt = match apply_transaction(self, scope, &transaction, credit.as_ref()).await
+            {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
                     let _ =

@@ -48,7 +48,7 @@ async fn legacy_capture_folds_once_and_points_retain_original_snapshot() {
     )
     .await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+    let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
         .await
         .unwrap();
     assert_eq!(captured.agent(), &agent);
@@ -97,7 +97,7 @@ async fn legacy_capture_folds_once_and_points_retain_original_snapshot() {
     let observed = crate::store::mongo_read_telemetry::isolated_test(async {
         assert_eq!(
             points(
-                &store,
+                store.logs(),
                 &captured,
                 &[1, 2],
                 &mut session,
@@ -112,9 +112,11 @@ async fn legacy_capture_folds_once_and_points_retain_original_snapshot() {
     .await;
     assert_eq!(&observed[..3], &[1, 0, 2]);
     let mut fresh = client.start_session().snapshot(true).await.unwrap();
-    assert!(capture(&store, &agent, &mut fresh, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut fresh, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     assert_eq!(store.agent_log.count_documents(doc! {}).await.unwrap(), 1);
     assert!(!client
         .database(&name)
@@ -135,18 +137,22 @@ async fn captured_points_reject_wrong_context_and_invalid_requests_before_source
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (agent, _) = legacy(&store, vec![]).await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+    let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
         .await
         .unwrap();
     let mut other = client.start_session().snapshot(true).await.unwrap();
     crate::store::mongo_read_telemetry::isolated_test(async {
-        assert!(
-            points(&store, &captured, &[1], &mut other, CaptureMode::Snapshot)
-                .await
-                .is_err()
-        );
         assert!(points(
-            &store,
+            store.logs(),
+            &captured,
+            &[1],
+            &mut other,
+            CaptureMode::Snapshot
+        )
+        .await
+        .is_err());
+        assert!(points(
+            store.logs(),
             &captured,
             &[1],
             &mut session,
@@ -163,7 +169,7 @@ async fn captured_points_reject_wrong_context_and_invalid_requests_before_source
             vec![1; 33],
         ] {
             assert!(points(
-                &store,
+                store.logs(),
                 &captured,
                 &seqs,
                 &mut session,
@@ -179,20 +185,20 @@ async fn captured_points_reject_wrong_context_and_invalid_requests_before_source
     })
     .await;
     assert!(
-        capture(&store, &agent, &mut session, CaptureMode::Transaction)
+        capture(store.logs(), &agent, &mut session, CaptureMode::Transaction)
             .await
             .is_err()
     );
     let mut changed = agent.clone();
     changed.revision += 1;
     assert!(
-        capture(&store, &changed, &mut session, CaptureMode::Snapshot)
+        capture(store.logs(), &changed, &mut session, CaptureMode::Snapshot)
             .await
             .is_err()
     );
     let mut ordinary = client.start_session().await.unwrap();
     assert!(
-        capture(&store, &agent, &mut ordinary, CaptureMode::Snapshot)
+        capture(store.logs(), &agent, &mut ordinary, CaptureMode::Snapshot)
             .await
             .is_err()
     );
@@ -207,18 +213,23 @@ async fn captured_points_reject_wrong_context_and_invalid_requests_before_source
         .await
         .unwrap();
     assert!(primed.snapshot_time().is_some());
-    assert!(capture(&store, &agent, &mut primed, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut primed, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     let mut transaction = client.start_session().await.unwrap();
     crate::store::sandbox_mongo::start_transaction(&mut transaction)
         .await
         .unwrap();
-    assert!(
-        capture(&store, &agent, &mut transaction, CaptureMode::Snapshot)
-            .await
-            .is_err()
-    );
+    assert!(capture(
+        store.logs(),
+        &agent,
+        &mut transaction,
+        CaptureMode::Snapshot
+    )
+    .await
+    .is_err());
     transaction.abort_transaction().await.unwrap();
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
     drop(session);
@@ -253,9 +264,11 @@ async fn capture_refuses_quarantine_and_invalid_semantics_without_writes() {
         .unwrap();
     let before = store.agents.find_one(doc! {}).await.unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    assert!(capture(&store, &agent, &mut session, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     assert_eq!(store.agents.find_one(doc! {}).await.unwrap(), before);
     drop(session);
     store
@@ -281,9 +294,11 @@ async fn capture_refuses_quarantine_and_invalid_semantics_without_writes() {
         .await
         .unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    assert!(capture(&store, &agent, &mut session, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .agent_log
@@ -314,11 +329,18 @@ async fn captured_point_byte_limit_refuses_oversize_without_invalidating_capture
     )
     .await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    let captured = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+    let captured = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
         .await
         .unwrap();
     assert!(matches!(
-        points(&store, &captured, &[2], &mut session, CaptureMode::Snapshot).await,
+        points(
+            store.logs(),
+            &captured,
+            &[2],
+            &mut session,
+            CaptureMode::Snapshot
+        )
+        .await,
         Err(
             crate::store::agent_log_integrity::TransactionLogError::Domain(
                 SandboxStoreError::AgentLogCapacityExceeded
@@ -326,9 +348,15 @@ async fn captured_point_byte_limit_refuses_oversize_without_invalidating_capture
         )
     ));
     assert_eq!(
-        points(&store, &captured, &[1], &mut session, CaptureMode::Snapshot)
-            .await
-            .unwrap(),
+        points(
+            store.logs(),
+            &captured,
+            &[1],
+            &mut session,
+            CaptureMode::Snapshot
+        )
+        .await
+        .unwrap(),
         entries[..1]
     );
     assert_eq!(store.agent_log.count_documents(doc! {}).await.unwrap(), 2);

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -45,3 +45,3 @@
+     &&& since is Claimed <==> same
+-    &&& since is Later <==> !same && claimed < stored
++    &&& since is Later ==> !same && claimed < stored
+ }

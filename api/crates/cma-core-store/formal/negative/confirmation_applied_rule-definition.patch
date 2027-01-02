@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules_spec.rs
++++ b/src/agent_inspection_park/settlement/rules_spec.rs
+@@ -11,3 +11,3 @@
+         Applied::Transient => result is Repeat,
+-        Applied::Refused => result is Fail,
++        Applied::Refused => true,
+     }

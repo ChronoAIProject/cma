@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -234,3 +234,3 @@
+     } else if class == startup.class {
+-        startup.detail
++        refused
+     } else {

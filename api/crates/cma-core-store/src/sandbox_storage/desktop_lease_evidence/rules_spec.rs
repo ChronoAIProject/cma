@@ -31,6 +31,13 @@ verus! {
         &&& (result matches Some(next) ==> next as int == position)
     }
 
+    pub open spec fn desktop_lease_shape_from_fields_rule(
+        version: ObservedVersion, current: i64, stored: Option<i32>, fields: Seq<bool>, shape: LeaseShape,
+    ) -> bool {
+        let exclusive = exists |i: int| 0 <= i < fields.len() && #[trigger] fields[i];
+        desktop_lease_shape_rule(version, current, stored, exclusive, shape)
+    }
+
     pub open spec fn desktop_lease_shape_rule(
         version: ObservedVersion, current: i64, stored_fields: Option<i32>,
         exclusive: bool, shape: LeaseShape,

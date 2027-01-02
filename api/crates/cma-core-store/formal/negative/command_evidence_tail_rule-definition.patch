@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -145,3 +145,3 @@
+         SharedTail::Pending(selected) => read == TailRead::<&S, &R>::Collect(selected),
+-        SharedTail::Verified(rows) => read == TailRead::<&S, &R>::Reuse(rows),
++        SharedTail::Verified(_) => true,
+         SharedTail::OverBudget => read is Alone,

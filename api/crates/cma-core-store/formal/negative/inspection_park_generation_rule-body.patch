@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -359,3 +359,3 @@
+         ParkNumber::Absent => Some(1),
+-        ParkNumber::Int64(value) if value > 0 => value.checked_add(1),
++        ParkNumber::Int64(value) => value.checked_add(1),
+         _ => None,

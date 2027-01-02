@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn measured_enabled_rule(observed: Option<&str>, enabled: bool) -> bool {
+-    enabled == (observed matches Some(value) && value@ == "true"@)
++    enabled == (observed matches Some(value) && value@ == "true"@) || enabled
+ }

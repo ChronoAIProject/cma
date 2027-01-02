@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -19,3 +19,3 @@
+         HistoryReader::Publication(kind) => !reconciles && operation == Some(kind) && (!need.last || marked) && !full,
+-        HistoryReader::Other => !reconciles && operation is None,
++        HistoryReader::Other => !reconciles,
+     }

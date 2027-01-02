@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules_spec.rs
++++ b/src/segment_operator_execution_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn segment_operator_deadline_rule(deadline: OperatorDeadline) -> bool {
+-    deadline.seconds == 45
++    deadline.seconds <= 45
+         && deadline.refusal@ == "operator deadline; inspect the same audit ID or gate revision before retry"@

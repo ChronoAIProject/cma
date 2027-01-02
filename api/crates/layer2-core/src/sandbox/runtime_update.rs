@@ -1,4 +1,6 @@
 //! Durable, owner-visible requests to replace runtime software on the same home.
+use cma_sandbox_domain::home_recovery::retained_runtime;
+use cma_sandbox_domain::runtime_image::{admitted_update_target, UpdateRequest};
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -102,10 +104,12 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: blocked — Select the current binding before the suspended one. | cross-crate call | Pass the actual current and suspended bindings to cma_sandbox_domain::home_recovery::retained_runtime in that order. | sandbox::launch_service_tests::launch_revive_binds_created_and_reused_origins_and_uses_trigger_cause
     pub fn retained_runtime_binding(&self) -> Option<&RuntimeBinding> {
-        self.runtime
-            .as_ref()
-            .or(self.lifecycle.suspended_runtime.as_deref())
+        retained_runtime(
+            self.runtime.as_ref(),
+            self.lifecycle.suspended_runtime.as_deref(),
+        )
     }
 
     pub fn supports_retained_runtime_update(&self) -> bool {
@@ -176,13 +180,18 @@ impl Sandbox {
 
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
+    // formal: blocked — Pass the status, the stored operation and the four fields of the request. | cross-crate call | Decided by cma_sandbox_domain::runtime_image::admitted_update_target. | sandbox::runtime_update_lifecycle_tests::only_a_started_and_open_update_in_its_rotation_changes_the_image
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
-        if self.status != SandboxStatus::Rotating || self.in_flight_operation().is_none() {
-            return None;
-        }
-        self.open_runtime_update_request()
-            .filter(|request| request.started_at.is_some())
-            .map(|request| request.target_version.as_str())
+        admitted_update_target(
+            self.status,
+            self.operation_lease().map(|lease| lease.op_kind),
+            self.runtime_update_request().map(|request| UpdateRequest {
+                target: &request.target_version,
+                started_at: request.started_at.as_deref(),
+                completed_at: request.completed_at.as_deref(),
+                failed_at: request.failed_at.as_deref(),
+            }),
+        )
     }
 
     /// Queueing does not stop a turn or alter runtime authority.

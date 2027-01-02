@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules_spec.rs
++++ b/src/agent_capacity_recovery/observations/rules_spec.rs
+@@ -22,3 +22,3 @@
+             &&& (outcome is Unknown <==> commit is Unknown) && (outcome is Refused <==> commit is Failed)
+-            &&& if commit is Recorded { counted == stage } else { counted is Blocked && !(commit is Unauthorized) }
++            &&& if commit is Recorded { counted == stage } else { !(commit is Unauthorized) }
+         },

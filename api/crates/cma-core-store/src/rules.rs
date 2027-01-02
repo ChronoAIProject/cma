@@ -9,6 +9,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use cma_sandbox_domain::{
+    lease::ActiveOpLease,
+    status::{AgentStatus, WorkspaceStatus, WorktreeStatus},
+};
+
 use runtime_proofs::*;
 
 mod runtime_proofs {
@@ -351,7 +356,7 @@ pub struct SegmentStart<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(linked =>
-    requires adjacent_segments(previous, next) ==> predecessor_matches.requires(()),
+    requires adjacent_segments(previous, next) ==> answers_one_result(predecessor_matches),
     ensures segment_link_rule(previous, next, predecessor_matches, linked)
 ))]
 pub fn segment_link(
@@ -544,6 +549,28 @@ pub fn register_archive_root(
     Some(roles)
 }
 
+// Rule — Register the complete ordered archive role list without dropping a duplicate or invalid row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures archive_role_list_rule(roots@, result),
+))]
+pub fn register_archive_roots(roots: &[(&str, bool, u64)]) -> Option<ArchiveRoots> {
+    let mut roles = Some(EMPTY_ARCHIVE_ROOTS);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= roots.len(),
+            roles == archive_role_prefix(roots@, index as nat),
+        decreases roots.len() - index,
+    ))]
+    while index < roots.len() {
+        if let Some(before) = roles {
+            let (role, absolute, inode) = roots[index];
+            roles = register_archive_root(before, role, absolute, inode);
+        }
+        index += 1;
+    }
+    roles
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures archive_roots_complete_rule(roles, complete)))]
 pub fn archive_roots_complete(roles: ArchiveRoots) -> bool {
     roles.home && roles.state && roles.transfer
@@ -625,9 +652,21 @@ pub fn archive_identity(bytes: &[u8]) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_roots_rule(roles, has_parent_path, result)))]
-pub fn archive_request_roots(roles: ArchiveRoots, has_parent_path: bool) -> Result<(), ()> {
-    if has_parent_path || !archive_roots_complete(roles) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_roots_rule(roles, parent_components@, result)))]
+pub fn archive_request_roots(roles: ArchiveRoots, parent_components: &[bool]) -> Result<(), ()> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= parent_components.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] parent_components@[i],
+        decreases parent_components.len() - index,
+    ))]
+    while index < parent_components.len() {
+        if parent_components[index] {
+            return Err(());
+        }
+        index += 1;
+    }
+    if !archive_roots_complete(roles) {
         Err(())
     } else {
         Ok(())
@@ -659,7 +698,7 @@ pub struct ExclusionEvidence<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires exclusion_names_request(expected, observed, evidence.format) ==> roots_match.requires(()),
+    requires exclusion_names_request(expected, observed, evidence.format) ==> answers_one_result(roots_match),
     ensures exclusion_receipt_rule(expected, observed, evidence, roots_match, result)
 ))]
 pub fn matches_exclusion_receipt<E>(
@@ -694,13 +733,21 @@ pub fn failed_epoch_is_current(active: Option<u64>, failed: u64) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_without_gate_rule(has_markers, result)))]
-pub fn archive_without_gate(has_markers: bool) -> Option<bool> {
-    if has_markers {
-        None
-    } else {
-        Some(false)
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_without_gate_rule(markers@, result)))]
+pub fn archive_without_gate(markers: &[bool]) -> Option<bool> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= markers.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] markers@[i],
+        decreases markers.len() - index,
+    ))]
+    while index < markers.len() {
+        if markers[index] {
+            return None;
+        }
+        index += 1;
     }
+    Some(false)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -710,7 +757,7 @@ pub struct ReceiptFields<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires same_receipt_fields(expected, observed) ==> read_verification.requires(()),
+    requires same_receipt_fields(expected, observed) ==> answers_one_result(read_verification),
     ensures archive_receipt_rule(expected, observed, read_verification, accepted)
 ))]
 pub fn archive_receipt_matches(
@@ -764,7 +811,7 @@ pub fn matches_archive_verification(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires source.is_ok() ==> receipt.requires(()),
+    requires source.is_ok() ==> answers_one_result(receipt),
     ensures archive_release_rule(source, receipt, result)
 ))]
 pub fn finish_archive<E>(
@@ -871,6 +918,174 @@ pub struct ObservedOperation {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub enum CleanupLog {
+    Other,
+    TurnStarted,
+    OwnerMessage,
+}
+
+// Rule — Find turn starts and owner messages anywhere in the retained mutation log.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures cleanup_log_presence(logs@, out)))]
+pub fn classify_cleanup_logs(logs: &[CleanupLog]) -> (bool, bool) {
+    let mut turn_started = false;
+    let mut owner_message = false;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= logs.len(),
+            turn_started == (exists |i: int| 0 <= i < index && #[trigger] logs@[i] is TurnStarted),
+            owner_message == (exists |i: int| 0 <= i < index && #[trigger] logs@[i] is OwnerMessage),
+        decreases logs.len() - index,
+    ))]
+    while index < logs.len() {
+        match logs[index] {
+            CleanupLog::TurnStarted => turn_started = true,
+            CleanupLog::OwnerMessage => owner_message = true,
+            CleanupLog::Other => (),
+        }
+        index += 1;
+    }
+    (turn_started, owner_message)
+}
+
+// Rule — A new cleanup obligation has no exact match among the entire previous list.
+#[cfg_attr(verus_keep_ghost, verus_spec(added => ensures cleanup_obligation_added(previous@, next@, added)))]
+pub fn adds_cleanup_obligation(previous: &[(u8, &str, &str)], next: &[(u8, &str, &str)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= next.len(),
+            forall |i: int| 0 <= i < index ==> retained_cleanup_obligation(previous@, #[trigger] next@[i]),
+        decreases next.len() - index,
+    ))]
+    while index < next.len() {
+        let debt = next[index];
+        let retained = previous.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(equal: bool => ensures equal == same_cleanup_obligation(*prior, debt)))]
+            |prior| prior.0 == debt.0 && prior.1 == debt.1 && prior.2 == debt.2,
+        );
+        if !retained {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!retained_cleanup_obligation(previous@, next@[index as int]));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// Rule — An empty effect journal has no supplied witness marker and every required array exists with zero items.
+#[cfg_attr(verus_keep_ghost, verus_spec(empty => ensures empty_effect_journal_evidence(markers@, arrays@, empty)))]
+pub fn effect_journal_is_empty(markers: &[bool], arrays: &[Option<usize>]) -> bool {
+    let mut marker = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant marker <= markers.len(),
+            forall |i: int| 0 <= i < marker ==> !#[trigger] markers@[i],
+        decreases markers.len() - marker,
+    ))]
+    while marker < markers.len() {
+        if markers[marker] {
+            return false;
+        }
+        marker += 1;
+    }
+    let mut array = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant array <= arrays.len(),
+            forall |i: int| 0 <= i < markers.len() ==> !#[trigger] markers@[i],
+            forall |i: int| 0 <= i < array ==> #[trigger] arrays@[i] == Some(0usize),
+        decreases arrays.len() - array,
+    ))]
+    while array < arrays.len() {
+        if arrays[array] != Some(0) {
+            return false;
+        }
+        array += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum StartupOrigin {
+    Manual,
+    Lifecycle,
+    WorkspaceProfile,
+    Trigger,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ManualStartupEvidence<'a> {
+    pub origin: StartupOrigin,
+    pub agent_status: AgentStatus,
+    pub workspace_status: WorkspaceStatus,
+    pub worktree_status: WorktreeStatus,
+    pub agent: &'a str,
+    pub worktree_agent: Option<&'a str>,
+    pub receipt_count: usize,
+    pub cleanup_debt_count: usize,
+    pub resolved_skills: bool,
+    pub warm_conversation: bool,
+    pub live_skill_count: usize,
+    pub conversation: bool,
+    pub runtime_generation: bool,
+    pub active_turn: bool,
+    pub operation: bool,
+    pub queued_messages: usize,
+    pub ready: bool,
+    pub startup_markers: [bool; 3],
+    pub retained_markers: [bool; 10],
+    pub work_arrays: [Option<usize>; 2],
+}
+
+// Rule — Require the exact unopened manual startup and every empty journal observation before receipt-free deletion.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures manual_startup_delete_rule(evidence, stored, expected, allowed),
+))]
+pub fn manual_startup_delete_allowed(
+    evidence: &ManualStartupEvidence<'_>,
+    stored: Option<&ActiveOpLease>,
+    expected: Option<&ActiveOpLease>,
+) -> bool {
+    if !matches!(evidence.origin, StartupOrigin::Manual)
+        || !matches!(evidence.agent_status, AgentStatus::Starting)
+        || !matches!(evidence.workspace_status, WorkspaceStatus::Removing)
+        || !matches!(evidence.worktree_status, WorktreeStatus::Creating)
+    {
+        return false;
+    }
+    let Some(worktree_agent) = evidence.worktree_agent else {
+        return false;
+    };
+    let (Some(stored), Some(expected)) = (stored, expected) else {
+        return false;
+    };
+    let stored_until_ms = stored.observe().until_ms;
+    if worktree_agent != evidence.agent
+        || stored_until_ms <= 0
+        || stored_until_ms != expected.observe().until_ms
+        || !stored.renews(expected)
+    {
+        return false;
+    }
+    evidence.receipt_count == 0
+        && evidence.cleanup_debt_count == 0
+        && !evidence.resolved_skills
+        && !evidence.warm_conversation
+        && evidence.live_skill_count == 0
+        && !evidence.conversation
+        && !evidence.runtime_generation
+        && !evidence.active_turn
+        && !evidence.operation
+        && evidence.queued_messages == 0
+        && !evidence.ready
+        && effect_journal_is_empty(&evidence.startup_markers, &[])
+        && effect_journal_is_empty(&evidence.retained_markers, &evidence.work_arrays)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct LegacyCleanupMutation<'a> {
     pub prior_operation: Option<u64>,
     pub next_operation: Option<ObservedOperation>,
@@ -879,8 +1094,7 @@ pub struct LegacyCleanupMutation<'a> {
     pub next_queue: &'a [u64],
     pub prior_first_message: bool,
     pub next_first_message: bool,
-    pub logs_turn_start: bool,
-    pub logs_owner_message: bool,
+    pub logs: &'a [CleanupLog],
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cleanup_result_rule(mutation, result)))]
@@ -893,13 +1107,14 @@ pub fn legacy_cleanup_result(mutation: LegacyCleanupMutation<'_>) -> Result<(), 
     };
     let keeps_queue = retains_queued_inputs(mutation.previous_queue, mutation.next_queue);
     let adds_first_message = !mutation.prior_first_message && mutation.next_first_message;
+    let (logs_turn_start, logs_owner_message) = classify_cleanup_logs(mutation.logs);
     if cleanup_allows_legacy(
         new_operation,
         mutation.active_turn,
         keeps_queue,
         adds_first_message,
-        mutation.logs_turn_start,
-        mutation.logs_owner_message,
+        logs_turn_start,
+        logs_owner_message,
     ) {
         Ok(())
     } else {
@@ -968,7 +1183,7 @@ pub fn namespace_in_census(previous: &[&str], name: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(compatible =>
-    requires !formerly_owned && documents == 0 && bytes == 0 ==> empty_digest.requires(()),
+    requires !formerly_owned && documents == 0 && bytes == 0 ==> answers_one_result(empty_digest),
     ensures historical_namespace_rule(formerly_owned, documents, bytes, no_objects, empty_digest, compatible)
 ))]
 pub fn historical_namespace_compatible(

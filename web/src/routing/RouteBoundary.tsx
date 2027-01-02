@@ -18,7 +18,7 @@ import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
 import { CMA_DOCUMENT_TITLE, DocumentTitleScope } from '../ui/useDocumentTitle';
 import { RouteModuleLoadError } from './lazyRoute';
 import { RouteNavigationContext } from './RouteNavigation';
-import { routeLabels, routeLoadingLabel } from './routePresentation';
+import { routeLoadingLabel, routeTitle, routeUnavailableTitle } from './routePresentation';
 import { routePath, type AppRoute } from './routes';
 
 const headingSelector = 'h1, [role="heading"][aria-level="1"]';
@@ -237,8 +237,8 @@ export function RouteBoundary({
   focus = true,
   managesTitle = true,
   observeArrival = true,
-  title = routeLabels[route.kind],
-  withdrawnTitle = `${routeLabels[route.kind]} unavailable`,
+  title = routeTitle(route),
+  withdrawnTitle = routeUnavailableTitle(route),
 }: {
   readonly route: AppRoute;
   readonly children: ReactNode;

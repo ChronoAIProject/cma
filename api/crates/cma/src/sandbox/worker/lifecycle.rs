@@ -1,6 +1,7 @@
 use super::SandboxWorker;
 
 mod conversations;
+mod credit_pause;
 mod home_recovery;
 #[path = "../native_pause_revive.rs"]
 pub(in crate::sandbox) mod native_pause_revive;

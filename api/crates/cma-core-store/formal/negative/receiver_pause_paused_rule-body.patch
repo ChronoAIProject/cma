@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -267,3 +267,3 @@
+     match (status, kind) {
+-        (SandboxStatus::Paused, MajorOpKind::ReviveSandbox) => Some(PauseHolder::FailedRevive),
++        (SandboxStatus::Paused, MajorOpKind::ReviveSandbox) => Some(PauseHolder::Current),
+         (SandboxStatus::Paused, _) => Some(PauseHolder::Current),

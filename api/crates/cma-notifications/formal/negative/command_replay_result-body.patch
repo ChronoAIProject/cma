@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -216,3 +216,3 @@
+     );
+-    if now >= record.expires_at
++    if now > record.expires_at
+         || identity.actor != record.identity.actor

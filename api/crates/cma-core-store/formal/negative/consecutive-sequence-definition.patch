@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -19,3 +19,3 @@
+@@ -65,3 +65,3 @@
      pub open spec fn consecutive_rule(before: i64, after: i64, valid: bool) -> bool {
 -        valid == (after as int == before as int + 1)
 +        valid ==> (after as int == before as int + 1)

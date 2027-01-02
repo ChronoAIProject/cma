@@ -64,7 +64,8 @@ async fn maintenance_rotation_captures_live_identity_and_replays_only_exact_targ
     assert_eq!(ctx.lease.op_kind, MajorOpKind::UpdateSandboxImage);
     assert_eq!(accepted.in_flight_operation(), Some(&ctx.lease));
     let cohort = store
-        .read_image_update_participants(&ctx)
+        .core()
+        .read_image_update_participants(&store, &ctx)
         .await
         .unwrap()
         .expect("manual update owns the retained cohort");

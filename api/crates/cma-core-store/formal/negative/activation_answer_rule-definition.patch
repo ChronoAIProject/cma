@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules_spec.rs
++++ b/src/agent_capacity_recovery/worker/rules_spec.rs
+@@ -21,3 +21,3 @@
+         ActivationAnswer::Current(kept) => same.ensures((before, after), true) && kept == attached,
+-        ActivationAnswer::Changed => same.ensures((before, after), false),
++        ActivationAnswer::Changed => true,
+     }

@@ -216,10 +216,9 @@ fn every_restart_partition_matches_full_domain_fold() {
                     .after_append(std::slice::from_ref(entry), &agent)
                     .unwrap();
             }
-            checkpoint = metadata::parse_semantic(
-                &mongodb::bson::serialize_to_document(&checkpoint).unwrap(),
-            )
-            .unwrap();
+            checkpoint =
+                parse_semantic(&mongodb::bson::serialize_to_document(&checkpoint).unwrap())
+                    .unwrap();
             for entry in &entries[cut..] {
                 apply_agent(&mut agent, entry);
                 checkpoint = checkpoint

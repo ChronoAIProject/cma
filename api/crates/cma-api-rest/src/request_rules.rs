@@ -491,12 +491,33 @@ pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
     }
     let id = &bytes[start..end];
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn exact_id_range(bytes: Seq<u8>, start: int, end: int)
+            requires
+                0 <= start <= end <= bytes.len(),
+                start == bytes.len() || !request_whitespace(bytes[start]),
+                end == start || !request_whitespace(bytes[end - 1]),
+                forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i]),
+            ensures
+                forall|a: int, b: int| #[trigger] padded_id(bytes, a, b) ==> a == start && b == end,
+        {
+            assert forall|a: int, b: int| #[trigger] padded_id(bytes, a, b)
+                implies a == start && b == end by {
+                let id = bytes.subrange(a, b);
+                assert(request_id_byte(0, id[0]));
+                assert(request_id_byte(35, id[35]));
+                assert(!request_whitespace(bytes[a]));
+                assert(!request_whitespace(bytes[b - 1]));
+                assert(start <= a && b <= end);
+                assert(a == start && b == end);
+            }
+        }
+
         exact_id_range(bytes@, start as int, end as int);
     }
     if canonical_request_id(id) {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(padded_id(bytes@, start as int, end as int));
         }
         Some(id)
@@ -574,7 +595,7 @@ pub fn desktop_header_allowed(
     while index < allowed.len() {
         if allowed[index].as_str() == decoded {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(allowed@[index as int]@ == decoded@);
                 assert(origin == Some(decoded));
                 assert(exists|i: int| 0 <= i < allowed.len() && (#[trigger] allowed@[i])@ == origin.unwrap()@);
@@ -747,7 +768,7 @@ pub fn selected_path<T>(path: &str, operations: &[(&str, T)]) -> bool {
     false
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == named_method(name@, methods@)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures method_member_rule(name@, methods@, result)))]
 pub fn contains_method(name: &str, methods: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -844,9 +865,7 @@ pub fn single_header(first: Option<&[u8]>, repeated: bool, expected: &[u8]) -> b
 }
 
 /// Classify the browser navigation before issuing an entry intent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (
-    navigate && destination && !purpose && !speculative
-)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_navigation_rule(navigate, destination, purpose, speculative, result)))]
 pub fn entry_navigation(
     navigate: bool,
     destination: bool,
@@ -884,6 +903,21 @@ pub fn entry_cookie_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     None
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
+    requires 0 < end <= digits.len(),
+    ensures crate::creation_key::decimal_day_value(digits.take(end))
+        == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
+            + (digits[end - 1] as int - b'0'),
+{
+    let next = digits.take(end);
+    vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
+    assert(next.last() == digits[end - 1]);
+    reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
+}
+}
+
 /// Parse the unsigned decimal timestamp accepted in a Trigger entry cookie.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_timestamp_rule(bytes@, result)))]
 pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
@@ -898,7 +932,7 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
     let mut end = 0;
     let mut value = 0u64;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         reveal_with_fuel(crate::creation_key::decimal_day_value, 1);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -916,13 +950,29 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         }
         let next = value as u128 * 10 + (digit - b'0') as u128;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             entry_timestamp_extension(digits@, end as int + 1);
         }
         if next > u64::MAX as u128 {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 if entry_timestamp_text(bytes@) {
+                    proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
+                        requires
+                            0 <= prefix <= end <= digits.len(),
+                            0 <= crate::creation_key::decimal_day_value(digits.take(prefix)),
+                            forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9',
+                        ensures crate::creation_key::decimal_day_value(digits.take(prefix))
+                            <= crate::creation_key::decimal_day_value(digits.take(end)),
+                        decreases end - prefix,
+                    {
+                        if prefix < end {
+                            entry_timestamp_prefix_bound(digits, prefix, end - 1);
+                            entry_timestamp_extension(digits, end);
+                            assert(b'0' <= digits[end - 1]);
+                        }
+                    }
+
                     entry_timestamp_prefix_bound(digits@, end as int + 1, digits.len() as int);
                     vstd::assert_seqs_equal!(digits@.take(digits.len() as int) == digits@);
                 }
@@ -933,7 +983,7 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         end += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
     }
     Some(value)

@@ -9,6 +9,16 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+    pub fn check_desktop_lease_field_list() {
+        use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{desktop_lease_shape_from_fields, LeaseShape};
+        let empty = desktop_lease_shape_from_fields(ObservedVersion::Missing, 1, Some(3), &[]);
+        let one = desktop_lease_shape_from_fields(ObservedVersion::Integer(1), 1, None, &[true]);
+        let ordinary = desktop_lease_shape_from_fields(ObservedVersion::Integer(1), 1, None, &[false, false]);
+        let tail = desktop_lease_shape_from_fields(ObservedVersion::Missing, 1, Some(3), &[false, false, true]);
+        let head = desktop_lease_shape_from_fields(ObservedVersion::Missing, 1, Some(3), &[true, false, false]);
+        assert(empty is Legacy && one is Exclusive && ordinary is Legacy && tail is Invalid && head is Invalid); // checks desktop_lease_shape_from_fields_rule with desktop_lease_evidence_client::check_desktop_lease_field_list in desktop_lease_evidence::preserves_legacy_shape_and_current_version
+    }
+
     pub fn linked_desktop_lease_authority(runtime: &str, boot: Option<&str>, epoch: i64, issued: i64, expires: i64) {
         let actual = desktop_lease_authority(Some(runtime), Some(boot), Some(epoch), Some(issued), Some(expires));
         let legacy_boot = desktop_lease_authority(Some("runtime"), Some(None), Some(0), Some(3), Some(5));

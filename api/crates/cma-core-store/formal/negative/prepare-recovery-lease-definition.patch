@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules_spec.rs
++++ b/src/workspace_prepare_recovery/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn discarded_lease_rule(kind: MajorOpKind, fence: u64, valid: bool) -> bool {
+-    valid <==> kind is CreateWorkspace && fence != 0
++    valid ==> kind is CreateWorkspace && fence != 0
+ }

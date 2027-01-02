@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -24,3 +24,2 @@
+     &&& step is Suspend == pending
+-    &&& step is Measure == (!pending && measured)
+ }

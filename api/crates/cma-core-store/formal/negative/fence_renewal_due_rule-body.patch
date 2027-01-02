@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -184,3 +184,3 @@
+ pub fn fence_renewal_due(cutover: bool, seconds: u64) -> bool {
+-    cutover && seconds >= FENCE_RENEWAL_SECONDS
++    cutover && seconds > FENCE_RENEWAL_SECONDS
+ }

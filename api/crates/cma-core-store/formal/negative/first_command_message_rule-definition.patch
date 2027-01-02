@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -60,3 +60,3 @@
+             StoredPurpose::Named(purpose) => kept.purpose == Some(purpose),
+-            StoredPurpose::Missing | StoredPurpose::Other => false,
++            StoredPurpose::Missing | StoredPurpose::Other => true,
+         }

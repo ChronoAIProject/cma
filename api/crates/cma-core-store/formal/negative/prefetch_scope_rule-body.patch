@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -95,5 +95,5 @@
+     active_proofs: bool,
+ ) -> PrefetchScope {
+-    let complete = agents < PREFETCH_AGENT_LIMIT;
++    let complete = agents <= PREFETCH_AGENT_LIMIT;
+     PrefetchScope {
+         log_tails: complete,

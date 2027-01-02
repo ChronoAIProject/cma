@@ -1,9 +1,14 @@
-use super::dispatch::{read_batch_dispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
-use super::{conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch};
+use super::{
+    conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch, ImageUpdateRows,
+};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, RollbackCause};
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_batch::read_batch_dispatch;
+use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
+use cma_core_store::sandbox_transactions::operation_phase_rules::{update_parking, UpdateParking};
+use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
@@ -66,26 +71,28 @@ pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     cause: RollbackCause,
 ) -> Result<Option<Sandbox>, ApplyError> {
     let mut sandbox = super::read_sandbox(row).map_err(ApplyError::Domain)?;
-    let Some(target_image) = sandbox.admitted_runtime_update_target() else {
-        return Ok(None);
+    let parking = update_parking(
+        sandbox.admitted_runtime_update_target(),
+        || read_target(&ImageUpdateRows, row, ctx).map(|target| target.target_image),
+        |admitted: &str, retained: String| admitted == retained,
+        sandbox.in_flight_operation().map(|lease| lease.phase),
+        sandbox
+            .runtime_update_request()
+            .map(|request| request.failure.as_ref()),
+    )
+    .map_err(ApplyError::Domain)?;
+    let prior = match parking {
+        UpdateParking::NotAdmitted | UpdateParking::AlreadyParked => return Ok(None),
+        UpdateParking::Disagrees => {
+            return Err(corrupt(
+                "admitted runtime update request disagrees with target".into(),
+            ));
+        }
+        UpdateParking::Conflict => return Err(conflict()),
+        UpdateParking::Park(prior) => prior.cloned(),
     };
-    let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
-    if target_image != target.target_image {
-        return Err(corrupt(
-            "admitted runtime update request disagrees with target".into(),
-        ));
-    }
     let lease = sandbox.in_flight_operation().ok_or_else(conflict)?.clone();
-    let request = sandbox.runtime_update_request().ok_or_else(conflict)?;
-    if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
-        && request.failure.is_some()
-    {
-        return Ok(None);
-    }
-    let failure = request
-        .failure
-        .clone()
-        .unwrap_or_else(|| rollback_failure(cause));
+    let failure = prior.unwrap_or_else(|| rollback_failure(cause));
     let at = layer2_core::now_rfc3339().max(sandbox.updated_at.clone());
     sandbox
         .park_failed_runtime_update(failure, &lease, at)
@@ -102,7 +109,7 @@ impl MongoSandboxStore {
         publication: ImageUpdateTerminal<'_>,
     ) -> Result<(SandboxTerminalWrite, Option<i64>), ApplyError> {
         let next = publication.next;
-        let target = read_target(row, ctx).map_err(ApplyError::Domain)?;
+        let target = read_target(&ImageUpdateRows, row, ctx).map_err(ApplyError::Domain)?;
         if !super::valid_digest(publication.receipt_sha256)
             || next.id != current.id
             || next.owner != current.owner
@@ -120,8 +127,7 @@ impl MongoSandboxStore {
                 target.generation
             }
             (true, SandboxStatus::Active | SandboxStatus::Paused) => {
-                let leg =
-                    super::permits::read_rollback(row, &target, current)?.ok_or_else(conflict)?;
+                let leg = read_rollback(row, &target, current)?.ok_or_else(conflict)?;
                 rollback_deadline = Some(leg.deadline_at_ms);
                 if next.status == SandboxStatus::Active {
                     let dispatch = require_dispatch(row, ANCHOR_DISPATCH, publication.dispatch)?;
@@ -234,6 +240,7 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         current: &Sandbox,
         next: &Sandbox,
+        operation: &str,
         rollback: bool,
     ) -> Result<(), ApplyError> {
         crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
@@ -254,6 +261,19 @@ impl MongoSandboxStore {
                 kind,
             )
             .await?;
+        }
+        if let Some(sink) = &self.notice_publication {
+            sink.stage(
+                session,
+                cma_core_store::notice_publication::NoticePublication::RuntimeUpdate {
+                    before: current,
+                    after: next,
+                    operation,
+                    rollback,
+                },
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
         }
         Ok(())
     }

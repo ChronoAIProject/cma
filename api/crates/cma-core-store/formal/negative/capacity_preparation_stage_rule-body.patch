@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -352,3 +352,3 @@
+     let intent = open_intent(p);
+-    let before_open = !p.preparation.opened && !intent;
++    let before_open = !intent;
+     match stage {

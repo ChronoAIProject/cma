@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/active_proof/stored_rules.rs
++++ b/src/agent_log_segments/active_proof/stored_rules.rs
+@@ -32,3 +32,4 @@
+ ) -> Option<CertificateCarry> {
+-    if enabled && equal(current.conversation, claimed.conversation) {
++    let _ = equal(current.conversation, claimed.conversation);
++    if enabled {
+         Some(CertificateCarry {

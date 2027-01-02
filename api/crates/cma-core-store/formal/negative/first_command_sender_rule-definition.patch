@@ -1,0 +1,8 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -154,4 +154,3 @@
+     &&& evidence is Owner <==> kind is Api
+-    &&& evidence is Binding <==> kind is Trigger || kind is Onboarding
+-    &&& evidence is Nothing <==> kind is UserInterface || kind is Channel
++    &&& evidence is Binding ==> kind is Trigger || kind is Onboarding
+ }

@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -56,3 +56,3 @@
+ pub fn write_is_retried(attempt: usize, attempts: usize, aborted: bool) -> bool {
+-    aborted && attempts > 0 && attempt < attempts - 1
++    aborted && attempts > 0 && attempt <= attempts - 1
+ }

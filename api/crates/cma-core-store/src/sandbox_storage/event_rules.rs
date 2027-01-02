@@ -77,3 +77,24 @@ pub fn sandbox_retry_cursor(latest_progress: Option<u64>) -> u64 {
         None => 0,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct SnapshotEventConflict;
+
+/// Confirm the exact retained event or report a conflicting sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires snapshot_event_answers(stored, expected, same_event),
+    ensures snapshot_event_confirmation_rule(stored, expected, same_event, result)
+))]
+pub fn confirm_snapshot_event<T>(
+    stored: Option<T>,
+    expected: &T,
+    same_event: impl FnOnce(&T, &T) -> bool,
+) -> Result<Option<T>, SnapshotEventConflict> {
+    match stored {
+        Some(actual) if same_event(&actual, expected) => Ok(Some(actual)),
+        Some(_) => Err(SnapshotEventConflict),
+        None => Ok(None),
+    }
+}

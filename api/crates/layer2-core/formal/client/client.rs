@@ -2,11 +2,20 @@ use layer2_core::guild_shares::launch::grant_rules::*;
 use vstd::prelude::*;
 
 mod binding_cases;
+mod capacity_activation_readback_client;
 
+include!("completed_turn_client.rs");
 include!("funding_client.rs");
 include!("lease_client.rs");
 include!("open_send_client.rs");
+include!("retirement_debt_client.rs");
 include!("prompt_start_client.rs");
+include!("pause_fences_client.rs");
+include!("pause_authority_client.rs");
+include!("pause_child_client.rs");
+include!("pause_marker_client.rs");
+include!("pause_logs_client.rs");
+include!("lifecycle_write_client.rs");
 
 verus! {
 
@@ -112,3 +121,9 @@ pub fn check_grant_disabled() {
 }
 
 }
+
+#[path = "ledger_maintenance_validation_client.rs"]
+mod ledger_maintenance_validation_client;
+
+#[path = "agent_ledger_recovery_validation_client.rs"]
+mod agent_ledger_recovery_validation_client;

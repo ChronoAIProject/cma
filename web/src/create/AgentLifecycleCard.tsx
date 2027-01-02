@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { IconAgentPresetOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
+import { CreditTopUpAction } from '../usage/CreditTopUpAction';
 import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
@@ -348,6 +349,9 @@ function AgentLifecycleForm({
           <p className="create-error" role="alert">
             {failure}
           </p>
+        ) : null}
+        {lifecycle.failure?.kind === 'limit' ? (
+          <CreditTopUpAction page={lifecycle.failure.creditRecoveryPage} />
         ) : null}
         {createdReceipt && failure ? (
           <Button onClick={lifecycle.retryStatus}>{retryStatus.label}</Button>

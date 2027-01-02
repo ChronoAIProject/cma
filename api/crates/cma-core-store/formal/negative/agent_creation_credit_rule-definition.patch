@@ -1,0 +1,9 @@
+--- a/src/agent_admission/creation/rules_spec.rs
++++ b/src/agent_admission/creation/rules_spec.rs
+@@ -11,5 +11,5 @@
+ pub open spec fn agent_creation_credit_rule<P>(credit: AdmissionCredit<P>, judged: Option<Option<P>>) -> bool {
+     match credit {
+-        AdmissionCredit::Check(preflight) => judged == Some(preflight),
++        AdmissionCredit::Check(preflight) => preflight is None || judged == Some(preflight),
+         AdmissionCredit::PinnedCreate => judged is None,
+     }

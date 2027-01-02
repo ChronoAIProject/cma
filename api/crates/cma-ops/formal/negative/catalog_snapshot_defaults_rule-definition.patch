@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn catalog_snapshot_defaults_rule(result: CatalogSnapshotDefaults) -> bool {
+-    result.page_size == 128 && result.pages == 4096 && result.rows == 100_000
++    result.page_size == 128 && result.pages == 4096 && result.rows == 100_001
+         && result.source_bytes == 67_108_864 && result.output_bytes == 16_777_216 && result.timeout_seconds == 60

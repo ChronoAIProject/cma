@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -240,4 +240,4 @@
+     owner: &str,
+ ) -> bool {
+-    paused_agent_lineage_matches(lineage, sandbox_id, owner) && turn.is_none() && timeout.is_none()
++    paused_agent_lineage_matches(lineage, sandbox_id, owner) && turn.is_none() && timeout.is_some()
+ }

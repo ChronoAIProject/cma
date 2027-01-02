@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn execution_claim_rule(proof: ClaimProof, current: bool) -> bool {
+-    current <==> {
++    current ==> {
+         &&& proof.same_claim

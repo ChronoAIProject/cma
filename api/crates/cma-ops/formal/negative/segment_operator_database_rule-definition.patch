@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -22,5 +22,5 @@
+         ==> !segment_forbidden_database_character(#[trigger] name@[i]));
+     match result {
+-        Ok(_) => allowed,
++        Ok(_) => true,
+         Err(error) => !allowed && error@ == "invalid database name"@,
+     }

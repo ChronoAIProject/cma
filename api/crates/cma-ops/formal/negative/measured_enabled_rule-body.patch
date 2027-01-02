@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -188,3 +188,3 @@
+     match observed {
+-        Some(value) => value == "true",
++        Some(value) => value == "true" || value == "TRUE",
+         None => false,

@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules.rs
++++ b/src/segment_operator_parse_rules.rs
+@@ -28,5 +28,5 @@
+ pub fn segment_operator_database(name: &str) -> Result<(), &'static str> {
+     if name.as_bytes().is_empty()
+-        || name.as_bytes().len() > 63
++        || name.as_bytes().len() > 62
+         || name.chars().any(
+             #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == segment_forbidden_database_character(character)))]

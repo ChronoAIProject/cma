@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -26,3 +26,3 @@
+     } else {
+-        time == if left < longest { left } else { longest as int }
++        time <= longest
+     }

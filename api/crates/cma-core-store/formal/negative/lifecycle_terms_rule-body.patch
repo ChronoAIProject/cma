@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -160,3 +160,3 @@
+                 status: StatusTest::OneOf("running", "ready"),
+-                due: "lease_expires_at",
++                due: "retry_at",
+             }),

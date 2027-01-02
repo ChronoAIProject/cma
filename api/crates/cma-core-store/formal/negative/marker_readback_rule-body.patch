@@ -1,0 +1,12 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -279,8 +279,5 @@
+ pub fn marker_readback_scope<F>(marker: RollbackMarker<F>) -> MarkerReadback<F> {
+     match marker.failure {
+-        Some(failure) => MarkerReadback::Exact {
+-            cause: marker.cause,
+-            failure,
+-        },
++        Some(_) => MarkerReadback::Phase,
+         None => MarkerReadback::Phase,
+     }

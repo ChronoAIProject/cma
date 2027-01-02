@@ -1,3 +1,4 @@
+use crate::store::ImageUpdateRows;
 use std::time::Duration;
 
 use layer2_core::agent_ownership::WorkScope;
@@ -251,7 +252,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         let unpublished = provider_replay.is_none()
             && self
                 .store
-                .admits_unpublished_image_update_provider(claim)
+                .core()
+                .admits_unpublished_image_update_provider(&ImageUpdateRows, claim)
                 .await?;
         let provider_until = if provider_replay.is_none()
             && matches!(

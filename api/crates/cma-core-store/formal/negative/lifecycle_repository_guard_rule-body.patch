@@ -1,0 +1,9 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -286,5 +286,5 @@
+             Some(RepositoryField {
+                 path: "repository_access_pin",
+-                values: [Some(Absent), None],
++                values: [Some(Absent), Some(Text("other"))],
+             }),
+             Some(RepositoryField {

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules.rs
++++ b/src/agent_admission/commit/rules.rs
+@@ -65,3 +65,3 @@
+         } => {
+-            if unknown_commit {
++            if unknown_commit && !transient {
+                 AppliedStep::Unanswered

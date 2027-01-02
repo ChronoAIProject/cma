@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit_spec.rs
++++ b/src/owner_pause/stop_commit_spec.rs
+@@ -38,3 +38,3 @@
+     let changed = failure is NotFound || failure is StaleClaim || failure is NotAdmissible;
+-    let busy = failure is Conflict || failure is ControlBusy || failure is QueueFull
++    let busy = failure is Conflict || failure is ControlBusy
+         || (failure matches CreditInterruptBodyFailure::Driver { confirmed_retry } && confirmed_retry);

@@ -1,0 +1,9 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -147,4 +147,4 @@
+     [
+-        ("id", fields.id),
+-        ("sandbox_id", fields.sandbox_id),
++        ("id", fields.sandbox_id),
++        ("sandbox_id", fields.id),
+         ("epoch", fields.epoch),

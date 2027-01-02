@@ -1,0 +1,6 @@
+--- a/src/workspace_numbered_renewal/rules_spec.rs
++++ b/src/workspace_numbered_renewal/rules_spec.rs
+@@ -21,3 +21,2 @@
+     &&& labels.phases@[0]@ == "executing"@
+-    &&& labels.phases@[1]@ == "fencing_rollback"@
+ }

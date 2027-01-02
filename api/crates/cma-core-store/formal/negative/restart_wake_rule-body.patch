@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -165,3 +165,3 @@
+ pub fn woken_sandbox<T>(status: AgentStatus, sandbox: T) -> Option<T> {
+-    if matches!(status, AgentStatus::Restarting) {
++    if !matches!(status, AgentStatus::Restarting) {
+         Some(sandbox)

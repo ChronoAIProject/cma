@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -395,3 +395,3 @@
+     match (binding.generation, binding.boot) {
+-        (Some(generation), Some(boot)) if generation > 0 && !boot.is_empty() => {
++        (Some(generation), Some(boot)) if generation > 0 => {
+             Some((generation, boot))

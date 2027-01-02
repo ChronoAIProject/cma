@@ -1,3 +1,4 @@
+import { creditStopRecoveryPage } from '@cma/client';
 import { legacyAgentInput } from './legacyAgentInput';
 import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
@@ -422,12 +423,14 @@ export function useAgentActions({
               : undefined,
           );
         if (ordinarySend && !checked && session === undefined) onRefused?.();
-        if (!controller.signal.aborted && !onIdentityChange(error))
-          setActionError(
+        if (!controller.signal.aborted && !onIdentityChange(error)) {
+          const message =
             (!approving && !accepted && stoppedInputMessage(error, stateRef.current, agentId)) ||
-              errorMessage(error),
-            retainedInput,
-          );
+            errorMessage(error);
+          const recoveryPage = creditStopRecoveryPage(error);
+          if (recoveryPage) setActionError(message, retainedInput, recoveryPage);
+          else setActionError(message, retainedInput);
+        }
       } finally {
         if (actionAbortRef.current === controller) {
           actionAbortRef.current = undefined;

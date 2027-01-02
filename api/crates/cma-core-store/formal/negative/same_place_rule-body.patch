@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules.rs
+@@ -26,3 +26,3 @@
+ pub fn same_place(left: Place<'_>, right: Place<'_>) -> bool {
+-    left.owner == right.owner && left.sandbox == right.sandbox && left.workspace == right.workspace
++    left.owner == right.owner && left.sandbox == right.sandbox
+ }

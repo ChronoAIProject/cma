@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules_spec.rs
++++ b/src/agent_control_lineage/fence/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn undispatched_lineage_rule(rows: UndispatchedRows<'_>, result: bool) -> bool {
+-    result == {
++    result ==> {
+         &&& rows.agent_operation matches Some(agent) && rows.sandbox_operation matches Some(sandbox) && agent@ == sandbox@

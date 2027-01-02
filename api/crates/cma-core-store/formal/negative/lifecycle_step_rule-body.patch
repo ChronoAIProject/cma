@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -346,3 +346,3 @@
+             FenceSource::Exact(fence) => PriorFence::Exact(fence),
+-            FenceSource::Imported => PriorFence::LargerOf("$op_lease.op_fence", "$attempts"),
++            FenceSource::Imported => PriorFence::LargerOf("$op_lease.op_fence", "$op_lease.op_fence"),
+         },

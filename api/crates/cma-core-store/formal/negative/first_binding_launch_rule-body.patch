@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules.rs
++++ b/src/trigger_first_messages/rules.rs
+@@ -45,3 +45,3 @@
+             if named {
+-                Err(LaunchRefusal::Missing)
++                Ok(())
+             } else {

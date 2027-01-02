@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules.rs
++++ b/src/agent_worker_transaction/contention/rules.rs
+@@ -54,3 +54,3 @@
+ pub fn retry_waits(attempt: usize) -> bool {
+-    attempt > 0
++    attempt > 1
+ }

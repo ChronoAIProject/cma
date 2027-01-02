@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules_spec.rs
++++ b/src/agent_restart_work/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn open_recorded_rule<F: FnOnce() -> bool>(slot: &str, agent: &str, intact: F, result: bool) -> bool {
+-    if slot@ == agent@ { intact.ensures((), result) } else { !result }
++    slot@ == agent@ ==> intact.ensures((), result)
+ }

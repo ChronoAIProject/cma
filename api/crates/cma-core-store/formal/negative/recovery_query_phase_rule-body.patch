@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -63,5 +63,5 @@
+ pub fn query_phase(stream: Stream) -> Phase {
+     match stream {
+         Stream::Admitted => Phase::AdmittedQuery,
+-        Stream::ExpiredLease => Phase::ExpiredQuery,
++        Stream::ExpiredLease => Phase::AdmittedQuery,
+     }

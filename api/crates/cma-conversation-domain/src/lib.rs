@@ -8,6 +8,7 @@ pub mod capture_replay;
 pub mod capture_window;
 pub mod checkpoint;
 pub mod checkpoint_output;
+mod deliverable_status;
 pub mod feedback;
 pub mod message_checkpoint;
 pub mod output_change_rules;
@@ -18,6 +19,13 @@ pub mod retained_text;
 pub mod title_fold;
 pub mod title_transcript;
 pub mod turn_fact_rules;
+
+pub use deliverable_status::{deliverable_status_wire, DeliverableStatus};
+
+use cma_types::{
+    resource_access::{ResourceShare, ShareMode},
+    SubjectId,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -58,6 +66,55 @@ pub fn allows_attachment_upload(
     owns_home || linked_write
 }
 
+/// Rule — An upload needs owner authority or an accepted ViewWrite link at an exact selected revision anywhere in the snapshot.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures snapshot_attachment_upload(owns_home, shares@, selected@, subject, allowed)))]
+pub fn allows_snapshot_attachment_upload(
+    owns_home: bool,
+    shares: &[ResourceShare],
+    selected: &[(String, u64)],
+    subject: &SubjectId,
+) -> bool {
+    if owns_home {
+        return true;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= shares.len(),
+            forall |i: int| 0 <= i < index ==> !snapshot_attachment_candidate(&(#[trigger] shares@[i]), selected@, subject),
+        decreases shares.len() - index,
+    ))]
+    while index < shares.len() {
+        let share = &shares[index];
+        if matches!(share.mode, ShareMode::ViewWrite) {
+            let revision_selected = selected.iter().any(
+                #[cfg_attr(verus_keep_ghost, verus_spec(exact: bool => ensures exact == (entry.0@ == share.id@ && entry.1 == share.revision)))]
+                |entry| entry.0.as_str() == share.id.as_str() && entry.1 == share.revision,
+            );
+            if revision_selected {
+                if let Some(link) = share.link.as_ref() {
+                    let accepted = link.accepted_subjects.iter().any(
+                        #[cfg_attr(verus_keep_ghost, verus_spec(exact: bool => ensures exact == (recipient.0@ == subject.0@)))]
+                        |recipient| recipient.0.as_str() == subject.0.as_str(),
+                    );
+                    if accepted {
+                        #[cfg(verus_keep_ghost)]
+                        ::vstd::prelude::proof! {
+                            assert(snapshot_attachment_candidate(&shares@[index as int], selected@, subject));
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(!snapshot_attachment_candidate(&shares@[index as int], selected@, subject));
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg(verus_keep_ghost)]
 include!("checkpoint_spec.rs");
 
@@ -88,4 +145,3 @@ pub fn checkpoint_turn_completion(
     };
     Some((gap_failed, answer))
 }
-

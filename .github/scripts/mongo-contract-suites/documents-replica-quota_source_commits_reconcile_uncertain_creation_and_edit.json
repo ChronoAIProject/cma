@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "source_commit::document_quota_source_commits_reconcile_uncertain_creation_and_edit"
+}

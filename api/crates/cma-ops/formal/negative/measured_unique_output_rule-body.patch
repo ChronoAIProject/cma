@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -380,3 +380,3 @@
+ pub fn measured_unique_output(exists: bool) -> bool {
+-    !exists
++    exists
+ }

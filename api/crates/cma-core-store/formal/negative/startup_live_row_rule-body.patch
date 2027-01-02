@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules.rs
++++ b/src/agent_worker_transaction/startup_source/rules.rs
+@@ -69,3 +69,3 @@
+         && now < until
+-        && now < deadline
++        && now <= deadline
+ }

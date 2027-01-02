@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/event_rules_spec.rs
 +++ b/src/sandbox_storage/event_rules_spec.rs
-@@ -15,4 +15,2 @@
+@@ -30,4 +30,2 @@
          &&& renewal is WrongMarker <==> marker is Invalid && event is Changed
 -        &&& renewal matches StoredRenewal::ApprovalRequired(generation)
 -            ==> event == CredentialEvent::Changed(generation)

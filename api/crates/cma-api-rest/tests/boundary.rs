@@ -1622,6 +1622,264 @@ fn personal_key_route_rules_preserve_port_decisions() {
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
 }
 
+#[tokio::test]
+async fn restricted_lifecycle_creation_returns_the_shared_payment_problem() {
+    use cma_api_rest::rest::AgentLifecycleProvisioningError;
+
+    let response = AgentLifecycleProvisioningError::CreditRestricted.into_response();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "insufficient_credits");
+}
+
+#[tokio::test]
+async fn restricted_sandbox_revive_returns_the_shared_payment_problem() {
+    use cma_api_rest::rest::instances_problem::HierarchyProblem;
+    use layer2_core::sandbox::SandboxLifecycleCommandError;
+
+    let refusal = SandboxLifecycleCommandError::CreditRestricted;
+    assert_eq!(refusal.code(), "insufficient_credits");
+    let response = HierarchyProblem::sandbox_lifecycle(refusal).into_response();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "insufficient_credits");
+    assert_eq!(
+        problem["detail"],
+        layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL
+    );
+}
+
+#[path = "support/sandbox_command_credit.rs"]
+mod sandbox_command_credit;
+
+#[test]
+fn notification_send_contract_has_typed_targets_and_requires_a_key() {
+    let schema = serde_json::to_value(cma_api_rest::notifications::document()).unwrap();
+    let preview = &schema["paths"]["/api/v1/admin/notifications/preview"]["post"];
+    let send = &schema["paths"]["/api/v1/admin/notifications"]["post"];
+    assert!(preview["responses"]["200"].is_object());
+    assert!(send["responses"]["201"].is_object());
+    assert!(send["responses"]["409"].is_object());
+    assert!(send["responses"]["429"].is_object());
+    let params = send["parameters"].as_array().unwrap();
+    let key = params
+        .iter()
+        .find(|param| param["name"] == "Idempotency-Key" && param["in"] == "header")
+        .unwrap();
+    assert_eq!(key["required"], true);
+
+    let schemas = &schema["components"]["schemas"];
+    assert_eq!(
+        schemas["SendRequest"]["properties"]["target"]["$ref"],
+        "#/components/schemas/AudienceBody"
+    );
+    let audience = schemas["AudienceBody"]["oneOf"].as_array().unwrap();
+    assert!(audience.iter().any(|variant| {
+        variant["properties"]["kind"]["enum"] == json!(["direct"])
+            && variant["properties"]["recipient"]["type"] == "string"
+    }));
+    let links = schemas["LinkBody"]["oneOf"].as_array().unwrap();
+    assert_eq!(links.len(), 3);
+    for kind in ["sandbox", "agent", "platform_settings"] {
+        assert!(links
+            .iter()
+            .any(|variant| { variant["properties"]["kind"]["enum"] == json!([kind]) }));
+    }
+    assert!(schemas["ProblemDocument"].is_object());
+}
+
+#[test]
+fn notification_withdrawal_contract_requires_item_and_command_key() {
+    let schema = serde_json::to_value(cma_api_rest::notifications::document()).unwrap();
+    let withdraw = &schema["paths"]["/api/v1/admin/notifications/{id}/withdraw"]["post"];
+    let params = withdraw["parameters"].as_array().unwrap();
+    assert_eq!(params.len(), 2);
+    for (name, location) in [("id", "path"), ("Idempotency-Key", "header")] {
+        let parameter = params
+            .iter()
+            .find(|param| param["name"] == name && param["in"] == location)
+            .unwrap();
+        assert_eq!(parameter["required"], true);
+    }
+    for status in ["200", "400", "401", "403", "404", "409", "503"] {
+        assert!(withdraw["responses"][status].is_object(), "{status}");
+    }
+    assert_eq!(
+        withdraw["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/SendResponse"
+    );
+    assert!(withdraw.get("requestBody").is_none());
+}
+
+#[test]
+fn notification_wire_preserves_targets_and_timestamp() {
+    use cma_api_rest::notifications::{
+        notification_audience, notification_link, notification_timestamp, AudienceBody, LinkBody,
+    };
+    use cma_notifications::service::{AdminAudience, NotificationLink, SendError};
+    use cma_types::{AgentId, SandboxId};
+
+    assert_eq!(
+        notification_audience(AudienceBody::Direct("recipient".into())),
+        AdminAudience::Direct("recipient".into())
+    );
+    assert_eq!(
+        notification_audience(AudienceBody::Broadcast),
+        AdminAudience::Broadcast
+    );
+    assert_eq!(
+        notification_link(LinkBody::Sandbox("sandbox-7".into())),
+        NotificationLink::Sandbox(SandboxId("sandbox-7".into()))
+    );
+    assert_eq!(
+        notification_link(LinkBody::Agent("agent-7".into())),
+        NotificationLink::Agent(AgentId("agent-7".into()))
+    );
+    assert_eq!(
+        notification_link(LinkBody::PlatformSettings),
+        NotificationLink::PlatformSettings
+    );
+    assert_eq!(notification_timestamp(Some(i64::MAX as u128)), Ok(i64::MAX));
+    assert_eq!(
+        notification_timestamp(Some(i64::MAX as u128 + 1)),
+        Err(SendError::Unavailable)
+    );
+    assert_eq!(notification_timestamp(None), Err(SendError::Unavailable));
+}
+
+#[tokio::test]
+async fn notification_withdrawal_route_projects_store_outcomes() {
+    use std::{
+        sync::Arc,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use axum::{
+        body::{to_bytes, Body},
+        http::{header, Request},
+    };
+    use cma_api_rest::{
+        notifications::{admin_router, AdminNotificationStore},
+        AuthenticatedSubject,
+    };
+    use cma_notifications::service::{AdminAudience, AdminMessage, AdminPreview, SendError};
+    use cma_types::{Authorization, Caller, Capability, SubjectId};
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    struct Store {
+        outcome: Result<Option<&'static str>, SendError>,
+        started_at_millis: u128,
+    }
+
+    #[async_trait::async_trait]
+    impl AdminNotificationStore for Store {
+        async fn preview(
+            &self,
+            _: &Caller,
+            _: AdminAudience,
+            _: i64,
+        ) -> Result<AdminPreview, SendError> {
+            panic!("withdraw dispatched a preview")
+        }
+
+        async fn send(
+            &self,
+            _: &Caller,
+            _: &str,
+            _: &str,
+            _: &AdminMessage,
+            _: i64,
+        ) -> Result<String, SendError> {
+            panic!("withdraw dispatched a send")
+        }
+
+        async fn withdraw(
+            &self,
+            caller: &Caller,
+            key: &str,
+            id: &str,
+            now: i64,
+        ) -> Result<Option<String>, SendError> {
+            assert_eq!(caller.subject.as_str(), "administrator");
+            assert!(caller.require(Capability::ConfigurePlatform).is_ok());
+            assert_eq!((key, id), ("withdraw-7", "item-7"));
+            let now_millis = u128::try_from(now).unwrap();
+            let observed_millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            assert!((self.started_at_millis..=observed_millis).contains(&now_millis));
+            self.outcome.map(|id| id.map(str::to_owned))
+        }
+    }
+
+    for (outcome, status, code, detail) in [
+        (Ok(Some("item-7")), 200, "", ""),
+        (
+            Err(SendError::Forbidden),
+            403,
+            "forbidden",
+            "This caller cannot withdraw notifications.",
+        ),
+        (
+            Ok(None),
+            404,
+            "notification_not_found",
+            "The notification was not found.",
+        ),
+        (
+            Err(SendError::Conflict),
+            409,
+            "idempotency_key_reused",
+            "This request key was used for a different notification.",
+        ),
+        (
+            Err(SendError::Unavailable),
+            503,
+            "notification_unavailable",
+            "Notifications are temporarily unavailable.",
+        ),
+    ] {
+        let request = Request::post("/api/v1/admin/notifications/item-7/withdraw")
+            .header("Idempotency-Key", "withdraw-7")
+            .extension(AuthenticatedSubject(SubjectId::new("administrator")))
+            .extension(Authorization::new([Capability::ConfigurePlatform]))
+            .body(Body::empty())
+            .unwrap();
+        let started_at_millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let response = admin_router(Arc::new(Store {
+            outcome,
+            started_at_millis,
+        }))
+        .oneshot(request)
+        .await
+        .unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let content_type = response.headers()[header::CONTENT_TYPE].clone();
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        if status == 200 {
+            assert_eq!(content_type, "application/json");
+            assert_eq!(body, json!({"id": "item-7"}));
+        } else {
+            assert_eq!(content_type, "application/problem+json");
+            assert_eq!(body["status"], status);
+            assert_eq!(body["code"], code);
+            assert_eq!(body["detail"], detail);
+        }
+    }
+}
+
 #[test]
 fn sandbox_renewal_event_preserves_the_kind_or_generation() {
     use cma_api_rest::sandbox_renewal_event;

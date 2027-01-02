@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn first_command_reservation_rule(startup: Option<u64>, policy: Option<u64>, reservation: Reservation) -> bool {
+-    &&& reservation.waits <==> startup is Some
++    &&& reservation.waits ==> startup is Some
+     &&& reservation.fence == (match startup { Some(fence) => fence, None => 1 })

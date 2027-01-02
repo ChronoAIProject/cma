@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -92,3 +92,3 @@
+         && effect.key == reply.key
+-        && effect.attachment_key == reply.key;
++        && effect.attachment_key == effect.attachment_key;
+     executing && answered && pinned && sealed()
