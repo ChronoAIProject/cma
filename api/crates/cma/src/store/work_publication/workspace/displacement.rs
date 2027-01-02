@@ -351,7 +351,7 @@ impl MongoSandboxStore {
         let _ = session.abort_guarded().await;
         captured.map_err(|error| match error {
             LifecycleError::Domain(error) => error,
-            LifecycleError::Driver(error) | LifecycleError::Retry(error) => unavailable(error),
+            LifecycleError::Driver(error) => unavailable(error),
         })
     }
 }
