@@ -313,7 +313,7 @@ impl NativeImageUpdate {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
             Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
         }
-        Box::pin(stop_removed_agents(
+        stop_removed_agents(
             &self.store,
             self.adapter.as_ref(),
             self.owners.as_deref(),
@@ -321,7 +321,7 @@ impl NativeImageUpdate {
             &boot.runtime,
             &batch_identity,
             &batch,
-        ))
+        )
         .await
         .map_err(RetainedEffectError::phase_b)?;
         let batch = with_confirmed_sandbox_receiver(
