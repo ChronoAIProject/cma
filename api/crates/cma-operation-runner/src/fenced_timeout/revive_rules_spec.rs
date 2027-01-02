@@ -743,4 +743,13 @@ pub open spec fn retained_reopen_live_claim_rule(
     accepted <==> live && claim.owner_epoch != 0
 }
 
+pub open spec fn retained_reopen_dispatch_rule(
+    computed: (&str, &str), admitted: (&str, &str), accepted: bool,
+) -> bool {
+    let same_runtime = computed.0@ == admitted.0@;
+    let same_payload = computed.1@ == admitted.1@;
+    &&& (same_runtime && same_payload ==> accepted)
+    &&& (accepted ==> same_runtime && same_payload)
+}
+
 }

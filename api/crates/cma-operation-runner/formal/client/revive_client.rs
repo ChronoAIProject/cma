@@ -1029,4 +1029,18 @@ pub fn retained_reopen_live_claim_refuses_each_deadline(
     assert(exact); // checks retained_reopen_live_claim_rule with revive_client::retained_reopen_live_claim_refuses_each_deadline in fenced_timeout::retained_revive::retained_reopen_initial_claim_requires_live_attempt_and_receiver
 }
 
+pub fn retained_reopen_dispatch_requires_both_fields(
+    runtime: &str, changed_runtime: &str, digest: &str, changed_digest: &str,
+)
+    requires runtime@ != changed_runtime@, digest@ != changed_digest@,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_dispatch_matches;
+
+    let admitted = (runtime, digest);
+    let equal = retained_reopen_dispatch_matches(admitted, admitted);
+    let wrong_runtime = retained_reopen_dispatch_matches((changed_runtime, digest), admitted);
+    let wrong_payload = retained_reopen_dispatch_matches((runtime, changed_digest), admitted);
+    assert(equal && !wrong_runtime && !wrong_payload); // checks retained_reopen_dispatch_rule with revive_client::retained_reopen_dispatch_requires_both_fields in fenced_timeout::retained_revive::retained_reopen_dispatch_requires_both_fields
+}
+
 }

@@ -1,6 +1,22 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn retained_reopen_dispatch_requires_both_fields() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_dispatch_matches;
+
+    let admitted = ("runtime-1", "payload-1");
+    assert!(retained_reopen_dispatch_matches(admitted, admitted));
+    assert!(!retained_reopen_dispatch_matches(
+        ("runtime-2", admitted.1),
+        admitted,
+    ));
+    assert!(!retained_reopen_dispatch_matches(
+        (admitted.0, "payload-2"),
+        admitted,
+    ));
+}
+
+#[test]
 fn revive_start_refuses_in_original_order() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         qualify_revive_start_admission, revive_start_source, ReviveStartAdmissionError,

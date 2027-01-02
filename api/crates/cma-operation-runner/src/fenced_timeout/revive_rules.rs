@@ -1442,3 +1442,13 @@ pub fn retained_reopen_live_claim(
         )
         && cma_runtime_wire::valid_home_identity(receiver.home)
 }
+
+/// Rule — Send a retained Reopen only with the runtime and payload digest recorded at admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures retained_reopen_dispatch_rule(computed, admitted, accepted),
+))]
+pub fn retained_reopen_dispatch_matches(computed: (&str, &str), admitted: (&str, &str)) -> bool {
+    let same_runtime = computed.0 == admitted.0;
+    let same_payload = computed.1 == admitted.1;
+    same_runtime && same_payload
+}
