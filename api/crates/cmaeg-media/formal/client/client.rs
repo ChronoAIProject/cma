@@ -1,7 +1,6 @@
-#[path = "../../src/media/transform/outcome.rs"]
-mod outcome;
-
-use outcome::{classify, ClassifyInput, CpuLimitSample, Exit, TransformOutcome};
+use cmaeg_media::media::transform::outcome::{
+    classify, ClassifyInput, CpuLimitSample, Exit, TransformOutcome,
+};
 use vstd::prelude::*;
 
 verus! {
