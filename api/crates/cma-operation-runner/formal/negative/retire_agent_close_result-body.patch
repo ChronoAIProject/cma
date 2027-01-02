@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -84,3 +84,3 @@
+         AgentCloseResult::Deferred(batch) => (Some(batch), Vec::new()),
+-        AgentCloseResult::Paged(ids) => (None, ids),
++        AgentCloseResult::Paged(_) => (None, Vec::new()),
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules_spec.rs
++++ b/src/fenced_timeout/retire_children_rules_spec.rs
+@@ -20,3 +20,3 @@
+         RetiredAgentPage::ReadAgain => rows >= limit,
+-        RetiredAgentPage::FinishedEmpty => rows < limit && deleted == 0,
++        RetiredAgentPage::FinishedEmpty => rows < limit,
+         RetiredAgentPage::FinishedWithAgents => rows < limit && deleted > 0,

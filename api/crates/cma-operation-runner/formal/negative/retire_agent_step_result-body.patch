@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules.rs
++++ b/src/fenced_timeout/retire_children_rules.rs
+@@ -105,3 +105,3 @@
+     if let Some((batch, true)) = segmented {
+-        RetiredAgentStep::ExecuteSegmented(batch, legacy)
++        RetiredAgentStep::ExecuteSegmented(batch, None)
+     } else if let Some(row) = legacy {

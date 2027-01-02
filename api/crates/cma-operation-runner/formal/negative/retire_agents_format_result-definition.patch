@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_children_rules_spec.rs
++++ b/src/fenced_timeout/retire_children_rules_spec.rs
+@@ -31,3 +31,3 @@
+         Ok(None) => *format == Ok(RetiredAgentFormat::Legacy),
+-        Ok(Some(value)) => *format == Ok(RetiredAgentFormat::Segmented(*value)),
++        Ok(Some(value)) => *format == Ok(RetiredAgentFormat::Segmented(*value)) || *format == Ok(RetiredAgentFormat::Legacy),
+     }
