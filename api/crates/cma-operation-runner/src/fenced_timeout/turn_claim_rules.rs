@@ -1,7 +1,7 @@
 //! Select the first eligible queue row and claim exactly the observed Interrupt.
 
 use super::turn_rules::{turn_claim_window, turn_selection, ClaimWindow, SelectedCommand, TurnClaim};
-use cma_sandbox_domain::command_ledger::{permits_claim, ClaimIdentity};
+use cma_sandbox_domain::command_ledger::{permits_claim, plan_lane_claim, ClaimIdentity, LaneClaimPlan};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -131,5 +131,148 @@ pub fn turn_interrupt<'a, T, E>(
                 InterruptStep::Stale
             }
         }
+    }
+}
+
+/// One Agent's observed constraints on a command in its queue.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnQueueAgent {
+    pub restart_order: Option<u64>,
+    pub live: bool,
+    pub stopping: bool,
+    pub operation_blocks: bool,
+    pub timeout_blocks: bool,
+    pub ready: bool,
+    pub work_settled: bool,
+    pub active_turn: bool,
+    pub prior_messages_delivered: bool,
+    pub first_message_allows: bool,
+}
+
+/// The command's own observations before queue ordering.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnQueueFacts {
+    pub order: u64,
+    pub replacement: bool,
+    pub message: bool,
+    pub onboarding: bool,
+    pub queued: bool,
+    pub waiting_channel: bool,
+    pub dispatched: bool,
+    pub live_lease: bool,
+    pub expired: bool,
+    pub deferred: bool,
+    pub agent: Option<TurnQueueAgent>,
+}
+
+// Rule — Keep replacement priority and durable order. A deferred message holds
+// the lane, but an expired or stopped command may still be claimed for refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures turn_queue_entry_result(facts, row)))]
+pub fn turn_queue_entry(facts: TurnQueueFacts) -> ((u8, u64), TurnQueueRow) {
+    let priority = if facts.replacement { 0 } else { 1 };
+    let available = facts.queued && !facts.dispatched && !facts.live_lease;
+    let holds_messages = (available && !facts.expired && facts.deferred)
+        || (facts.waiting_channel && !facts.dispatched && facts.message);
+    let (before_restart, ready) = match facts.agent {
+        None => (false, available),
+        Some(agent) => {
+            let before = match agent.restart_order {
+                Some(order) => facts.order <= order,
+                None => false,
+            };
+            let message_ready = !agent.timeout_blocks
+                && agent.ready
+                && (!facts.onboarding || agent.work_settled)
+                && !agent.active_turn
+                && agent.prior_messages_delivered
+                && agent.first_message_allows;
+            let ready = available && !before && (facts.expired || !agent.live || agent.stopping
+                || (!facts.deferred && !agent.operation_blocks && (!facts.message || message_ready)));
+            (before, ready)
+        }
+    };
+    ((priority, facts.order), TurnQueueRow {
+        before_restart, holds_messages, message: facts.message, ready,
+    })
+}
+
+/// Inputs to the inline mutation after the exact Interrupt is selected.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnLaneFacts<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub holder: &'a str,
+    pub expiry: &'a str,
+    pub now: Option<u64>,
+    pub expires_at: Option<u64>,
+    pub valid_holder: bool,
+    pub last_order: u64,
+    pub order: u64,
+    pub lane_live: bool,
+    pub next_fence: u64,
+    pub queued: bool,
+    pub expired: bool,
+    pub deferred: bool,
+    pub dispatched: bool,
+    pub same_agent: bool,
+    pub command_live: bool,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TurnLaneAction<'a> {
+    Invalid,
+    Corrupt,
+    Busy,
+    Conflict,
+    Write {
+        agent: &'a str,
+        command: &'a str,
+        holder: &'a str,
+        expiry: &'a str,
+        fence: u64,
+        following_fence: u64,
+        revision: u64,
+    },
+}
+
+// Rule — Validate the request, the lane order and the live lease before
+// considering the command. Only a complete claim advances both counters.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures turn_lane_result(facts, action)))]
+pub fn turn_lane(facts: TurnLaneFacts<'_>) -> TurnLaneAction<'_> {
+    let duration = match (facts.now, facts.expires_at) {
+        (Some(start), Some(end)) => end.checked_sub(start),
+        _ => None,
+    };
+    if !facts.valid_holder || !matches!(duration, Some(1..=60)) {
+        return TurnLaneAction::Invalid;
+    }
+    let (fence, following_fence) = match plan_lane_claim(
+        facts.last_order, facts.order, facts.lane_live, facts.next_fence,
+    ) {
+        LaneClaimPlan::Corrupt => return TurnLaneAction::Corrupt,
+        LaneClaimPlan::Busy => return TurnLaneAction::Busy,
+        LaneClaimPlan::Claim { fence, following_fence } => (fence, following_fence),
+    };
+    if !facts.queued || (!facts.expired && facts.deferred) || facts.dispatched
+        || !facts.same_agent || fence == 0 || facts.command_live
+    {
+        return TurnLaneAction::Conflict;
+    }
+    let Some(revision) = facts.revision.checked_add(1) else {
+        return TurnLaneAction::Corrupt;
+    };
+    TurnLaneAction::Write {
+        agent: facts.agent,
+        command: facts.command,
+        holder: facts.holder,
+        expiry: facts.expiry,
+        fence,
+        following_fence,
+        revision,
     }
 }

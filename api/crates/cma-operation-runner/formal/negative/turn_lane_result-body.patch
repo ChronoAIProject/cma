@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_claim_rules.rs
++++ b/src/fenced_timeout/turn_claim_rules.rs
+@@ -250,3 +250,3 @@
+     };
+-    if !facts.valid_holder || !matches!(duration, Some(1..=60)) {
++    if !facts.valid_holder || !matches!(duration, Some(1..=61)) {
+         return TurnLaneAction::Invalid;
