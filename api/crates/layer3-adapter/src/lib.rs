@@ -205,7 +205,10 @@ pub use home_volume::{
     HomePreparation, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
-pub use home_volume::{same_prepared_volume_receipt, same_volume_request};
+pub use home_volume::{
+    observe_prepared_volume_receipt, same_prepared_volume_receipt, same_volume_request,
+    PreparedVolumeAuthority, PreparedVolumeReceipt,
+};
 #[cfg(verus_keep_ghost)]
 pub use home_volume::{prepared_volume_receipt_equal, volume_request_equal};
 pub use home_volume_router::RoutedHomeVolumes;

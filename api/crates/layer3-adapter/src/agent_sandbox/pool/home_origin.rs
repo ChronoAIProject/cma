@@ -1,6 +1,3 @@
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
 use super::pod_policy::policy_digest;
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
@@ -13,10 +10,8 @@ use serde::{Deserialize, Serialize};
 /// Physical identities frozen on the Claim and Sandbox before runtime admission.
 /// Legacy adoption also records this on the detached PVC; native VCT homes keep
 /// the controller owner chain and persist this authority in the home receipt.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NativePoolHomeOrigin {
     pub claim: NativePoolClaim,
     pub sandbox_uid: String,

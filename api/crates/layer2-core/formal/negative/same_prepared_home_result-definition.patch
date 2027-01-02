@@ -1,6 +1,6 @@
 --- a/src/sandbox/home/equality_spec.rs
 +++ b/src/sandbox/home/equality_spec.rs
-@@ -52,3 +52,3 @@
+@@ -56,3 +56,3 @@
  ) -> bool {
 -    equal == prepared_home_equal(left, right)
 +    equal ==> prepared_home_equal(left, right)

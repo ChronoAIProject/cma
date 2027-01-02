@@ -1,22 +1,17 @@
-use layer3_adapter::agent_sandbox::retained_native_request_equal;
-use layer3_adapter::{same_prepared_volume_receipt, HomeVolumeReceipt};
+use layer3_adapter::agent_sandbox::claim_field_eq;
+use layer3_adapter::{same_prepared_volume_receipt, PreparedVolumeReceipt};
 use vstd::prelude::*;
 
 verus! {
 
-pub fn check_prepared_volume_receipt(l: &HomeVolumeReceipt, r: &HomeVolumeReceipt) {
+pub fn check_prepared_volume_receipt(l: &PreparedVolumeReceipt<'_>, r: &PreparedVolumeReceipt<'_>) {
     let same = same_prepared_volume_receipt(l, r);
     let ghost different_authority = match (&l.native_authority, &r.native_authority) {
         (Some(a), Some(b)) => {
             ||| a.sandbox_uid@ != b.sandbox_uid@ || a.pvc_uid@ != b.pvc_uid@
-            ||| a.claim.name@ != b.claim.name@ || a.claim.uid@ != b.claim.uid@
-            ||| a.claim.resource_version@ != b.claim.resource_version@
-            ||| match (&a.claim.sandbox_name, &b.claim.sandbox_name) {
-                (Some(l), Some(r)) => l@ != r@,
-                (None, None) => false,
-                _ => true,
-            }
-            ||| !retained_native_request_equal(&a.claim.request, &b.claim.request)
+            ||| a.claim@.len() != b.claim@.len()
+            ||| exists|i: int| 0 <= i < a.claim@.len()
+                && !claim_field_eq(#[trigger] a.claim@[i], b.claim@[i])
         }
         (None, None) => false,
         _ => true,

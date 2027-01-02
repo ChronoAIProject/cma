@@ -1,8 +1,8 @@
 --- a/src/sandbox/home/equality.rs
 +++ b/src/sandbox/home/equality.rs
-@@ -19,4 +19,3 @@
- pub fn same_native_home_pool(left: &SandboxNativePool, right: &SandboxNativePool) -> bool {
+@@ -32,4 +32,3 @@
+ ) -> bool {
 -    left.cleaned == right.cleaned
--        && retained_native_request_matches(&left.request, &right.request)
-+    retained_native_request_matches(&left.request, &right.request)
+-        && same_claim_fields(left.request.as_slice(), right.request.as_slice())
++    same_claim_fields(left.request.as_slice(), right.request.as_slice())
          && match (&left.claim, &right.claim) {

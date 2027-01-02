@@ -1,4 +1,6 @@
-use layer2_core::sandbox::{SandboxHome, same_native_home_pool, same_prepared_home};
+use layer2_core::sandbox::{
+    SandboxHome, observe_prepared_home, same_native_home_pool, same_prepared_home,
+};
 use serde_json::{Value, json};
 
 fn recorded_request() -> Value {
@@ -138,7 +140,8 @@ fn optional_home_keeps_all_attached_custody() {
 fn native_pool_preserves_the_complete_reservation() {
     let value = recorded_home();
     let original: SandboxHome = serde_json::from_value(value.clone()).unwrap();
-    let pool = original.native_pool.as_deref().unwrap();
+    let observed = observe_prepared_home(Some(&original)).unwrap();
+    let pool = observed.native_pool.as_ref().unwrap();
     assert!(same_native_home_pool(pool, pool));
 
     for (path, replacement) in [
@@ -175,8 +178,9 @@ fn native_pool_preserves_the_complete_reservation() {
         *candidate.pointer_mut(path).unwrap() = replacement;
         let candidate: SandboxHome = serde_json::from_value(candidate).unwrap();
         assert_ne!(original, candidate, "{path}");
+        let candidate_observation = observe_prepared_home(Some(&candidate)).unwrap();
         assert!(
-            !same_native_home_pool(pool, candidate.native_pool.as_deref().unwrap()),
+            !same_native_home_pool(pool, candidate_observation.native_pool.as_ref().unwrap()),
             "{path}"
         );
         assert_home_comparison(&original, &candidate);

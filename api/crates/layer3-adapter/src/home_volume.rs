@@ -1,18 +1,17 @@
 //! Durable home allocation requests; physical storage belongs to the adapter.
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, Result};
-#[cfg(verus_keep_ghost)]
-include!("home_volume_prepared_equality_spec.rs");
 
-use crate::agent_sandbox::retained_native_claim_matches;
+mod prepared_equality;
+pub use prepared_equality::{
+    same_prepared_volume_receipt, PreparedVolumeAuthority,
+    PreparedVolumeReceipt,
+};
 #[cfg(verus_keep_ghost)]
-use crate::agent_sandbox::retained_native_claim_equal;
+pub use prepared_equality::prepared_volume_receipt_equal;
 pub use cma_runtime_wire::home_request_equality::same_volume_request;
 #[cfg(verus_keep_ghost)]
 pub use cma_runtime_wire::home_request_equality::volume_request_equal;
@@ -27,12 +26,10 @@ pub use cma_runtime_wire::home_volume::{
 };
 
 /// Opaque physical identity. Reusing a reference cannot replace its generation.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HomeVolumeReceipt {
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_authority: Option<Box<crate::agent_sandbox::NativePoolHomeOrigin>>,
     pub volume_id: String,
     pub request_sha256: String,
@@ -40,23 +37,33 @@ pub struct HomeVolumeReceipt {
     pub storage_generation: String,
 }
 
-/// Compare both original claims when both receipts retain native authority.
-// Rule — Compare the volume, digest, storage generation and locator, and the entire optional native authority.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_volume_receipt_result(l, r, result)))]
-pub fn same_prepared_volume_receipt(l: &HomeVolumeReceipt, r: &HomeVolumeReceipt) -> bool {
-    l.volume_id.as_str() == r.volume_id.as_str()
-        && l.request_sha256.as_str() == r.request_sha256.as_str()
-        && l.storage_reference.as_str() == r.storage_reference.as_str()
-        && l.storage_generation.as_str() == r.storage_generation.as_str()
-        && match (&l.native_authority, &r.native_authority) {
-            (Some(a), Some(b)) => {
-                a.sandbox_uid.as_str() == b.sandbox_uid.as_str()
-                    && a.pvc_uid.as_str() == b.pvc_uid.as_str()
-                    && retained_native_claim_matches(&a.claim, &b.claim)
-            }
-            (None, None) => true,
-            _ => false,
-        }
+/// Borrow every receipt field and observe its exact recorded Claim once.
+// formal: blocked — Read the original receipt and its optional provider authority. | k8s-openapi and BTreeMap traversal | Borrow every receipt and origin field and use the provider-owned Claim observation. | prepared_volume_receipt_boundary::retained_receipt_refuses_each_identity_change
+pub fn observe_prepared_volume_receipt(
+    receipt: &HomeVolumeReceipt,
+) -> PreparedVolumeReceipt<'_> {
+    use crate::agent_sandbox::{retained_native_claim_fields, NativePoolHomeOrigin};
+
+    let HomeVolumeReceipt {
+        volume_id,
+        request_sha256,
+        storage_reference,
+        storage_generation,
+        native_authority,
+    } = receipt;
+    PreparedVolumeReceipt {
+        volume_id,
+        request_sha256,
+        storage_reference,
+        storage_generation,
+        native_authority: native_authority.as_deref().map(
+            |NativePoolHomeOrigin { sandbox_uid, pvc_uid, claim }| PreparedVolumeAuthority {
+                sandbox_uid,
+                pvc_uid,
+                claim: retained_native_claim_fields(claim),
+            },
+        ),
+    }
 }
 
 impl HomeVolumeReceipt {

@@ -1,45 +1,66 @@
 use layer3_adapter::{
+    HomeVolumeRequest, PreparedVolumeReceipt,
     agent_sandbox::{
-        retained_native_claim_matches, retained_native_cleanup_matches, retained_native_request_matches,
+        ClaimField, RetainedCleanupObservation, retained_native_cleanup_views_match,
+        same_claim_fields,
     },
     same_prepared_volume_receipt, same_volume_request,
 };
-
-use super::SandboxHome;
-use crate::sandbox::SandboxNativePool;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("equality_spec.rs");
 
-/// Compare the complete retained native reservation, Claim, and cleanup plan.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedNativeHomePool<'a> {
+    pub request: Vec<ClaimField<'a>>,
+    pub claim: Option<Vec<ClaimField<'a>>>,
+    pub cleanup: Option<RetainedCleanupObservation<'a>>,
+    pub cleaned: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedHome<'a> {
+    pub request: &'a HomeVolumeRequest,
+    pub receipt: Option<PreparedVolumeReceipt<'a>>,
+    pub released: bool,
+    pub native_pool: Option<PreparedNativeHomePool<'a>>,
+}
+
 // Rule — Compare the exact request, optional Claim, optional ordered cleanup and cleaned flag.
 #[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures native_home_pool_equality_rule(left, right, equal)))]
-pub fn same_native_home_pool(left: &SandboxNativePool, right: &SandboxNativePool) -> bool {
+pub fn same_native_home_pool(
+    left: &PreparedNativeHomePool<'_>,
+    right: &PreparedNativeHomePool<'_>,
+) -> bool {
     left.cleaned == right.cleaned
-        && retained_native_request_matches(&left.request, &right.request)
+        && same_claim_fields(left.request.as_slice(), right.request.as_slice())
         && match (&left.claim, &right.claim) {
-            (Some(left), Some(right)) => retained_native_claim_matches(left, right),
+            (Some(left), Some(right)) => same_claim_fields(left.as_slice(), right.as_slice()),
             (None, None) => true,
             _ => false,
         }
         && match (&left.cleanup, &right.cleanup) {
-            (Some(left), Some(right)) => retained_native_cleanup_matches(left, right),
+            (Some(left), Some(right)) => {
+                retained_native_cleanup_views_match(left.as_view(), right.as_view())
+            }
             (None, None) => true,
             _ => false,
         }
 }
 
-/// Preserve the complete retained Home, including historical absence.
-// Rule — Compare both optional Homes, including allocation, receipt, release status and native custody.
+// Rule — Compare both optional Home views, including allocation, receipt, release status and native custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures same_prepared_home_result(left, right, equal)))]
-pub fn same_prepared_home(left: Option<&SandboxHome>, right: Option<&SandboxHome>) -> bool {
+pub fn same_prepared_home_views(
+    left: Option<&PreparedHome<'_>>,
+    right: Option<&PreparedHome<'_>>,
+) -> bool {
     match (left, right) {
         (None, None) => true,
         (Some(left), Some(right)) => {
             left.released == right.released
-                && same_volume_request(&left.request, &right.request)
+                && same_volume_request(left.request, right.request)
                 && match (&left.receipt, &right.receipt) {
                     (Some(left), Some(right)) => same_prepared_volume_receipt(left, right),
                     (None, None) => true,

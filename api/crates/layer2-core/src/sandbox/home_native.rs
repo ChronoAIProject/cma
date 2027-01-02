@@ -1,6 +1,3 @@
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
 use layer3_adapter::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
 use layer3_adapter::HomeVolumeRequest;
 use serde::{Deserialize, Serialize};
@@ -9,17 +6,15 @@ use super::SandboxModelError;
 
 /// Every transition is stored before the next provider effect. No native claim
 /// can fall back to preparing an ordinary deterministic home after a retry.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxNativePool {
     pub request: NativePoolClaimRequest,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<NativePoolClaim>,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup: Option<NativePoolCleanup>,
-    #[cfg_attr(not(verus_keep_ghost), serde(default))]
+    #[serde(default)]
     pub cleaned: bool,
 }
 

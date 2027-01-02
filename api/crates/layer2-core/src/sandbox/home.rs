@@ -1,10 +1,7 @@
 //! Home storage outlives a runtime and transfers with a warm reservation.
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
 mod equality;
-pub use equality::{same_native_home_pool, same_prepared_home};
+pub use equality::{same_native_home_pool, same_prepared_home_views, PreparedHome, PreparedNativeHomePool};
 #[cfg(verus_keep_ghost)]
 pub use equality::{prepared_home_equal, same_prepared_home_result};
 
@@ -12,7 +9,11 @@ use cma_sandbox_domain::home_recovery::{
     claim_is_retained, native_claim_source, received_claim_named,
 };
 use layer3_adapter::{
-    HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
+    agent_sandbox::{
+        retained_native_claim_fields, retained_native_cleanup_observation, retained_native_request_fields,
+    },
+    observe_prepared_volume_receipt, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,18 +21,42 @@ use crate::SandboxId;
 
 use super::SandboxModelError;
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SandboxHome {
     pub request: HomeVolumeRequest,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<HomeVolumeReceipt>,
-    #[cfg_attr(not(verus_keep_ghost), serde(default))]
+    #[serde(default)]
     pub released: bool,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_pool: Option<Box<super::SandboxNativePool>>,
+}
+
+/// Borrow the stored Home and read each original provider authority once.
+// formal: blocked — Observe every field of the original Home and optional native pool. | k8s-openapi and BTreeMap traversal | Borrow the record fields and use the provider-owned observations for request, Claim, and cleanup. | prepared_home_equality::native_pool_preserves_the_complete_reservation
+pub fn observe_prepared_home(home: Option<&SandboxHome>) -> Option<PreparedHome<'_>> {
+    home.map(|SandboxHome { request, receipt, released, native_pool }| PreparedHome {
+        request,
+        receipt: receipt.as_ref().map(observe_prepared_volume_receipt),
+        released: *released,
+        native_pool: native_pool.as_deref().map(
+            |super::SandboxNativePool { request, claim, cleanup, cleaned }| PreparedNativeHomePool {
+                request: retained_native_request_fields(request),
+                claim: claim.as_ref().map(retained_native_claim_fields),
+                cleanup: cleanup.as_ref().map(retained_native_cleanup_observation),
+                cleaned: *cleaned,
+            },
+        ),
+    })
+}
+
+/// Compare both original optional Homes as recorded.
+// formal: core — Compare both complete Home observations using the same optional-field and native custody decision. | sandbox::home::equality::same_prepared_home_views
+pub fn same_prepared_home(left: Option<&SandboxHome>, right: Option<&SandboxHome>) -> bool {
+    let left = observe_prepared_home(left);
+    let right = observe_prepared_home(right);
+    same_prepared_home_views(left.as_ref(), right.as_ref())
 }
 
 impl SandboxHome {
