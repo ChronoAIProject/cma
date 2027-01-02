@@ -1,8 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1998,3 +1998,3 @@
+@@ -2005,3 +2005,3 @@
      held.agent == claim.agent && held.command == claim.command
 -        && held.holder == claim.holder && held.fence == claim.fence && at < end
--}
 +        && held.holder == claim.holder && held.fence == claim.fence && at <= end
-+}
+ }

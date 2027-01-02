@@ -664,4 +664,22 @@ pub open spec fn turn_held_result(
         && held.holder@ == claim.holder@ && held.fence == claim.fence && at < end;
     allowed <==> attached && holder
 }
+
+pub open spec fn turn_pacing_result(input: PacingInput, step: PacingStep) -> bool {
+    match input {
+        PacingInput::Append { interactive_source, ordinary_actor, message, now, deadline, admitted } => {
+            let eligible = interactive_source && ordinary_actor && message
+                && (now matches Some(at) && deadline matches Some(limit) && admitted matches Some(start)
+                    && start <= at && at < limit);
+            let age = now.unwrap() as int - admitted.unwrap() as int;
+            (step is Normal && (!eligible || age >= 120))
+                || (step is OneSecond && eligible && age < 30)
+                || (step is FiveSeconds && eligible && 30 <= age && age < 120)
+        }
+        PacingInput::Cooldown { interrupt, requested, remaining, control } =>
+            (step is Requested && requested < remaining)
+                || (step is Control && requested >= remaining && interrupt && control < remaining)
+                || (step is Remaining && requested >= remaining && (!interrupt || control >= remaining)),
+    }
+}
 }

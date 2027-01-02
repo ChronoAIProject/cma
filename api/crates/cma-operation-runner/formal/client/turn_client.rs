@@ -806,4 +806,29 @@ pub fn check_turn_held(record: HeldCommand<'_>, claim: TurnClaim<'_>, now: Optio
         && timely && !expired && !stale && !missing && !terminal;
     assert(exact); // checks turn_held_result with turn_client::check_turn_held in fenced_timeout::turn::only_the_live_claim_can_change_the_nonterminal_row
 }
+
+pub fn check_turn_pacing(input: PacingInput) {
+    let step = turn_pacing(input);
+    let first = turn_pacing(PacingInput::Append {
+        interactive_source: true, ordinary_actor: true, message: true,
+        now: Some(29), deadline: Some(121), admitted: Some(0),
+    });
+    let later = turn_pacing(PacingInput::Append {
+        interactive_source: true, ordinary_actor: true, message: true,
+        now: Some(30), deadline: Some(121), admitted: Some(0),
+    });
+    let old = turn_pacing(PacingInput::Append {
+        interactive_source: true, ordinary_actor: true, message: true,
+        now: Some(120), deadline: Some(121), admitted: Some(0),
+    });
+    let tie = turn_pacing(PacingInput::Cooldown { interrupt: true, requested: 5, remaining: 5, control: 1 });
+    let short = turn_pacing(PacingInput::Cooldown { interrupt: true, requested: 5, remaining: 0, control: 1 });
+    let normal = turn_pacing(PacingInput::Cooldown { interrupt: false, requested: 5, remaining: 5, control: 1 });
+    let ghost exact = (step is Control ==> (input matches PacingInput::Cooldown {
+        interrupt, requested, remaining, control,
+    } && interrupt && requested >= remaining && control < remaining))
+        && first is OneSecond && later is FiveSeconds && old is Normal
+        && tie is Control && short is Remaining && normal is Remaining;
+    assert(exact); // checks turn_pacing_result with turn_client::check_turn_pacing in fenced_timeout::turn::cooldown_preserves_retry_and_queue_deadline_ties
+}
 }

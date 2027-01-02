@@ -1467,3 +1467,33 @@ fn only_the_live_claim_can_change_the_nonterminal_row() {
     assert!(!turn_held(row, TurnClaim { holder: "x", ..claim }, Some(4)));
     assert!(!turn_held(row, TurnClaim { fence: 3, ..claim }, Some(4)));
 }
+
+#[test]
+fn cooldown_preserves_retry_and_queue_deadline_ties() {
+    use PacingStep::*;
+    let append = |now, deadline, admitted| PacingInput::Append {
+        interactive_source: true,
+        ordinary_actor: true,
+        message: true,
+        now,
+        deadline,
+        admitted,
+    };
+    assert_eq!(turn_pacing(append(Some(29), Some(121), Some(0))), OneSecond);
+    assert_eq!(turn_pacing(append(Some(30), Some(121), Some(0))), FiveSeconds);
+    assert_eq!(turn_pacing(append(Some(119), Some(121), Some(0))), FiveSeconds);
+    assert_eq!(turn_pacing(append(Some(120), Some(121), Some(0))), Normal);
+    assert_eq!(turn_pacing(append(Some(30), Some(30), Some(0))), Normal);
+    assert_eq!(turn_pacing(append(Some(1), Some(31), Some(2))), Normal);
+    assert_eq!(turn_pacing(append(None, Some(31), Some(2))), Normal);
+    let cooldown = |interrupt, requested, remaining| PacingInput::Cooldown {
+        interrupt,
+        requested,
+        remaining,
+        control: 1,
+    };
+    assert_eq!(turn_pacing(cooldown(true, 4, 5)), Requested);
+    assert_eq!(turn_pacing(cooldown(true, 5, 5)), Control);
+    assert_eq!(turn_pacing(cooldown(true, 5, 0)), Remaining);
+    assert_eq!(turn_pacing(cooldown(false, 5, 5)), Remaining);
+}

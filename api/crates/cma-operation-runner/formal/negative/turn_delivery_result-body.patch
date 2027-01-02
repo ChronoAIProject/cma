@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1491,3 +1491,3 @@
-     match next {
--        WriteConfirmed | ExecutionObserved if !message => DeliveryStep::Complete,
-+        WriteConfirmed | ExecutionObserved if message => DeliveryStep::Complete,
-         RecoveryRequired if trigger && !terminal => DeliveryStep::Wait,
+@@ -1497,3 +1497,3 @@
+         WriteConfirmed | ExecutionObserved => {
+-            if !message {
++            if message {
+                 DeliveryStep::Complete

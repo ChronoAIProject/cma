@@ -1494,9 +1494,16 @@ pub fn turn_delivery(
         return DeliveryStep::Corrupt;
     }
     match next {
-        WriteConfirmed | ExecutionObserved if !message => DeliveryStep::Complete,
+        WriteConfirmed | ExecutionObserved => {
+            if !message {
+                DeliveryStep::Complete
+            } else if trigger && !terminal && !pending {
+                DeliveryStep::Resume
+            } else {
+                DeliveryStep::Keep
+            }
+        }
         RecoveryRequired if trigger && !terminal => DeliveryStep::Wait,
-        WriteConfirmed | ExecutionObserved if trigger && !terminal && !pending => DeliveryStep::Resume,
         PreWriteFailed => DeliveryStep::PreWriteFailure,
         RuntimeLost => DeliveryStep::RuntimeLost,
         _ => DeliveryStep::Keep,
@@ -1997,4 +2004,71 @@ pub fn turn_held(record: HeldCommand<'_>, claim: TurnClaim<'_>, now: Option<u64>
     };
     held.agent == claim.agent && held.command == claim.command
         && held.holder == claim.holder && held.fence == claim.fence && at < end
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PacingInput {
+    Append {
+        interactive_source: bool,
+        ordinary_actor: bool,
+        message: bool,
+        now: Option<u64>,
+        deadline: Option<u64>,
+        admitted: Option<u64>,
+    },
+    Cooldown {
+        interrupt: bool,
+        requested: u128,
+        remaining: u128,
+        control: u128,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PacingStep {
+    OneSecond,
+    FiveSeconds,
+    Normal,
+    Requested,
+    Remaining,
+    Control,
+}
+
+// Rule — Age the original append and clamp a retry to the remaining queue window.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_pacing_result(input, step),
+))]
+pub fn turn_pacing(input: PacingInput) -> PacingStep {
+    match input {
+        PacingInput::Append { interactive_source, ordinary_actor, message, now, deadline, admitted } => {
+            if !interactive_source || !ordinary_actor || !message {
+                return PacingStep::Normal;
+            }
+            let (Some(at), Some(limit), Some(start)) = (now, deadline, admitted) else {
+                return PacingStep::Normal;
+            };
+            if at >= limit || at < start {
+                return PacingStep::Normal;
+            }
+            let age = at - start;
+            if age < 30 {
+                PacingStep::OneSecond
+            } else if age < 120 {
+                PacingStep::FiveSeconds
+            } else {
+                PacingStep::Normal
+            }
+        }
+        PacingInput::Cooldown { interrupt, requested, remaining, control } => {
+            if requested < remaining {
+                return PacingStep::Requested;
+            }
+            if interrupt && control < remaining {
+                return PacingStep::Control;
+            }
+            PacingStep::Remaining
+        }
+    }
 }
