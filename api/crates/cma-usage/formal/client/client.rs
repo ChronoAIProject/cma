@@ -945,6 +945,7 @@ mod report_view_finish;
 mod report_admission;
 mod owner_page_access;
 
+#[path = "owner_labels_client.rs"]
 mod owner_labels;
 #[path = "billing_format_client.rs"]
 mod billing_format;
