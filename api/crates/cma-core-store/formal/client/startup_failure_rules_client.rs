@@ -13,18 +13,28 @@ pub fn terminal_proof() {
 }
 
 pub fn failure_order() {
+    let row = 10u16;
+    let bound = 20u16;
+    let agent = 30u16;
+    let projection = 40u16;
     let event = 38u64;
     let complete = StartupFailure {
-        scope_current: true, fence: Some(FailureAuthority::Current), row: Some(true),
-        proof: Some(true), agent: Some(true), parents_pinned: Some(true),
-        command_checked: true, projection_built: true, guarded: Some(FailureAuthority::Current),
+        scope_current: true, fence: Some(FailureAuthority::Current), row: Some(Some(&row)),
+        proof: Some(Some(&bound)), agent: Some(Some(&agent)), parents_pinned: Some(true),
+        command_checked: true, projection: Some(&projection), guarded: Some(FailureAuthority::Current),
         agent_written: true, worktree_written: true, event: Some(&event),
         command_settled: true, ended: None,
     };
     let guard = startup_failure_step(&StartupFailure { guarded: None, ..complete });
     let released = startup_failure_step(&complete);
-    assert(guard is GuardWrite && released == StartupFailureStep::EndLease(&event)); // checks startup_failure_apply_rule with startup_failure_rules_client::failure_order in startup_failure_rules::startup_failure_keeps_the_fence_and_event_order
-    let foreign = startup_failure_step(&StartupFailure { proof: Some(false), ..complete });
+    assert(guard == StartupFailureStep::GuardWrite(&projection) && released == StartupFailureStep::EndLease(&projection, &event)); // checks startup_failure_apply_rule with startup_failure_rules_client::failure_order in startup_failure_rules::startup_failure_keeps_the_fence_and_event_order
+    let bind = startup_failure_step(&StartupFailure { proof: None, ..complete });
+    let agent_read = startup_failure_step(&StartupFailure { agent: None, ..complete });
+    let prepare = startup_failure_step(&StartupFailure { projection: None, ..complete });
+    assert(bind == StartupFailureStep::BindProof(&row));
+    assert(agent_read == StartupFailureStep::CheckAgent(&bound));
+    assert(prepare == StartupFailureStep::BuildProjection(&agent));
+    let foreign = startup_failure_step(&StartupFailure { proof: Some(None), ..complete });
     assert(foreign == StartupFailureStep::Answer(FailureAuthority::Superseded));
     let moved = startup_failure_step(&StartupFailure {
         fence: Some(FailureAuthority::StaleFence), ..complete

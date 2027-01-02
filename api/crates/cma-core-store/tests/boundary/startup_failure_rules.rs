@@ -54,6 +54,10 @@ fn startup_failure_proof_follows_the_actual_rollback_source() {
 fn startup_failure_keeps_the_fence_and_event_order() {
     use FailureAuthority::{Current, StaleFence, Superseded};
     use StartupFailureStep as Step;
+    let row = 10u16;
+    let bound = 20u16;
+    let agent = 30u16;
+    let projection = 40u16;
     let event = "failed once";
     let mut facts = StartupFailure {
         scope_current: false,
@@ -63,7 +67,7 @@ fn startup_failure_keeps_the_fence_and_event_order() {
         agent: None,
         parents_pinned: None,
         command_checked: false,
-        projection_built: false,
+        projection: None,
         guarded: None,
         agent_written: false,
         worktree_written: false,
@@ -78,32 +82,41 @@ fn startup_failure_keeps_the_fence_and_event_order() {
     assert_eq!(startup_failure_step(&facts), Step::Answer(StaleFence));
     facts.fence = Some(Current);
     assert_eq!(startup_failure_step(&facts), Step::ReadRow);
-    facts.row = Some(true);
-    assert_eq!(startup_failure_step(&facts), Step::BindProof);
-    facts.proof = Some(false);
+    facts.row = Some(Some(&row));
+    assert_eq!(startup_failure_step(&facts), Step::BindProof(&row));
+    facts.proof = Some(None);
     assert_eq!(startup_failure_step(&facts), Step::Answer(Superseded));
-    facts.proof = Some(true);
-    assert_eq!(startup_failure_step(&facts), Step::CheckAgent);
-    facts.agent = Some(true);
-    assert_eq!(startup_failure_step(&facts), Step::PinParents);
+    facts.proof = Some(Some(&bound));
+    assert_eq!(startup_failure_step(&facts), Step::CheckAgent(&bound));
+    facts.agent = Some(Some(&agent));
+    assert_eq!(startup_failure_step(&facts), Step::PinParents(&agent));
     facts.parents_pinned = Some(true);
-    assert_eq!(startup_failure_step(&facts), Step::CheckCommand);
+    assert_eq!(startup_failure_step(&facts), Step::CheckCommand(&agent));
     facts.command_checked = true;
-    assert_eq!(startup_failure_step(&facts), Step::BuildProjection);
-    facts.projection_built = true;
-    assert_eq!(startup_failure_step(&facts), Step::GuardWrite);
+    assert_eq!(startup_failure_step(&facts), Step::BuildProjection(&agent));
+    facts.projection = Some(&projection);
+    assert_eq!(startup_failure_step(&facts), Step::GuardWrite(&projection));
     facts.guarded = Some(Superseded);
     assert_eq!(startup_failure_step(&facts), Step::Answer(Superseded));
     facts.guarded = Some(Current);
-    assert_eq!(startup_failure_step(&facts), Step::WriteAgent);
+    assert_eq!(startup_failure_step(&facts), Step::WriteAgent(&projection));
     facts.agent_written = true;
-    assert_eq!(startup_failure_step(&facts), Step::WriteWorktree);
+    assert_eq!(
+        startup_failure_step(&facts),
+        Step::WriteWorktree(&projection)
+    );
     facts.worktree_written = true;
-    assert_eq!(startup_failure_step(&facts), Step::AppendEvent);
+    assert_eq!(startup_failure_step(&facts), Step::AppendEvent(&projection));
     facts.event = Some(&event);
-    assert_eq!(startup_failure_step(&facts), Step::SettleCommand);
+    assert_eq!(
+        startup_failure_step(&facts),
+        Step::SettleCommand(&projection)
+    );
     facts.command_settled = true;
-    assert_eq!(startup_failure_step(&facts), Step::EndLease(&event));
+    assert_eq!(
+        startup_failure_step(&facts),
+        Step::EndLease(&projection, &event)
+    );
     facts.ended = Some(Current);
     assert_eq!(startup_failure_step(&facts), Step::Answer(Current));
 }

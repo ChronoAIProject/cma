@@ -1,9 +1,9 @@
 --- a/src/operation_rules/startup_failure_rules.rs
 +++ b/src/operation_rules/startup_failure_rules.rs
 @@ -135,5 +135,5 @@
-     }
+     };
      match facts.guarded {
--        None => return StartupFailureStep::GuardWrite,
-+        None => return StartupFailureStep::WriteAgent,
+-        None => return StartupFailureStep::GuardWrite(projected),
++        None => return StartupFailureStep::WriteAgent(projected),
          Some(FailureAuthority::Current) => {}
          Some(answer) => return StartupFailureStep::Answer(answer),
