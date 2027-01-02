@@ -61,6 +61,28 @@ draft = true
 check = "person"
 text = "Project resource operations and shared Agent Manager request handling through REST."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project the creation service list and pre-admission service requirements for personal access."
+items = [
+    "rest::account_quota::AccountQuota::sandbox_creation_services",
+    "rest::personal_services",
+    "rest::personal_services::HandleOwner",
+    "rest::personal_services::HandleOwner::0",
+    "rest::personal_services::Review",
+    "rest::personal_services::Review::check",
+    "rest::personal_services::ServiceReview",
+    "rest::personal_services::ServiceReview::refusal",
+    "rest::personal_services::Target",
+    "rest::personal_services::Target::Create",
+    "rest::personal_services::Target::Create::0",
+    "rest::personal_services::Target::Message",
+    "rest::personal_services::Target::Message::0",
+    "rest::personal_services::Target::Sandbox",
+    "rest::personal_services::Target::Sandbox::0",
+    "rest::personal_services::Target::Sandbox::1",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable admission, authorization, and persistence in the owning domain services."

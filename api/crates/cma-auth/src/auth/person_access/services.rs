@@ -14,7 +14,7 @@ use crate::{
     SubjectAuthState,
 };
 
-// formal: core — Compare the selected user connection IDs, never the display names or catalog slugs. | owner_renewal_rules::renewal_scope_covers
+// formal: core — Compare the selected user connection IDs, never the display names or catalog slugs. | auth::owner_renewal_rules::renewal_scope_covers
 fn missing(row: &SubjectAuthState, required: &[String]) -> Option<BTreeSet<String>> {
     let token = &row.usable_tokens(SystemTime::now())?.access_token;
     let claims = oauth_commands::claims(token.expose())?;
