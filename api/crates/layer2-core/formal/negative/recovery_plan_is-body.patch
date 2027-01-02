@@ -1,0 +1,7 @@
+--- a/src/sandbox/retained_operation_recovery.rs
++++ b/src/sandbox/retained_operation_recovery.rs
+@@ -64,3 +64,3 @@
+         (AgentOperationKind::RefreshContext, ReplayEvidence::ExactReceipt) => {
+-            RecoveryAction::ConfirmContext
++            RecoveryAction::ReplayContext
+         }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -146,3 +146,3 @@
+     match dispatch {
+-        Dispatch::Published => Some(End::Succeeded),
++        Dispatch::Published => None,
+         Dispatch::RolledBack => Some(End::RolledBack),

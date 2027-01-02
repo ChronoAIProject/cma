@@ -22,3 +22,17 @@ pub(super) fn reconnect_source(channel_matches: Option<bool>) -> Option<Connecti
         None => Some(ConnectionEnd::ReconnectRequest),
     }
 }
+
+#[cfg(test)]
+#[test]
+fn reconnect_disposition_fences_a_stale_writer() {
+    assert!(matches!(
+        reconnect_source(Some(true)),
+        Some(ConnectionEnd::Recorder)
+    ));
+    assert!(reconnect_source(Some(false)).is_none());
+    assert!(matches!(
+        reconnect_source(None),
+        Some(ConnectionEnd::ReconnectRequest)
+    ));
+}

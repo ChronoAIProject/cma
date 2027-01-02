@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -442,3 +442,3 @@
+     pub fn selector(&self) -> DocumentCas<'a> {
+-        self.0
++        DocumentCas { document: self.0.owner, ..self.0 }
+     }

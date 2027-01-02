@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -18,3 +18,3 @@
+     &&& (result is None) == (!has_choices || outcome is NotAttempted)
+-    &&& (result is Some && result->Some_0@ == "applied"@) == (has_choices && outcome is Applied)
++    &&& (result is Some && result->Some_0@ == "applied"@) ==> (has_choices && outcome is Applied)
+     &&& (result is Some && result->Some_0@ == "model_and_effort"@) == (has_choices && outcome is ModelAndEffortRefused)

@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -10,3 +10,3 @@
+     };
+-    result == (
++    applied_at != Some(attempted_at) ==> result == (
+         !stale && ((outcome is ModelAndEffortRefused) || (outcome is EffortRefused)
