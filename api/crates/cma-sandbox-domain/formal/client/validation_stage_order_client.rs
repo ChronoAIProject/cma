@@ -19,6 +19,7 @@ pub fn check_validation_stage_order(stages: &[u8]) {
     proof {
         if stages@.len() > 0 {
             assert(check.ensures((stages@[0],), Err::<(), u8>(stages@[0])));
+            assert(!stage_succeeded(check, stages@[0]));
         }
     }
     assert(stages@.len() == 0 ==> result is Ok); // checks validation_result with check_validation_stage_order in sandbox_lifecycle_order::generic_validation_order_preserves_empty_and_first_refusal

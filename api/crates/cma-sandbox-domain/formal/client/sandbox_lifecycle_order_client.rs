@@ -41,7 +41,7 @@ pub fn check_sandbox_lifecycle_order(refusal: u8) {
             if stop == 0 {
                 assert(check.ensures((stages[0],), Err::<(), u8>(error)));
             } else {
-                assert(check.ensures((stages[0],), Ok::<(), u8>(())));
+                assert(!stage_succeeded(check, stages[0]));
             }
         }
     }
