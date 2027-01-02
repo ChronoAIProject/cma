@@ -253,3 +253,56 @@ fn receipt_after_resolution_can_shorten_cumulative_budget_without_double_countin
     assert_eq!(delayed.consumed_ms(251_000), 200_000);
     assert_eq!(delayed.deadline_at_ms(), Some(351_000));
 }
+
+#[test]
+fn retained_budget_uses_exact_intervals_and_rejects_duplicate_rows() {
+    let mut policy = budget();
+    policy.limits.total_ms = 100;
+    policy.observed_at_ms = 1_150;
+    let stored = |id: &str, start, end| Operation {
+        binding: binding(id),
+        registered_at_ms: 1_000,
+        revision: 1,
+        receipt_sha256: Some("a".repeat(64)),
+        review_id: Some(format!("review-{id}")),
+        started_at_ms: Some(start),
+        expires_at_ms: Some(1_300),
+        ended_at_ms: Some(end),
+        resolution: Some(ApprovalResolution::Approved),
+    };
+    policy.operations = vec![
+        stored("later", 1_050, 1_100),
+        stored("first", 1_000, 1_050),
+        stored("overlap", 1_025, 1_075),
+    ];
+    assert_eq!(policy.validate(), Ok(()));
+    assert_eq!(policy.waiting_since_ms(), None);
+    assert_eq!(policy.intervals(), vec![(1_000, 1_100)]);
+    assert_eq!(policy.consumed_ms(1_150), 100);
+    assert_eq!(policy.budget_exhaustion_at(), Some(1_100));
+    assert_eq!(policy.deadline_at_ms(), Some(1_100));
+    policy.limits.total_ms += 1;
+    assert_eq!(policy.budget_exhaustion_at(), None);
+
+    policy.operations[2].expires_at_ms = Some(1_074);
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+    for resolution in [
+        ApprovalResolution::Denied,
+        ApprovalResolution::Expired,
+        ApprovalResolution::Disconnected,
+    ] {
+        policy.operations[2].resolution = Some(resolution);
+        assert_eq!(policy.validate(), Ok(()));
+    }
+    policy.operations[2].resolution = None;
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+    policy.operations[2].resolution = Some(ApprovalResolution::Approved);
+    policy.operations[2].expires_at_ms = Some(1_300);
+
+    policy.operations[2].binding.operation_id = "later".into();
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+    policy.operations[2].binding.operation_id = "overlap".into();
+    policy.clock.offset_min_ms = i64::MIN;
+    policy.clock.offset_max_ms = i64::MAX;
+    assert_eq!(policy.validate(), Err(TurnTimeoutError::Invalid));
+}
