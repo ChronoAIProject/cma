@@ -29,4 +29,11 @@ pub open spec fn access_end_rule(
     &&& result is Ordinary <==> !missing && (!waiting || !deadline)
 }
 
+pub open spec fn recheck_handle_rule(
+    same_owner: bool, same_incarnation: bool, same_handle: bool, before: u64, after: u64, result: bool,
+) -> bool {
+    let retained = same_owner && same_incarnation && same_handle;
+    result <==> retained && after as int == before as int + 1
+}
+
 }

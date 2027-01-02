@@ -847,6 +847,7 @@ items = [
     "access_gap::PressStep::Wake",
     "access_gap::key_step",
     "access_gap::press_step",
+    "access_gap::recheck_handle",
     "person_access",
     "person_access::AccessStep",
     "person_access::AccessStep::Fetch",

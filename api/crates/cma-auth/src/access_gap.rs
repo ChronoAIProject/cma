@@ -81,3 +81,17 @@ pub fn access_end(waiting: bool, missing: bool, deadline: bool) -> AccessEnd {
         AccessEnd::Ordinary
     }
 }
+
+// Rule — A signed submission may recheck only the next generation of the same owner's retained handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures recheck_handle_rule(same_owner, same_incarnation, same_handle, before, after, result)
+))]
+pub fn recheck_handle(
+    same_owner: bool,
+    same_incarnation: bool,
+    same_handle: bool,
+    before: u64,
+    after: u64,
+) -> bool {
+    same_owner && same_incarnation && same_handle && before < u64::MAX && after == before + 1
+}

@@ -31,4 +31,12 @@ pub fn check_access_end() {
     assert(timeout is TimedOut); // checks access_end_rule with access_gap_client::check_access_end in access_gap::only_a_waiting_deadline_times_out
 }
 
+pub fn check_recheck_handle() {
+    let next = recheck_handle(true, true, true, 3, 4);
+    let skipped = recheck_handle(true, true, true, 3, 5);
+    let replaced = recheck_handle(true, true, false, 3, 4);
+    assert(!skipped && !replaced);
+    assert(next); // checks recheck_handle_rule with access_gap_client::check_recheck_handle in access_gap::only_one_generation_of_the_same_handle
+}
+
 }

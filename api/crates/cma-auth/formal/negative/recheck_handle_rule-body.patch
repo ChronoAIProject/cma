@@ -1,0 +1,7 @@
+--- a/src/access_gap.rs
++++ b/src/access_gap.rs
+@@ -95,3 +95,3 @@
+ ) -> bool {
+-    same_owner && same_incarnation && same_handle && before < u64::MAX && after == before + 1
++    same_owner && same_incarnation && !same_handle && before < u64::MAX && after == before + 1
+ }

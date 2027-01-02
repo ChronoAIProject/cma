@@ -139,6 +139,49 @@ pub async fn verify_with_timeout(
     verify_status(auth, owner, &state, timeout)
         .await
         .map(|(request, _)| request)
+        .map_err(CustodyError::into_store)
+}
+
+// formal: core — Verify the successor once if the first exchange finished during a signed submission. | access_gap::recheck_handle
+pub(super) async fn verify_submission(
+    auth: &AuthState,
+    owner: &SubjectId,
+    state: &mut SubjectAuthState,
+    expires_at: SystemTime,
+) -> Result<(Option<RequestAuth>, Option<u16>), StoreError> {
+    use crate::person_access::Renewal;
+    let started = tokio::time::Instant::now();
+    match verify_status(auth, owner, state, PROVIDER_VERIFICATION_TIMEOUT).await {
+        Err(CustodyError::Changed) if state.renewal() == Renewal::Handle => {}
+        result => return result.map_err(CustodyError::into_store),
+    }
+    // Discard the earlier verification entirely. No second exchange or request dispatch.
+    let next = auth.store.subject(owner).await?.ok_or_else(unavailable)?;
+    next.validate()?;
+    let now = SystemTime::now();
+    if expires_at <= now
+        || next.usable_tokens(now).is_none()
+        || !crate::access_gap::recheck_handle(
+            next.subject == *owner && state.subject == *owner,
+            next.incarnation == state.incarnation,
+            next.renewal() == Renewal::Handle && next.access_handle == state.access_handle,
+            state.token_generation,
+            next.token_generation,
+        )
+    {
+        return Err(unavailable());
+    }
+    let left = PROVIDER_VERIFICATION_TIMEOUT
+        .checked_sub(started.elapsed())
+        .ok_or_else(unavailable)?;
+    let result = verify_status(auth, owner, &next, left)
+        .await
+        .map_err(CustodyError::into_store)?;
+    if expires_at <= SystemTime::now() {
+        return Err(unavailable());
+    }
+    *state = next;
+    Ok(result)
 }
 
 // formal: no decision — Preserve the provider refusal beside the ordinary custody and lifetime checks.
@@ -147,7 +190,7 @@ pub(super) async fn verify_status(
     owner: &SubjectId,
     state: &SubjectAuthState,
     timeout: Duration,
-) -> Result<(Option<RequestAuth>, Option<u16>), StoreError> {
+) -> Result<(Option<RequestAuth>, Option<u16>), CustodyError> {
     let mut status = None;
     let mut receipt = None;
     let request = verify_cookie(
@@ -159,13 +202,18 @@ pub(super) async fn verify_status(
         &mut receipt,
         &mut status,
     )
-    .await
-    .map_err(CustodyError::into_store)?;
-    if request.is_none() || receipt.is_some() {
+    .await?;
+    if request
+        .as_ref()
+        .is_some_and(|request| request.delegated_credential.is_some())
+    {
+        current_custody(auth, state).await?;
+    } else if request.is_none() || receipt.is_some() {
+        // A refusal or inactive result cannot trigger another provider read.
         require_current_custody(auth, state).await?;
     }
     if let Some(receipt) = receipt {
-        check_evidence_lifetime(auth, &receipt.evidence).map_err(CustodyError::into_store)?;
+        check_evidence_lifetime(auth, &receipt.evidence)?;
         super::identity_lifetime::retain(&receipt.evidence);
     }
     Ok((request, status))

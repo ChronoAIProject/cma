@@ -337,3 +337,45 @@ async fn missing_services_are_named_only_for_the_selected_personal_access() {
     assert_eq!(live, winner);
     assert_eq!(f.calls.lock().unwrap().exchanges, 1);
 }
+
+#[tokio::test]
+async fn a_job_rechecks_a_concurrently_renewed_handle_once_but_cannot_adopt_a_new_sign_in() {
+    use crate::auth::{persistence::test_observer::ReadGate, refresh};
+    for replace in [false, true] {
+        let f = Fixture::configured(vec![], true).await;
+        let mut row = f
+            .auth
+            .publish_access(&request(), None, f.fetch().await)
+            .await
+            .unwrap();
+        let gate = Arc::new(ReadGate::default());
+        f.calls.lock().unwrap().held_verification = Some(gate.clone());
+        let app = routes(&f);
+        let job = tokio::spawn(async move {
+            signed_post(&app, CREATE, &assertion("job-during-renewal", None), "{}").await
+        });
+        tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+            .await
+            .unwrap();
+        if replace {
+            f.sign_in().await;
+        } else {
+            refresh::refresh(&f.auth, &mut row, true).await.unwrap();
+            assert_eq!(row.token_generation, 2);
+        }
+        gate.release.notify_one();
+        let (status, body) = job.await.unwrap();
+        let calls = f.calls.lock().unwrap();
+        assert_eq!(calls.posts.len(), 1);
+        if replace {
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(calls.verification_reads, 1);
+            assert_eq!(calls.exchanges, 0);
+        } else {
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            assert_eq!(body["ready"], true);
+            assert_eq!(calls.verification_reads, 2);
+            assert_eq!(calls.exchanges, 1);
+        }
+    }
+}

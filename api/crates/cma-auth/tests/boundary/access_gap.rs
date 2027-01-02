@@ -51,3 +51,18 @@ fn only_a_waiting_deadline_times_out() {
         }
     }
 }
+
+#[test]
+fn only_one_generation_of_the_same_handle() {
+    for mask in 0..8 {
+        let [owner, incarnation, handle] = [1, 2, 4].map(|bit| mask & bit != 0);
+        for before in [0_u64, 1, 3, u64::MAX - 1, u64::MAX] {
+            for after in [0, 1, 2, 3, 4, 5, u64::MAX - 1, u64::MAX] {
+                assert_eq!(
+                    recheck_handle(owner, incarnation, handle, before, after),
+                    mask == 7 && before.checked_add(1) == Some(after)
+                );
+            }
+        }
+    }
+}

@@ -268,21 +268,23 @@ impl AuthState {
         let mut checked = None;
         if let Some(call) = access {
             let request = assertion_only();
+            let can_renew =
+                identity.has_owner_session || identity.has_owner_turn || !identity.person;
             if let Some(row) = current.as_mut().filter(|owner| {
                 call.submission()
                     && self.access_refusals.get().is_none()
-                    && (identity.has_owner_session || identity.has_owner_turn || !identity.person)
+                    && (can_renew || owner.renewal() == crate::person_access::Renewal::Handle)
                     && owner.renewal() != crate::person_access::Renewal::Absent
                     && owner.usable_tokens(std::time::SystemTime::now()).is_some()
             }) {
-                let (verified, status) = cookie_authorization::verify_status(
+                let (verified, status) = cookie_authorization::verify_submission(
                     self,
                     &subject,
                     row,
-                    cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
+                    identity.expires_at,
                 )
                 .await?;
-                if crate::access_gap::key_step(true, status, false)
+                if crate::access_gap::key_step(can_renew, status, false)
                     == crate::access_gap::KeyStep::Renew
                 {
                     refresh::renew_current(self, row, true).await?;

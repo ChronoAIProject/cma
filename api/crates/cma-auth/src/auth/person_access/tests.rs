@@ -67,6 +67,8 @@ struct Calls {
     signing_key_reads: usize,
     proof_headers: Vec<String>,
     expired_sign_in: Option<StatusCode>,
+    held_verification: Option<Arc<crate::auth::persistence::test_observer::ReadGate>>,
+    verification_reads: usize,
     exchanges: usize,
     end_handle: bool,
     renewed: Option<String>,
@@ -194,8 +196,15 @@ impl Fixture {
         }));
         let userinfo = calls.clone();
         let app = app.route("/userinfo", axum::routing::get(move |headers: HeaderMap| {
-            let refusal = userinfo.lock().unwrap().expired_sign_in.filter(|_| headers[header::AUTHORIZATION] == "Bearer interactive");
+            let mut observed = userinfo.lock().unwrap();
+            observed.verification_reads += 1;
+            let gate = observed.held_verification.take();
+            let refusal = observed.expired_sign_in.filter(|_| headers[header::AUTHORIZATION] == "Bearer interactive");
             async move {
+                if let Some(gate) = gate {
+                    gate.reached.notify_one();
+                    gate.release.notified().await;
+                }
                 (refusal.unwrap_or(StatusCode::OK), axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]})))
             }
         })).route("/introspect", post(|body: String| async move {
