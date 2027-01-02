@@ -1,7 +1,7 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::agent_admission_tests::{admission, created, ready_store, NOW};
 use super::InMemorySandboxStore;
 use crate::ids::{AgentCommandId, AgentResponseId};
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::sandbox::agent_io::*;
 use crate::sandbox::store::AgentAdmissionStore;
 use crate::sandbox::{Agent, AgentStatus};
@@ -158,6 +158,52 @@ async fn channel_hold_retains_its_position_between_ui_messages_until_released() 
     assert_eq!(second.receipt, held.receipt);
     refuse(&store, &second).await;
     assert_eq!(claim(&store, &agent).await.unwrap().receipt, after.receipt);
+}
+
+#[tokio::test]
+async fn a_pre_restart_hold_blocks_a_later_message_but_not_a_control() {
+    let (store, mut agent) = fixture(None).await;
+    let held = insert(&store, &agent, AgentCommand::message("held"), true);
+    insert(&store, &agent, AgentCommand::message("later"), false);
+    agent.work.pre_restart_command_order = Some(held.receipt.agent_order);
+    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    assert!(claim(&store, &agent).await.is_none());
+    agent.status = AgentStatus::Working;
+    agent.conversation.active_turn = Some(8);
+    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    let interrupt = insert(&store, &agent, AgentCommand::Interrupt, false);
+    assert_eq!(
+        claim(&store, &agent).await.unwrap().receipt,
+        interrupt.receipt
+    );
+}
+
+#[tokio::test]
+async fn a_corrupt_later_row_does_not_preempt_the_selected_command() {
+    let (store, agent) = fixture(None).await;
+    let first = insert(&store, &agent, AgentCommand::message("first"), false);
+    let later = insert(&store, &agent, AgentCommand::message("later"), false);
+    {
+        let mut state = store.lock();
+        let row = state
+            .agent_commands
+            .get_mut(&later.receipt.envelope.command_id)
+            .unwrap();
+        row.revision = 0;
+    }
+    let selected = claim(&store, &agent).await.unwrap();
+    assert_eq!(selected.receipt, first.receipt);
+    refuse(&store, &selected).await;
+    let request = CommandClaimRequest {
+        agent_id: agent.id.clone(),
+        holder: "fifo-worker".into(),
+        now: NOW.into(),
+        expires_at: "2026-09-05T00:00:30Z".into(),
+    };
+    assert_eq!(
+        store.claim_next_command(request).await,
+        Err(CommandLedgerError::Corrupt)
+    );
 }
 
 #[tokio::test]

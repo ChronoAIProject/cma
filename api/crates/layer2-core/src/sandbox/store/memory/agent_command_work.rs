@@ -1,14 +1,19 @@
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use async_trait::async_trait;
+use cma_operation_runner::fenced_timeout::turn_claim_rules::{
+    turn_queue, turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_renewal, turn_selection, Renewal, SelectedCommand,
 };
 
 use crate::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, AgentCommandWorkerStore,
-    CommandClaim, CommandClaimRequest, CommandFailureCode, CommandLedgerError,
+    is_bound_trigger_first, AdmittedAgentCommand, AgentActor, AgentCommand,
+    AgentCommandWorkerStore, AgentInputOrder, AgentResponseStatus, AgentSourceKind, CommandClaim,
+    CommandClaimRequest, CommandFailureCode, CommandLedgerError,
 };
 use crate::sandbox::store::InMemorySandboxStore;
+use crate::sandbox::{AgentStatus, QueuedMessageState};
 
 #[cfg(test)]
 #[path = "agent_command_order_tests.rs"]
@@ -380,33 +385,79 @@ fn claim_next(
         .agent_commands
         .values()
         .filter(|command| command.receipt.envelope.agent_id == request.agent_id)
+        .map(|command| {
+            let envelope = &command.receipt.envelope;
+            let facts = TurnQueueFacts {
+                order: command.receipt.agent_order,
+                replacement: matches!(
+                    envelope.command,
+                    AgentCommand::Message {
+                        order: AgentInputOrder::InterruptAfterTurn { .. },
+                        ..
+                    }
+                ),
+                message: matches!(envelope.command, AgentCommand::Message { .. }),
+                onboarding: envelope.source.kind == AgentSourceKind::Onboarding,
+                queued: command.status == AgentResponseStatus::Queued,
+                waiting_channel: command.status == AgentResponseStatus::WaitingAction
+                    && matches!(envelope.actor, AgentActor::Channel { .. }),
+                dispatched: command.work.dispatch.is_some(),
+                live_lease: command
+                    .work
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.live_at(&request.now)),
+                expired: command.queue_expired(&request.now),
+                deferred: !command.continuation_retry_delay(&request.now).is_zero(),
+                agent: agent.map(|agent| TurnQueueAgent {
+                    restart_order: agent.work.pre_restart_command_order,
+                    live: agent.status.is_live(),
+                    stopping: agent.requested_stop_reason.is_some(),
+                    operation_blocks: agent
+                        .conversation
+                        .operation
+                        .as_ref()
+                        .is_some_and(|operation| operation.blocks_dispatch()),
+                    timeout_blocks: agent
+                        .conversation
+                        .turn_timeout
+                        .as_ref()
+                        .is_some_and(|timeout| timeout.blocks_dispatch()),
+                    ready: agent.status == AgentStatus::Ready,
+                    work_settled: agent.work.is_settled(),
+                    active_turn: agent.conversation.active_turn.is_some(),
+                    prior_messages_delivered: agent
+                        .conversation
+                        .queued_messages
+                        .iter()
+                        .all(|message| message.state == QueuedMessageState::Delivered),
+                    first_message_allows: agent.conversation.first_message.as_ref().is_none_or(
+                        |first| first.is_terminal() || is_bound_trigger_first(command, agent),
+                    ),
+                }),
+            };
+            let (priority, mut row) = turn_queue_entry(facts);
+            // The memory queue includes startup holds, and a pre-restart row
+            // can hold later messages even though it is ineligible itself.
+            let pending = super::startup_commands::pending_startup(&state, command);
+            row.before_restart = false;
+            row.holds_messages |= pending;
+            row.ready &= !pending;
+            (priority, row, command)
+        })
         .collect();
-    waiting.sort_by_key(|command| command.queue_priority());
-    let mut selected = None;
-    let mut message_held = false;
-    for command in waiting {
+    waiting.sort_by_key(|(priority, _, _)| *priority);
+    let rows: Vec<_> = waiting.iter().map(|(_, row, _)| *row).collect();
+    let selected = turn_queue(&rows);
+    // A malformed row beyond the selected command was never visited.
+    let prefix = selected.map_or(waiting.len(), |index| index + 1);
+    for (_, _, command) in &waiting[..prefix] {
         command.validate()?;
-        if super::startup_commands::pending_startup(&state, command) {
-            message_held = true;
-            continue;
-        }
-        message_held |= command.holds_message_order(&request.now);
-        if message_held
-            && matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            continue;
-        }
-        if command_ready_for_claim(command, agent, &request.now) {
-            selected = Some(command.clone());
-            break;
-        }
     }
-    let Some(mut command) = selected else {
+    let Some(index) = selected else {
         return Ok(None);
     };
+    let mut command = waiting[index].2.clone();
     let selected = SelectedCommand {
         id: command.receipt.envelope.command_id.as_str(),
         revision: command.revision,

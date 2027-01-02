@@ -1,6 +1,7 @@
-use cma_sandbox_domain::command_ledger::{
-    permits_claim, plan_lane_claim, ClaimIdentity, LaneClaimPlan,
+use cma_operation_runner::fenced_timeout::turn_claim_rules::{
+    turn_lane, TurnLaneAction, TurnLaneFacts,
 };
+use cma_sandbox_domain::command_ledger::{permits_claim, ClaimIdentity};
 use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{Agent, AgentStatus};
@@ -36,31 +37,67 @@ impl Default for CommandLane {
 }
 
 impl CommandLane {
-    // formal: open — Project the retained clock and apply the verified fence plan through the command transaction. | command_ledger::plan_lane_claim
+    // formal: open — Project the retained clock and apply the lane plan through the command transaction. | command_ledger::plan_lane_claim
     pub fn claim(
         &mut self,
         command: &mut AdmittedAgentCommand,
         request: &CommandClaimRequest,
     ) -> Result<bool, CommandLedgerError> {
-        request.validate()?;
-        let lease_live = self
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.live_at(&request.now));
-        match plan_lane_claim(
-            self.last_order,
-            command.receipt.agent_order,
-            lease_live,
-            self.next_fence,
-        ) {
-            LaneClaimPlan::Corrupt => Err(CommandLedgerError::Corrupt),
-            LaneClaimPlan::Busy => Ok(false),
-            LaneClaimPlan::Claim {
+        let facts = TurnLaneFacts {
+            agent: request.agent_id.as_str(),
+            command: command.receipt.envelope.command_id.as_str(),
+            holder: &request.holder,
+            expiry: &request.expires_at,
+            now: seconds_from_rfc3339(&request.now),
+            expires_at: seconds_from_rfc3339(&request.expires_at),
+            valid_holder: !request.holder.trim().is_empty()
+                && request.holder.len() <= 256
+                && !request.holder.chars().any(char::is_control),
+            last_order: self.last_order,
+            order: command.receipt.agent_order,
+            lane_live: self
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.live_at(&request.now)),
+            next_fence: self.next_fence,
+            queued: command.status == AgentResponseStatus::Queued,
+            expired: command.queue_expired(&request.now),
+            deferred: !command.continuation_retry_delay(&request.now).is_zero(),
+            dispatched: command.work.dispatch.is_some(),
+            same_agent: command.receipt.envelope.agent_id == request.agent_id,
+            command_live: command
+                .work
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.live_at(&request.now)),
+            revision: command.revision,
+        };
+        match turn_lane(facts) {
+            TurnLaneAction::Invalid => Err(CommandLedgerError::Invalid),
+            TurnLaneAction::Corrupt => Err(CommandLedgerError::Corrupt),
+            TurnLaneAction::Busy => Ok(false),
+            TurnLaneAction::Conflict => Err(CommandLedgerError::Conflict),
+            TurnLaneAction::Write {
+                agent,
+                command: command_id,
+                holder,
+                expiry,
                 fence,
                 following_fence,
+                revision,
             } => {
-                command.claim(request, fence)?;
-                self.lease = command.work.lease.clone();
+                let lease = CommandLease {
+                    claim: CommandClaim {
+                        agent_id: crate::AgentId(agent.to_owned()),
+                        command_id: crate::ids::AgentCommandId(command_id.to_owned()),
+                        holder: holder.to_owned(),
+                        fence,
+                    },
+                    expires_at: expiry.to_owned(),
+                };
+                command.revision = revision;
+                command.work.lease = Some(lease.clone());
+                self.lease = Some(lease);
                 self.next_fence = following_fence;
                 Ok(true)
             }
