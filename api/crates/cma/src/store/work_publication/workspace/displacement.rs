@@ -101,8 +101,12 @@ fn read_captured_pod(
     let Some(raw) = row.get(WORKSPACE_PREDECESSOR_POD) else {
         return Ok(None);
     };
+    let envelope = raw
+        .as_document()
+        .ok_or_else(|| corrupt("Workspace predecessor Pod envelope is not a document"))?;
+    envelope.get_document("pod").map_err(corrupt)?;
     let captured: CapturedPredecessorPod =
-        bson::deserialize_from_bson(raw.clone()).map_err(corrupt)?;
+        bson::deserialize_from_document(envelope.clone()).map_err(corrupt)?;
     let pod = captured.pod;
     if captured.operation != operation
         || pod.pod_uid.is_empty()
@@ -574,10 +578,11 @@ fn observe(
     ) {
         return Ok(WorkspaceDisplacement::Continue);
     }
-    let Some(raw) = row.get(EFFECT_TARGET) else {
+    if !row.contains_key(EFFECT_TARGET) {
         return Ok(WorkspaceDisplacement::Continue);
-    };
-    let target: EffectTarget = bson::deserialize_from_bson(raw.clone()).map_err(corrupt)?;
+    }
+    let raw = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
+    let target: EffectTarget = bson::deserialize_from_document(raw.clone()).map_err(corrupt)?;
     if target.operation != lease.op_id {
         return Err(SandboxStoreError::Conflict);
     }
@@ -592,12 +597,16 @@ fn observe(
     let stopped = row
         .get(STOP)
         .map(|stored| {
-            let proof: StoredStop = bson::deserialize_from_bson(stored.clone()).map_err(corrupt)?;
+            let stored = stored
+                .as_document()
+                .ok_or_else(|| corrupt("Workspace Runtime stop is not a document"))?;
+            let proof: StoredStop =
+                bson::deserialize_from_document(stored.clone()).map_err(corrupt)?;
             let pinned = target.runtime.borrow(workspace.sandbox_id.as_str());
             if proof.workspace != workspace.id.as_str()
                 || proof.owner != workspace.owner.as_str()
                 || proof.originating_fence != lease.originating_fence()
-                || raw.as_document() != Some(&proof.target)
+                || raw != &proof.target
             {
                 return Err(SandboxStoreError::Conflict);
             }
