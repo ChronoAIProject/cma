@@ -1,5 +1,6 @@
 //! End an application-created key after the owner path has run out of authority.
-use super::{valid_provider_key_id, KeyIssuer};
+use super::KeyIssuer;
+use crate::access_retirement::{retirement, Action, Observation};
 use crate::SecretValue;
 
 impl KeyIssuer {
@@ -15,25 +16,24 @@ impl KeyIssuer {
     }
 
     /// Only a positive answer for the named key settles the retirement.
-    // formal: core — Only a provider key can be a path segment in the client's key namespace. | rules::valid_provider_key_id
+    // HTTP order: exact_application_key_accepts_only_200_for_live_and_already_ended_keys.
+    // formal: core — Execute DELETE only for the selected key and return the checked HTTP outcome. | access_retirement::retirement
     pub async fn end_client_key(&self, id: &str) -> bool {
-        let Some((client, secret)) = &self.retirement_client else {
-            return false;
-        };
-        if client.is_empty()
-            || secret.expose().is_empty()
-            || !valid_provider_key_id(id)
-            || matches!(id, "." | "..")
-            || id.starts_with("provided-")
-        {
+        let credentials = self.retirement_client.as_ref();
+        let lengths = credentials.map(|(client, secret)| (client.len(), secret.expose().len()));
+        if retirement(Observation::Client { lengths, id }) != Action::Delete {
             return false;
         }
-        self.http
+        let (client, secret) = credentials.expect("DELETE requires client credentials");
+        let status = self
+            .http
             .delete(format!("{}/oauth/client-keys/{id}", self.base_url))
             .basic_auth(client, Some(secret.expose()))
             .send()
             .await
-            .is_ok_and(|response| response.status() == reqwest::StatusCode::OK)
+            .ok()
+            .map(|response| response.status().as_u16());
+        retirement(Observation::Response { status }) == Action::Ended
     }
 }
 

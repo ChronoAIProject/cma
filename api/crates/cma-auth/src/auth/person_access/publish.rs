@@ -35,21 +35,30 @@ fn unavailable() -> StoreError {
 
 impl AuthState {
     /// A running lease or unreadable row leaves retirement with the owner.
-    // formal: core — Read fresh owner state without starting another renewal. | person_access::stored_access
+    // Store read: a_reader_adopts_a_due_handle_between_renewals_and_finishes_the_handover.
+    // formal: core — Pass the read, identity, remaining lease and stored access to the retirement rule. | access_retirement::retirement
     pub async fn retirement_access(&self, owner: &SubjectId) -> Option<StoredAccess> {
-        let row = self.store.subject(owner).await.ok()?;
-        if let Some(row) = &row {
-            row.validate().ok()?;
-            if row.subject != *owner
-                || row
+        use crate::access_retirement::{retirement, Action, Observation};
+        let read = self.store.subject(owner).await;
+        let observation = match &read {
+            Err(_) => Observation::Unreadable,
+            Ok(None) => Observation::Absent,
+            Ok(Some(row)) => Observation::Row {
+                valid: row.validate().is_ok(),
+                owner: owner.as_str(),
+                subject: row.subject.as_str(),
+                lease_nanos: row
                     .refresh_lease
                     .as_ref()
-                    .is_some_and(|lease| lease.expires_at > SystemTime::now())
-            {
-                return None;
-            }
-        }
-        Some(stored(row.as_ref()))
+                    .and_then(|lease| lease.expires_at.duration_since(SystemTime::now()).ok())
+                    .map(|left| left.as_nanos()),
+                stored: stored(Some(row)),
+            },
+        };
+        let Action::Access(access) = retirement(observation) else {
+            unreachable!("a fresh owner observation returns access")
+        };
+        access
     }
 
     // formal: core — A write may arrive after readback unless its exact condition has been displaced. | person_access::unconfirmed_write

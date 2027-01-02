@@ -1,0 +1,9 @@
+--- a/src/access_retirement.rs
++++ b/src/access_retirement.rs
+@@ -305,5 +305,5 @@
+         Observation::Response { status } => return if status == Some(200) { Ended } else { Keep },
+         Observation::AfterDelete { claim, ended } => {
+-            return if !claim {
++            return if !claim && !ended {
+                 LostClaim
+             } else if ended {

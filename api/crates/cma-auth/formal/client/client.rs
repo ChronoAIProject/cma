@@ -13,6 +13,9 @@ mod service_connection_client;
 #[path = "owner_refusal_client.rs"]
 mod owner_refusal_client;
 
+#[path = "access_retirement_client.rs"]
+mod access_retirement_client;
+
 #[path = "person_access_client.rs"]
 mod person_access_client;
 
