@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -200,3 +200,3 @@
+             }
+-            return false;
++            return true;
+         }

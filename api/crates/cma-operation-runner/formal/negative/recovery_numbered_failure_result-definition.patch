@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn recovery_numbered_failure_result(class: &str, detail: &[u8], valid: bool) -> bool {
+-    valid <==> numbered_checkout_evidence(class, detail)
++    valid ==> numbered_checkout_evidence(class, detail)
+ }

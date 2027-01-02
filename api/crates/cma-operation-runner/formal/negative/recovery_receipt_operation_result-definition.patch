@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn recovery_receipt_operation_result(operation: &str, workspace: &str, name: &str, valid: bool) -> bool {
+-    valid <==> operation@ == "worktree:"@ + workspace@ + ":"@ + name@ + ":add:v1"@
++    valid ==> operation@ == "worktree:"@ + workspace@ + ":"@ + name@ + ":add:v1"@
+ }

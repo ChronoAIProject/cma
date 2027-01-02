@@ -304,3 +304,6 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+#[path = "boundary/agent_worktree_recovery.rs"]
+mod agent_worktree_recovery;

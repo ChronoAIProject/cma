@@ -817,3 +817,5 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+mod agent_worktree_recovery_client;

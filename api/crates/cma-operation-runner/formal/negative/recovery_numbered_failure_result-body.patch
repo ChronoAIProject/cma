@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -24,3 +24,3 @@
+ pub fn recovery_numbered_failure(class: &str, detail: &[u8]) -> bool {
+-    class == "agent_runtime_rejected" && startup_checkout_detail_offset(detail).is_some()
++    startup_checkout_detail_offset(detail).is_some()
+ }

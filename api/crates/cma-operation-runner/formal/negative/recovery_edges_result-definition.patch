@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -78,3 +78,3 @@
+ ) -> bool {
+-    valid <==> index < count
++    valid ==> index < count
+         && (index == 0 || (predecessor matches Some(previous) && previous@ == current.original@))

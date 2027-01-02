@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery.rs
++++ b/src/agent_worktree_recovery.rs
+@@ -103,3 +103,3 @@
+         && next_fence > 0
+-        && next_fence < agent.next_fence
++        && next_fence <= agent.next_fence
+         && current.successor != current.original

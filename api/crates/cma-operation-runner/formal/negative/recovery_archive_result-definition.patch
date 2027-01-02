@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -128,3 +128,3 @@
+     let accepted = attempts@.len() <= 64 && recovery_archive_prefix(attempts, validate, attempts@.len() as usize);
+-    &&& (result is Ok <==> accepted)
++    &&& (result is Ok ==> accepted)
+     &&& (result is Err ==> result->Err_0 == SandboxModelError::InvalidValue { field: "agent.work.worktree_recoveries" })

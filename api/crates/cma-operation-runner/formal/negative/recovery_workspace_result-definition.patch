@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -61,3 +61,3 @@
+         && directory.is_suffix_of(path@.take(name_at));
+-    &&& (result is Some <==> exact)
++    &&& (result is Some ==> exact)
+     &&& (result matches Some((start, end)) ==> start == home@.len() && end == workspace_end)

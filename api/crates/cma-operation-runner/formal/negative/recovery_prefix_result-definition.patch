@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery_spec.rs
++++ b/src/agent_worktree_recovery_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn recovery_prefix_result<'a, T, F: Fn(&'a T) -> bool>(prior: &'a [T], compare: F, valid: bool) -> bool {
+-    valid <==> recovery_prefix_matches(prior, compare, prior@.len() as int)
++    valid ==> recovery_prefix_matches(prior, compare, prior@.len() as int)
+ }
