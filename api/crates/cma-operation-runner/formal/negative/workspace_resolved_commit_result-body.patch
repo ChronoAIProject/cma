@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup.rs
++++ b/src/fenced_timeout/create_workspace_setup.rs
+@@ -212,3 +212,3 @@
+     }
+-    Some(bytes)
++    None
+ }

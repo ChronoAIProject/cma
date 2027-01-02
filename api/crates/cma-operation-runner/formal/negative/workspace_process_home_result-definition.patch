@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process_spec.rs
++++ b/src/fenced_timeout/create_workspace_process_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (result is Some <==> generation is Some && attached is Some)
+-    &&& (result matches Some(plan) ==> sandbox@ == plan.sandbox@ && generation == Some(plan.generation) && attached == Some(plan.home))
++    &&& (result matches Some(plan) ==> sandbox@ == plan.sandbox@ && generation == Some(plan.generation))
+ }

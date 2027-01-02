@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_creation.rs
++++ b/src/fenced_timeout/create_workspace_claim_creation.rs
+@@ -58,3 +58,3 @@
+             operation.push_str(input.workspace);
+-            operation.push_str(":create");
++            operation.push_str(":remove");
+             WorkspaceCreationRead::Start(operation)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission.rs
+@@ -143,3 +143,3 @@
+         && runtime
+-        && workspace.profile_slot == Some(0)
++        && workspace.profile_slot.is_some()
+         && workspace.owner == proof.owner

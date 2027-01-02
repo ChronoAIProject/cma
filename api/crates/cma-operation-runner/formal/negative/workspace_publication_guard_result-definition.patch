@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_write_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_write_frame_spec.rs
+@@ -14,3 +14,2 @@
+     &&& guard.lease_clock_field@ == "$op_lease.lease_until_ms"@
+-    &&& (guard.deadline_clock_field is Some <==> deadline)
+     &&& (guard.deadline_clock_field matches Some(field) ==> field@ == "$op_lease.deadline_at_ms"@)

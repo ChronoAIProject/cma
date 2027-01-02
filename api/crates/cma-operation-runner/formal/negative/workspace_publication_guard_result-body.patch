@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_write_frame.rs
++++ b/src/fenced_timeout/create_workspace_write_frame.rs
+@@ -71,3 +71,3 @@
+         deadline_at_ms: lease.deadline_ms,
+-        clock_comparison: "$lt",
++        clock_comparison: "$lte",
+         clock_conversion: "$toLong",

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_entry_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_entry_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result matches Ok(plan) ==> plan.revision as int == revision as int + 1 && plan.fence == next_fence
+-        && plan.next_fence as int == next_fence as int + 1 && plan.holder@ == holder@ && plan.expiry@ == expiry@)
++        && plan.next_fence as int == next_fence as int + 1 && plan.holder@ == holder@)
+ }

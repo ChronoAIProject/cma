@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -105,3 +105,3 @@
+ ) -> bool {
+-    valid <==> empty_source && credential_count == 0 && setup.command_count == 0
++    valid ==> empty_source && credential_count == 0 && setup.command_count == 0
+         && prepared_directory_receipt_valid(directory, directory_receipt, path)

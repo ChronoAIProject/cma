@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_creation.rs
++++ b/src/fenced_timeout/create_workspace_memory_creation.rs
+@@ -23,3 +23,3 @@
+     operation_id.push_str(workspace);
+-    operation_id.push_str(":create");
++    operation_id.push_str(":remove");
+     plan_memory_creation(preparation, incumbent, operation_id, request)

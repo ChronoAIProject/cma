@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_creation_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_creation_spec.rs
+@@ -32,3 +32,3 @@
+         WorkspaceMongoCreation::Incumbent {decoded,binding_matches,origin_key_present} => match decoded {
+-            Err(error) => result == Err(WorkspaceCreationFailure::Decode(error)),
++            Err(_) => result matches Err(WorkspaceCreationFailure::Decode(_)),
+             Ok(incumbent) => exists|plan:LeasePlan| #[trigger] creation_result(CreationSnapshot::Existing {

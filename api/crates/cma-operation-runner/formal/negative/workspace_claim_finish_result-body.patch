@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_transaction.rs
++++ b/src/fenced_timeout/create_workspace_claim_transaction.rs
+@@ -31,3 +31,3 @@
+         Ok(WorkspaceClaimStage::Claimed(claim)) => WorkspaceClaimFinish::Commit(claim),
+-        Ok(WorkspaceClaimStage::ParentMissing(orphan)) => WorkspaceClaimFinish::AbortOrphan(orphan),
++        Ok(WorkspaceClaimStage::ParentMissing(orphan)) => { let _ = orphan; WorkspaceClaimFinish::Abort(Ok(())) },
+         Ok(WorkspaceClaimStage::Declined) => WorkspaceClaimFinish::Abort(Ok(())),

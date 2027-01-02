@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -56,3 +56,2 @@
+ pub open spec fn memory_workspace_authority_result<T>(effect: T, current: &ActiveOpLease, supplied: &ActiveOpLease, origin: u64, result: Option<T>) -> bool {
+-    &&& (result == Some(effect) <==> authority_result(current,supplied,origin,true))
+     &&& (result is None <==> authority_result(current,supplied,origin,false))

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -114,3 +114,2 @@
+     &&& (result == Err(PreparedInspectionAction::MissingBinding) <==> binding is None)
+-    &&& (result matches Ok(value) ==> binding == Some(value))
+ }

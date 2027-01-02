@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_publication.rs
++++ b/src/fenced_timeout/create_workspace_publication.rs
+@@ -234,3 +234,3 @@
+     if let Some(observed) = observed {
+-        if same(intended, observed) {
++        if !same(intended, observed) {
+             return Ok(());

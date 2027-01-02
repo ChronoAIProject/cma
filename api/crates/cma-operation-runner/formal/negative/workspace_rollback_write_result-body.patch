@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication.rs
+@@ -103,3 +103,3 @@
+ pub fn workspace_rollback_write(matched: u64) -> WorkspaceRollbackWrite {
+-    if matched == 1 {
++    if matched == 0 {
+         WorkspaceRollbackWrite::Applied

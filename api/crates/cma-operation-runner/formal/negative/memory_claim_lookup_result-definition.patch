@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -10,3 +10,2 @@
+     &&& (next is CheckEligibility <==> observed matches MemoryClaimLookup::Parent { parent: Some(_), .. })
+-    &&& (next matches MemoryClaimNext::CheckEligibility { workspace, parent } ==> observed == MemoryClaimLookup::Parent { workspace, parent: Some(parent) })
+ }
