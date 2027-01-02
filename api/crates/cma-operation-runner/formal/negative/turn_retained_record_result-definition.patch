@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1208,3 +1208,3 @@
+             && policy > 0 && grant != Some(0) && replay_principal,
+-        RetainedRecord::Fingerprint { stored, canonical } => valid <==> stored@ == canonical@,
++        RetainedRecord::Fingerprint { stored, canonical } => valid ==> stored@ == canonical@,
+         RetainedRecord::Receipt { order, admission, message, response } =>

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2671,3 +2671,3 @@
+         OwnershipCheck::Reconcile { stale, configured, continuation } => {
+-            if stale && configured && continuation { RetryOwned } else { UseResult }
++            if stale && configured { RetryOwned } else { UseResult }
+         }
