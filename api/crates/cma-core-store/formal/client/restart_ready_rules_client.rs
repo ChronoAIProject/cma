@@ -66,7 +66,59 @@ pub fn check_ready_snapshot() {
 
 pub fn check_ready_receipt(authority: ReadyAuthority<'_>, receipt: ReadyReceipt<'_>, dispatch: ReadyDispatch<'_>) {
     let applied = ready_receipt(authority, receipt, dispatch);
-    assert(applied ==> dispatch.attachment_sealed && receipt.writer == authority.writer); // checks restart_ready_receipt_rule with restart_ready_rules_client::check_ready_receipt in restart_ready_rules::restart_ready_requires_its_acknowledged_sealed_dispatch
+    assert(applied ==> dispatch.attachment_sealed); // checks restart_ready_receipt_rule with restart_ready_rules_client::check_ready_receipt in restart_ready_rules::restart_ready_requires_its_acknowledged_sealed_dispatch
+    assert(applied ==> {
+        &&& authority.restart
+        &&& authority.executing
+        &&& authority.writer > 0
+        &&& receipt.writer == authority.writer
+        &&& receipt.original == authority.original
+        &&& receipt.agent@ == authority.agent@
+        &&& receipt.effect@ == authority.effect@
+        &&& (receipt.workspace matches Some(id) && id@ == authority.workspace@)
+        &&& dispatch.operation@ == authority.operation@
+        &&& dispatch.writer == authority.writer
+        &&& dispatch.original == receipt.original
+        &&& (dispatch.workspace matches Some(id) && id@ == authority.workspace@)
+        &&& dispatch.runtime.0@ == receipt.runtime.0@
+        &&& dispatch.runtime.1 == receipt.runtime.1
+        &&& dispatch.runtime.2@ == receipt.runtime.2@
+        &&& dispatch.runtime.3@ == receipt.runtime.3@
+        &&& dispatch.effect@ == receipt.effect@
+        &&& dispatch.attachment_effect@ == receipt.effect@
+    });
+
+    let runtime = ("sandbox", 3, "boot", "home");
+    let authority = ReadyAuthority {
+        restart: true,
+        executing: true,
+        writer: 9,
+        original: 7,
+        agent: "agent",
+        workspace: "workspace",
+        operation: "restart",
+        effect: "reopen",
+    };
+    let receipt = ReadyReceipt {
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        agent: "agent",
+        effect: "reopen",
+        runtime,
+    };
+    let dispatch = ReadyDispatch {
+        operation: "restart",
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        runtime,
+        effect: "reopen",
+        attachment_effect: "reopen",
+        attachment_sealed: true,
+    };
+    let accepted = ready_receipt(authority, receipt, dispatch);
+    assert(accepted);
 }
 
 }
