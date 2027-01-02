@@ -1,0 +1,7 @@
+--- a/src/delete_publication/terminal.rs
++++ b/src/delete_publication/terminal.rs
+@@ -55,3 +55,3 @@
+         revision,
+-        sequence,
++        sequence: revision,
+         settled_at,

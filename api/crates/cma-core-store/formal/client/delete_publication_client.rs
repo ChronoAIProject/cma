@@ -1,4 +1,16 @@
+use cma_core_store::delete_publication::terminal::{
+    delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
+    DeleteTerminalWrite,
+};
+use cma_core_store::delete_publication::terminal_receipt::{
+    delete_receipt_marker, delete_receipt_next, delete_receipt_subject, DeleteReceiptEvidence,
+    DeleteReceiptIdentity, DeleteReceiptMarker, DeleteReceiptNext,
+};
 use cma_core_store::delete_publication::*;
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    status::AgentStatus,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -49,5 +61,58 @@ verus! {
         assert(current);
         let previous = delete_purge_matches(snapshot, issued, PurgeReceipt { fence: 5, operation: "purge-a", slot: "agent-a" });
         assert(!previous); // checks delete_purge_result with delete_publication_client::purge in delete_publication::delete_purge_binds_the_original_operation_and_current_writer
+    }
+
+    fn terminal_frame() {
+        let frame = delete_terminal_frame(7, 9, "settlement time", 8, 5, "delete operation", 31u8);
+        let revision_overflow = delete_terminal_frame(u64::MAX, u64::MAX, "time", 8, 5, "delete", 31u8);
+        let sequence_overflow = delete_terminal_frame(7, u64::MAX, "time", 8, 5, "delete", 31u8);
+        assert(revision_overflow is RevisionExhausted && sequence_overflow is SequenceExhausted && (frame matches DeleteTerminalWrite::Publish(frame) && frame.status is Deleted && frame.revision == 8 && frame.sequence == 10 && frame.settled_at@ == "settlement time"@ && frame.agent_fence == 8 && frame.write_fence == 5 && frame.operation_id@ == "delete operation"@ && frame.finality == 31)); // checks delete_terminal_frame_result with delete_publication_client::terminal_frame in delete_publication::terminal_frame_binds_the_exact_successor_and_receipt
+    }
+
+    fn terminal_guard(target: DeleteTerminalTarget, lease: &u64, fence: u64) {
+        let purged = delete_terminal_guard(DeleteFinalitySource::Purged, target, lease, fence);
+        let undispatched = delete_terminal_guard(DeleteFinalitySource::Undispatched, target, lease, fence);
+        let offline = delete_terminal_guard(DeleteFinalitySource::Offline, target, lease, fence);
+        assert(purged.status is Deleting && purged.target == target && purged.lease == lease && purged.write_fence == fence && purged.require_live_custody && undispatched.require_live_custody && !offline.require_live_custody); // checks delete_terminal_guard_result with delete_publication_client::terminal_guard in delete_publication::terminal_guard_binds_the_row_and_requires_live_custody_only_for_numbered_delete
+    }
+
+    fn terminal_subject() {
+        proof { reveal_strlit("workspace"); reveal_strlit("moved"); }
+        let subject = DeleteReceiptIdentity {
+            agent: "agent", owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "worktree",
+        };
+        let row = DeleteReceiptIdentity {
+            agent: Some("agent"), owner: Some("owner"), sandbox: Some("sandbox"),
+            workspace: Some("workspace"), worktree: Some("worktree"),
+        };
+        let accepted = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject, row);
+        let moved = delete_receipt_subject(AgentStatus::Deleted, Some(0), subject,
+            DeleteReceiptIdentity { workspace: Some("moved"), ..row });
+        let undated = delete_receipt_subject(AgentStatus::Deleted, None, subject, row);
+        assert(accepted && !moved && !undated); // checks delete_receipt_subject_result with delete_publication_client::terminal_subject in delete_publication::delete_receipt_requires_exact_subject_and_valid_time
+    }
+
+    fn terminal_marker() {
+        proof { reveal_strlit("delete"); }
+        let lease = LeaseObservation {
+            id: "delete", kind: MajorOpKind::DeleteAgent, fence: 12, origin: 10,
+            owner: "member", until_ms: 46000, deadline_ms: 45000, phase: OpExecPhase::Executing,
+        };
+        let marker = DeleteReceiptMarker {
+            row_revision: Some(8), operation: Some("delete"), write_fence: Some(12), settled_revision: Some(8),
+        };
+        let current = delete_receipt_marker(&lease, 8, marker);
+        let older = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { write_fence: Some(10), ..marker });
+        let stale_revision = delete_receipt_marker(&lease, 8, DeleteReceiptMarker { settled_revision: Some(7), ..marker });
+        assert(current && !older && !stale_revision); // checks delete_receipt_marker_result with delete_publication_client::terminal_marker in delete_publication::delete_receipt_marker_rejects_the_origin_fence_and_stale_revision
+    }
+
+    fn terminal_finality(agent: &str, operation: &str) {
+        let current = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 5, slot: agent, operation }, agent, 5);
+        let stale = delete_receipt_next(DeleteReceiptEvidence::Purged { fence: 4, slot: agent, operation }, agent, 5);
+        let local = delete_receipt_next(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(2) }, agent, 5);
+        let empty = delete_receipt_next(DeleteReceiptEvidence::Undispatched { fields: 1 }, agent, 5);
+        assert((current matches DeleteReceiptNext::VerifyPurgeKey(key) && key@ == operation@) && stale is Refuse && local is Accept && empty is VerifyEmptyJournal); // checks delete_receipt_next_result with delete_publication_client::terminal_finality in delete_publication::delete_receipt_finality_preserves_the_key_and_refuses_stale_or_extra_fields
     }
 }
