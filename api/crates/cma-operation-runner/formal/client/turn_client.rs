@@ -1,0 +1,99 @@
+use cma_operation_runner::fenced_timeout::turn_rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_turn_claim_window(now: Option<u64>, lease: Option<u64>, deadline: Option<u64>) {
+    let window = turn_claim_window(now, lease, deadline);
+    let fresh = turn_claim_window(Some(100), Some(110), Some(105));
+    let earlier = turn_claim_window(Some(100), Some(110), Some(103));
+    let longer = turn_claim_window(Some(100), Some(110), Some(140));
+    let equal = turn_claim_window(Some(105), Some(115), Some(105));
+    let tie = turn_claim_window(Some(100), Some(105), Some(105));
+    let ghost exact = (window is Expired <==> now is Some && deadline is Some
+        && now.unwrap() >= deadline.unwrap())
+        && (window is QueueDeadline <==> deadline is Some && lease is Some
+            && lease.unwrap() >= deadline.unwrap() && (now is None || now.unwrap() < deadline.unwrap()))
+        && fresh is QueueDeadline && earlier is QueueDeadline && longer is LeaseDeadline
+        && equal is Expired && tie is QueueDeadline;
+    assert(exact); // checks turn_claim_window_result with turn_client::check_turn_claim_window in fenced_timeout::turn::claim_preserves_stored_deadlines_and_refuses_equality
+}
+
+pub fn check_turn_binding(
+    binding: ControlBinding<'_>, control: ControlRecord<'_>, source: SourceRecord<'_>,
+) {
+    let valid = turn_binding_matches(binding, control, source);
+    proof {
+        reveal_strlit("i");
+        reveal_strlit("m");
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let b = ControlBinding { command: "i", response_command: "m", response: "r", turn: 5 };
+    let c = ControlRecord {
+        command: "i", agent: "a", owner: TurnOwner::Person("a"), response: None, target: Some(5), dispatched_turn: None,
+    };
+    let s = SourceRecord {
+        command: "m", agent: "a", owner: TurnOwner::Person("a"), response: Some("r"), message: true, dispatched_turn: Some(5),
+    };
+    let accepted = turn_binding_matches(b, c, s);
+    let foreign = turn_binding_matches(b, c, SourceRecord { agent: "b", ..s });
+    let foreign_owner = turn_binding_matches(b, c, SourceRecord { owner: TurnOwner::Person("b"), ..s });
+    let other_kind = turn_binding_matches(b, c, SourceRecord { owner: TurnOwner::Organization("a"), ..s });
+    let wrong = turn_binding_matches(b, c, SourceRecord { dispatched_turn: Some(6), ..s });
+    let ghost exact = (valid ==> (match control.owner {
+        TurnOwner::Person(id) => source.owner matches TurnOwner::Person(other) && id@ == other@,
+        TurnOwner::Organization(id) => source.owner matches TurnOwner::Organization(other) && id@ == other@,
+    }) && source.agent@ == control.agent@ && source.message
+        && source.dispatched_turn == Some(binding.turn)
+        && control.target == source.dispatched_turn && control.response is None
+        && source.command@ != control.command@
+        && (source.response matches Some(id) && id@ == binding.response@))
+        && accepted && !foreign && !foreign_owner && !other_kind && !wrong;
+    assert(exact); // checks turn_binding_result with turn_client::check_turn_binding in fenced_timeout::turn::retained_control_binds_one_message_and_turn
+}
+
+pub fn check_turn_send(dispatch: TurnDispatch<'_>, snapshot: TurnSnapshot<'_>) {
+    let allowed = turn_send_allowed(dispatch, snapshot);
+    let target = TurnDispatch { agent: "a", conversation: "c", generation: 2, turn: 3, operation: 8 };
+    let row = TurnSnapshot {
+        agent: "a", conversation: Some("c"), generation: Some(2), turn: Some(3),
+        stop_requested: false, agent_live: true, capturing: false, parent_active: true,
+        operation: Some(ObservedOperation { sequence: 8, turn: 3, generation: 2, dispatch_fenced: true }),
+    };
+    let accepted = turn_send_allowed(target, row);
+    let stale = turn_send_allowed(target, TurnSnapshot { generation: Some(1), ..row });
+    let missing = turn_send_allowed(target, TurnSnapshot { operation: None, ..row });
+    let ghost exact = (allowed ==> snapshot.agent@ == dispatch.agent@
+        && snapshot.generation == Some(dispatch.generation)
+        && snapshot.turn == Some(dispatch.turn)
+        && (snapshot.conversation matches Some(c) && c@ == dispatch.conversation@)
+        && (snapshot.operation matches Some(op) && op.sequence == dispatch.operation
+            && op.turn == dispatch.turn && op.generation == dispatch.generation && op.dispatch_fenced))
+        && accepted && !stale && !missing;
+    assert(exact); // checks turn_send_result with turn_client::check_turn_send in fenced_timeout::turn::cancel_requires_the_exact_live_conversation
+}
+
+pub fn check_turn_bind(proposed: ProposedBind<'_>) {
+    let selected = turn_bind(proposed);
+    let item = ProposedBind {
+        last_sequence: 7, mutation_generation: 2, appended_at: "t", fenced_at: "t",
+        current_turn: Some(3), next_turn: Some(3), target: Some(3),
+        operation: ObservedOperation { sequence: 8, turn: 3, generation: 2, dispatch_fenced: true },
+        starts_turn: false,
+    };
+    let accepted = turn_bind(item);
+    let wrong = turn_bind(ProposedBind { current_turn: Some(2), ..item });
+    let stale = turn_bind(ProposedBind { mutation_generation: 3, current_turn: Some(2), ..item });
+    let overflow = turn_bind(ProposedBind { last_sequence: u64::MAX, mutation_generation: 3, ..item });
+    let ghost exact = (selected is Bind ==> proposed.current_turn == Some(proposed.operation.turn)
+        && proposed.target == proposed.current_turn && proposed.next_turn == proposed.current_turn
+        && proposed.operation.generation == proposed.mutation_generation
+        && proposed.operation.sequence as int == proposed.last_sequence as int + 1
+        && proposed.appended_at@ == proposed.fenced_at@ && !proposed.starts_turn
+        && proposed.operation.dispatch_fenced)
+        && accepted is Bind && wrong is WrongTurn && stale is WrongGeneration && overflow is Corrupt;
+    assert(exact); // checks turn_bind_result with turn_client::check_turn_bind in fenced_timeout::turn::bind_checks_generation_before_the_turn_and_never_starts_one
+}
+
+}
