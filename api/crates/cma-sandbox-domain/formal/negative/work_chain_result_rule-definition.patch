@@ -1,6 +1,6 @@
 --- a/src/work_lease_authority_spec.rs
 +++ b/src/work_lease_authority_spec.rs
-@@ -82,3 +82,2 @@
+@@ -87,3 +87,2 @@
                  &&& index < entries@.len()
--                &&& work_chain_live_prefix(entries, check, index)
+-                &&& work_chain_live_prefix(entries, check, index as int)
                  &&& check.ensures((entries, index), Err(error))

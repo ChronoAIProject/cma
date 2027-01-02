@@ -1,6 +1,6 @@
 use cma_sandbox_domain::work_lease_authority::{
     resolve_work_lease_lock, resolve_work_lease_read, validate_work_chain, work_deadline_is_live, work_lease_grant_accepted,
-    work_chain_checks_available, work_chain_result_rule, work_parent_matches, work_renewal_uses_request_window,
+    work_chain_checks_available, work_chain_live_prefix, work_chain_result_rule, work_parent_matches, work_renewal_uses_request_window,
     WorkParentIdentity,
 };
 use vstd::prelude::*;
@@ -81,8 +81,11 @@ pub fn check_work_renewal_cutoff(remaining: u128) {
 pub fn check_work_chain_result() {
     let check = |entries: &Vec<u8>, index: usize| -> (result: Result<(), u8>)
         requires index < entries@.len(),
-        ensures (entries@[index as int] == 0 <==> result.is_ok()),
-            entries@[index as int] != 0 ==> result == Err(entries@[index as int]),
+        ensures result == (if entries@[index as int] == 0 {
+            Ok(())
+        } else {
+            Err(entries@[index as int])
+        }),
     {
         let entry = entries[index];
         if entry == 0 { Ok(()) } else { Err(entry) }
@@ -130,8 +133,17 @@ proof fn validate_work_chain_has_one_answer<T, E, Check: Fn(&Vec<T>, usize) -> R
 {
     match (&input, one, other) {
         (None, Ok(first), Ok(second)) => { assert(first@ =~= second@); },
-        (Some(entries), Ok(_), Err((index, _))) | (Some(entries), Err((index, _)), Ok(_)) => {
+        (Some(entries), Ok(_), Err((index, error))) => {
+            assert(index < entries@.len());
+            assert(work_chain_live_prefix(entries, check, entries@.len() as int));
             assert(check.ensures((entries, index), Ok::<(), E>(())));
+            assert(check.ensures((entries, index), Err(error)));
+        },
+        (Some(entries), Err((index, error)), Ok(_)) => {
+            assert(index < entries@.len());
+            assert(work_chain_live_prefix(entries, check, entries@.len() as int));
+            assert(check.ensures((entries, index), Ok::<(), E>(())));
+            assert(check.ensures((entries, index), Err(error)));
         },
         (Some(entries), Err((i, _)), Err((j, _))) => {
             assert(i < j ==> check.ensures((entries, i), Ok::<(), E>(())));

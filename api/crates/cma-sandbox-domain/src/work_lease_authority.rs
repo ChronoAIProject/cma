@@ -108,7 +108,7 @@ pub fn validate_work_chain<T, E, Check: Fn(&Vec<T>, usize) -> Result<(), E>>(
             input is Some,
             (&input matches Some(stored) && chain == stored),
             work_chain_checks_available(&input, check),
-            work_chain_live_prefix(chain, check, index),
+            work_chain_live_prefix(chain, check, index as int),
         decreases chain.len() - index,
     ))]
     while index < chain.len() {
