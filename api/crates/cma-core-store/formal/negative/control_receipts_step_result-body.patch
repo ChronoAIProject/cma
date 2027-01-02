@@ -1,0 +1,9 @@
+--- a/src/operation_rules/control_receipts_rules.rs
++++ b/src/operation_rules/control_receipts_rules.rs
+@@ -47,5 +47,5 @@
+     use ControlReceiptStep::*;
+     if !checks.read_stop {
+-        return Read(ControlReceiptField::Stop);
++        return Read(ControlReceiptField::Delete);
+     }
+     if !checks.read_delete {
