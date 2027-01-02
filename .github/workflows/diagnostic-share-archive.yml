@@ -1,0 +1,9 @@
+name: "Build the Workspace publication test archive"
+on:
+  push:
+    branches: ["proof-diagnostic/workspace-archive-r016-d223e444d492"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
