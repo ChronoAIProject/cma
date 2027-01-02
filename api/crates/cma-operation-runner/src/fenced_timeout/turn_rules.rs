@@ -2287,3 +2287,597 @@ pub fn turn_lineage(
             })
         && right.worktree_revision >= left.worktree_revision
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PreparationCheck<C> {
+    Row {
+        queued: bool,
+        dispatched: bool,
+        lease_until: Option<u64>,
+        now: Option<u64>,
+        deadline: Option<u64>,
+    },
+    Authority {
+        supplied: bool,
+        exact_revival: bool,
+    },
+    Outcome {
+        rejection: Option<C>,
+    },
+    Delay {
+        channel_actor: bool,
+        channel_source: bool,
+        priority: u8,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationStep<C> {
+    Stop,
+    CheckAuthority,
+    PrepareQueued,
+    PrepareRevival,
+    Corrupt,
+    Reject(C),
+    Recheck,
+    Fast,
+    ReadAge,
+}
+
+// Rule — Prepare only eligible work and preserve the original refusal and polling order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_preparation_result(check, step),
+))]
+pub fn turn_preparation<C: Copy>(check: PreparationCheck<C>) -> PreparationStep<C> {
+    match check {
+        PreparationCheck::Row { queued, dispatched, lease_until, now, deadline } => {
+            let busy = matches!((now, lease_until), (Some(at), Some(end)) if at < end);
+            let expired = matches!((now, deadline), (Some(at), Some(end)) if at >= end);
+            if !queued || dispatched || busy || expired {
+                PreparationStep::Stop
+            } else {
+                PreparationStep::CheckAuthority
+            }
+        }
+        PreparationCheck::Authority { supplied, exact_revival } => {
+            if !supplied {
+                PreparationStep::PrepareQueued
+            } else if exact_revival {
+                PreparationStep::PrepareRevival
+            } else {
+                PreparationStep::Corrupt
+            }
+        }
+        PreparationCheck::Outcome { rejection } => match rejection {
+            Some(code) => PreparationStep::Reject(code),
+            None => PreparationStep::Recheck,
+        },
+        PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+            if (channel_actor && channel_source) || priority == 0 {
+                PreparationStep::Fast
+            } else {
+                PreparationStep::ReadAge
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ClaimAccess<'a> {
+    Source { allowed: bool },
+    Ledger { valid: bool },
+    Envelope { allowed: bool },
+    Personal {
+        caller: &'a str,
+        owner: TurnOwner<'a>,
+        direct_subject: Option<&'a str>,
+        continuation: bool,
+    },
+    Lease { present: bool },
+    Held { valid: bool, dispatched: bool },
+    Effective { valid: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimAccessStep {
+    Forbidden,
+    Corrupt,
+    Conflict,
+    ValidateLedger,
+    CheckAuthority,
+    ReadLease,
+    CheckLease,
+    Fund,
+    Execute,
+}
+
+// Rule — Preserve claim validation and authority order before the input can reach execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_claim_access_result(check, step),
+))]
+pub fn turn_claim_access(check: ClaimAccess<'_>) -> ClaimAccessStep {
+    use ClaimAccessStep::*;
+    match check {
+        ClaimAccess::Source { allowed } => if allowed { ValidateLedger } else { Forbidden },
+        ClaimAccess::Ledger { valid } => if valid { CheckAuthority } else { Corrupt },
+        ClaimAccess::Envelope { allowed } => if allowed { ReadLease } else { Forbidden },
+        ClaimAccess::Personal { caller, owner, direct_subject, continuation } => {
+            if !continuation && matches!(owner, TurnOwner::Person(subject) if subject == caller)
+                && matches!(direct_subject, Some(subject) if subject == caller)
+            {
+                ReadLease
+            } else {
+                Forbidden
+            }
+        }
+        ClaimAccess::Lease { present } => if present { CheckLease } else { Conflict },
+        ClaimAccess::Held { valid, dispatched } => if valid && !dispatched { Fund } else { Conflict },
+        ClaimAccess::Effective { valid } => if valid { Execute } else { Conflict },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptMode {
+    Working,
+    WaitingApproval,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FirstSend {
+    Queued,
+    DispatchFenced,
+    RecoveryRequired,
+    WriteConfirmed,
+    ExecutionObserved,
+    Completed,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InterruptCheck {
+    Status { mode: InterruptMode, turn: Option<u64> },
+    First { delivery: Option<FirstSend> },
+    Operation { installing: bool, dispatch: Option<(LedgerDelivery, u64)> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptStep {
+    StatusConflict,
+    NoActiveTurn,
+    RequestProof,
+    FirstReserved,
+    CheckOperation,
+    InProgress(u64),
+    RecoveryRequired(u64),
+    CheckParent,
+}
+
+// Rule — Require an active turn before asking for send proof, then preserve dispatch refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_interrupt_gate_result(check, step),
+))]
+pub fn turn_interrupt_gate(check: InterruptCheck) -> InterruptStep {
+    use InterruptStep::*;
+    match check {
+        InterruptCheck::Status { mode, turn } => {
+            if matches!(mode, InterruptMode::Other) {
+                return StatusConflict;
+            }
+            if matches!(turn, Some(active) if active > 0) { RequestProof } else { NoActiveTurn }
+        }
+        InterruptCheck::First { delivery } => match delivery {
+            Some(FirstSend::Queued | FirstSend::DispatchFenced | FirstSend::RecoveryRequired) =>
+                FirstReserved,
+            _ => CheckOperation,
+        },
+        InterruptCheck::Operation { installing, dispatch } => {
+            if installing {
+                return StatusConflict;
+            }
+            match dispatch {
+                Some((LedgerDelivery::DispatchFenced, sequence)) => InProgress(sequence),
+                Some((LedgerDelivery::RecoveryRequired, sequence)) => RecoveryRequired(sequence),
+                _ => CheckParent,
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryBind {
+    Start { claim: bool },
+    Custody { lane: bool, agent: bool },
+    Policy { execution: bool, policy: bool },
+    Personal { sandbox: bool, personal: Option<bool> },
+    Parent { continuation: bool, retained: bool },
+    Bound { execution: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryBindStep {
+    Done,
+    ReadCustody,
+    Conflict,
+    ReadPolicy,
+    ValidateExecution,
+    ReadPersonal,
+    Corrupt,
+    ReadCommand,
+    ValidateParent,
+    Bind,
+    Audit,
+}
+
+// Rule — Preserve memory custody, authority and continuation checks before binding and auditing.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_bind_result(check, step),
+))]
+pub fn turn_memory_bind(check: MemoryBind) -> MemoryBindStep {
+    use MemoryBindStep::*;
+    match check {
+        MemoryBind::Start { claim } => if claim { ReadCustody } else { Done },
+        MemoryBind::Custody { lane, agent } => if lane && agent { ReadPolicy } else { Conflict },
+        MemoryBind::Policy { execution, policy } => {
+            if execution {
+                ValidateExecution
+            } else if policy {
+                ReadPersonal
+            } else {
+                ReadCommand
+            }
+        }
+        MemoryBind::Personal { sandbox, personal } => {
+            if !sandbox {
+                return Conflict;
+            }
+            match personal {
+                None => Corrupt,
+                Some(false) => Conflict,
+                Some(true) => ReadCommand,
+            }
+        }
+        MemoryBind::Parent { continuation, retained } => {
+            if !continuation {
+                Bind
+            } else if retained {
+                ValidateParent
+            } else {
+                Conflict
+            }
+        }
+        MemoryBind::Bound { execution } => if execution { Audit } else { Done },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReconcileHint<'a> {
+    pub agent: &'a str,
+    pub dispatch_agent: &'a str,
+    pub live: bool,
+    pub working: bool,
+    pub generation: Option<u64>,
+    pub dispatched_generation: u64,
+    pub active_turn: Option<u64>,
+    pub dispatched_turn: u64,
+    pub cursor: u64,
+    pub head: u64,
+    pub delivery: LedgerDelivery,
+    pub terminal: bool,
+    pub in_progress: bool,
+    pub failure: bool,
+    pub leased: bool,
+    pub message: bool,
+    pub ordinary_append: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconcileHintStep {
+    Read,
+    Current,
+    Streaming,
+}
+
+// Rule — Only a current head or an executing append may defer a full reconciliation read.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_reconcile_hint_result(observed, step),
+))]
+pub fn turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) -> ReconcileHintStep {
+    use ReconcileHintStep::*;
+    let Some(row) = observed else {
+        return Read;
+    };
+    if row.failure || row.agent != row.dispatch_agent || !row.live
+        || row.generation != Some(row.dispatched_generation)
+    {
+        return Read;
+    }
+    let same_turn = row.active_turn == Some(row.dispatched_turn);
+    if row.cursor == row.head {
+        if row.terminal || (row.message && !same_turn)
+            || (row.leased && matches!(row.delivery, LedgerDelivery::WriteConfirmed | LedgerDelivery::ExecutionObserved))
+        {
+            return Read;
+        }
+        return Current;
+    }
+    if row.cursor < row.head && row.ordinary_append && row.in_progress && !row.leased
+        && matches!(row.delivery, LedgerDelivery::ExecutionObserved) && row.working && same_turn
+    {
+        Streaming
+    } else {
+        Read
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum OwnershipCheck {
+    Scope { configured: bool, needs_agent: bool },
+    Prompt { owned: bool, message: bool, can_start: Option<bool> },
+    Reconcile { stale: bool, configured: bool, continuation: bool },
+    Readback { missing: bool, terminal: bool },
+    Refusal { available: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnershipStep {
+    Ledger,
+    Acquire,
+    CheckPrompt,
+    Ready,
+    Cooldown,
+    RetryOwned,
+    UseResult,
+    Stop,
+    Pace,
+    Write,
+    Wait,
+}
+
+// Rule — Acquire only the required owner, then preserve the original recovery and refusal paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_ownership_result(check, step),
+))]
+pub fn turn_ownership(check: OwnershipCheck) -> OwnershipStep {
+    use OwnershipStep::*;
+    match check {
+        OwnershipCheck::Scope { configured, needs_agent } => {
+            if configured && needs_agent { Acquire } else { Ledger }
+        }
+        OwnershipCheck::Prompt { owned, message, can_start } => {
+            if !owned || !message {
+                return Ready;
+            }
+            match can_start {
+                None => CheckPrompt,
+                Some(false) => Cooldown,
+                Some(true) => Ready,
+            }
+        }
+        OwnershipCheck::Reconcile { stale, configured, continuation } => {
+            if stale && configured && continuation { RetryOwned } else { UseResult }
+        }
+        OwnershipCheck::Readback { missing, terminal } => {
+            if missing || terminal { Stop } else { Pace }
+        }
+        OwnershipCheck::Refusal { available } => if available { Write } else { Wait },
+    }
+}
+
+// Rule — Only a working Agent without an actual external approval wait can coalesce streaming.
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    ensures turn_reconcile_head_result(working, external_wait, open),
+))]
+pub fn turn_reconcile_head(working: bool, external_wait: Option<bool>) -> bool {
+    working && !matches!(external_wait, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AcquisitionReply {
+    Granted,
+    TimedOut,
+    Missing,
+    Stale,
+    Incompatible,
+    Invalid,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquisitionStep {
+    Owned,
+    Wait(&'static str),
+}
+
+// Rule — Keep the precise acquisition diagnostic unless the coordinator supplied a more specific refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_acquisition_result(reply, refusal, step),
+))]
+pub fn turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static str>) -> AcquisitionStep {
+    let reason = match reply {
+        AcquisitionReply::Granted => return AcquisitionStep::Owned,
+        AcquisitionReply::TimedOut => return AcquisitionStep::Wait("ownership_timeout"),
+        AcquisitionReply::Missing => "no_local_owner",
+        AcquisitionReply::Stale => "stale_authority",
+        AcquisitionReply::Incompatible => "incompatible_protocol",
+        AcquisitionReply::Invalid => "invalid_ownership_record",
+        AcquisitionReply::Unavailable => "ownership_unavailable",
+    };
+    AcquisitionStep::Wait(refusal.unwrap_or(reason))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ApprovalWait {
+    pub started_at_ms: Option<i64>,
+    pub resolved: bool,
+}
+
+// Rule — Only an open turn with a started, unresolved external approval is waiting.
+#[cfg_attr(verus_keep_ghost, verus_spec(waiting =>
+    ensures turn_approval_wait_result(open, rows, waiting),
+))]
+pub fn turn_approval_wait(open: bool, rows: &[ApprovalWait]) -> bool {
+    if !open {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            open,
+            index <= rows.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] turn_waiting_at(rows@, i),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let operation = rows[index];
+        if operation.started_at_ms.is_some() && !operation.resolved {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(turn_waiting_at(rows@, index as int));
+                assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i));
+            }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!turn_waiting_at(rows@, index as int)); }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RenewalObservation {
+    Wake { scheduled: u128, remaining: u128 },
+    Confirmed { failures: u32 },
+    Transient { reply: RenewReply },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalAction {
+    Poll,
+    SleepUntilScheduled,
+    SleepUntilCutoff,
+    Schedule,
+    Recovered(u32),
+    Timeout,
+    Unavailable,
+    Stop,
+}
+
+// Rule — Select the next wakeup and preserve recovery counts and transient failure reasons.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_schedule_result(observed, step),
+))]
+pub fn turn_renew_schedule(observed: RenewalObservation) -> RenewalAction {
+    use RenewalAction::*;
+    match observed {
+        RenewalObservation::Wake { scheduled, remaining } => {
+            if scheduled == 0 {
+                Poll
+            } else if scheduled <= remaining {
+                SleepUntilScheduled
+            } else {
+                SleepUntilCutoff
+            }
+        }
+        RenewalObservation::Confirmed { failures } => {
+            if failures > 0 { Recovered(failures) } else { Schedule }
+        }
+        RenewalObservation::Transient { reply } => match reply {
+            RenewReply::TimedOut => Timeout,
+            RenewReply::Unavailable => Unavailable,
+            _ => Stop,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TaskPart<'a> {
+    Header {
+        task: &'a str,
+        version: u8,
+        turn: u64,
+        verdict: &'a str,
+        reason: Option<u8>,
+        history_incomplete: bool,
+    },
+    Requirement {
+        id: &'a str,
+        required: bool,
+        kind: &'a str,
+        value: &'a str,
+        revision: Option<u64>,
+    },
+    Step { id: &'a str },
+    Delivery { id: &'a str, answer: &'a str, delivery: &'a str, verified_at: &'a str },
+}
+
+// Rule — Verify the complete proposed task, including the retained evidence and every requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_task_result(expected, proposed, equal),
+))]
+pub fn turn_task_matches(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) -> bool {
+    if expected.len() != proposed.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == proposed.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] turn_task_at(expected@, proposed@, i),
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        let same = match (expected[index], proposed[index]) {
+            (TaskPart::Header { task, version, turn, verdict, reason, history_incomplete },
+                TaskPart::Header { task: other, version: observed_version, turn: observed_turn,
+                    verdict: observed_verdict, reason: observed_reason, history_incomplete: incomplete }) =>
+                task == other && version == observed_version && turn == observed_turn
+                    && verdict == observed_verdict && reason == observed_reason && history_incomplete == incomplete,
+            (TaskPart::Requirement { id, required, kind, value, revision },
+                TaskPart::Requirement { id: other, required: observed_required, kind: observed_kind,
+                    value: observed_value, revision: observed_revision }) =>
+                id == other && required == observed_required && kind == observed_kind
+                    && value == observed_value && revision == observed_revision,
+            (TaskPart::Step { id }, TaskPart::Step { id: other }) => id == other,
+            (TaskPart::Delivery { id, answer, delivery, verified_at },
+                TaskPart::Delivery { id: other, answer: observed_answer, delivery: observed_delivery,
+                    verified_at: observed_at }) =>
+                id == other && answer == observed_answer && delivery == observed_delivery && verified_at == observed_at,
+            _ => false,
+        };
+        if !same {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!turn_task_at(expected@, proposed@, index as int));
+                assert(!(forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i)));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(turn_task_at(expected@, proposed@, index as int)); }
+        index += 1;
+    }
+    true
+}

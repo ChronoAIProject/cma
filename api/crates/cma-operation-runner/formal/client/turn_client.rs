@@ -994,4 +994,420 @@ pub fn check_turn_lineage(original: Option<TurnLineage<'_>>, observed: Option<Tu
         && !parent && !parent_birth && !tree && !path && !branch && !base && !assignment && !reassigned;
     assert(exact); // checks turn_lineage_result with turn_client::check_turn_lineage in fenced_timeout::turn::lineage_preserves_parent_identity_and_allows_revision_advances
 }
+
+pub fn check_turn_preparation(check: PreparationCheck<u64>) {
+    let step = turn_preparation(check);
+    let live = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: Some(11), now: Some(10), deadline: Some(20),
+    });
+    let available = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: Some(10), now: Some(10), deadline: Some(20),
+    });
+    let expired = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: None, now: Some(20), deadline: Some(20),
+    });
+    let stopped = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: false, dispatched: false, lease_until: None, now: Some(10), deadline: Some(20),
+    });
+    let dispatched = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: true, lease_until: None, now: Some(10), deadline: Some(20),
+    });
+    let unclaimed = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: None, now: Some(10), deadline: Some(20),
+    });
+    let missing_clock = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: Some(11), now: None, deadline: Some(20),
+    });
+    let missing_deadline = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: None, now: Some(10), deadline: None,
+    });
+    let plain = turn_preparation::<u64>(PreparationCheck::Authority { supplied: false, exact_revival: false });
+    let revival = turn_preparation::<u64>(PreparationCheck::Authority { supplied: true, exact_revival: true });
+    let other = turn_preparation::<u64>(PreparationCheck::Authority { supplied: true, exact_revival: false });
+    let retry = turn_preparation::<u64>(PreparationCheck::Outcome { rejection: None });
+    let refusal = turn_preparation(PreparationCheck::Outcome { rejection: Some(17u64) });
+    let channel = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: true, channel_source: true, priority: 1,
+    });
+    let urgent = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: false, channel_source: false, priority: 0,
+    });
+    let ordinary = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: true, channel_source: false, priority: 1,
+    });
+    let source_only = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: false, channel_source: true, priority: 1,
+    });
+    let ghost exact = (step matches PreparationStep::Reject(code) ==>
+        (check matches PreparationCheck::Outcome { rejection } && rejection == Some(code)))
+        && live is Stop && available is CheckAuthority && expired is Stop
+        && stopped is Stop && dispatched is Stop && unclaimed is CheckAuthority
+        && missing_clock is CheckAuthority && missing_deadline is CheckAuthority
+        && plain is PrepareQueued && revival is PrepareRevival && other is Corrupt
+        && retry is Recheck && refusal == PreparationStep::Reject(17)
+        && channel is Fast && urgent is Fast && ordinary is ReadAge && source_only is ReadAge;
+    assert(exact); // checks turn_preparation_result with turn_client::check_turn_preparation in fenced_timeout::turn::preparation_stops_at_the_deadline_and_preserves_rejections
+}
+
+pub fn check_turn_claim_access(check: ClaimAccess<'_>) {
+    let step = turn_claim_access(check);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let personal = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("a"), continuation: false,
+    });
+    let other = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("b"), continuation: false,
+    });
+    let foreign = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("b"), direct_subject: Some("a"), continuation: false,
+    });
+    let indirect = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: None, continuation: false,
+    });
+    let continuation = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Person("a"), direct_subject: Some("a"), continuation: true,
+    });
+    let org = turn_claim_access(ClaimAccess::Personal {
+        caller: "a", owner: TurnOwner::Organization("a"), direct_subject: Some("a"), continuation: false,
+    });
+    let authorized = turn_claim_access(ClaimAccess::Source { allowed: true });
+    let unguarded = turn_claim_access(ClaimAccess::Source { allowed: false });
+    let corrupt = turn_claim_access(ClaimAccess::Ledger { valid: false });
+    let checked = turn_claim_access(ClaimAccess::Ledger { valid: true });
+    let denied = turn_claim_access(ClaimAccess::Envelope { allowed: false });
+    let allowed = turn_claim_access(ClaimAccess::Envelope { allowed: true });
+    let missing = turn_claim_access(ClaimAccess::Lease { present: false });
+    let present = turn_claim_access(ClaimAccess::Lease { present: true });
+    let retained = turn_claim_access(ClaimAccess::Held { valid: true, dispatched: true });
+    let stale = turn_claim_access(ClaimAccess::Held { valid: false, dispatched: false });
+    let live = turn_claim_access(ClaimAccess::Held { valid: true, dispatched: false });
+    let effective = turn_claim_access(ClaimAccess::Effective { valid: true });
+    let changed = turn_claim_access(ClaimAccess::Effective { valid: false });
+    let ghost exact = (step is Fund ==> (check matches ClaimAccess::Held { valid, dispatched }
+        && valid && !dispatched)) && personal is ReadLease && other is Forbidden && org is Forbidden
+        && foreign is Forbidden && indirect is Forbidden && continuation is Forbidden
+        && authorized is ValidateLedger && unguarded is Forbidden && corrupt is Corrupt && checked is CheckAuthority
+        && denied is Forbidden && allowed is ReadLease && missing is Conflict && present is CheckLease
+        && retained is Conflict && stale is Conflict && live is Fund && effective is Execute && changed is Conflict;
+    assert(exact); // checks turn_claim_access_result with turn_client::check_turn_claim_access in fenced_timeout::turn::claim_access_excludes_foreign_actors_and_previously_dispatched_work
+}
+
+pub fn check_turn_interrupt_gate(check: InterruptCheck) {
+    let step = turn_interrupt_gate(check);
+    let refused = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Other, turn: None });
+    let wrong_status = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Other, turn: Some(4) });
+    let zero = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(0) });
+    let absent = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::WaitingApproval, turn: None });
+    let active = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::Working, turn: Some(1) });
+    let approval = turn_interrupt_gate(InterruptCheck::Status { mode: InterruptMode::WaitingApproval, turn: Some(3) });
+    let first = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Queued) });
+    let fenced = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::DispatchFenced) });
+    let pending = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::RecoveryRequired) });
+    let confirmed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::WriteConfirmed) });
+    let no_first = turn_interrupt_gate(InterruptCheck::First { delivery: None });
+    let observed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::ExecutionObserved) });
+    let complete = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Completed) });
+    let failed = turn_interrupt_gate(InterruptCheck::First { delivery: Some(FirstSend::Failed) });
+    let busy = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: true, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
+    });
+    let blocked = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: true, dispatch: Some((LedgerDelivery::RecoveryRequired, 7)),
+    });
+    let running = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::DispatchFenced, 4)),
+    });
+    let recovery = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::RecoveryRequired, 7)),
+    });
+    let clear = turn_interrupt_gate(InterruptCheck::Operation { installing: false, dispatch: None });
+    let written = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::WriteConfirmed, 8)),
+    });
+    let received = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::ExecutionObserved, 8)),
+    });
+    let rejected = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::PreWriteFailed, 8)),
+    });
+    let lost = turn_interrupt_gate(InterruptCheck::Operation {
+        installing: false, dispatch: Some((LedgerDelivery::RuntimeLost, 8)),
+    });
+    let ghost exact = (step is RequestProof ==> (check matches InterruptCheck::Status { mode, turn }
+        && !(mode is Other) && (turn matches Some(seq) && seq > 0)))
+        && refused is StatusConflict && wrong_status is StatusConflict && zero is NoActiveTurn && absent is NoActiveTurn
+        && active is RequestProof && approval is RequestProof && first is FirstReserved
+        && fenced is FirstReserved && pending is FirstReserved && confirmed is CheckOperation
+        && no_first is CheckOperation && observed is CheckOperation && complete is CheckOperation && failed is CheckOperation
+        && busy is StatusConflict && blocked is StatusConflict && running == InterruptStep::InProgress(4)
+        && recovery == InterruptStep::RecoveryRequired(7) && clear is CheckParent
+        && written is CheckParent && received is CheckParent && rejected is CheckParent && lost is CheckParent;
+    assert(exact); // checks turn_interrupt_gate_result with turn_client::check_turn_interrupt_gate in fenced_timeout::turn::interrupt_preserves_status_first_send_and_dispatch_refusal_order
+}
+
+pub fn check_turn_memory_bind(check: MemoryBind) {
+    let step = turn_memory_bind(check);
+    let no_claim = turn_memory_bind(MemoryBind::Start { claim: false });
+    let claim = turn_memory_bind(MemoryBind::Start { claim: true });
+    let absent_custody = turn_memory_bind(MemoryBind::Custody { lane: false, agent: false });
+    let missing_lane = turn_memory_bind(MemoryBind::Custody { lane: false, agent: true });
+    let missing_agent = turn_memory_bind(MemoryBind::Custody { lane: true, agent: false });
+    let observed = turn_memory_bind(MemoryBind::Custody { lane: true, agent: true });
+    let fenced = turn_memory_bind(MemoryBind::Policy { execution: true, policy: true });
+    let resource = turn_memory_bind(MemoryBind::Policy { execution: true, policy: false });
+    let policy = turn_memory_bind(MemoryBind::Policy { execution: false, policy: true });
+    let ordinary = turn_memory_bind(MemoryBind::Policy { execution: false, policy: false });
+    let missing = turn_memory_bind(MemoryBind::Personal { sandbox: false, personal: None });
+    let broken = turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: None });
+    let foreign = turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(false) });
+    let owner = turn_memory_bind(MemoryBind::Personal { sandbox: true, personal: Some(true) });
+    let absent = turn_memory_bind(MemoryBind::Parent { continuation: false, retained: false });
+    let parent = turn_memory_bind(MemoryBind::Parent { continuation: true, retained: true });
+    let orphan = turn_memory_bind(MemoryBind::Parent { continuation: true, retained: false });
+    let audit = turn_memory_bind(MemoryBind::Bound { execution: true });
+    let done = turn_memory_bind(MemoryBind::Bound { execution: false });
+    let ghost exact = (step is Audit ==> (check matches MemoryBind::Bound { execution } && execution))
+        && no_claim is Done && claim is ReadCustody && absent_custody is Conflict && missing_lane is Conflict && missing_agent is Conflict
+        && observed is ReadPolicy && fenced is ValidateExecution && resource is ValidateExecution && policy is ReadPersonal && ordinary is ReadCommand
+        && missing is Conflict && broken is Corrupt && foreign is Conflict && owner is ReadCommand
+        && absent is Bind && parent is ValidateParent && orphan is Conflict && audit is Audit && done is Done;
+    assert(exact); // checks turn_memory_bind_result with turn_client::check_turn_memory_bind in fenced_timeout::turn::memory_dispatch_checks_policy_and_parent_before_audit
+}
+
+pub fn check_turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) {
+    let step = turn_reconcile_hint(observed);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let row = ReconcileHint {
+        agent: "a", dispatch_agent: "a", live: true, working: true, generation: Some(5),
+        dispatched_generation: 5, active_turn: Some(3), dispatched_turn: 3, cursor: 8, head: 8,
+        delivery: LedgerDelivery::ExecutionObserved, terminal: false, in_progress: true,
+        failure: false, leased: false, message: true, ordinary_append: true,
+    };
+    let current = turn_reconcile_hint(Some(row));
+    let missing = turn_reconcile_hint(None);
+    let later = turn_reconcile_hint(Some(ReconcileHint { head: 9, ..row }));
+    let behind = turn_reconcile_hint(Some(ReconcileHint { head: 7, ..row }));
+    let foreign = turn_reconcile_hint(Some(ReconcileHint { agent: "b", ..row }));
+    let generation = turn_reconcile_hint(Some(ReconcileHint { generation: Some(6), ..row }));
+    let turn = turn_reconcile_hint(Some(ReconcileHint { active_turn: None, ..row }));
+    let control = turn_reconcile_hint(Some(ReconcileHint { message: false, active_turn: None, ..row }));
+    let leased = turn_reconcile_hint(Some(ReconcileHint { leased: true, ..row }));
+    let pending = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RecoveryRequired, ..row
+    }));
+    let failure = turn_reconcile_hint(Some(ReconcileHint { failure: true, ..row }));
+    let terminal = turn_reconcile_hint(Some(ReconcileHint { terminal: true, ..row }));
+    let waiting = turn_reconcile_hint(Some(ReconcileHint { head: 9, working: false, ..row }));
+    let stopped = turn_reconcile_hint(Some(ReconcileHint { live: false, ..row }));
+    let nonordinary = turn_reconcile_hint(Some(ReconcileHint { head: 9, ordinary_append: false, ..row }));
+    let idle = turn_reconcile_hint(Some(ReconcileHint { head: 9, in_progress: false, ..row }));
+    let lost_turn = turn_reconcile_hint(Some(ReconcileHint { head: 9, active_turn: Some(4), ..row }));
+    let still_held = turn_reconcile_hint(Some(ReconcileHint { head: 9, leased: true, ..row }));
+    let no_generation = turn_reconcile_hint(Some(ReconcileHint { head: 9, generation: None, ..row }));
+    let another = turn_reconcile_hint(Some(ReconcileHint { head: 9, agent: "b", ..row }));
+    let failed = turn_reconcile_hint(Some(ReconcileHint { head: 9, failure: true, ..row }));
+    let written = turn_reconcile_hint(Some(ReconcileHint {
+        head: 9, delivery: LedgerDelivery::WriteConfirmed, ..row
+    }));
+    let uncertain = turn_reconcile_hint(Some(ReconcileHint {
+        head: 9, delivery: LedgerDelivery::RecoveryRequired, ..row
+    }));
+    let held_written = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::WriteConfirmed, ..row
+    }));
+    let held_fenced = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::DispatchFenced, ..row
+    }));
+    let held_failed = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::PreWriteFailed, ..row
+    }));
+    let held_lost = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RuntimeLost, ..row
+    }));
+    let ghost exact = (step is Current ==> (observed matches Some(item) && item.cursor == item.head
+        && !item.failure && !item.terminal))
+        && (step is Streaming ==> (observed matches Some(item) && item.cursor < item.head
+            && item.ordinary_append && item.in_progress && !item.leased && item.working))
+        && current is Current && later is Streaming && control is Current && pending is Current
+        && missing is Read && behind is Read && foreign is Read && generation is Read && turn is Read
+        && leased is Read && failure is Read && terminal is Read && waiting is Read
+        && stopped is Read && nonordinary is Read && idle is Read && lost_turn is Read && still_held is Read
+        && no_generation is Read && another is Read && failed is Read && written is Read && uncertain is Read
+        && held_written is Read && held_fenced is Current && held_failed is Current && held_lost is Current;
+    assert(exact); // checks turn_reconcile_hint_result with turn_client::check_turn_reconcile_hint in fenced_timeout::turn::reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix
+}
+
+pub fn check_turn_ownership(check: OwnershipCheck) {
+    let step = turn_ownership(check);
+    let ledger = turn_ownership(OwnershipCheck::Scope { configured: false, needs_agent: true });
+    let personal = turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: false });
+    let owner = turn_ownership(OwnershipCheck::Scope { configured: true, needs_agent: true });
+    let prompt = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: None });
+    let busy = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: Some(false) });
+    let ready = turn_ownership(OwnershipCheck::Prompt { owned: true, message: true, can_start: Some(true) });
+    let control = turn_ownership(OwnershipCheck::Prompt { owned: true, message: false, can_start: None });
+    let plain = turn_ownership(OwnershipCheck::Prompt { owned: false, message: true, can_start: None });
+    let retry = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: true, continuation: true });
+    let other = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: true, continuation: false });
+    let absent = turn_ownership(OwnershipCheck::Reconcile { stale: true, configured: false, continuation: true });
+    let current = turn_ownership(OwnershipCheck::Reconcile { stale: false, configured: true, continuation: true });
+    let missing = turn_ownership(OwnershipCheck::Readback { missing: true, terminal: false });
+    let terminal = turn_ownership(OwnershipCheck::Readback { missing: false, terminal: true });
+    let retained = turn_ownership(OwnershipCheck::Readback { missing: false, terminal: false });
+    let write = turn_ownership(OwnershipCheck::Refusal { available: true });
+    let wait = turn_ownership(OwnershipCheck::Refusal { available: false });
+    let ghost exact = (step is RetryOwned ==> (check matches OwnershipCheck::Reconcile { stale, configured, continuation }
+        && stale && configured && continuation)) && ledger is Ledger && personal is Ledger && owner is Acquire
+        && prompt is CheckPrompt && busy is Cooldown && ready is Ready && control is Ready && plain is Ready
+        && retry is RetryOwned && other is UseResult && absent is UseResult && current is UseResult
+        && missing is Stop && terminal is Stop && retained is Pace && write is Write && wait is Wait;
+    assert(exact); // checks turn_ownership_result with turn_client::check_turn_ownership in fenced_timeout::turn::ownership_retries_only_a_stale_continuation_and_paces_live_work
+}
+
+pub fn check_turn_reconcile_head(working: bool, external_wait: Option<bool>) {
+    let open = turn_reconcile_head(working, external_wait);
+    let no_policy = turn_reconcile_head(true, None);
+    let resolved = turn_reconcile_head(true, Some(false));
+    let pending = turn_reconcile_head(true, Some(true));
+    let idle = turn_reconcile_head(false, None);
+    let ghost exact = (open <==> working && (external_wait is None
+        || (external_wait matches Some(waiting) && !waiting))) && no_policy && resolved && !pending && !idle;
+    assert(exact); // checks turn_reconcile_head_result with turn_client::check_turn_reconcile_head in fenced_timeout::turn::reconcile_head_releases_streaming_only_after_external_approval
+}
+
+pub fn check_turn_acquisition(reply: AcquisitionReply, refusal: Option<&'static str>) {
+    use AcquisitionReply::*;
+    let step = turn_acquisition(reply, refusal);
+    let granted = turn_acquisition(Granted, Some("specific"));
+    let timeout = turn_acquisition(TimedOut, Some("specific"));
+    let missing = turn_acquisition(Missing, None);
+    let stale = turn_acquisition(Stale, None);
+    let incompatible = turn_acquisition(Incompatible, None);
+    let invalid = turn_acquisition(Invalid, None);
+    let unavailable = turn_acquisition(Unavailable, None);
+    let detailed = turn_acquisition(Missing, Some("specific"));
+    let reason = turn_acquisition(Stale, Some("specific"));
+    let ghost exact = (step is Owned <==> reply is Granted)
+        && (reply is TimedOut ==> (step matches AcquisitionStep::Wait(code) && code@ == "ownership_timeout"@))
+        && ((reply is Missing || reply is Stale || reply is Incompatible || reply is Invalid || reply is Unavailable)
+            && refusal is Some ==> (step matches AcquisitionStep::Wait(code) && code@ == refusal.unwrap()@))
+        && granted is Owned
+        && (timeout matches AcquisitionStep::Wait(code) && code@ == "ownership_timeout"@)
+        && (missing matches AcquisitionStep::Wait(code) && code@ == "no_local_owner"@)
+        && (stale matches AcquisitionStep::Wait(code) && code@ == "stale_authority"@)
+        && (incompatible matches AcquisitionStep::Wait(code) && code@ == "incompatible_protocol"@)
+        && (invalid matches AcquisitionStep::Wait(code) && code@ == "invalid_ownership_record"@)
+        && (unavailable matches AcquisitionStep::Wait(code) && code@ == "ownership_unavailable"@)
+        && (detailed matches AcquisitionStep::Wait(code) && code@ == "specific"@)
+        && (reason matches AcquisitionStep::Wait(code) && code@ == "specific"@);
+    assert(exact); // checks turn_acquisition_result with turn_client::check_turn_acquisition in fenced_timeout::turn::acquisition_preserves_timeout_and_the_specific_refusal
+}
+
+pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
+    let waiting = turn_approval_wait(open, operations);
+    let registered = ApprovalWait { started_at_ms: None, resolved: false };
+    let done = ApprovalWait { started_at_ms: Some(2), resolved: true };
+    let pending = ApprovalWait { started_at_ms: Some(4), resolved: false };
+    let rows = [registered, done, pending];
+    let active = turn_approval_wait(true, &rows);
+    let single = [pending];
+    let singleton = turn_approval_wait(true, &single);
+    let closed = turn_approval_wait(false, &rows);
+    let empty = turn_approval_wait(true, &[]);
+    let prior = [registered, done];
+    let resolved = turn_approval_wait(true, &prior);
+    proof {
+        assert(turn_waiting_at(rows@, 2));
+        assert(turn_waiting_at(single@, 0));
+        assert(exists |i: int| 0 <= i < single@.len() && #[trigger] turn_waiting_at(single@, i));
+        assert(exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i));
+        assert forall |i: int| 0 <= i < prior@.len() implies !#[trigger] turn_waiting_at(prior@, i) by {
+            assert(i == 0 || i == 1);
+        }
+        if waiting {
+            let i = choose |i: int| 0 <= i < operations@.len() && #[trigger] turn_waiting_at(operations@, i);
+            assert(operations@[i].started_at_ms is Some && !operations@[i].resolved);
+            assert(exists |j: int| 0 <= j < operations@.len() && (#[trigger] operations@[j]).started_at_ms is Some
+                && !operations@[j].resolved);
+        }
+    }
+    let ghost exact = (waiting ==> open && (exists |i: int| 0 <= i < operations@.len()
+        && (#[trigger] operations@[i]).started_at_ms is Some && !operations@[i].resolved))
+        && (open && (exists |i: int| 0 <= i < operations@.len() && #[trigger] turn_waiting_at(operations@, i))
+            ==> waiting)
+        && active && singleton && !closed && !empty && !resolved;
+    assert(exact); // checks turn_approval_wait_result with turn_client::check_turn_approval_wait in fenced_timeout::turn::approval_wait_requires_an_open_turn_and_unresolved_started_work
+}
+
+pub fn check_turn_renew_schedule(observed: RenewalObservation) {
+    let step = turn_renew_schedule(observed);
+    let due = turn_renew_schedule(RenewalObservation::Wake { scheduled: 0, remaining: 0 });
+    let ready = turn_renew_schedule(RenewalObservation::Wake { scheduled: 0, remaining: 5 });
+    let tie = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 5 });
+    let sooner = turn_renew_schedule(RenewalObservation::Wake { scheduled: 3, remaining: 5 });
+    let cutoff = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 3 });
+    let elapsed = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 0 });
+    let first = turn_renew_schedule(RenewalObservation::Confirmed { failures: 0 });
+    let restored = turn_renew_schedule(RenewalObservation::Confirmed { failures: 4 });
+    let timeout = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::TimedOut });
+    let unavailable = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Unavailable });
+    let refusal = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Refused });
+    let success = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Confirmed });
+    let ghost exact = (step is SleepUntilScheduled ==> (observed matches RenewalObservation::Wake { scheduled, remaining }
+        && scheduled > 0 && scheduled <= remaining))
+        && (step matches RenewalAction::Recovered(count) ==> (observed matches RenewalObservation::Confirmed { failures }
+            && count == failures && failures > 0))
+        && due is Poll && ready is Poll && tie is SleepUntilScheduled
+        && sooner is SleepUntilScheduled && cutoff is SleepUntilCutoff && elapsed is SleepUntilCutoff
+        && first is Schedule && restored == RenewalAction::Recovered(4) && timeout is Timeout
+        && unavailable is Unavailable && refusal is Stop && success is Stop;
+    assert(exact); // checks turn_renew_schedule_result with turn_client::check_turn_renew_schedule in fenced_timeout::turn::renewal_wakes_at_the_earlier_cutoff_and_retains_failure_counts
+}
+
+pub fn check_turn_task(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) {
+    let equal = turn_task_matches(expected, proposed);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let header = TaskPart::Header {
+        task: "a", version: 1, turn: 7, verdict: "live", reason: None, history_incomplete: false,
+    };
+    let requirement = TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "a", revision: Some(2),
+    };
+    let step = TaskPart::Step { id: "a" };
+    let delivery = TaskPart::Delivery { id: "report", answer: "a", delivery: "b", verified_at: "at" };
+    let row = [header, requirement, step, delivery];
+    let same = turn_task_matches(&row, &row);
+    let absent = turn_task_matches(&[], &[]);
+    let missing = turn_task_matches(&row, &[]);
+    let different = [header, TaskPart::Requirement {
+        id: "report", required: true, kind: "document", value: "b", revision: Some(2),
+    }, step, delivery];
+    let replaced = turn_task_matches(&row, &different);
+    let reordered = [header, step, requirement, delivery];
+    let moved = turn_task_matches(&row, &reordered);
+    let changed = [header, requirement, step, TaskPart::Delivery {
+        id: "report", answer: "b", delivery: "b", verified_at: "at",
+    }];
+    let foreign = turn_task_matches(&row, &changed);
+    proof {
+        assert forall |i: int| 0 <= i < row@.len() implies #[trigger] turn_task_at(row@, row@, i) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+        assert(!turn_task_at(row@, different@, 1));
+        assert(!turn_task_at(row@, reordered@, 1));
+        assert(!turn_task_at(row@, changed@, 3));
+    }
+    let ghost exact = (equal ==> expected@.len() == proposed@.len())
+        && same && absent && !missing && !replaced && !moved && !foreign;
+    assert(exact); // checks turn_task_result with turn_client::check_turn_task in fenced_timeout::turn::task_binding_preserves_the_exact_requirements_and_delivery_evidence
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -772,3 +772,3 @@
+         ClaimAccess::Held { valid, dispatched } =>
+-            (step is Fund && valid && !dispatched) || (step is Conflict && (!valid || dispatched)),
++            (step is Fund && valid) || (step is Conflict && (!valid || dispatched)),
+         ClaimAccess::Effective { valid } => (step is Execute && valid) || (step is Conflict && !valid),

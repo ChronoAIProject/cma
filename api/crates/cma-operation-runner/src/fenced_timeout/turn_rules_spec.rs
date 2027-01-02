@@ -733,4 +733,207 @@ pub open spec fn turn_lineage_result(
         && left.branch@ == right.branch@ && left.base@ == right.base@ && turn_optional_text(left.assigned, right.assigned)
         && left.worktree_revision <= right.worktree_revision)
 }
+
+pub open spec fn turn_preparation_result<C>(
+    check: PreparationCheck<C>, step: PreparationStep<C>,
+) -> bool {
+    match check {
+        PreparationCheck::Row { queued, dispatched, lease_until, now, deadline } => {
+            let available = queued && !dispatched
+                && !(now matches Some(at) && lease_until matches Some(end) && at < end)
+                && !(now matches Some(at) && deadline matches Some(limit) && at >= limit);
+            (step is CheckAuthority && available) || (step is Stop && !available)
+        }
+        PreparationCheck::Authority { supplied, exact_revival } =>
+            (step is PrepareQueued && !supplied)
+                || (step is PrepareRevival && supplied && exact_revival)
+                || (step is Corrupt && supplied && !exact_revival),
+        PreparationCheck::Outcome { rejection } =>
+            (step is Recheck && rejection is None)
+                || (step matches PreparationStep::Reject(code) && rejection == Some(code)),
+        PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+            let fast = priority == 0 || (channel_actor && channel_source);
+            (step is Fast && fast) || (step is ReadAge && !fast)
+        }
+    }
+}
+
+pub open spec fn turn_claim_access_result(check: ClaimAccess<'_>, step: ClaimAccessStep) -> bool {
+    match check {
+        ClaimAccess::Source { allowed } => (step is ValidateLedger && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Ledger { valid } => (step is CheckAuthority && valid) || (step is Corrupt && !valid),
+        ClaimAccess::Envelope { allowed } => (step is ReadLease && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Personal { caller, owner, direct_subject, continuation } => {
+            let personal = !continuation && (owner matches TurnOwner::Person(subject) && subject@ == caller@)
+                && (direct_subject matches Some(actor) && actor@ == caller@);
+            (step is ReadLease && personal) || (step is Forbidden && !personal)
+        }
+        ClaimAccess::Lease { present } => (step is CheckLease && present) || (step is Conflict && !present),
+        ClaimAccess::Held { valid, dispatched } =>
+            (step is Fund && valid && !dispatched) || (step is Conflict && (!valid || dispatched)),
+        ClaimAccess::Effective { valid } => (step is Execute && valid) || (step is Conflict && !valid),
+    }
+}
+
+pub open spec fn turn_interrupt_gate_result(check: InterruptCheck, step: InterruptStep) -> bool {
+    match check {
+        InterruptCheck::Status { mode, turn } => {
+            let active = turn matches Some(sequence) && sequence > 0;
+            (step is StatusConflict && mode is Other)
+                || (step is NoActiveTurn && !(mode is Other) && !active)
+                || (step is RequestProof && !(mode is Other) && active)
+        }
+        InterruptCheck::First { delivery } => {
+            let blocked = delivery matches Some(state)
+                && (state is Queued || state is DispatchFenced || state is RecoveryRequired);
+            (step is FirstReserved && blocked) || (step is CheckOperation && !blocked)
+        }
+        InterruptCheck::Operation { installing, dispatch } => {
+            let fenced = dispatch matches Some((state, _)) && state is DispatchFenced;
+            let recovery = dispatch matches Some((state, _)) && state is RecoveryRequired;
+            (step is StatusConflict && installing)
+                || (!installing && ((step matches InterruptStep::InProgress(seq) && fenced && seq == dispatch.unwrap().1)
+                    || (step matches InterruptStep::RecoveryRequired(seq) && recovery && seq == dispatch.unwrap().1)
+                    || (step is CheckParent && !fenced && !recovery)))
+        }
+    }
+}
+
+pub open spec fn turn_memory_bind_result(check: MemoryBind, step: MemoryBindStep) -> bool {
+    match check {
+        MemoryBind::Start { claim } => (step is ReadCustody && claim) || (step is Done && !claim),
+        MemoryBind::Custody { lane, agent } =>
+            (step is ReadPolicy && lane && agent) || (step is Conflict && (!lane || !agent)),
+        MemoryBind::Policy { execution, policy } =>
+            (step is ValidateExecution && execution)
+                || (step is ReadPersonal && !execution && policy)
+                || (step is ReadCommand && !execution && !policy),
+        MemoryBind::Personal { sandbox, personal } =>
+            (step is Conflict && (!sandbox || (personal matches Some(owner) && !owner)))
+                || (step is Corrupt && sandbox && personal is None)
+                || (step is ReadCommand && sandbox && (personal matches Some(owner) && owner)),
+        MemoryBind::Parent { continuation, retained } =>
+            (step is Bind && !continuation)
+                || (step is ValidateParent && continuation && retained)
+                || (step is Conflict && continuation && !retained),
+        MemoryBind::Bound { execution } => (step is Audit && execution) || (step is Done && !execution),
+    }
+}
+
+pub open spec fn turn_reconcile_hint_result(
+    observed: Option<ReconcileHint<'_>>, step: ReconcileHintStep,
+) -> bool {
+    let current = observed matches Some(row) && !row.terminal && !row.failure && row.cursor == row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.generation == Some(row.dispatched_generation)
+        && (!row.message || row.active_turn == Some(row.dispatched_turn))
+        && (!(row.delivery is WriteConfirmed || row.delivery is ExecutionObserved) || !row.leased);
+    let streaming = observed matches Some(row) && row.ordinary_append && row.in_progress && !row.leased
+        && !row.failure && row.delivery is ExecutionObserved && row.cursor < row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.working
+        && row.generation == Some(row.dispatched_generation) && row.active_turn == Some(row.dispatched_turn);
+    (step is Current && current) || (step is Streaming && streaming)
+        || (step is Read && !current && !streaming)
+}
+
+pub open spec fn turn_ownership_result(check: OwnershipCheck, step: OwnershipStep) -> bool {
+    match check {
+        OwnershipCheck::Scope { configured, needs_agent } =>
+            (step is Acquire && configured && needs_agent)
+                || (step is Ledger && (!configured || !needs_agent)),
+        OwnershipCheck::Prompt { owned, message, can_start } => {
+            let prompt = owned && message;
+            (step is CheckPrompt && prompt && can_start is None)
+                || (step is Cooldown && prompt && (can_start matches Some(open) && !open))
+                || (step is Ready && (!prompt || (can_start matches Some(open) && open)))
+        }
+        OwnershipCheck::Reconcile { stale, configured, continuation } => {
+            let retry = stale && configured && continuation;
+            (step is RetryOwned && retry) || (step is UseResult && !retry)
+        }
+        OwnershipCheck::Readback { missing, terminal } =>
+            (step is Stop && (missing || terminal)) || (step is Pace && !missing && !terminal),
+        OwnershipCheck::Refusal { available } => (step is Write && available) || (step is Wait && !available),
+    }
+}
+
+pub open spec fn turn_reconcile_head_result(
+    working: bool, external_wait: Option<bool>, open: bool,
+) -> bool {
+    open <==> working && (external_wait is None || (external_wait matches Some(waiting) && !waiting))
+}
+
+pub open spec fn turn_acquisition_result(
+    reply: AcquisitionReply, refusal: Option<&'static str>, step: AcquisitionStep,
+) -> bool {
+    let default = step matches AcquisitionStep::Wait(reason)
+        && ((reply is Missing && reason@ == "no_local_owner"@)
+            || (reply is Stale && reason@ == "stale_authority"@)
+            || (reply is Incompatible && reason@ == "incompatible_protocol"@)
+            || (reply is Invalid && reason@ == "invalid_ownership_record"@)
+            || (reply is Unavailable && reason@ == "ownership_unavailable"@));
+    (reply is Granted && step is Owned)
+        || (reply is TimedOut && (step matches AcquisitionStep::Wait(reason)
+            && reason@ == "ownership_timeout"@))
+        || (!(reply is Granted || reply is TimedOut)
+            && ((refusal is None && default)
+                || (refusal matches Some(code) && step matches AcquisitionStep::Wait(reason)
+                    && code@ == reason@)))
+}
+
+pub open spec fn turn_waiting_at(rows: Seq<ApprovalWait>, index: int) -> bool {
+    rows[index].started_at_ms is Some && !rows[index].resolved
+}
+
+pub open spec fn turn_approval_wait_result(
+    open: bool, rows: &[ApprovalWait], waiting: bool,
+) -> bool {
+    let pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i);
+    waiting <==> open && pending
+}
+
+pub open spec fn turn_renew_schedule_result(observed: RenewalObservation, step: RenewalAction) -> bool {
+    match observed {
+        RenewalObservation::Wake { scheduled, remaining } =>
+            (step is Poll && scheduled == 0)
+                || (step is SleepUntilScheduled && 0 < scheduled && scheduled <= remaining)
+                || (step is SleepUntilCutoff && 0 < scheduled && remaining < scheduled),
+        RenewalObservation::Confirmed { failures } =>
+            (step is Schedule && failures == 0)
+                || (step matches RenewalAction::Recovered(count) && failures > 0 && count == failures),
+        RenewalObservation::Transient { reply } =>
+            (step is Timeout && reply is TimedOut)
+                || (step is Unavailable && reply is Unavailable)
+                || (step is Stop && (reply is Confirmed || reply is Refused)),
+    }
+}
+
+pub open spec fn turn_task_at(
+    expected: Seq<TaskPart<'_>>, proposed: Seq<TaskPart<'_>>, index: int,
+) -> bool {
+    let left = expected[index];
+    let right = proposed[index];
+    match left {
+        TaskPart::Header { task, version, turn, verdict, reason, history_incomplete } =>
+            right matches TaskPart::Header { task: other, version: observed_version, turn: observed_turn,
+                verdict: observed_verdict, reason: observed_reason, history_incomplete: incomplete }
+            && task@ == other@ && version == observed_version && turn == observed_turn
+            && verdict@ == observed_verdict@ && reason == observed_reason && history_incomplete == incomplete,
+        TaskPart::Requirement { id, required, kind, value, revision } =>
+            right matches TaskPart::Requirement { id: other, required: observed_required, kind: observed_kind,
+                value: observed_value, revision: observed_revision }
+            && id@ == other@ && required == observed_required && kind@ == observed_kind@
+            && value@ == observed_value@ && revision == observed_revision,
+        TaskPart::Step { id } => right matches TaskPart::Step { id: other } && id@ == other@,
+        TaskPart::Delivery { id, answer, delivery, verified_at } =>
+            right matches TaskPart::Delivery { id: other, answer: observed_answer, delivery: observed_delivery,
+                verified_at: observed_at }
+            && id@ == other@ && answer@ == observed_answer@ && delivery@ == observed_delivery@
+            && verified_at@ == observed_at@,
+    }
+}
+
+pub open spec fn turn_task_result(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>], equal: bool) -> bool {
+    equal <==> expected@.len() == proposed@.len()
+        && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i))
+}
 }
