@@ -32,6 +32,12 @@ mod delete_agent_client;
 
 #[path = "turn_client.rs"]
 mod turn_client;
+#[path = "turn_delivery_client.rs"]
+mod turn_delivery_client;
+#[path = "turn_delivery_recovery_client.rs"]
+mod turn_delivery_recovery_client;
+#[path = "turn_delivery_publication_client.rs"]
+mod turn_delivery_publication_client;
 
 #[path = "create_terminal_store_client.rs"]
 mod create_terminal_store_client;

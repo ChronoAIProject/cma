@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_publication.rs
++++ b/src/fenced_timeout/turn_delivery_publication.rs
+@@ -117,3 +117,3 @@
+     use TurnTriggerState::*;
+-    !matches!(
++    matches!(
+         (previous, current),

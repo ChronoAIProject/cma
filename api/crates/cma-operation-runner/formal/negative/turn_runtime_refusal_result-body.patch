@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery.rs
++++ b/src/fenced_timeout/turn_delivery_recovery.rs
+@@ -32,3 +32,3 @@
+     match observation {
+-        TurnRuntimeRefusal::BeforeFunding { funded: true } => TurnRuntimeRefusalStep::ReadFunding,
++        TurnRuntimeRefusal::BeforeFunding { funded: true } => TurnRuntimeRefusalStep::PreWrite,
+         TurnRuntimeRefusal::FundedReadback(TurnRuntimeWrite::Confirmed) => {

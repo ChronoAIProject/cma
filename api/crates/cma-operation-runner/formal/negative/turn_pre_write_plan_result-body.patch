@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery.rs
++++ b/src/fenced_timeout/turn_delivery_recovery.rs
+@@ -84,3 +84,3 @@
+         TurnRollbackKind::NewTurn
+-            if matches!(status, AgentStatus::Working) && active == Some(turn) =>
++            if matches!(status, AgentStatus::Working) =>
+         {

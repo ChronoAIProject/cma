@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -333,3 +333,3 @@
+         status,
+-        cma_sandbox_domain::status::AgentStatus::WaitingApproval
++        cma_sandbox_domain::status::AgentStatus::Working
+     )

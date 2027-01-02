@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -87,3 +87,3 @@
+         Err(TurnDeliveryRefusal::Write) => write is ConfirmWrite && !confirmation,
+-        Err(TurnDeliveryRefusal::Execution) => write is ObserveExecution && !execution,
++        Err(TurnDeliveryRefusal::Execution) => write is ObserveExecution,
+         Err(TurnDeliveryRefusal::State) => failed_write && !(state is Fenced),
