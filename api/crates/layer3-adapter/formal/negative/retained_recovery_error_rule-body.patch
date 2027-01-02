@@ -1,7 +1,7 @@
 --- a/src/hosted/retained_output_identity.rs
 +++ b/src/hosted/retained_output_identity.rs
-@@ -117,3 +117,3 @@
-     if operation_identity_conflict {
--        identity_conflict
-+        unavailable
-     } else {
+@@ -149,3 +149,3 @@
+ ) -> E {
+-    if matches!(failure, RetainedFailure::OperationIdentityConflict) {
++    if matches!(failure, RetainedFailure::OperationIdentityConflict | RetainedFailure::StaleFence) {
+         identity_conflict

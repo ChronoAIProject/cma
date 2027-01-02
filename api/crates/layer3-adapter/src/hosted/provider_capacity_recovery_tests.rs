@@ -123,13 +123,21 @@ async fn retained_failure_prevents_input_reattachment() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let _process_budget = process_budget_lock().await;
-    for (approval, expected, should_read) in [
+    let unavailable = AdapterError::Unavailable("checkpoint read failed".into());
+    for (approval, checkpoint_error, expected, should_read) in [
         (
             Some("pending".to_owned()),
+            unavailable.clone(),
             CapacityRecoveryError::IdentityConflict,
             false,
         ),
-        (None, CapacityRecoveryError::Unavailable, true),
+        (None, unavailable, CapacityRecoveryError::Unavailable, true),
+        (
+            None,
+            AdapterError::StaleFence { current_fence: 9 },
+            CapacityRecoveryError::Unavailable,
+            true,
+        ),
     ] {
         let pause = Arc::new(Pause {
             stage: 2,
@@ -144,7 +152,8 @@ async fn retained_failure_prevents_input_reattachment() {
             approval,
             move || {
                 checkpoint_read.store(true, Ordering::SeqCst);
-                async { Err(AdapterError::Unavailable("checkpoint read failed".into())) }
+                let error = checkpoint_error.clone();
+                async move { Err(error) }
             },
         ));
         let request = request(None);

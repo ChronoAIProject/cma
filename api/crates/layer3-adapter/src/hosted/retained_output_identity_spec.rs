@@ -51,9 +51,9 @@ pub open spec fn retained_ready_rule(
 }
 
 pub open spec fn retained_recovery_error_rule<E>(
-    operation_identity_conflict: bool, identity_conflict: E, unavailable: E, result: E,
+    failure: RetainedFailure, identity_conflict: E, unavailable: E, result: E,
 ) -> bool {
-    &&& (operation_identity_conflict ==> result == identity_conflict)
-    &&& (!operation_identity_conflict ==> result == unavailable)
+    &&& (failure is OperationIdentityConflict ==> result == identity_conflict)
+    &&& (!(failure is OperationIdentityConflict) ==> result == unavailable)
 }
 }

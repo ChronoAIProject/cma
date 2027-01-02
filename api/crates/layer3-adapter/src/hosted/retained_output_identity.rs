@@ -105,16 +105,49 @@ pub fn retained_ready_matches(
         }
 }
 
+/// The original adapter failure variant, without its diagnostic payload.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedFailure {
+    PromptNotWritten,
+    InputAuthorityUnavailable,
+    Unavailable,
+    DesktopStarting,
+    DesktopFailed,
+    NativeClaimNotReady,
+    Rejected,
+    InitializeWorkspaceDiscarded,
+    AdmittedSandboxSpecDrift,
+    NativePoolConfigurationDrift,
+    NativePoolBindingUidMismatch,
+    NativePoolTargetWatermarkDrift,
+    NativePoolTargetSuperseded,
+    NativePoolDrainUnrecordedClaim,
+    NativePoolDrainAttachedMember,
+    NativePoolDefinitionAbsent,
+    AccessRevoked,
+    StaleFence,
+    SkillUpgradeRefused,
+    OperationIdentityConflict,
+    RuntimeLedgerHold,
+    RuntimeStartupHold,
+    AtCapacity,
+    TransactionCleanupCapacityExhausted,
+    RuntimeCapacity,
+    Unsupported,
+    RuntimeContractMismatch,
+    RuntimeTargetStartupExited,
+}
+
 /// Rule — Only an operation identity conflict survives a failed retained-output check.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures retained_recovery_error_rule(operation_identity_conflict, identity_conflict, unavailable, result)
+    ensures retained_recovery_error_rule(failure, identity_conflict, unavailable, result)
 ))]
 pub fn retained_recovery_error<E>(
-    operation_identity_conflict: bool,
+    failure: RetainedFailure,
     identity_conflict: E,
     unavailable: E,
 ) -> E {
-    if operation_identity_conflict {
+    if matches!(failure, RetainedFailure::OperationIdentityConflict) {
         identity_conflict
     } else {
         unavailable
