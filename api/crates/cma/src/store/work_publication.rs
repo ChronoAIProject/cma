@@ -89,9 +89,9 @@ pub(super) fn is_scoped() -> bool {
 /// the identical `sandboxes` predicate that `fence_transaction` enforces so a
 /// single-`bulk_write` transaction can fold `$inc: { work_publication_fence: 1 }`
 /// into its `sandboxes` write without paying two extra RTTs.
-pub(super) fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
+pub(super) fn folded_sandbox_fence(sandbox_id: &str) -> Result<Option<Document>, SandboxStoreError> {
     if !is_scoped() {
-        return None;
+        return Ok(None);
     }
     publication::folded_sandbox_fence(sandbox_id)
 }

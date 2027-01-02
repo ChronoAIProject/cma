@@ -452,3 +452,46 @@ async fn ordinary_credential_gate_refuses_channel_and_missing_rows() {
         ));
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn ordinary_credential_gate_reports_a_malformed_row() {
+    use super::sandbox_maintenance::mongo_integration_tests::{active_sandbox, database};
+    use crate::sandbox::{legacy_credentials::SandboxCredentialProvenance, CredentialError};
+    use cma_core_store::legacy_sandbox::OrdinarySandboxReadError;
+
+    let (client, name, store) = database().await;
+    let id = SandboxId("sbx_unreadable_credentials".into());
+    let missing = store.require_ordinary(&id).await;
+    let mut malformed = sandbox_document(&active_sandbox(id.as_str()), 0).unwrap();
+    assert!(read_sandbox(&malformed).is_ok());
+    malformed.insert("record", 17_i32);
+    let decode_error = read_sandbox(&malformed).unwrap_err();
+    store.sandboxes.insert_one(malformed).await.unwrap();
+    let failed_decode = store.require_ordinary(&id).await;
+
+    client.database(&name).drop().await.unwrap();
+    client.shutdown().immediate(true).await;
+    let failed_read = store
+        .core()
+        .ordinary_sandbox_credentials(&id, |_| panic!("must not decode after a read error"))
+        .await;
+    let read_reason = match failed_read {
+        Err(OrdinarySandboxReadError::Read(error)) => error.to_string(),
+        other => panic!("expected a driver error, found {other:?}"),
+    };
+    assert_eq!(
+        store.require_ordinary(&id).await,
+        Err(CredentialError::Unavailable(read_reason))
+    );
+    assert_eq!(
+        missing,
+        Err(CredentialError::Unavailable(
+            "credential effects require the original Sandbox allocation and renewable human authority".into()
+        ))
+    );
+    assert_eq!(
+        failed_decode,
+        Err(CredentialError::Unavailable(decode_error.to_string()))
+    );
+}

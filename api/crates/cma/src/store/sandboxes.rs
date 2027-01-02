@@ -115,7 +115,8 @@ impl SandboxCredentialProvenance for MongoSandboxStore {
         let ordinary = self
             .core()
             .ordinary_sandbox_credentials(sandbox_id, read_sandbox)
-            .await;
+            .await
+            .map_err(|error| CredentialError::Unavailable(error.to_string()))?;
         cma_core_store::legacy_sandbox::rules::require_ordinary_credentials(ordinary)
             .map_err(|reason| CredentialError::Unavailable(reason.into()))
     }

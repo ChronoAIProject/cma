@@ -86,7 +86,7 @@ impl MongoWarmPoolV2Store {
         self.try_fast_guard_claim_inner(params, || {
             let (mut predicate, mut mutation) =
                 claim_guard_sandbox_predicate_and_update(owner_id, fence, guard_record)?;
-            let folded = fold_work_fence(ctx.sandbox_id.as_str(), &mut predicate, &mut mutation);
+            let folded = fold_work_fence(ctx.sandbox_id.as_str(), &mut predicate, &mut mutation)?;
             let filter = lifecycle_admission_filter(
                 ctx.sandbox_id.as_str(),
                 Some(ctx.lease.op_fence),
@@ -241,7 +241,7 @@ impl MongoWarmPoolV2Store {
                 sandbox_ctx.sandbox_id.as_str(),
                 &mut predicate,
                 &mut mutation,
-            );
+            )?;
             let sandbox_filter = lifecycle_admission_filter(
                 sandbox_ctx.sandbox_id.as_str(),
                 Some(sandbox_ctx.lease.op_fence),
@@ -340,14 +340,20 @@ impl MongoWarmPoolV2Store {
     }
 }
 
-fn fold_work_fence(sandbox_id: &str, predicate: &mut Document, mutation: &mut Document) -> bool {
-    let Some(work_fence) = crate::store::work_publication::folded_sandbox_fence(sandbox_id) else {
-        return false;
+fn fold_work_fence(
+    sandbox_id: &str,
+    predicate: &mut Document,
+    mutation: &mut Document,
+) -> Result<bool, WarmPoolV2StoreError> {
+    let work_fence = crate::store::work_publication::folded_sandbox_fence(sandbox_id)
+        .map_err(mongodb::error::Error::custom)?;
+    let Some(work_fence) = work_fence else {
+        return Ok(false);
     };
     let prev = std::mem::take(predicate);
     *predicate = doc! { "$and": [prev, work_fence] };
     mutation.insert("$inc", doc! { "work_publication_fence": 1_i64 });
-    true
+    Ok(true)
 }
 
 fn is_valid_nonempty(value: &str) -> bool {

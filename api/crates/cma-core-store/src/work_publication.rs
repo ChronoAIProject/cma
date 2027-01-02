@@ -333,18 +333,17 @@ pub fn renewal_parent_is_covered(claimed: &Workspace) -> Result<bool, SandboxSto
 /// the identical `sandboxes` predicate that `fence_transaction` enforces so a
 /// single-`bulk_write` transaction can fold `$inc: { work_publication_fence: 1 }`
 /// into its `sandboxes` write without paying two extra RTTs.
-// formal: core — Give the fence condition that one Sandbox write can carry itself. | BSON Document and work authority chain | Give nothing when a claim has ended or cannot be rendered. | work_publication::rules::sandbox_write_carries_the_fence
-pub fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
-    let chain = WorkAuthority::current().ok()?;
-    let row = match chain.first()?.claimed() {
-        ClaimedWork::Sandbox(row) => row,
-        ClaimedWork::Workspace(_) => return None,
+// formal: core — Give the fence condition that one Sandbox write can carry itself. | BSON Document and work authority chain | An absent or unrelated claim gives no selector. An ended claim or a claim that cannot be rendered forwards its error. | work_publication::rules::sandbox_write_carries_the_fence
+pub fn folded_sandbox_fence(sandbox_id: &str) -> Result<Option<Document>, SandboxStoreError> {
+    let chain = WorkAuthority::current()?;
+    let Some(ClaimedWork::Sandbox(row)) = chain.first().map(WorkAuthority::claimed) else {
+        return Ok(None);
     };
     let claim = ClaimedRow::Sandbox(row.id.as_str());
     if !sandbox_write_carries_the_fence(chain.len(), Some(claim), sandbox_id) {
-        return None;
+        return Ok(None);
     }
-    Some(fence_condition(sandbox_claim(row).ok()?))
+    Ok(Some(fence_condition(sandbox_claim(row)?)))
 }
 
 // formal: core — Select the claimed row with an accepted version while its publication fence can advance. | BSON Document | Use the same fence terms as the renewal of a parent. | work_lease_parent::rules::next_fence_step

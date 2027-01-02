@@ -9,6 +9,14 @@ use crate::{channel_storage_retention, CoreStore};
 
 pub mod rules;
 
+#[derive(Debug, thiserror::Error)]
+pub enum OrdinarySandboxReadError {
+    #[error(transparent)]
+    Read(#[from] mongodb::error::Error),
+    #[error(transparent)]
+    Decode(#[from] SandboxStoreError),
+}
+
 // formal: core — Read the exact credential keys, including present null values. | legacy_sandbox::rules::ordinary
 pub fn ordinary_credential_row(
     requested: &SandboxId,
@@ -33,24 +41,22 @@ pub fn ordinary_sandbox_filter(sandbox_id: &SandboxId) -> Document {
 }
 
 impl CoreStore {
-    // formal: core — Apply the proved row read, decode, credential identity and Channel retention gates in their original order. Each refusal returns at once, so no two answers are joined. | legacy_sandbox::rules::ordinary_observed_row
+    // formal: core — Read the original Sandbox and apply the credential identity and Channel retention gates in order. | MongoDB and Sandbox decoder | An absent row denies eligibility. Driver and decoder failures return their original errors before any retention read. | legacy_sandbox::rules::ordinary
     pub async fn ordinary_sandbox_credentials(
         &self,
         sandbox_id: &SandboxId,
         decode: impl FnOnce(&Document) -> Result<Sandbox, SandboxStoreError> + Send,
-    ) -> bool {
+    ) -> Result<bool, OrdinarySandboxReadError> {
         let observed = self
             .sandboxes()
             .find_one(ordinary_sandbox_filter(sandbox_id))
-            .await;
-        let Some(document) = rules::ordinary_observed_row(observed) else {
-            return false;
+            .await?;
+        let Some(document) = observed else {
+            return Ok(false);
         };
-        let Some(sandbox) = rules::ordinary_decoded_row(decode(&document)) else {
-            return false;
-        };
+        let sandbox = decode(&document)?;
         if !ordinary_credential_row(sandbox_id, &sandbox.id, &document) {
-            return false;
+            return Ok(false);
         }
         // Retained Channel evidence can require the original authority even
         // when the Sandbox row has none of the credential markers.
@@ -61,6 +67,6 @@ impl CoreStore {
             None,
         )
         .await;
-        rules::ordinary_retention_result(&retention)
+        Ok(rules::ordinary_retention_result(&retention))
     }
 }
