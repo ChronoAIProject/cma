@@ -27,6 +27,25 @@ pub fn claim_keeps_the_original_deadline_and_effect_fence(
     assert(stale is Hold && foreign is Hold && (renewed matches DeleteLeaseWrite::Replace(next) && lease_facts(&next).2 == 1 && lease_facts(&next).6 == 45_100) && (replaced matches DeleteLeaseWrite::Replace(next) && lease_facts(&next).2 == 2 && lease_facts(&next).3 == Some(1u64) && lease_facts(&next).4 == "other"@ && lease_facts(&next).6 == 45_100)); // checks agent_delete_lease_write_rule with delete_settlement_client::claim_keeps_the_original_deadline_and_effect_fence in delete_settlement_rules::claim_keeps_the_original_deadline_and_effect_fence
 }
 
+pub fn memory_delete_refuses_sequence_before_custody_and_lease_equality(lease: &ActiveOpLease)
+    requires
+        lease_facts(lease) == ("delete"@, MajorOpKind::DeleteAgent, 6u64, None,
+            "worker"@, 5_000i64, 45_000i64, cma_sandbox_domain::OpExecPhase::Executing),
+{
+    let lineage = DeleteMemoryLineage { agent: Some("agent"), worktree: "tree", workspace: "ws", sandbox: "sandbox", owner: "owner" };
+    let custody = DeleteMemoryCustody {
+        recorded_seq: 7, actual_seq: 7, appended: Some(4), updated: Some(4), status: AgentStatus::Deleting,
+        revision: 4, expected_revision: 4, fence: 6, recorded_fence: 6, holder: "worker",
+        expected: lineage, worktree: lineage, worktree_revision: 3, lease: Some(lease),
+    };
+    let accepted = delete_memory_custody(custody);
+    let equality = delete_memory_custody(DeleteMemoryCustody { appended: Some(5), ..custody });
+    let stale = delete_memory_custody(DeleteMemoryCustody { actual_seq: 8, appended: None, ..custody });
+    let wrong_owner = delete_memory_custody(DeleteMemoryCustody { worktree: DeleteMemoryLineage { owner: "other", ..lineage }, ..custody });
+    let empty = delete_memory_custody(DeleteMemoryCustody { lease: None, ..custody });
+    assert(accepted == Ok(lease) && equality == Err(DeleteMemoryRefusal::Conflict) && stale == Err(DeleteMemoryRefusal::Sequence) && wrong_owner == Err(DeleteMemoryRefusal::Conflict) && empty == Err(DeleteMemoryRefusal::Conflict)); // checks agent_delete_memory_custody_rule with delete_settlement_client::memory_delete_refuses_sequence_before_custody_and_lease_equality in delete_settlement_rules::memory_delete_refuses_sequence_before_custody_and_lease_equality
+}
+
 pub fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
     let receipt = DeleteMemoryReceipt { authority_fence: 6, slot: "agt", operation: "original", active_turn: None };
     let allowed = delete_memory_receipt(receipt, 6, "agt", "original");

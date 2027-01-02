@@ -1,6 +1,9 @@
 //! Apply the Delete claim to its original lease and validate memory publication.
 
-use cma_sandbox_domain::{lease::ActiveOpLease, status::AgentStatus};
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    status::AgentStatus,
+};
 
 use super::delete_agent_rules::{DeleteClaimStore, DeleteCustodyAction, delete_claim_custody};
 
@@ -49,6 +52,89 @@ pub fn delete_lease_write<'a>(
     match replacement {
         Some(lease) => DeleteLeaseWrite::Replace(lease),
         None => DeleteLeaseWrite::Hold,
+    }
+}
+
+/// Agent and Worktree identities read under the same memory lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteMemoryLineage<'a> {
+    pub agent: Option<&'a str>,
+    pub worktree: &'a str,
+    pub workspace: &'a str,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+}
+
+/// The persisted Agent state and the mutation's requested custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteMemoryCustody<'a> {
+    pub recorded_seq: u64,
+    pub actual_seq: u64,
+    pub appended: Option<u64>,
+    pub updated: Option<u64>,
+    pub status: AgentStatus,
+    pub revision: u64,
+    pub expected_revision: u64,
+    pub fence: u64,
+    pub recorded_fence: u64,
+    pub holder: &'a str,
+    pub expected: DeleteMemoryLineage<'a>,
+    pub worktree: DeleteMemoryLineage<'a>,
+    pub worktree_revision: u64,
+    pub lease: Option<&'a ActiveOpLease>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeleteMemoryRefusal {
+    Sequence,
+    Conflict,
+}
+
+// Rule — Refuse a mismatched log tail first. Accept only the persisted executing Delete lease for the same Agent, Worktree, owner and current fence at the publication time; lease end is exclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(lease => ensures agent_delete_memory_custody_rule(custody, lease)))]
+pub fn delete_memory_custody(
+    custody: DeleteMemoryCustody<'_>,
+) -> Result<&ActiveOpLease, DeleteMemoryRefusal> {
+    if custody.recorded_seq != custody.actual_seq {
+        return Err(DeleteMemoryRefusal::Sequence);
+    }
+    let Some(at) = custody.appended else {
+        return Err(DeleteMemoryRefusal::Conflict);
+    };
+    if at > (i64::MAX / 1_000) as u64 {
+        return Err(DeleteMemoryRefusal::Conflict);
+    }
+    if !matches!(custody.status, AgentStatus::Deleting)
+        || custody.revision != custody.expected_revision
+        || !matches!(custody.updated, Some(updated) if updated <= at)
+        || custody.fence == 0
+        || custody.recorded_fence != custody.fence
+        || custody.worktree_revision == 0
+        || custody.worktree.worktree != custody.expected.worktree
+        || custody.worktree.workspace != custody.expected.workspace
+        || custody.worktree.sandbox != custody.expected.sandbox
+        || custody.worktree.owner != custody.expected.owner
+        || !matches!((custody.worktree.agent, custody.expected.agent),
+            (Some(observed), Some(expected)) if observed == expected)
+    {
+        return Err(DeleteMemoryRefusal::Conflict);
+    }
+    let Some(lease) = custody.lease else {
+        return Err(DeleteMemoryRefusal::Conflict);
+    };
+    let observed = lease.observe();
+    if matches!(observed.kind, MajorOpKind::DeleteAgent)
+        && matches!(observed.phase, OpExecPhase::Executing)
+        && observed.fence == custody.fence
+        && observed.owner == custody.holder
+        && at as i64 * 1_000 < observed.until_ms
+    {
+        Ok(lease)
+    } else {
+        Err(DeleteMemoryRefusal::Conflict)
     }
 }
 

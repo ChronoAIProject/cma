@@ -35,6 +35,36 @@ pub open spec fn agent_delete_lease_write_rule(
     }
 }
 
+pub open spec fn agent_delete_memory_custody_rule(
+    custody: DeleteMemoryCustody<'_>, result: Result<&ActiveOpLease, DeleteMemoryRefusal>,
+) -> bool {
+    let exact_lineage = custody.worktree_revision > 0
+        && custody.worktree.worktree@ == custody.expected.worktree@
+        && custody.worktree.workspace@ == custody.expected.workspace@
+        && custody.worktree.sandbox@ == custody.expected.sandbox@
+        && custody.worktree.owner@ == custody.expected.owner@
+        && (custody.worktree.agent matches Some(agent)
+            && custody.expected.agent matches Some(expected) && agent@ == expected@);
+    let custody_matches = custody.status is Deleting && custody.revision == custody.expected_revision
+        && custody.fence > 0 && custody.fence == custody.recorded_fence && exact_lineage;
+    if custody.actual_seq != custody.recorded_seq {
+        result == Err(DeleteMemoryRefusal::Sequence)
+    } else if custody_matches && (custody.appended matches Some(at)
+        && custody.updated matches Some(updated) && updated <= at
+        && at as int * 1_000 <= i64::MAX
+        && custody.lease matches Some(lease)
+        && {
+            let fields = lease_facts(lease);
+            fields.1 is DeleteAgent && fields.7 is Executing
+                && fields.2 == custody.fence && fields.4 == custody.holder@
+                && at as int * 1_000 < fields.5 as int
+        }) {
+        result matches Ok(lease) && custody.lease == Some(lease)
+    } else {
+        result == Err(DeleteMemoryRefusal::Conflict)
+    }
+}
+
 pub open spec fn agent_delete_memory_receipt_rule(
     receipt: DeleteMemoryReceipt<'_>, fence: u64, slot: &str, operation: &str, allowed: bool,
 ) -> bool {

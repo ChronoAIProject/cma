@@ -53,6 +53,138 @@ fn claim_keeps_the_original_deadline_and_effect_fence() {
 }
 
 #[test]
+fn memory_delete_refuses_sequence_before_custody_and_lease_equality() {
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "delete".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.op_fence = 6;
+    let lineage = DeleteMemoryLineage {
+        agent: Some("agent"),
+        worktree: "tree",
+        workspace: "ws",
+        sandbox: "sandbox",
+        owner: "owner",
+    };
+    let custody = DeleteMemoryCustody {
+        recorded_seq: 7,
+        actual_seq: 7,
+        appended: Some(4),
+        updated: Some(4),
+        status: AgentStatus::Deleting,
+        revision: 4,
+        expected_revision: 4,
+        fence: 6,
+        recorded_fence: 6,
+        holder: "worker",
+        expected: lineage,
+        worktree: lineage,
+        worktree_revision: 3,
+        lease: Some(&lease),
+    };
+    assert_eq!(delete_memory_custody(custody), Ok(&lease));
+    assert_eq!(
+        delete_memory_custody(DeleteMemoryCustody {
+            actual_seq: 8,
+            appended: None,
+            ..custody
+        }),
+        Err(DeleteMemoryRefusal::Sequence),
+    );
+    for refused in [
+        DeleteMemoryCustody {
+            appended: None,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            appended: Some(5),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            appended: Some(u64::MAX),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            updated: Some(5),
+            ..custody
+        },
+        DeleteMemoryCustody {
+            status: AgentStatus::Deleted,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            revision: 3,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            fence: 0,
+            recorded_fence: 0,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            recorded_fence: 5,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            holder: "foreign",
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree_revision: 0,
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                agent: None,
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                worktree: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                workspace: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                sandbox: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            worktree: DeleteMemoryLineage {
+                owner: "foreign",
+                ..lineage
+            },
+            ..custody
+        },
+        DeleteMemoryCustody {
+            lease: None,
+            ..custody
+        },
+    ] {
+        assert_eq!(
+            delete_memory_custody(refused),
+            Err(DeleteMemoryRefusal::Conflict)
+        );
+    }
+}
+
+#[test]
 fn memory_purge_receipt_requires_the_exact_slot_key_and_fence() {
     for (authority_fence, slot, operation, active_turn, expected) in [
         (6, "agt", "original", None, true),
