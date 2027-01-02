@@ -374,6 +374,14 @@ async fn held_proof_expires_without_renewal_and_cannot_adopt_changed_command() {
 #[tokio::test(start_paused = true)]
 async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
     let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let mut workspace = store.get_workspace(&agent.workspace_id).await.unwrap().unwrap();
+    let revision = workspace.revision;
+    workspace.revision += 1;
+    store.save_workspace(revision, workspace).await.unwrap();
+    let mut worktree = store.get_worktree(&agent.worktree_id).await.unwrap().unwrap();
+    let revision = worktree.revision;
+    worktree.revision += 1;
+    store.save_worktree(revision, worktree).await.unwrap();
     grant(&store, ShareMode::OrgRoles).await;
     let command = claim(&store, &agent, "admin").await;
     let authority = access
@@ -396,9 +404,16 @@ async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
     advanced.lineage.worktree.as_mut().unwrap().revision += 1;
     fence.validate_snapshot(&advanced).unwrap();
 
+    let expect_conflict = |changed: &ResourceAccessSnapshot| {
+        changed.scope(&fence.target()).unwrap();
+        assert!(matches!(
+            fence.validate_snapshot(changed),
+            Err(ResourceAccessError::Store(ResourceAccessStoreError::Conflict))
+        ));
+    };
     let mut changed = snapshot.clone();
     changed.lineage.worktree.as_mut().unwrap().base_commit.push('x');
-    assert!(fence.validate_snapshot(&changed).is_err());
+    expect_conflict(&changed);
     let mut changed = snapshot.clone();
     changed
         .lineage
@@ -409,19 +424,19 @@ async fn execution_fence_rejects_changed_ancestry_and_regressing_revisions() {
         .content
         .system_prompt
         .push('x');
-    assert!(fence.validate_snapshot(&changed).is_err());
+    expect_conflict(&changed);
     let mut changed = snapshot.clone();
     changed.lineage.workspace.as_mut().unwrap().created_at = "2025-01-01T00:00:00Z".into();
-    assert!(fence.validate_snapshot(&changed).is_err());
+    expect_conflict(&changed);
     let mut changed = snapshot.clone();
-    changed.lineage.worktree.as_mut().unwrap().revision = 0;
-    assert!(fence.validate_snapshot(&changed).is_err());
+    changed.lineage.worktree.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
     let mut changed = snapshot.clone();
-    changed.lineage.agent.as_mut().unwrap().revision = 0;
-    assert!(fence.validate_snapshot(&changed).is_err());
+    changed.lineage.agent.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
     let mut changed = snapshot.clone();
-    changed.lineage.workspace.as_mut().unwrap().revision = 0;
-    assert!(fence.validate_snapshot(&changed).is_err());
+    changed.lineage.workspace.as_mut().unwrap().revision -= 1;
+    expect_conflict(&changed);
 }
 
 struct OwnerConnections(Arc<Mutex<Vec<SubjectId>>>);
