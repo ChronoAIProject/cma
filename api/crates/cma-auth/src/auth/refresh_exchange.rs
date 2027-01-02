@@ -245,17 +245,14 @@ async fn binding_response(
         if bytes.trim_ascii_start().first() != Some(&b'{') {
             return Err(unclear());
         }
+        if status == 403 {
+            let answer = crate::auth::person_access::read_refusal(status, &bytes, false)
+                .ok_or_else(unclear)?;
+            auth.access_offer.observe(answer);
+            return Err(unclear());
+        }
         serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
     };
-    if status == 403 && body.access_token.is_none() && body.refresh_token.is_none() {
-        auth.access_offer
-            .observe(crate::person_access::fetch_answer(
-                status,
-                body.error.as_deref(),
-                false,
-                None,
-            ));
-    }
     let access = body.access_token.take().map(SecretValue::new);
     let evidence = binding_token_evidence(status, &body, access.as_ref());
     match handle_answer(status, body.error.as_deref(), evidence) {

@@ -297,3 +297,18 @@ async fn a_signed_press_can_establish_the_first_offer() {
     let calls = f.calls.lock().unwrap();
     assert_eq!((calls.probes, calls.posts.len()), (0, 1));
 }
+
+#[tokio::test]
+async fn contradictory_application_refusal_during_binding_keeps_the_offer_for_another_person() {
+    let reply = json!({"error":"exchange_not_allowed", "refresh_token":"unexpected"});
+    let f = Fixture::new(vec![(403, reply.to_string())]).await;
+    assert!(f.auth.key_access_offered());
+    let first = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+    assert!(f.auth.key_access_offered());
+    assert_eq!(first.answer, FetchAnswer::Unclear);
+    assert!(first.access.is_none());
+    let other = SubjectId::new("another");
+    let next = ask(&f.auth, &other, Evidence::Bearer("another-token")).await;
+    assert_eq!(next.answer, FetchAnswer::Fetched);
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 2);
+}

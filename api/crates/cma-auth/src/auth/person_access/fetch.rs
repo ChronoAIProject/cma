@@ -221,17 +221,9 @@ async fn request(
     if status == 201 {
         return decode_binding(&bytes, key, mark);
     }
-    let refusal: Refusal = serde_json::from_slice(&bytes).ok()?;
-    let code = if refusal.binding_id.is_none() && refusal.access_token.is_none() {
-        Some(refusal.error.as_str())
-    } else {
-        None
-    };
-    let answer = fetch_answer(status, code, false, None);
-    let consent_url = refusal.consent_url.filter(|link| consent_link(link));
-    if answer == FetchAnswer::ConsentNeeded && consent_url.is_none() {
-        return None;
-    }
+    let guidance: Guidance = serde_json::from_slice(&bytes).ok()?;
+    let consent_url = guidance.consent_url.filter(|link| consent_link(link));
+    let answer = read_refusal(status, &bytes, consent_url.is_some())?;
     Some((
         Reply {
             consent_url,
@@ -243,11 +235,37 @@ async fn request(
 }
 
 #[derive(Deserialize)]
+struct Guidance {
+    consent_url: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Refusal {
     error: String,
-    consent_url: Option<String>,
     binding_id: Option<serde::de::IgnoredAny>,
     access_token: Option<serde::de::IgnoredAny>,
+    refresh_token: Option<serde::de::IgnoredAny>,
+    token_type: Option<serde::de::IgnoredAny>,
+    issued_token_type: Option<serde::de::IgnoredAny>,
+    expires_in: Option<serde::de::IgnoredAny>,
+}
+
+// formal: core — Read the same non-null issuance fields on binding and renewal refusals. | access_offer::refusal_answer
+pub(in crate::auth) fn read_refusal(status: u16, bytes: &[u8], link: bool) -> Option<FetchAnswer> {
+    let body: Refusal = serde_json::from_slice(bytes).ok()?;
+    crate::access_offer::refusal_answer(
+        status,
+        &body.error,
+        crate::access_offer::IssuanceFields {
+            binding_id: body.binding_id.is_some(),
+            access_token: body.access_token.is_some(),
+            refresh_token: body.refresh_token.is_some(),
+            token_type: body.token_type.is_some(),
+            issued_token_type: body.issued_token_type.is_some(),
+            expires_in: body.expires_in.is_some(),
+        },
+        link,
+    )
 }
 
 #[derive(Deserialize)]

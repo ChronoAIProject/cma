@@ -12,6 +12,8 @@ mod http_projection_fixture;
 #[doc(hidden)]
 pub mod access_gap;
 #[doc(hidden)]
+pub mod access_offer;
+#[doc(hidden)]
 pub mod account_access_rules;
 pub mod actor_links;
 #[doc(hidden)]
