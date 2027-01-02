@@ -1166,3 +1166,9 @@ mod agent_tool_attachment_admission_client;
 mod inherited_answers_client;
 
 mod delete_settlement_rules_client;
+
+#[path = "create_rollback_parent_client.rs"]
+mod create_rollback_parent_client;
+
+#[path = "create_terminal_home_client.rs"]
+mod create_terminal_home_client;

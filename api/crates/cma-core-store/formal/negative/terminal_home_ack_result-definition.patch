@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_home_spec.rs
++++ b/src/create_rollback/terminal_home_spec.rs
+@@ -45,3 +45,3 @@
+                 && exists |answer: bool| #[trigger] same_receipt.ensures((receipt, observed), answer) && answer;
+-            valid == exact
++            valid ==> exact
+         },

@@ -1,0 +1,6 @@
+--- a/src/create_rollback/terminal_parent.rs
++++ b/src/create_rollback/terminal_parent.rs
+@@ -75,3 +75,2 @@
+         }
+-        && original.revision == current.revision
+         && match (original.runtime, current.runtime) {

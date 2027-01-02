@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_home.rs
++++ b/src/create_rollback/terminal_home.rs
+@@ -121,3 +121,3 @@
+     if pending && matches!(kind, MajorOpKind::ProvisionSandbox) {
+-        TerminalHomeRead::ReadAcknowledgement(parent.request)
++        TerminalHomeRead::CheckDispatch(parent.request)
+     } else {

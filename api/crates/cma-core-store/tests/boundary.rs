@@ -1620,3 +1620,9 @@ mod startup_ready_rules;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+
+#[path = "boundary/create_rollback_parent.rs"]
+mod create_rollback_parent;
+
+#[path = "boundary/create_terminal_home.rs"]
+mod create_terminal_home;
