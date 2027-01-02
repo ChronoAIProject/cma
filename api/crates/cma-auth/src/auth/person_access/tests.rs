@@ -1,3 +1,6 @@
+#[path = "admission_tests.rs"]
+mod admission_tests;
+
 use super::fetch::{ask, Evidence};
 use super::publish::Fetched;
 use crate::{
@@ -1276,7 +1279,11 @@ impl ServiceReview for ReviewReader {
                 }
             }
             Target::Message(id) => {
-                assert_eq!(id.as_str(), "fixture");
+                match id.as_str() {
+                    "unmanaged" => return Some(Vec::new()),
+                    "unknown" => return None,
+                    id => assert_eq!(id, "fixture"),
+                }
                 result.push(ServiceId::new("repo"));
             }
             Target::Sandbox(id, rev) => {

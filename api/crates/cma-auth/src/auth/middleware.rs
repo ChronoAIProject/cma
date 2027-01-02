@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
+    extract::{MatchedPath, State},
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
@@ -36,7 +36,11 @@ pub async fn attach_subject(
         && matches!(request.method().as_str(), "GET" | "POST");
     let projection = state.0.http_projection;
     let runtime_switch_route = projection.is_runtime_switch_route(request.uri().path());
-    let mut response = attach_subject_inner(state, request, next).await;
+    let mut renewal = None;
+    let mut response = attach_subject_inner(state.clone(), request, next, &mut renewal).await;
+    if let Some(row) = renewal {
+        super::refresh::renew_first(state.0, row);
+    }
     if runtime_switch_route {
         projection.make_runtime_switch_response_private(&mut response);
     }
@@ -54,11 +58,10 @@ async fn attach_subject_inner(
     State(auth): State<Arc<AuthState>>,
     mut request: axum::extract::Request,
     next: Next,
+    renewal: &mut Option<crate::SubjectAuthState>,
 ) -> Response {
-    let lookup = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| path.as_str() == auth.http_projection.routes().control_receipt);
+    let route = request.extensions().get::<MatchedPath>().map(MatchedPath::as_str);
+    let lookup = route == Some(auth.http_projection.routes().control_receipt);
     if lookup
         && (request.headers().contains_key(super::nyxid_proxy::HEADER)
             || request
@@ -71,10 +74,8 @@ async fn attach_subject_inner(
             .http_projection
             .refusal(Refusal::ControlReceiptAuthenticationRequired);
     }
-    let peer_claim = request
-        .extensions_mut()
-        .remove::<super::relay::PeerBrowserClaim>();
-    if let Some(claim) = peer_claim {
+    use super::relay::PeerBrowserClaim;
+    if let Some(claim) = request.extensions_mut().remove::<PeerBrowserClaim>() {
         return attach_file_preview_peer(&auth, request, next, claim).await;
     }
     if request.uri().path() == auth.http_projection.routes().creation_lookup {
@@ -86,10 +87,7 @@ async fn attach_subject_inner(
     if super::worker_credentials::matches_path(auth.http_projection, request.uri().path()) {
         return super::worker_credentials::attach(&auth, request, next).await;
     }
-    if request
-        .headers()
-        .contains_key(super::resource_request::HEADER)
-    {
+    if request.headers().contains_key(super::resource_request::HEADER) {
         return super::resource_request::attach(&auth, request, next).await;
     }
     if bypasses_ambient_auth(request.uri().path()) {
@@ -132,7 +130,7 @@ async fn attach_subject_inner(
         request.method(),
         request
             .extensions()
-            .get::<axum::extract::MatchedPath>()
+            .get::<MatchedPath>()
             .map(|path| path.as_str()),
     );
     let capture_relay = ambient_routes::capture_relay(&request);
@@ -145,7 +143,7 @@ async fn attach_subject_inner(
         && !browser_command
         && request
             .extensions()
-            .get::<axum::extract::MatchedPath>()
+            .get::<MatchedPath>()
             .is_some_and(|path| {
                 super::polling::eligible(
                     request.method().as_str(),
@@ -159,7 +157,7 @@ async fn attach_subject_inner(
         BearerUse::Read
     } else if request
         .extensions()
-        .get::<axum::extract::MatchedPath>()
+        .get::<MatchedPath>()
         .is_some_and(|path| {
             matches!(
                 (request.method().as_str(), path.as_str()),
@@ -233,9 +231,7 @@ async fn attach_subject_inner(
     );
     observation.finish(outcome, consumer);
     drop(observation);
-    if let Some(row) = access.first_renewal.take() {
-        super::refresh::renew_first(auth.clone(), row);
-    }
+    *renewal = access.first_renewal.take();
     if resolved.is_ok() && access.refused() {
         let mut refusal = access
             .take_refusal(&auth, &mut request)
@@ -313,7 +309,7 @@ async fn attach_subject_inner(
         {
             let route = request
                 .extensions()
-                .get::<axum::extract::MatchedPath>()
+                .get::<MatchedPath>()
                 .map(|path| path.as_str());
             match auth.authorize_bot_route(&mut resolved, request.method().as_str(), route).await {
                 Ok(true) => {},

@@ -56,10 +56,11 @@ impl AccessCall {
             .map(|v| v.as_str().to_owned())
             .collect();
         required.retain(|_| service_answer(false, None) == ServiceAnswer::AskAccess);
-        let link = super::services::named_link(&base, &required);
-        if action == AfterFetch::AskConsent && required.is_empty() {
-            return Some(middleware::identity_failure());
-        }
+        let link = if required.is_empty() {
+            super::fetch::consent_link(&base).then_some(base)
+        } else {
+            super::services::named_link(&base, &required)
+        };
         Some(problem::consent(operation, action, link, &required))
     }
 

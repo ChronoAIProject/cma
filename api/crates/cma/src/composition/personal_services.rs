@@ -30,6 +30,9 @@ pub(super) fn routes(
     auth: &Arc<AuthState>,
     authority: &Option<ManagedCredentialAuthority>,
 ) -> Router {
+    let defaults = profiles::default_spec(config).sandbox_content();
+    let services = defaults.credential_services(&config.baseline_services);
+    let routes = routes.layer(Extension(layer1_public::rest::personal_services::CreationServices(services)));
     let Some(authority) = authority else {
         return routes;
     };
@@ -37,7 +40,7 @@ pub(super) fn routes(
         auth: auth.clone(),
         issuer: authority.issuer.clone(),
         stores: stores.clone(),
-        defaults: profiles::default_spec(config).sandbox_content(),
+        defaults,
         baseline: config.baseline_services.clone(),
         public_choice: config.features.github_repository_preflight
             && config.public_repository_snapshot_enabled,

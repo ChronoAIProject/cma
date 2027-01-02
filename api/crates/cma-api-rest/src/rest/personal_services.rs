@@ -6,6 +6,10 @@ use std::{convert::Infallible, sync::Arc};
 #[derive(Clone)]
 pub struct HandleOwner(pub SubjectId);
 
+/// Default managed key services shared by quota and initial consent guidance.
+#[derive(Clone)]
+pub struct CreationServices(pub Vec<layer2_core::ServiceId>);
+
 pub enum Target<'a> {
     Create(&'a super::AgentLifecycleCreateRequest),
     Sandbox(&'a str, u32),
@@ -53,6 +57,15 @@ impl Review {
 pub async fn requested(
     owner: &SubjectId,
     request: &mut axum::extract::Request,
+) -> Option<Vec<layer2_core::ServiceId>> {
+    let defaults = request.extensions().get::<CreationServices>().cloned();
+    selected(owner, request).await.filter(|services| !services.is_empty())
+        .or_else(||defaults.map(|services|services.0))
+}
+
+// formal: no decision — Decode only the refused request and preserve the verified resource owner.
+async fn selected(
+    owner: &SubjectId, request: &mut axum::extract::Request,
 ) -> Option<Vec<layer2_core::ServiceId>> {
     use axum::{
         body::{Body, Bytes},
