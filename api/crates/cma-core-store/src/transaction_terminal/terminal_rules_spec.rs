@@ -102,4 +102,12 @@ pub open spec fn quarantine_capacity_rule(
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn quarantine_session_pair_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    retained: &'a T, requested: &'a T, compare: F, matches: bool,
+) -> bool {
+    compare.ensures((retained, requested), matches)
+}
+
 }

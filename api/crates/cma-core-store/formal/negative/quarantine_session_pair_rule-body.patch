@@ -1,0 +1,5 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -222,1 +222,1 @@
+-    compare(retained, requested)
++    compare(requested, retained)

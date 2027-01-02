@@ -2537,6 +2537,7 @@ items = [
     "transaction_terminal::terminal_rules::quarantine_capacity",
     "transaction_terminal::terminal_rules::quarantine_cleanup",
     "transaction_terminal::terminal_rules::quarantine_drop",
+    "transaction_terminal::terminal_rules::quarantine_session_pair",
     "transaction_terminal::terminal_rules::scoped_quarantine",
     "transaction_terminal::terminal_rules::terminal_drop",
     "transaction_terminal::with_member_permit",

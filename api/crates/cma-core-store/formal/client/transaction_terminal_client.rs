@@ -2,7 +2,8 @@ use cma_core_store::transaction_terminal::terminal_rules::{
     admission_cleanup, admitted_permit, ambiguous_session, cleanup_covered, command_outcome,
     guard_arming, guard_release, kill_custody, member_admitted, member_mismatched,
     quarantine_admission, quarantine_capacity, quarantine_cleanup, quarantine_drop,
-    scoped_quarantine, terminal_drop, AmbiguousSession, CommandOutcome, KillCustody, KillReply,
+    quarantine_session_pair, scoped_quarantine, terminal_drop, AmbiguousSession, CommandOutcome,
+    KillCustody, KillReply,
     MemberAdmission, SessionRelease, TerminalDrop,
 };
 use vstd::prelude::*;
@@ -19,6 +20,13 @@ verus! {
         let another = scoped_quarantine::<u8>(Ok(false));
         let absent = scoped_quarantine(Err(42u8));
         assert(current && !another && !absent); // checks scoped_quarantine_rule with transaction_terminal_client::only_the_scoped_session_is_covered in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    }
+
+    pub fn quarantine_compares_the_retained_session_before_the_requested_one(retained: u64, requested: u64) {
+        let relation = #[verus_spec(result: bool => ensures result == (*left < *right))]
+            |left: &u64, right: &u64| *left < *right;
+        let matched = quarantine_session_pair(&retained, &requested, relation);
+        assert(matched == (retained < requested)); // checks quarantine_session_pair_rule with transaction_terminal_client::quarantine_compares_the_retained_session_before_the_requested_one in transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
     }
 
     pub fn admissions_keep_their_scope_and_permit_order(scope: u64, first: u64, second: u64) {
