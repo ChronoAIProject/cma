@@ -1110,39 +1110,6 @@ async fn prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation()
     let mut owner = fixture_owner(1);
     owner.instance_id = "a".into();
     owner.runtime.sandbox_id = candidate.id.to_string();
-    let now_ms = DateTime::now().timestamp_millis();
-    let claim = OperationContext {
-        sandbox_id: candidate.id.clone(),
-        resource: OperationResource::Sandbox,
-        lease: ActiveOpLease::successor(
-            None,
-            "fixture-revive".into(),
-            MajorOpKind::ReviveSandbox,
-            owner.instance_id.clone(),
-            now_ms,
-        )
-        .unwrap(),
-        owner_epoch: owner.epoch,
-        runtime_generation: owner.runtime.generation,
-        attempt: 0,
-        quiescence_target: QuiescenceTarget::RetainedRuntime {
-            runtime_id: handle.0.clone(),
-            boot_id: "old-boot".into(),
-            home_identity: owner.runtime.home_identity.clone(),
-        },
-    };
-    let mut committed = claim.clone();
-    committed.lease.lease_until_ms += 200;
-    rows.insert_one(doc! {
-        "_id": candidate.id.as_str(), "status": "reviving",
-        "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
-        "runtime_generation": 1_i64,
-        "op_lease": bson::serialize_to_document(&committed.lease).unwrap(),
-        "op_quiescence_target": bson::serialize_to_document(&committed.quiescence_target).unwrap(),
-    })
-    .await
-    .unwrap();
-
     for (index, (reply, withdraw)) in [
         (Reply::Grant, false),
         (Reply::Refuse, false),
@@ -1152,6 +1119,40 @@ async fn prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation()
     .into_iter()
     .enumerate()
     {
+        let now_ms = DateTime::now().timestamp_millis();
+        let claim = OperationContext {
+            sandbox_id: candidate.id.clone(),
+            resource: OperationResource::Sandbox,
+            lease: ActiveOpLease::successor(
+                None,
+                "fixture-revive".into(),
+                MajorOpKind::ReviveSandbox,
+                owner.instance_id.clone(),
+                now_ms,
+            )
+            .unwrap(),
+            owner_epoch: owner.epoch,
+            runtime_generation: owner.runtime.generation,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::RetainedRuntime {
+                runtime_id: handle.0.clone(),
+                boot_id: "old-boot".into(),
+                home_identity: owner.runtime.home_identity.clone(),
+            },
+        };
+        let mut committed = claim.clone();
+        committed.lease.lease_until_ms += 200;
+        rows.replace_one(doc! {"_id": candidate.id.as_str()}, doc! {
+            "_id": candidate.id.as_str(), "status": "reviving",
+            "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
+            "runtime_generation": 1_i64,
+            "op_lease": bson::serialize_to_document(&committed.lease).unwrap(),
+            "op_quiescence_target": bson::serialize_to_document(&committed.quiescence_target).unwrap(),
+        })
+        .upsert(true)
+        .await
+        .unwrap();
+
         let generation = 2 + 2 * index as u64;
         publish_placement(&router, generation, &["a"]);
         let until = Instant::now() + Duration::from_secs(1);
@@ -1232,7 +1233,13 @@ async fn prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation()
             )
             .await
             .unwrap();
-        assert!(initial_receiver.lock().unwrap().is_some(), "{reply:?}");
+        let cached = initial_receiver.lock().unwrap();
+        let cached = cached
+            .as_ref()
+            .expect("prepared acquisition must preserve the initial cache");
+        assert_eq!(cached.handle, handle);
+        assert_eq!(cached.acknowledgement.owner, owner);
+        assert_eq!(cached.valid_until, until);
         let mut expected = vec!["prepared-mode", "bind", "prepared-mode"];
         if !withdraw {
             expected.extend(["prepared-read", "confirm"]);

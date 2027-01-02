@@ -216,7 +216,7 @@ impl ReceiverScope {
         )
     }
 
-    // formal: blocked — Read an exact operation before accepting its cached or freshly confirmed receiver. | Async Store and custody | The checked claim and confirmation plan order the prepared or ordinary read, optional cached read, and fresh confirmation while retaining the observed operation. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
+    // formal: blocked — Read an exact operation before accepting its cached or freshly confirmed receiver. | Async Store and custody | The checked claim and confirmation plan order the prepared or ordinary read, optional cached read, and fresh confirmation while retaining the observed operation. | sandbox::worker::scheduling::receiver_authority::tests::prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation
     async fn confirm_receiver(
         &self,
         claim: &OperationContext,
