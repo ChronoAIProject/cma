@@ -1,6 +1,10 @@
 use cma_core_store::operation_rules::delete_settlement_rules::*;
 use cma_operation_runner::fenced_timeout::delete_agent_rules::DeleteClaimPath;
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_sandbox_domain::{
+    profiles::WorkspaceProfileRef,
+    status::{AgentStatus, SandboxStatus, WorktreeStatus},
+};
+use cma_types::WorkspaceProfileId;
 use vstd::prelude::*;
 
 verus! {
@@ -25,6 +29,22 @@ pub fn claim_park_does_not_reuse_a_previous_proof() {
     let crossed = delete_claim_park::<u64>(DeleteClaimPark::Proceed, 4, 5);
     let retry = delete_claim_park(DeleteClaimPark::Retry(31u64), 4, 5);
     assert(hold is Hold && retained is KeepProof && crossed is ClearProof && retry matches DeleteClaimParkWrite::WriteRetry(value) && value == 31); // checks agent_delete_claim_park_rule with delete_settlement_rules_client::claim_park_does_not_reuse_a_previous_proof in delete_settlement_rules::claim_park_does_not_reuse_a_previous_proof
+}
+
+pub fn undispatched_delete_requires_the_exact_empty_profile_reservation() {
+    let profiles = [WorkspaceProfileRef { id: WorkspaceProfileId("profile".to_owned()), revision: 3 }];
+    let snapshot = DeleteUndispatched {
+        agent_origin: Some("start"), sandbox_origin: Some("start"), sandbox_status: SandboxStatus::Active,
+        workspace_slot: Some(0), workspace_profile: "profile", workspace_profile_revision: 3, parent_profiles: &profiles,
+        worktree_status: WorktreeStatus::Creating, no_runtime_effects: true, markers: &[false], arrays: &[Some(0)],
+    };
+    let exact = delete_undispatched(snapshot);
+    let foreign = delete_undispatched(DeleteUndispatched { sandbox_origin: Some("other"), ..snapshot });
+    let wrong_profile = delete_undispatched(DeleteUndispatched { workspace_profile_revision: 2, ..snapshot });
+    let ready = delete_undispatched(DeleteUndispatched { worktree_status: WorktreeStatus::Ready, ..snapshot });
+    let retained = delete_undispatched(DeleteUndispatched { markers: &[true], ..snapshot });
+    let absent = delete_undispatched(DeleteUndispatched { arrays: &[None], ..snapshot });
+    assert(exact && !foreign && !wrong_profile && !ready && !retained && !absent); // checks agent_delete_undispatched_rule with delete_settlement_rules_client::undispatched_delete_requires_the_exact_empty_profile_reservation in delete_settlement_rules::undispatched_delete_requires_the_exact_empty_profile_reservation
 }
 
 pub fn paused_finality_precedes_the_empty_journal() {

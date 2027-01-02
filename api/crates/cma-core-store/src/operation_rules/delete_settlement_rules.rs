@@ -3,7 +3,13 @@
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
     DeleteClaimPath, delete_claim_path,
 };
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_sandbox_domain::{
+    profiles::WorkspaceProfileRef,
+    status::{AgentStatus, SandboxStatus, WorktreeStatus},
+    workspace_bootstrap::workspace_profile_slot_matches,
+};
+
+use crate::rules::effect_journal_is_empty;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -94,6 +100,47 @@ pub fn delete_claim_park<T>(
         DeleteClaimPark::Proceed => DeleteClaimParkWrite::ClearProof,
         DeleteClaimPark::Retry(marker) => DeleteClaimParkWrite::WriteRetry(marker),
     }
+}
+
+/// The retained origins, profile slot and effect journal from the claim snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeleteUndispatched<'a> {
+    pub agent_origin: Option<&'a str>,
+    pub sandbox_origin: Option<&'a str>,
+    pub sandbox_status: SandboxStatus,
+    pub workspace_slot: Option<u16>,
+    pub workspace_profile: &'a str,
+    pub workspace_profile_revision: u32,
+    pub parent_profiles: &'a [WorkspaceProfileRef],
+    pub worktree_status: WorktreeStatus,
+    pub no_runtime_effects: bool,
+    pub markers: &'a [bool],
+    pub arrays: &'a [Option<usize>],
+}
+
+// Rule — An undispatched Delete needs the matched lifecycle reservation, an eligible parent and Worktree, the exact profile slot, and no Agent or journal effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible => ensures agent_delete_undispatched_rule(snapshot, eligible)))]
+pub fn delete_undispatched(snapshot: DeleteUndispatched<'_>) -> bool {
+    matches!((snapshot.agent_origin, snapshot.sandbox_origin),
+        (Some(agent), Some(parent)) if agent == parent)
+        && matches!(
+            snapshot.sandbox_status,
+            SandboxStatus::Provisioning | SandboxStatus::Active
+        )
+        && snapshot.workspace_slot.is_some()
+        && workspace_profile_slot_matches(
+            snapshot.parent_profiles,
+            snapshot.workspace_slot,
+            snapshot.workspace_profile,
+            snapshot.workspace_profile_revision,
+        )
+        && matches!(
+            snapshot.worktree_status,
+            WorktreeStatus::Creating | WorktreeStatus::Failed
+        )
+        && snapshot.no_runtime_effects
+        && effect_journal_is_empty(snapshot.markers, snapshot.arrays)
 }
 
 /// The finality to settle locally and its exact retained receipt tag.

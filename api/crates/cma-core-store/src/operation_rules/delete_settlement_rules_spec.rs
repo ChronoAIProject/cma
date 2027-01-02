@@ -32,6 +32,23 @@ pub open spec fn agent_delete_claim_park_rule<T>(
         observed matches DeleteClaimPark::Retry(original) && marker == original)
 }
 
+pub open spec fn agent_delete_undispatched_rule(
+    snapshot: DeleteUndispatched<'_>, eligible: bool,
+) -> bool {
+    eligible == (
+        (snapshot.agent_origin matches Some(agent)
+            && snapshot.sandbox_origin matches Some(parent) && agent@ == parent@)
+        && (snapshot.sandbox_status is Provisioning || snapshot.sandbox_status is Active)
+        && snapshot.workspace_slot is Some
+        && cma_sandbox_domain::workspace_bootstrap::workspace_profile_slot_rule(
+            snapshot.parent_profiles, snapshot.workspace_slot,
+            snapshot.workspace_profile, snapshot.workspace_profile_revision, true)
+        && (snapshot.worktree_status is Creating || snapshot.worktree_status is Failed)
+        && snapshot.no_runtime_effects
+        && crate::rules::empty_effect_journal_evidence(snapshot.markers@, snapshot.arrays@, true)
+    )
+}
+
 pub open spec fn agent_delete_local_finality_rule(
     status: AgentStatus, parent: SandboxStatus, has_runtime: bool, undispatched: bool,
     local: Option<DeleteLocalFinality>,

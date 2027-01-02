@@ -1,6 +1,10 @@
 use cma_core_store::operation_rules::delete_settlement_rules::*;
 use cma_operation_runner::fenced_timeout::delete_agent_rules::DeleteClaimPath;
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_sandbox_domain::{
+    profiles::WorkspaceProfileRef,
+    status::{AgentStatus, SandboxStatus, WorktreeStatus},
+};
+use cma_types::WorkspaceProfileId;
 
 #[test]
 fn only_exact_owner_and_write_claim() {
@@ -93,6 +97,85 @@ fn claim_park_does_not_reuse_a_previous_proof() {
         delete_claim_park(DeleteClaimPark::Retry(31u64), 4, 5),
         DeleteClaimParkWrite::WriteRetry(31)
     ));
+}
+
+#[test]
+fn undispatched_delete_requires_the_exact_empty_profile_reservation() {
+    let profiles = [WorkspaceProfileRef {
+        id: WorkspaceProfileId("profile".into()),
+        revision: 3,
+    }];
+    let snapshot = DeleteUndispatched {
+        agent_origin: Some("start"),
+        sandbox_origin: Some("start"),
+        sandbox_status: SandboxStatus::Active,
+        workspace_slot: Some(0),
+        workspace_profile: "profile",
+        workspace_profile_revision: 3,
+        parent_profiles: &profiles,
+        worktree_status: WorktreeStatus::Creating,
+        no_runtime_effects: true,
+        markers: &[false],
+        arrays: &[Some(0), Some(0)],
+    };
+    assert!(delete_undispatched(snapshot));
+    assert!(delete_undispatched(DeleteUndispatched {
+        worktree_status: WorktreeStatus::Failed,
+        sandbox_status: SandboxStatus::Provisioning,
+        ..snapshot
+    }));
+    for refused in [
+        DeleteUndispatched {
+            agent_origin: None,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            sandbox_origin: Some("other"),
+            ..snapshot
+        },
+        DeleteUndispatched {
+            sandbox_status: SandboxStatus::Paused,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            workspace_slot: None,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            workspace_slot: Some(1),
+            ..snapshot
+        },
+        DeleteUndispatched {
+            workspace_profile: "other",
+            ..snapshot
+        },
+        DeleteUndispatched {
+            workspace_profile_revision: 2,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            worktree_status: WorktreeStatus::Ready,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            no_runtime_effects: false,
+            ..snapshot
+        },
+        DeleteUndispatched {
+            markers: &[true],
+            ..snapshot
+        },
+        DeleteUndispatched {
+            arrays: &[Some(0), None],
+            ..snapshot
+        },
+        DeleteUndispatched {
+            arrays: &[Some(0), Some(1)],
+            ..snapshot
+        },
+    ] {
+        assert!(!delete_undispatched(refused));
+    }
 }
 
 #[test]
