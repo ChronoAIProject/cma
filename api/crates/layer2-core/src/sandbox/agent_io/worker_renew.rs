@@ -167,7 +167,7 @@ fn log_definitive_abort(claim: &CommandClaim, error_code: &'static str, failures
     );
 }
 
-// formal: blocked — Sleep to the next attempt or confirmed cutoff, then renew only under live custody. | Tokio time, wall-clock lease and asynchronous ledger | turn_renew_schedule, turn_renew_step and turn_renew_retry select wakeup, result and retry. The lease window retains its original attempt anchor. | sandbox::agent_io::worker::renew::renew_tests::transient_unavailable_renew_errors_preserve_inflight_execution_and_extend_lease
+// formal: blocked — Sleep to the next attempt or confirmed cutoff, then renew only under live custody. | Tokio time, wall-clock lease and asynchronous ledger | turn_renew_schedule, turn_renew_step and turn_renew_retry select wakeup, result and retry. The Tokio LeaseWindow boundary uses the original attempt anchor. Companion cases cover transient_renew_timeout_retries_after_backoff_and_recovers, delayed_positive_ack_polled_with_elapsed_timeout_after_cutoff_aborts_execution and slow_successful_renew_extends_lease_from_attempt_start_not_completion. | sandbox::agent_io::worker::renew::renew_tests::transient_unavailable_renew_errors_preserve_inflight_execution_and_extend_lease
 pub(super) async fn maintain_claim_lease(
     store: &dyn AgentCommandWorkerStore,
     claim: &CommandClaim,
