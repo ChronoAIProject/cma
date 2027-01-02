@@ -739,6 +739,8 @@ include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");
 #[path = "driver_rules_client.rs"]
 mod driver_rules_client;
+#[path = "sandbox_dispatch_client.rs"]
+mod sandbox_dispatch_client;
 #[path = "startup_rollback_rules_client.rs"]
 mod startup_rollback_rules_client;
 

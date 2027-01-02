@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -112,1 +112,1 @@
+-        Some(observed) if dispatch_context_identity(&observed, expected) => Some(observed),
++        Some(observed) if !dispatch_context_identity(&observed, expected) => Some(observed),

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -188,1 +188,1 @@
+-        Some(scope) => DispatchEffectRoute::Scoped(scope),
++        Some(_scope) => DispatchEffectRoute::Direct,

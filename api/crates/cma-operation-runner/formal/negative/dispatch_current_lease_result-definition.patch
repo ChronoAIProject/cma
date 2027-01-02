@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules_spec.rs
+@@ -77,1 +77,1 @@
+-    let live = now_ms matches Some(now) && now < new.5;
++    let live = now_ms matches Some(now) && now <= new.5;

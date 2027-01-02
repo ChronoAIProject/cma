@@ -3,6 +3,7 @@
 mod context;
 mod driver;
 pub mod driver_rules;
+pub mod sandbox_dispatch_rules;
 pub mod startup_rollback_rules;
 pub use driver_rules::RollbackObservation;
 pub mod pause;

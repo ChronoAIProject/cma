@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
+    OperationResource, QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::SandboxId;

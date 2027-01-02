@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/sandbox_dispatch_rules.rs
++++ b/src/fenced_timeout/sandbox_dispatch_rules.rs
+@@ -171,1 +171,1 @@
+-        Some(now) if observed.observe().until_ms > now => AuthorityDecision::Authorize,
++        Some(now) if observed.observe().until_ms >= now => AuthorityDecision::Authorize,
