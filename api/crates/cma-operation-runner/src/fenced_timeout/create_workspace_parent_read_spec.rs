@@ -14,7 +14,7 @@ pub open spec fn workspace_orphan_child_read_result<C,K,E>(observed: Result<Opti
     &&& (action is Unavailable <==> observed is Err)
     &&& (action matches WorkspaceOrphanChildRead::Unavailable(error) ==> observed == Err(error))
     &&& (action is Declined <==> observed == Ok(None) || (observed matches Ok(Some(_)) && kind is None))
-    &&& (action is Decode <==> observed matches Ok(Some(_)) && kind is Some)
+    &&& (action is Decode <==> (observed matches Ok(Some(_)) && kind is Some))
     &&& (action matches WorkspaceOrphanChildRead::Decode { child, kind: selected } ==> observed == Ok(Some(child)) && kind == Some(selected))
 }
 

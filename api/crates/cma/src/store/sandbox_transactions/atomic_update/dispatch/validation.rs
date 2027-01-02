@@ -2,7 +2,10 @@ use super::super::permits::ImageUpdateEffect;
 use super::super::{conflict, corrupt, ApplyError, ImageUpdateTarget};
 use super::{read_batch_dispatch, ImageUpdateBatchDispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use cma_operation_runner::fenced_timeout::image_update_rules::{dispatch_phase, RollbackFields};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    dispatch_phase, dispatch_predecessor, dispatch_receiver, DispatchCheck, DispatchIdentity,
+    RollbackFields,
+};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson;
@@ -31,26 +34,37 @@ pub(super) fn validate_dispatch(
     generation: u64,
     dispatch: &ImageUpdateBatchDispatch,
 ) -> Result<(), ApplyError> {
-    validate_receiver(ctx, sandbox, target, generation, dispatch)?;
-    if ctx.lease.phase != OpExecPhase::FencingRollback {
-        return Ok(());
+    let current = validate_receiver(ctx, sandbox, target, generation, dispatch)?;
+    let boot = &dispatch.receiver.boot_id;
+    match dispatch_predecessor(ctx.lease.phase, current, boot, None) {
+        DispatchCheck::Accept => return Ok(()),
+        DispatchCheck::Refuse => return Err(conflict()),
+        DispatchCheck::ReadTarget => (),
     }
-    if let Some(predecessor) = read_batch_dispatch(row, TARGET_DISPATCH)? {
-        validate_receiver(ctx, sandbox, target, target.generation, &predecessor)?;
-        if predecessor.receiver.boot_id == dispatch.receiver.boot_id {
-            return Err(conflict());
-        }
-    }
-    Ok(())
+    let previous = read_batch_dispatch(row, TARGET_DISPATCH)?;
+    let evidence = previous
+        .as_ref()
+        .map(|prior| {
+            validate_receiver(ctx, sandbox, target, target.generation, prior)
+                .map(|valid| (valid, prior.receiver.boot_id.as_str()))
+        })
+        .transpose()?;
+    matches!(
+        dispatch_predecessor(ctx.lease.phase, current, boot, Some(evidence)),
+        DispatchCheck::Accept
+    )
+    .then_some(())
+    .ok_or_else(conflict)
 }
 
+// formal: blocked — Match the receiver and payload pinned by this dispatch. | Home identity and cross-crate projections | Core Store lower_hex_64 checks the payload and cma_operation_runner::fenced_timeout::image_update_rules::dispatch_receiver compares the actual Sandbox, Home, boot and generations. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predecessors
 fn validate_receiver(
     ctx: &OperationContext,
     sandbox: &Sandbox,
     target: &ImageUpdateTarget,
     generation: u64,
     dispatch: &ImageUpdateBatchDispatch,
-) -> Result<(), ApplyError> {
+) -> Result<bool, ApplyError> {
     let receiver = &dispatch.receiver;
     let home_identity = sandbox
         .lifecycle
@@ -60,19 +74,21 @@ fn validate_receiver(
         .ok_or_else(conflict)?
         .identity()
         .map_err(|error| corrupt(error.to_string()))?;
-    if !cma_core_store::rules::lower_hex_64(dispatch.payload_sha256.as_bytes())
-        || dispatch.runtime_id != target.original.runtime_id
-        || receiver.sandbox_id != ctx.resource_id()
-        || receiver.generation != generation
-        || receiver.boot_id.len() != 32
-        || !receiver
-            .boot_id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        || target.original.boot_id.as_ref() == Some(&receiver.boot_id)
-        || home_identity != receiver.home_identity
-    {
-        return Err(conflict());
-    }
-    Ok(())
+    Ok(dispatch_receiver(
+        DispatchIdentity {
+            runtime: &target.original.runtime_id,
+            sandbox: ctx.resource_id(),
+            generation,
+            home: &home_identity,
+        },
+        DispatchIdentity {
+            runtime: &dispatch.runtime_id,
+            sandbox: &receiver.sandbox_id,
+            generation: receiver.generation,
+            home: &receiver.home_identity,
+        },
+        target.original.boot_id.as_deref(),
+        &receiver.boot_id,
+        cma_core_store::rules::lower_hex_64(dispatch.payload_sha256.as_bytes()),
+    ))
 }

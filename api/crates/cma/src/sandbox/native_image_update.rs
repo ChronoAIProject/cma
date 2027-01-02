@@ -6,11 +6,11 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::{
     image_update::{execute_image_update_target, ImageUpdateTargetPort},
     image_update_rules::{
-        confirmed_image_permit, image_leg, original_suspend, prepared_image_permit,
-        prepared_predecessor, reuse_permit, stopped_home, stopped_provider,
-        unpublished_continuation, unpublished_suspend, ImageLeg, OriginalSuspend,
-        PreparedImagePermit, StoppedProvider, UnpublishedPermit, UnpublishedSource,
-        UnpublishedStep, UnpublishedSuspend,
+        confirmed_image_permit, image_leg, image_permit_request, inspect_image_predecessor,
+        original_suspend, prepared_image_permit, prepared_predecessor, reuse_permit, stopped_home,
+        stopped_provider, unpublished_continuation, unpublished_suspend, ImageLeg,
+        ImagePermitRequest, OriginalSuspend, PreparedImagePermit, StoppedProvider,
+        UnpublishedPermit, UnpublishedSource, UnpublishedStep, UnpublishedSuspend,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -313,7 +313,7 @@ impl NativeImageUpdate {
                 // terminating. The pinned path can check exact stop finality.
                 PreparedImagePermit::Retain(permit) => return Ok(permit),
             };
-        let predecessor = if action == RuntimeTransitionAction::Resume {
+        let predecessor = if inspect_image_predecessor(action) {
             let evidence = super::worker::stopped_sandbox_provider(ctx)?;
             let scoped = stopped_provider(
                 predecessor.generation,
@@ -360,13 +360,13 @@ impl NativeImageUpdate {
             predecessor,
         };
         super::worker::require_sandbox_provider_placement(ctx)?;
-        let confirmed = match prior {
-            Some(prior) => {
+        let confirmed = match image_permit_request(prior, proposed) {
+            ImagePermitRequest::Refresh { prior, proposed } => {
                 self.store
                     .refresh_image_update_suspend_permit(ctx, effect, &prior, &proposed)
                     .await
             }
-            None => {
+            ImagePermitRequest::Reserve(proposed) => {
                 self.store
                     .image_update_permit(ctx, effect, Some(&proposed))
                     .await

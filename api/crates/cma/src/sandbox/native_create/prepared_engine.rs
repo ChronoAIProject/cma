@@ -156,7 +156,7 @@ impl PreparedCreatePort for PreparedCreateEffects<'_> {
         material: CredentialMaterial,
     ) -> Result<PreparedCreateReceipt, PhaseBError> {
         let authority = material.authority.clone();
-        let credential = super::initial_runtime::bootstrap_credential(&current, material)?;
+        let credential = super::super::initial_runtime::bootstrap_credential(&current, material)?;
         let request = crate::sandbox::native_prepared::prepared_create_request_engine(
             &current,
             &lineage.reserved,

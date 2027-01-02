@@ -875,6 +875,26 @@ fn unpublished_sources_prove_stop_before_provider_mutation() {
 }
 
 #[test]
+fn resume_inspects_the_source_and_refresh_requires_a_prior() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_permit_request, inspect_image_predecessor, ImagePermitRequest,
+    };
+    assert!(inspect_image_predecessor(Resume));
+    assert!(!inspect_image_predecessor(Suspend));
+    assert!(matches!(
+        image_permit_request(None, 19),
+        ImagePermitRequest::Reserve(19)
+    ));
+    assert!(matches!(
+        image_permit_request(Some(17), 19),
+        ImagePermitRequest::Refresh {
+            prior: 17,
+            proposed: 19
+        }
+    ));
+}
+
+#[test]
 fn scoped_predecessor_must_match_the_adopted_source() {
     let provider = || StoppedProvider {
         source: 17,
@@ -1832,6 +1852,187 @@ fn memory_publication_requires_the_pinned_generation() {
 use cma_operation_runner::fenced_timeout::image_update_rules::{
     dispatch_phase, image_boot_ready, image_credential, RollbackFields,
 };
+
+#[test]
+fn dispatch_binds_the_actual_receiver_and_fresh_boot() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        dispatch_predecessor, dispatch_receiver, DispatchCheck, DispatchIdentity,
+    };
+    let expected = DispatchIdentity {
+        runtime: "rt",
+        sandbox: "sandbox",
+        generation: 8,
+        home: "home",
+    };
+    let boot = "a".repeat(32);
+    let uppercase = "A".repeat(32);
+    assert!(dispatch_receiver(expected, expected, None, &boot, true));
+    assert!(!dispatch_receiver(expected, expected, None, &boot, false));
+    assert!(!dispatch_receiver(
+        expected,
+        expected,
+        Some(&boot),
+        &boot,
+        true
+    ));
+    assert!(!dispatch_receiver(
+        expected, expected, None, &uppercase, true
+    ));
+    assert!(!dispatch_receiver(
+        expected,
+        expected,
+        None,
+        &boot[..31],
+        true
+    ));
+    for changed in [
+        DispatchIdentity {
+            runtime: "other",
+            ..expected
+        },
+        DispatchIdentity {
+            sandbox: "other",
+            ..expected
+        },
+        DispatchIdentity {
+            generation: 9,
+            ..expected
+        },
+        DispatchIdentity {
+            home: "other",
+            ..expected
+        },
+    ] {
+        assert!(!dispatch_receiver(expected, changed, None, &boot, true));
+    }
+    use OpExecPhase::{Executing, FencingRollback};
+    assert!(matches!(
+        dispatch_predecessor(Executing, true, &boot, None),
+        DispatchCheck::Accept
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, true, &boot, None),
+        DispatchCheck::ReadTarget
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, false, &boot, None),
+        DispatchCheck::Refuse
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, true, &boot, Some(None)),
+        DispatchCheck::Accept
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, true, &boot, Some(Some((true, &boot)))),
+        DispatchCheck::Refuse
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, true, &boot, Some(Some((false, "prior")))),
+        DispatchCheck::Refuse
+    ));
+    assert!(matches!(
+        dispatch_predecessor(FencingRollback, true, &boot, Some(Some((true, "prior")))),
+        DispatchCheck::Accept
+    ));
+}
+
+#[test]
+fn dispatch_replays_only_the_complete_stored_batch() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{dispatch_write, DispatchWrite};
+    let planned = (17, "request");
+    assert!(matches!(
+        dispatch_write(&planned, None),
+        DispatchWrite::Insert(&(17, "request"))
+    ));
+    assert!(matches!(
+        dispatch_write(&planned, Some(true)),
+        DispatchWrite::CheckDeadline
+    ));
+    assert!(matches!(
+        dispatch_write(&planned, Some(false)),
+        DispatchWrite::Superseded
+    ));
+}
+
+#[test]
+fn rollback_probe_requires_the_closed_launch() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        unlaunched_image_source, UnlaunchedEvidence,
+    };
+    use OpExecPhase::{Executing, FencingRollback};
+    for launch in [true, false] {
+        for dispatch in [true, false] {
+            for closed in [true, false] {
+                let evidence = UnlaunchedEvidence {
+                    target_launch: launch,
+                    target_dispatch: dispatch,
+                    closed_launch: closed,
+                };
+                assert!(unlaunched_image_source(Executing, evidence));
+                assert_eq!(
+                    unlaunched_image_source(FencingRollback, evidence),
+                    closed || (!launch && !dispatch),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_idle_paused_agents_with_their_ready_worktrees_reopen() {
+    use cma_operation_runner::fenced_timeout::image_update_rules::{
+        image_participant, image_worktree, ImageParticipant,
+    };
+    use cma_sandbox_domain::status::{AgentStatus, WorktreeStatus};
+    let paused = ImageParticipant {
+        owner: "owner",
+        sandbox: "sandbox",
+        status: AgentStatus::Paused,
+        active_turn: false,
+        turn_timeout: false,
+    };
+    assert!(image_participant("owner", "sandbox", paused));
+    for altered in [
+        ImageParticipant {
+            status: AgentStatus::Ready,
+            ..paused
+        },
+        ImageParticipant {
+            owner: "other",
+            ..paused
+        },
+        ImageParticipant {
+            sandbox: "other",
+            ..paused
+        },
+        ImageParticipant {
+            active_turn: true,
+            ..paused
+        },
+        ImageParticipant {
+            turn_timeout: true,
+            ..paused
+        },
+    ] {
+        assert!(!image_participant("owner", "sandbox", altered));
+    }
+    assert!(image_worktree(
+        WorktreeStatus::Ready,
+        Some("agent"),
+        "agent"
+    ));
+    assert!(!image_worktree(WorktreeStatus::Ready, None, "agent"));
+    assert!(!image_worktree(
+        WorktreeStatus::Ready,
+        Some("other"),
+        "agent"
+    ));
+    assert!(!image_worktree(
+        WorktreeStatus::Removed,
+        Some("agent"),
+        "agent"
+    ));
+}
 
 #[test]
 fn executing_rejects_every_rollback_marker() {

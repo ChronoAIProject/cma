@@ -11,9 +11,13 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    dispatch_write, image_participant, image_worktree, unlaunched_image_source, DispatchWrite,
+    ImageParticipant, UnlaunchedEvidence,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, Worktree, WorktreeStatus};
+use layer2_core::sandbox::{Agent, Sandbox, Worktree};
 use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
 use mongodb::bson::{self, doc};
 use mongodb::ClientSession;
@@ -186,13 +190,16 @@ impl MongoSandboxStore {
         let target = read_target(&row, ctx)?;
         let sandbox = read_sandbox(&row)?;
         let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
-        if ctx.lease.phase == OpExecPhase::FencingRollback
-            && rollback
-                .as_ref()
-                .is_none_or(|leg| leg.target_finality.closed_launch.is_none())
-            && (row.contains_key(ImageUpdateEffect::StartTarget.field())
-                || row.contains_key(TARGET_DISPATCH))
-        {
+        if !unlaunched_image_source(
+            ctx.lease.phase,
+            UnlaunchedEvidence {
+                target_launch: row.contains_key(ImageUpdateEffect::StartTarget.field()),
+                target_dispatch: row.contains_key(TARGET_DISPATCH),
+                closed_launch: rollback
+                    .as_ref()
+                    .is_some_and(|leg| leg.target_finality.closed_launch.is_some()),
+            },
+        ) {
             return Ok(None);
         }
         Ok(Some((sandbox, target, rollback)))
@@ -284,12 +291,17 @@ impl MongoSandboxStore {
             }
             let agent = crate::store::agents::read_agent(&row.map_err(ApplyError::Driver)?)
                 .map_err(ApplyError::Domain)?;
-            if agent.status != AgentStatus::Paused
-                || agent.owner != sandbox.owner
-                || agent.sandbox_id != sandbox.id
-                || agent.conversation.active_turn.is_some()
-                || agent.conversation.turn_timeout.is_some()
-            {
+            if !image_participant(
+                sandbox.owner.as_str(),
+                sandbox.id.as_str(),
+                ImageParticipant {
+                    owner: agent.owner.as_str(),
+                    sandbox: agent.sandbox_id.as_str(),
+                    status: agent.status,
+                    active_turn: agent.conversation.active_turn.is_some(),
+                    turn_timeout: agent.conversation.turn_timeout.is_some(),
+                },
+            ) {
                 return Err(conflict());
             }
             let row = self
@@ -307,9 +319,11 @@ impl MongoSandboxStore {
                 .ok_or_else(conflict)?;
             let worktree =
                 crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
-            if worktree.status != WorktreeStatus::Ready
-                || worktree.agent_id.as_ref() != Some(&agent.id)
-            {
+            if !image_worktree(
+                worktree.status,
+                worktree.agent_id.as_ref().map(|id| id.as_str()),
+                agent.id.as_str(),
+            ) {
                 return Err(conflict());
             }
             slots.push((agent, worktree));
@@ -395,22 +409,27 @@ impl MongoSandboxStore {
         validate_dispatch(ctx, &row, &sandbox, &target, generation, dispatch)?;
         let within_deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}};
         let predicate = doc! {"$and": [predicate, within_deadline]};
-        if let Some(stored) = read_batch_dispatch(&row, field)? {
-            return if &stored == dispatch
-                && self
-                    .sandboxes
-                    .find_one(predicate)
-                    .projection(doc! {"_id": 1})
-                    .session(&mut *session)
-                    .await
-                    .map_err(ApplyError::Driver)?
-                    .is_some()
-            {
-                Ok(Confirmed::Replayed(()))
-            } else {
-                Ok(Confirmed::Superseded)
+        let stored = read_batch_dispatch(&row, field)?;
+        let dispatch =
+            match dispatch_write(dispatch, stored.as_ref().map(|stored| stored == dispatch)) {
+                DispatchWrite::Superseded => return Ok(Confirmed::Superseded),
+                DispatchWrite::CheckDeadline => {
+                    let live = self
+                        .sandboxes
+                        .find_one(predicate)
+                        .projection(doc! {"_id": 1})
+                        .session(&mut *session)
+                        .await
+                        .map_err(ApplyError::Driver)?
+                        .is_some();
+                    return Ok(if live {
+                        Confirmed::Replayed(())
+                    } else {
+                        Confirmed::Superseded
+                    });
+                }
+                DispatchWrite::Insert(dispatch) => dispatch,
             };
-        }
         let absence = doc! {field: {"$exists": false}};
         let encoded =
             bson::serialize_to_document(dispatch).map_err(|error| corrupt(error.to_string()))?;
