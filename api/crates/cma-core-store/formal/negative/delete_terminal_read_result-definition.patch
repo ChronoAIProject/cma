@@ -1,0 +1,7 @@
+--- a/src/delete_publication/claim_terminal_spec.rs
++++ b/src/delete_publication/claim_terminal_spec.rs
+@@ -12,3 +12,3 @@
+             &&& (valid && (fence matches Some(DeleteTerminalFence::Superseded)) ==> action is Superseded)
+-            &&& (valid && (fence matches Some(DeleteTerminalFence::StaleFence)) ==> action is StaleFence)
++            &&& (valid && (fence matches Some(DeleteTerminalFence::StaleFence)) ==> (action is StaleFence || action is Superseded))
+         },

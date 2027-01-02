@@ -1,0 +1,7 @@
+--- a/src/delete_publication/receipt_route_spec.rs
++++ b/src/delete_publication/receipt_route_spec.rs
+@@ -49,3 +49,3 @@
+         DeleteReceiptRead::PurgeKey { received, expected } => {
+-            &&& (action is Accept ==> received@ == expected@)
++            &&& (action is Accept ==> received@ == received@)
+             &&& (received@ == expected@ ==> action is Accept)

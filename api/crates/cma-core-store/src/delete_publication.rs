@@ -6,7 +6,9 @@ use vstd::prelude::*;
 include!("delete_publication_spec.rs");
 
 pub mod checkout;
+pub mod claim_terminal;
 pub mod offline_path;
+pub mod receipt_route;
 pub mod removed_checkout;
 pub mod terminal;
 pub mod terminal_receipt;

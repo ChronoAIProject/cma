@@ -1,0 +1,7 @@
+--- a/src/delete_publication/receipt_route.rs
++++ b/src/delete_publication/receipt_route.rs
+@@ -133,3 +133,3 @@
+         DeleteReceiptRead::PurgeKey { received, expected } => {
+-            if received == expected {
++            if received == received {
+                 Accept

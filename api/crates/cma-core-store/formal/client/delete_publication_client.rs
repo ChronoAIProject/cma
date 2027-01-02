@@ -1,3 +1,9 @@
+use cma_core_store::delete_publication::claim_terminal::{
+    claimed_delete_terminal, DeleteTerminalAction, DeleteTerminalFence, DeleteTerminalRead,
+};
+use cma_core_store::delete_publication::receipt_route::{
+    check_claimed_delete_receipt, DeleteReceiptAction, DeleteReceiptRead,
+};
 use cma_core_store::delete_publication::terminal::{
     delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
     DeleteTerminalWrite,
@@ -153,5 +159,54 @@ verus! {
         let range = delete_readback_frame(i64::MAX as u64, subject, lease, 21u64);
         let overflow = delete_readback_frame(u64::MAX, subject, lease, 21u64);
         assert(range is RevisionOutsideBson && overflow is RevisionExhausted && (read matches DeleteReadback::Read(frame) && frame.revision == i64::MAX && frame.status is Deleted && frame.subject == subject && frame.lease == lease && frame.finality == 21)); // checks delete_readback_frame_result with delete_publication_client::terminal_readback in delete_publication::delete_readback_binds_the_successor_before_starting_the_snapshot
+    }
+
+    fn claimed_receipt_readback(subject: DeleteReceiptIdentity<&str>, observed: DeleteReceiptIdentity<Option<&str>>) {
+        let wrong_status = check_claimed_delete_receipt(DeleteReceiptRead::Subject {
+            status: AgentStatus::Deleting, deleted_at: Some(1), expected: subject, row: observed,
+        });
+        let absent_lease = check_claimed_delete_receipt(DeleteReceiptRead::Stored {
+            lease: None, marker: None, revision: 7, kind: Some(Some("offline")),
+        });
+        let failed_decode = check_claimed_delete_receipt(DeleteReceiptRead::Finality {
+            evidence: None, agent: subject.agent, fence: 5,
+        });
+        let no_journal = check_claimed_delete_receipt(DeleteReceiptRead::Finality {
+            evidence: Some(DeleteReceiptEvidence::Undispatched { fields: 1 }), agent: subject.agent, fence: 5,
+        });
+        let offline = check_claimed_delete_receipt(DeleteReceiptRead::Finality {
+            evidence: Some(DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(1) }), agent: subject.agent, fence: 5,
+        });
+        proof { reveal_strlit("key-a"); reveal_strlit("key-b"); }
+        let exact = check_claimed_delete_receipt(DeleteReceiptRead::PurgeKey {
+            received: "key-a", expected: "key-a",
+        });
+        let different = check_claimed_delete_receipt(DeleteReceiptRead::PurgeKey {
+            received: "key-b", expected: "key-a",
+        });
+        assert(wrong_status is Refuse && absent_lease is Refuse && failed_decode is Refuse && no_journal is ReadJournal && offline is Accept && exact is Accept && different is Refuse); // checks delete_receipt_read_result with delete_publication_client::claimed_receipt_readback in delete_publication::claimed_receipt_requires_the_observed_journal_or_exact_key
+    }
+
+    fn claimed_terminal_checks_authority_in_order() {
+        let invalid = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::FencingRollback,
+            at: Some(1), fence: Some(DeleteTerminalFence::StaleFence),
+        });
+        let before = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing, at: Some(1), fence: None,
+        });
+        let stale = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing,
+            at: Some(1), fence: Some(DeleteTerminalFence::StaleFence),
+        });
+        let read = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing,
+            at: Some(1), fence: Some(DeleteTerminalFence::Current),
+        });
+        let offline = claimed_delete_terminal(DeleteTerminalRead::Offline {
+            parent: cma_sandbox_domain::status::SandboxStatus::Paused, has_runtime: false,
+        });
+        let no_match = claimed_delete_terminal(DeleteTerminalRead::GuardedRow { found: false });
+        assert(invalid is Conflict && before is ReadFence && stale is StaleFence && read is ReadSnapshot && offline is EncodeFinality && no_match is Superseded); // checks delete_terminal_read_result with delete_publication_client::claimed_terminal_checks_authority_in_order in delete_publication::claimed_terminal_preserves_first_refusal_and_guarded_row
     }
 }
