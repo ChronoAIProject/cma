@@ -36,34 +36,42 @@ impl Failure<'_> {
         reservation: &mut Document,
         filter: &mut Document,
     ) -> Result<bool, ApplyError> {
-        match self.proof {
+        use cma_core_store::operation_rules::startup_failure_rules::{
+            startup_terminal_proof_write, TerminalProofSource, TerminalProofWrite,
+        };
+
+        let stored_purge = row.get("startup_purge_reservation");
+        let purge = stored_purge.map(|value| value.as_document() == Some(&*reservation));
+        let stored_checkout = row.get(WORKTREE_REFUSAL);
+        let (source, checkout) = match self.proof {
             StartupRollbackProof::Purged(_) => {
-                if row.get_document("startup_purge_reservation").ok() != Some(reservation)
-                    || row.contains_key(WORKTREE_REFUSAL)
-                {
-                    return Ok(false);
-                }
-                filter.insert("startup_purge_reservation", &*reservation);
+                (TerminalProofSource::Purged, stored_checkout.map(|_| false))
             }
             StartupRollbackProof::Worktree(refusal) => {
                 let marker = serialize_to_bson(refusal).map_err(invalid)?;
                 if refusal.observed_on_purge {
-                    if row.get_document("startup_purge_reservation").ok() != Some(reservation)
-                        || row.contains_key(WORKTREE_REFUSAL)
-                    {
-                        return Ok(false);
-                    }
-                    filter.insert("startup_purge_reservation", &*reservation);
-                    reservation.insert(WORKTREE_REFUSAL, marker);
-                    return Ok(true);
+                    (
+                        TerminalProofSource::CheckoutObservedOnPurge(marker),
+                        stored_checkout.map(|_| false),
+                    )
+                } else {
+                    let checkout = stored_checkout.map(|stored| *stored == marker);
+                    (TerminalProofSource::RetainedCheckout(marker), checkout)
                 }
-                if row.get(WORKTREE_REFUSAL) != Some(&marker)
-                    || row.contains_key("startup_purge_reservation")
-                {
-                    return Ok(false);
-                }
+            }
+        };
+        match startup_terminal_proof_write(source, purge, checkout) {
+            TerminalProofWrite::GuardPurge => {
+                filter.insert("startup_purge_reservation", &*reservation);
+            }
+            TerminalProofWrite::GuardPurgeAndKeepCheckout(marker) => {
+                filter.insert("startup_purge_reservation", &*reservation);
+                reservation.insert(WORKTREE_REFUSAL, marker);
+            }
+            TerminalProofWrite::GuardRetainedCheckout(marker) => {
                 filter.insert(WORKTREE_REFUSAL, marker);
             }
+            TerminalProofWrite::Refuse => return Ok(false),
         }
         Ok(true)
     }

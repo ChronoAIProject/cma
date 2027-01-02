@@ -254,32 +254,28 @@ pub(in crate::sandbox::store::memory) fn valid_open(
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
 ) -> bool {
+    use cma_operation_runner::fenced_timeout::start_agent_rules::{
+        startup_ready_receipt_matches, StartupReadyClaim, StartupReadyStore,
+    };
+
     let key = claim
         .lease
         .effect_keys(claim.agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    proof.agent_id == claim.agent.id
-        && proof.effect_key == key.as_str()
-        && proof.open_request_sha256.len() == 64
-        && proof
-            .open_request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && proof.authority_fence == claim.lease.op_fence
-        && claim
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            == Some(proof.runtime_generation)
-        && !proof.conversation_id.is_empty()
-        && proof.conversation_id.len() <= 512
-        && proof.conversation_id.trim() == proof.conversation_id
-        && !proof.conversation_id.chars().any(char::is_control)
-        && proof.worktree_path == claim.worktree.path
-        && proof.worktree_branch == format!("cma/{}-{key}", claim.worktree.name)
-        && claim.workspace.resolved_commit.as_ref() == Some(&proof.worktree_base_commit)
+    let branch = format!("cma/{}-{key}", claim.worktree.name);
+    startup_ready_receipt_matches(
+        &StartupReadyClaim {
+            agent_id: claim.agent.id.as_str(),
+            open_key: key.as_str(),
+            write_fence: claim.lease.op_fence,
+            prior_generation: claim.agent.conversation.runtime_generation,
+            worktree_path: &claim.worktree.path,
+            worktree_branch: &branch,
+            workspace_commit: claim.workspace.resolved_commit.as_deref(),
+        },
+        StartupReadyStore::Memory,
+        proof,
+    )
 }
 
 impl MemoryAgentStartup {

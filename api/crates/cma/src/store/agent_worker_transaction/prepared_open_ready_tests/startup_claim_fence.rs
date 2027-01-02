@@ -11,9 +11,105 @@ use layer2_core::agent_ownership::{
 use layer2_core::sandbox::store::AgentStartupClaim;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client};
 use std::{
-    sync::{mpsc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, SystemTime},
 };
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI and CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn startup_claim_and_renewal_reconcile_exact_lost_acknowledgements() {
+    let (client, database, initial, admission) =
+        c3b_idle_startup_fixture("startup_custody_unknown_commit").await;
+    let agent = initial
+        .get_agent(&admission.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let app = format!("{database}_custody_ack");
+    let postimage_reads = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&postimage_reads);
+    let agents = initial.agents.name().to_owned();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command_name == "find"
+                && event.command.get_str("find").ok() == Some(agents.as_str())
+            {
+                observed.lock().unwrap().push(event.command);
+            }
+        }
+    }));
+    let failing_client = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::audit_handles(&failing_client, &database);
+    let admin = failing_client.database("admin");
+    let lose_ack = || {
+        admin.run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 10_i32},
+            "data": {
+                "failCommands": ["commitTransaction"], "appName": &app,
+                "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                    "errmsg": "injected startup custody commit acknowledgement loss"},
+            },
+        })
+    };
+    let clear = || admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"});
+
+    lose_ack().await.unwrap();
+    let claim = scoped_claim(&store, &agent).await;
+    clear().await.unwrap();
+    let claim = claim.unwrap().unwrap();
+    let id = doc! {"_id": agent.id.as_str()};
+    let claimed = initial.agents.find_one(id.clone()).await.unwrap().unwrap();
+    assert_eq!(claimed.get_i64("agent_startup_claim_revision").unwrap(), 1);
+    let claimed_lease = mongodb::bson::serialize_to_document(&claim.lease).unwrap();
+    assert_eq!(claimed.get_document("op_lease").unwrap(), &claimed_lease);
+
+    lose_ack().await.unwrap();
+    let renewed = store.startup_custody(&claim, Some(&claim.lease)).await;
+    clear().await.unwrap();
+    let renewed = renewed.unwrap().unwrap();
+    let row = initial.agents.find_one(id).await.unwrap().unwrap();
+    assert_eq!(row.get_i64("agent_startup_claim_revision").unwrap(), 2);
+    assert_eq!(renewed.op_id, claim.lease.op_id);
+    assert_eq!(renewed.op_fence, claim.lease.op_fence);
+    assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
+    assert_eq!(renewed.deadline_at_ms, claim.lease.deadline_at_ms);
+    assert_eq!(renewed.owner_member, claim.lease.owner_member);
+    assert_eq!(row.get_str("status").unwrap(), "starting");
+    assert!(row.get_document("startup_ready_receipt").is_err());
+
+    let postimages = postimage_reads
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|command| {
+            let filter = command.get_document("filter").ok()?;
+            filter.get_document("op_lease").ok()?;
+            let concern = command.get_document("readConcern").unwrap();
+            assert_eq!(concern.get_str("level").unwrap(), "majority");
+            Some(filter.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(postimages.len(), 2);
+    for (postimage, lease) in postimages.iter().zip([&claim.lease, &renewed]) {
+        assert_eq!(postimage.get_str("_id").unwrap(), agent.id.as_str());
+        let encoded = mongodb::bson::serialize_to_document(lease).unwrap();
+        assert_eq!(postimage.get_document("op_lease").unwrap(), &encoded);
+        assert_eq!(
+            postimage.get("startup_receiver_epoch"),
+            row.get("startup_receiver_epoch")
+        );
+        assert_eq!(
+            postimage.get_document("$expr").unwrap(),
+            &doc! {
+                "$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}],
+            }
+        );
+    }
+    client.database(&database).drop().await.unwrap();
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]

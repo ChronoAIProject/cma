@@ -2,6 +2,31 @@ use super::super::skill_material_tests::MutationFaults;
 use super::*;
 
 #[tokio::test]
+async fn skill_claim_refuses_foreign_agent_or_sandbox_before_install() {
+    for fault in [Fault::ForeignClaimAgent, Fault::ForeignClaimSandbox] {
+        let mut fixture = ScopedSkillFixture::new().await;
+        fixture.harness.backend.record_install_skill_requests();
+        let previous_resolutions = fixture.resolver.calls.load(Ordering::SeqCst);
+        let store = fixture.inject(fault);
+        let h = &fixture.harness;
+
+        assert_eq!(
+            h.worker.run_one(&fixture.pending.id, h.now).await,
+            Err(SandboxStoreError::InvalidTransaction(
+                "Agent skill claim returned different custody",
+            )),
+            "{fault:?}"
+        );
+        assert_eq!(
+            fixture.resolver.calls.load(Ordering::SeqCst),
+            previous_resolutions
+        );
+        assert!(h.backend.install_skill_requests().is_empty());
+        assert_eq!(attempts(&store), 0);
+    }
+}
+
+#[tokio::test]
 async fn skill_result_retries_only_publication_after_success() {
     completed_result(false).await;
 }

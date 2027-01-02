@@ -14,6 +14,7 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
+use cma_operation_runner::fenced_timeout::start_agent_rules::startup_purge_fence_is_newer;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -364,7 +365,7 @@ impl AgentOperationClaim {
         let Some(plan) = plan else {
             return Ok(None);
         };
-        if plan.authority_fence <= *authority_fence
+        if !startup_purge_fence_is_newer(*authority_fence, plan.authority_fence)
             || !self.matches_provenance(&plan.provenance, plan.authority_fence)
         {
             return Err(ExecError::MismatchedProof);

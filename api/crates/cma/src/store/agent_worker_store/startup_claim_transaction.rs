@@ -1,15 +1,12 @@
 use super::{AgentStartupClaim, AgentWorkClaimError, MongoSandboxStore};
-use crate::store::{
-    agent_worker_transaction::startup_transaction::{self, Outcome},
-    sandbox_mongo::record_bson,
-};
-use layer2_core::agent_ownership::{execution_authority, ScopedCandidate, WorkScope};
+use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::AgentId;
-use mongodb::bson::doc;
 use std::sync::OnceLock;
 
 use super::claim::guard_error;
 
+// formal: blocked — Settle the numbered claim or confirm its exact unanswered write. | MongoDB transaction and majority read | The existing transaction records the attempted claim and unknown_startup_step selects its postimage and receiver reads. | store::agent_worker_transaction::prepared_open_ready_tests::startup_claim_fence::startup_claim_and_renewal_reconcile_exact_lost_acknowledgements
 pub(super) async fn claim(
     store: &MongoSandboxStore,
     scope: &WorkScope<'_>,
@@ -47,24 +44,13 @@ pub(super) async fn claim(
         Outcome::Settled(claim) => Ok(claim.map(|claim| *claim)),
         Outcome::Deadline => Err(startup_transaction::deadline_error().into()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error).into()),
-        Outcome::Unknown(Some(claim), error) => {
-            let predicate = doc! {
-                "_id": claim.agent.id.as_str(), "status": "starting",
-                "owner": claim.agent.owner.as_str(), "sandbox_id": claim.sandbox.id.as_str(),
-                "workspace_id": claim.workspace.id.as_str(), "worktree_id": claim.worktree.id.as_str(),
-                "op_lease": record_bson(&claim.lease).map_err(guard_error)?,
-                "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(guard_error)?,
-                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            };
-            if startup_transaction::confirm_starting_postimage(store, predicate).await?
-                && (store.agent_ownership.is_none()
-                    || execution_authority().is_some_and(|authority| authority.is_current()))
-            {
-                Ok(Some(*claim))
+        Outcome::Unknown(claim, error) => {
+            let written = claim.as_deref().map(|claim| (claim, &claim.lease));
+            if startup_transaction::confirm_unknown_startup(store, written, guard_error).await? {
+                Ok(claim.map(|claim| *claim))
             } else {
                 Err(guard_error(error))
             }
         }
-        Outcome::Unknown(None, error) => Err(guard_error(error)),
     }
 }

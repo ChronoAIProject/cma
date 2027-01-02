@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[test]
 fn recovered_startup_first_assignment_preserves_admitted_custody() {
@@ -19,7 +20,8 @@ fn recovered_startup_first_assignment_preserves_admitted_custody() {
     )
     .unwrap();
     admitted.lease_until_ms = 0;
-    let claimed = assign_startup_member(admitted.clone(), "next-member", 6_000).unwrap();
+    let claimed =
+        claimed_startup_lease(admitted.clone(), ClaimCustody::First, "next-member", 6_000).unwrap();
     assert_eq!(claimed.op_fence, 2);
     assert_eq!(claimed.originating_fence(), admitted.originating_fence());
     assert_eq!(claimed.op_id, admitted.op_id);

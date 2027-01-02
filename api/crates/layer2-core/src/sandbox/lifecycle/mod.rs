@@ -4,6 +4,7 @@ mod admission;
 
 pub use super::status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
 pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+pub use cma_sandbox_domain::lease::startup_custody;
 pub use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 use serde::{Deserialize, Serialize};

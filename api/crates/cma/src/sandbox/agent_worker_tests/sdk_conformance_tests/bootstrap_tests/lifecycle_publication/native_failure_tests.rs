@@ -223,7 +223,10 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         let sends = trace.sends(&admitted.id);
         fixture.database.drop().await.unwrap();
 
-        assert!(matches!(outcome, Ok(ScheduleOutcome::Idle)));
+        assert!(
+            matches!(outcome, Ok(ScheduleOutcome::Idle)),
+            "expected Idle after replacement (lost reply: {response_lost}), got {outcome:?}"
+        );
         assert_ne!(replacement, original_runtime);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
@@ -463,7 +466,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                     before.get("startup_purge_reservation")
                 );
                 if matches!(fault, Fault::KnownAbort) {
-                    assert_eq!(bodies, 2);
+                    assert_eq!(bodies, 2, "KnownAbort transaction bodies");
                 } else {
                     assert!(commits >= 5);
                 }

@@ -5,6 +5,9 @@ use crate::store::agent_log_segments::{
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
 };
 use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::operation_rules::startup_ready_record_rules::{
+    startup_ready_row_write, ReadyRowWrite,
+};
 
 pub(super) struct StartupReadyWrite<'a> {
     pub row: &'a Document,
@@ -16,6 +19,7 @@ pub(super) struct StartupReadyWrite<'a> {
     pub claim: &'a layer2_core::sandbox::store::AgentStartupClaim,
 }
 
+// formal: blocked — Pin the guarded Agent row and select its exact Ready log writer. | BSON and MongoDB session | Encode the Ready row and attachment, retain checkpoint fields, then use the declared log format only after exactly one row matched. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
 pub(super) async fn write_startup_ready(
     store: &MongoSandboxStore,
     write: StartupReadyWrite<'_>,
@@ -52,13 +56,13 @@ pub(super) async fn write_startup_ready(
             doc! {"$inc": {"agent_startup_claim_revision": 1_i64}},
         )
         .await?;
-    if pinned.matched_count != 1 {
+    if startup_ready_row_write(pinned.matched_count, None) != ReadyRowWrite::ReadLogFormat {
         return Ok(TransitionOutcome::Superseded);
     }
-    if crate::store::agent_log_segments::read_format(row)
+    let segmented = crate::store::agent_log_segments::read_format(row)
         .map_err(invalid_startup)?
-        .is_some()
-    {
+        .is_some();
+    if startup_ready_row_write(pinned.matched_count, Some(segmented)) == ReadyRowWrite::Segmented {
         let operation = publication::PublicationIdentity {
             key: claim
                 .lease

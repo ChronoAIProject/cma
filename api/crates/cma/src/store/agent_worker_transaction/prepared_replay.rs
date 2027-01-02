@@ -5,15 +5,26 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::operation_rules::startup_readback_rules::{
+    startup_ready_reconcile_step, ReadyReadFence, ReadyReconcileStep,
+};
+use cma_core_store::operation_rules::startup_ready_record_rules::{
+    startup_ready_open_record, startup_ready_timestamp_source, ReadyOpenCheck, ReadyOpenIdentity,
+    ReadyTimestamp,
+};
+use cma_core_store::operation_rules::startup_ready_rules::{
+    startup_ready_finish_step, startup_ready_log_positions, startup_ready_publication_step,
+    FinishStartup, FinishStartupStep, ReadyAnswer, ReadyPublication, ReadyPublicationStep,
+    ReadyWriteResult,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
 };
 
 use super::persistence::read_startup_witness;
-use super::prepared_open_ready::StartupSource;
+use super::prepared_open_ready::{StartupSnapshot, StartupSource};
 use crate::store::agent_log_segments::admission::{self, first_message};
 
 pub(in crate::store) async fn publish_startup_ready(
@@ -61,38 +72,35 @@ pub(in crate::store) async fn publish_startup_ready(
 }
 
 fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
-    let expected_effect = claim
+    use cma_operation_runner::fenced_timeout::start_agent_rules::{
+        startup_ready_receipt_matches, StartupReadyClaim, StartupReadyStore,
+    };
+
+    let key = claim
         .lease
         .effect_keys(claim.agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    claim.lease.op_kind == MajorOpKind::StartAgent
-        && claim.lease.phase == OpExecPhase::Executing
-        && proof.agent_id == claim.agent.id
-        && proof.authority_fence == claim.lease.op_fence
-        && proof.effect_key == expected_effect.as_str()
-        && proof.open_request_sha256.len() == 64
-        && proof
-            .open_request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && claim
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            == Some(proof.runtime_generation)
-        && !proof.conversation_id.is_empty()
-        && proof.conversation_id.len() <= 512
-        && proof.conversation_id.trim() == proof.conversation_id
-        && !proof.conversation_id.chars().any(char::is_control)
-        && proof.worktree_path == claim.worktree.path
-        && proof.worktree_branch == format!("cma/{}-{expected_effect}", claim.worktree.name)
-        && claim.workspace.resolved_commit.as_ref() == Some(&proof.worktree_base_commit)
-        && (claim.worktree.base_commit.is_empty()
-            || claim.worktree.base_commit == proof.worktree_base_commit)
+    let branch = format!("cma/{}-{key}", claim.worktree.name);
+    startup_ready_receipt_matches(
+        &StartupReadyClaim {
+            agent_id: claim.agent.id.as_str(),
+            open_key: key.as_str(),
+            write_fence: claim.lease.op_fence,
+            prior_generation: claim.agent.conversation.runtime_generation,
+            worktree_path: &claim.worktree.path,
+            worktree_branch: &branch,
+            workspace_commit: claim.workspace.resolved_commit.as_deref(),
+        },
+        StartupReadyStore::Mongo {
+            kind: claim.lease.op_kind,
+            phase: claim.lease.phase,
+            worktree_base: &claim.worktree.base_commit,
+        },
+        proof,
+    )
 }
 
+// formal: blocked — Execute the Ready publication steps in one session. | MongoDB session and BSON | startup_ready_publication_step carries the exact source and state between the guarded write, sign-in completion and terminal effects. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
 async fn apply_startup(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
@@ -100,16 +108,130 @@ async fn apply_startup(
     at: &str,
     scope: &mut TransactionScope<'_>,
 ) -> Result<StartupOutcome, GuardedWriteError> {
-    let (row, current, hierarchy) = match crate::store::transaction_terminal::box_future(|| {
-        admission::startup_source(store, claim, proof, scope)
-    })
-    .await?
-    {
-        StartupSource::Fresh(snapshot) => (snapshot.row, snapshot.current, snapshot.hierarchy),
-        StartupSource::Refused(outcome) => return Ok(outcome),
-    };
+    use std::sync::OnceLock;
+
+    let source = OnceLock::<StartupSource>::new();
+    let built = OnceLock::<Option<StartupReadyState<'_>>>::new();
+    let mut written = None;
+    let mut signed_in = false;
+    let mut finished = None;
+    loop {
+        let step = startup_ready_publication_step(&ReadyPublication {
+            source: source.get().map(|source| match source {
+                StartupSource::Fresh(source) => Ok(source.as_ref()),
+                StartupSource::Refused(answer) => Err(ready_answer(*answer)),
+            }),
+            built: built.get().map(Option::as_ref),
+            written,
+            signed_in,
+            finished,
+        });
+        match step {
+            ReadyPublicationStep::ReadSource => {
+                let snapshot = crate::store::transaction_terminal::box_future(|| {
+                    admission::startup_source(store, claim, proof, scope)
+                })
+                .await?;
+                let _ = source.set(snapshot);
+            }
+            ReadyPublicationStep::BuildState(snapshot) => {
+                let _ = built.set(build_startup_ready(snapshot, claim, proof, at)?);
+            }
+            ReadyPublicationStep::WriteReady(ready) => {
+                let status = super::segmented::write_startup_ready(
+                    store,
+                    super::segmented::StartupReadyWrite {
+                        row: &ready.source.row,
+                        current: &ready.source.current,
+                        next: &ready.next,
+                        logs: &ready.logs,
+                        witness: ready.witness.clone(),
+                        attachment: ready.attachment.clone(),
+                        claim,
+                    },
+                    scope,
+                )
+                .await?;
+                written = Some(ready_write_result(status));
+            }
+            ReadyPublicationStep::EndSignIn(ready) => {
+                crate::store::agent_log_segments::startup_failure::record_startup_sign_in_complete(
+                    store,
+                    scope,
+                    &ready.source.hierarchy.sandbox,
+                    &ready.source.current,
+                    &ready.next,
+                    &claim.lease,
+                )
+                .await?;
+                signed_in = true;
+            }
+            ReadyPublicationStep::Finish(ready) => {
+                let answer = admission::finish_startup(
+                    store,
+                    claim,
+                    &ready.source.hierarchy.worktree,
+                    &ready.tree,
+                    &ready.next,
+                    ready.at,
+                    scope,
+                )
+                .await?;
+                finished = Some(ready_answer(answer));
+            }
+            ReadyPublicationStep::ReturnSource(answer) | ReadyPublicationStep::End(answer, _) => {
+                return Ok(ready_outcome(answer))
+            }
+        }
+    }
+}
+
+fn ready_answer(answer: StartupOutcome) -> ReadyAnswer {
+    match answer {
+        StartupOutcome::Committed => ReadyAnswer::Committed,
+        StartupOutcome::Replayed => ReadyAnswer::Replayed,
+        StartupOutcome::KnownAborted => ReadyAnswer::KnownAborted,
+        StartupOutcome::Unresolved => ReadyAnswer::Unresolved,
+        StartupOutcome::StaleFence => ReadyAnswer::StaleFence,
+        StartupOutcome::Superseded => ReadyAnswer::Superseded,
+    }
+}
+
+fn ready_outcome(answer: ReadyAnswer) -> StartupOutcome {
+    match answer {
+        ReadyAnswer::Committed => StartupOutcome::Committed,
+        ReadyAnswer::Replayed => StartupOutcome::Replayed,
+        ReadyAnswer::KnownAborted => StartupOutcome::KnownAborted,
+        ReadyAnswer::Unresolved => StartupOutcome::Unresolved,
+        ReadyAnswer::StaleFence => StartupOutcome::StaleFence,
+        ReadyAnswer::Superseded => StartupOutcome::Superseded,
+    }
+}
+
+struct StartupReadyState<'a> {
+    source: &'a StartupSnapshot,
+    next: Agent,
+    tree: Worktree,
+    logs: [AgentLogEntry; 2],
+    witness: Document,
+    attachment: Document,
+    at: &'a str,
+}
+
+// formal: blocked — Use the exact pinned Open and selected timestamp to build the Ready postimages and receipt. | BSON, payload digest and legacy aggregate transitions | Decode the existing pinned payload, compare its identity before the digest, and encode the exact postimages in their prior order. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
+fn build_startup_ready<'a>(
+    source: &'a StartupSnapshot,
+    claim: &AgentStartupClaim,
+    proof: &AgentStartupReady,
+    at: &'a str,
+) -> Result<Option<StartupReadyState<'a>>, GuardedWriteError> {
+    let StartupSnapshot {
+        row,
+        current,
+        hierarchy,
+    } = source;
     let Some(provenance) = super::startup_open::startup_open_provenance(claim) else {
-        return Ok(StartupOutcome::Superseded);
+        return Ok(None);
     };
     let provenance_bson = record_bson(&provenance).map_err(invalid)?;
     let Some(payload) = row.get("startup_open_payload").cloned().and_then(|value| {
@@ -118,26 +240,53 @@ async fn apply_startup(
         )
         .ok()
     }) else {
-        return Ok(StartupOutcome::Superseded);
+        return Ok(None);
     };
-    if row.get("startup_open_provenance") != Some(&provenance_bson)
-        || payload.rt_op_id != proof.effect_key
-        || payload.resources.agent_id.as_str() != claim.agent.id.as_str()
-        || payload.resources.worktree.workspace != claim.workspace.name
-        || payload.resources.worktree.name != claim.worktree.name
-        || payload.resources.base != proof.worktree_base_commit
-        || layer2_core::profiles::content_digest(&payload).map_err(invalid)?
-            != proof.open_request_sha256
+    let expected = ReadyOpenIdentity {
+        key: &proof.effect_key,
+        agent: claim.agent.id.as_str(),
+        workspace: &claim.workspace.name,
+        worktree: &claim.worktree.name,
+        base: &proof.worktree_base_commit,
+    };
+    let observed = ReadyOpenIdentity {
+        key: &payload.rt_op_id,
+        agent: payload.resources.agent_id.as_str(),
+        workspace: &payload.resources.worktree.workspace,
+        worktree: &payload.resources.worktree.name,
+        base: &payload.resources.base,
+    };
+    let provenance_pair = (&provenance_bson, row.get("startup_open_provenance"));
+    if startup_ready_open_record(
+        expected,
+        observed,
+        provenance_pair,
+        PartialEq::eq,
+        &proof.open_request_sha256,
+        None,
+    ) != ReadyOpenCheck::ReadDigest
     {
-        return Ok(StartupOutcome::Superseded);
+        return Ok(None);
+    }
+    let digest = layer2_core::profiles::content_digest(&payload).map_err(invalid)?;
+    if startup_ready_open_record(
+        expected,
+        observed,
+        provenance_pair,
+        PartialEq::eq,
+        &proof.open_request_sha256,
+        Some(&digest),
+    ) != ReadyOpenCheck::Exact
+    {
+        return Ok(None);
     }
     let attachment = super::startup_open::startup_attachment(claim, proof, &provenance)?;
-    let at = if layer2_core::seconds_from_rfc3339(&current.updated_at)
-        > layer2_core::seconds_from_rfc3339(at)
-    {
-        current.updated_at.as_str()
-    } else {
-        at
+    let at = match startup_ready_timestamp_source(
+        layer2_core::seconds_from_rfc3339(&current.updated_at),
+        layer2_core::seconds_from_rfc3339(at),
+    ) {
+        ReadyTimestamp::Current => current.updated_at.as_str(),
+        ReadyTimestamp::Proposed => at,
     };
     let worktree = &hierarchy.worktree;
     let mut tree = worktree.clone();
@@ -146,9 +295,8 @@ async fn apply_startup(
     tree.transition(layer2_core::sandbox::WorktreeStatus::Ready)
         .map_err(invalid)?;
     let mut next = current.clone();
-    next.work.resolved_skills = Some(
-        super::startup_open::resolved_skills(&row, &current, &payload, None).map_err(invalid)?,
-    );
+    next.work.resolved_skills =
+        Some(super::startup_open::resolved_skills(row, current, &payload, None).map_err(invalid)?);
     next.conversation.conversation_id = Some(proof.conversation_id.clone());
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
@@ -186,38 +334,18 @@ async fn apply_startup(
         "source_log_head": signed(source_log_head, "Ready source log head").map_err(invalid)?,
         "logs": record_bson(&logs).map_err(invalid)?,
     };
-    let status = super::segmented::write_startup_ready(
-        store,
-        super::segmented::StartupReadyWrite {
-            row: &row,
-            current: &current,
-            next: &next,
-            logs: &logs,
-            witness,
-            attachment,
-            claim,
-        },
-        scope,
-    )
-    .await?;
-    if status != TransitionOutcome::Applied {
-        return Ok(match status {
-            TransitionOutcome::StaleFence => StartupOutcome::StaleFence,
-            _ => StartupOutcome::Superseded,
-        });
-    }
-    crate::store::agent_log_segments::startup_failure::record_startup_sign_in_complete(
-        store,
-        scope,
-        &hierarchy.sandbox,
-        &current,
-        &next,
-        &claim.lease,
-    )
-    .await?;
-    admission::finish_startup(store, claim, worktree, &tree, &next, at, scope).await
+    Ok(Some(StartupReadyState {
+        source,
+        next,
+        tree,
+        logs,
+        witness,
+        attachment,
+        at,
+    }))
 }
 
+// formal: blocked — Finish the Ready publication in the existing transaction. | MongoDB session | startup_ready_finish_step orders the Worktree write, event, held-command release and fenced receipt settlement. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
 pub(in crate::store) async fn finish_startup(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
@@ -227,49 +355,79 @@ pub(in crate::store) async fn finish_startup(
     at: &str,
     session: &mut mongodb::ClientSession,
 ) -> Result<StartupOutcome, GuardedWriteError> {
-    advance_worktree(store, worktree, tree, session)
-        .await
-        .map_err(apply_error)?;
-    let event = super::persistence::append_startup_event(store, next, at, session).await?;
-    if let Some(first) = &claim.first_command {
-        store
-            .release_startup(
-                session,
-                &next.id,
-                &first.envelope.command_id,
-                claim.lease.op_fence,
-            )
-            .await
-            .map_err(first_message::command_guard_error)?;
+    let first_command = claim
+        .first_command
+        .as_ref()
+        .map(|first| &first.envelope.command_id);
+    let mut worktree_advanced = false;
+    let mut event = None;
+    let mut command_released = false;
+    let mut lease_ended = None;
+    loop {
+        let step = startup_ready_finish_step(&FinishStartup {
+            worktree_advanced,
+            event: event.as_ref(),
+            first_command,
+            command_released,
+            lease_ended,
+        });
+        match step {
+            FinishStartupStep::AdvanceWorktree => {
+                advance_worktree(store, worktree, tree, session)
+                    .await
+                    .map_err(apply_error)?;
+                worktree_advanced = true;
+            }
+            FinishStartupStep::AppendEvent => {
+                event =
+                    Some(super::persistence::append_startup_event(store, next, at, session).await?);
+            }
+            FinishStartupStep::ReleaseFirstCommand(command) => {
+                store
+                    .release_startup(session, &next.id, command, claim.lease.op_fence)
+                    .await
+                    .map_err(first_message::command_guard_error)?;
+                command_released = true;
+            }
+            FinishStartupStep::EndLease(event) => {
+                use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
+                let operation = doc! {
+                    "operation_id": &claim.lease.op_id,
+                    "op_fence": i64::try_from(claim.lease.op_fence).map_err(invalid)?,
+                    "observation_generation": i64::try_from(next.revision).map_err(invalid)?,
+                };
+                let finished = guarded_update!(
+                    &store.agents,
+                    session,
+                    next.id.as_str(),
+                    claim.lease.op_fence,
+                    "ready",
+                    doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(event).map_err(invalid)?,
+                        (SETTLED_OPERATION): operation},
+                        "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
+                    "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
+                    "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
+                    "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
+                    (super::startup_open::RESOLVED_SKILLS): ""}},
+                )
+                .await?;
+                lease_ended = Some(ready_write_result(finished));
+            }
+            FinishStartupStep::Committed => return Ok(StartupOutcome::Committed),
+            FinishStartupStep::Superseded => return Ok(StartupOutcome::Superseded),
+        }
     }
-    // The active custody ends here. Keep the fence recognized by U3 for
-    // replay and preemption of the completed operation.
-    use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
-    let operation = doc! {
-        "operation_id": &claim.lease.op_id,
-        "op_fence": i64::try_from(claim.lease.op_fence).map_err(invalid)?,
-        "observation_generation": i64::try_from(next.revision).map_err(invalid)?,
-    };
-    let finished = guarded_update!(
-        &store.agents,
-        session,
-        next.id.as_str(),
-        claim.lease.op_fence,
-        "ready",
-        doc! {"$set": {"startup_ready_receipt.sandbox_event": record_bson(&event).map_err(invalid)?,
-            (SETTLED_OPERATION): operation},
-            "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
-        "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
-        "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
-        "startup_receiver_epoch": "", "startup_open_payload": "", "startup_open_provenance": "",
-        (super::startup_open::RESOLVED_SKILLS): ""}},
-    )
-    .await?;
-    if finished != TransitionOutcome::Applied {
-        return Ok(StartupOutcome::Superseded);
-    }
-    Ok(StartupOutcome::Committed)
 }
+
+// formal: no decision — Carry the exact guarded-write result tag.
+fn ready_write_result(written: TransitionOutcome) -> ReadyWriteResult {
+    match written {
+        TransitionOutcome::Applied => ReadyWriteResult::Applied,
+        TransitionOutcome::StaleFence => ReadyWriteResult::StaleFence,
+        TransitionOutcome::Superseded => ReadyWriteResult::Superseded,
+    }
+}
+
 pub(super) const READY_WITNESS: &str = "startup_ready_receipt";
 
 pub(super) async fn fenced_out(
@@ -305,19 +463,50 @@ async fn reconcile_startup(
             .read_concern(mongodb::options::ReadConcern::snapshot())
             .await?;
         let proof = async {
-            if let Some(outcome) = fenced_out(store, claim, &mut session).await? {
-                return Ok(outcome);
+            let mut fence = None;
+            let mut row: Option<Option<Document>> = None;
+            loop {
+                match startup_ready_reconcile_step(fence, row.as_ref().map(Option::as_ref)) {
+                    ReadyReconcileStep::CheckFence => {
+                        let observed = check_fence(
+                            &store.agents,
+                            &mut session,
+                            claim.agent.id.as_str(),
+                            claim.lease.op_fence,
+                        )
+                        .await?;
+                        fence = Some(match observed {
+                            FenceCheck::Current => ReadyReadFence::Current,
+                            FenceCheck::StaleFence => ReadyReadFence::Stale,
+                            FenceCheck::Superseded => ReadyReadFence::Superseded,
+                        });
+                    }
+                    ReadyReconcileStep::ReadRow => {
+                        row = Some(
+                            store
+                                .agents
+                                .find_one(doc! {"_id": claim.agent.id.as_str()})
+                                .session(&mut session)
+                                .await?,
+                        );
+                    }
+                    ReadyReconcileStep::ReadReceipt(row) => {
+                        let current = read_agent(row).map_err(invalid)?;
+                        return read_startup_witness(
+                            store,
+                            claim,
+                            proof,
+                            &current,
+                            row,
+                            &mut session,
+                        )
+                        .await;
+                    }
+                    ReadyReconcileStep::StaleFence => return Ok(StartupOutcome::StaleFence),
+                    ReadyReconcileStep::Superseded => return Ok(StartupOutcome::Superseded),
+                    ReadyReconcileStep::Unresolved => return Ok(StartupOutcome::Unresolved),
+                }
             }
-            let Some(row) = store
-                .agents
-                .find_one(doc! {"_id": claim.agent.id.as_str()})
-                .session(&mut session)
-                .await?
-            else {
-                return Ok(StartupOutcome::Unresolved);
-            };
-            let current = read_agent(&row).map_err(invalid)?;
-            read_startup_witness(store, claim, proof, &current, &row, &mut session).await
         }
         .await;
         session.abort_guarded().await?;
@@ -334,6 +523,7 @@ async fn reconcile_startup(
     }
 }
 
+// formal: core — Number the two Ready entries through the checked log positions. | operation_rules::startup_ready_rules::startup_ready_log_positions
 pub(super) fn ready_logs(
     agent_id: &AgentId,
     source_log_head: u64,
@@ -341,32 +531,29 @@ pub(super) fn ready_logs(
     at: &str,
 ) -> Result<[AgentLogEntry; 2], GuardedWriteError> {
     use layer2_core::sandbox::AgentLogKind;
-    let entry = |offset: u64, kind| -> Result<AgentLogEntry, GuardedWriteError> {
-        let seq = source_log_head
-            .checked_add(offset)
-            .ok_or_else(|| invalid("Agent log sequence overflow"))?;
-        Ok(AgentLogEntry {
-            agent_id: agent_id.clone(),
-            seq,
-            appended_at: at.to_owned(),
-            kind,
-        })
+    let positions = startup_ready_log_positions(source_log_head)
+        .ok_or_else(|| invalid("Agent log sequence overflow"))?;
+    let entry = |seq, kind| AgentLogEntry {
+        agent_id: agent_id.clone(),
+        seq,
+        appended_at: at.to_owned(),
+        kind,
     };
     Ok([
         entry(
-            1,
+            positions.conversation_opened,
             AgentLogKind::ConversationOpened {
                 conversation_id: proof.conversation_id.clone(),
                 runtime_generation: proof.runtime_generation,
             },
-        )?,
+        ),
         entry(
-            2,
+            positions.status_changed,
             AgentLogKind::StatusChanged {
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
             },
-        )?,
+        ),
     ])
 }
 
