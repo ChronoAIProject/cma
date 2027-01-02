@@ -1680,6 +1680,8 @@ items = [
     "retirement_custody::Custody",
     "retirement_custody::Custody::BadMaterial",
     "retirement_custody::Custody::BadRevocation",
+    "retirement_custody::Custody::CheckSource",
+    "retirement_custody::Custody::CheckSource::0",
     "retirement_custody::Custody::Displaced",
     "retirement_custody::Custody::Missing",
     "retirement_custody::Custody::Named",

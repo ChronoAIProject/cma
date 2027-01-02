@@ -91,7 +91,7 @@ impl ManagedSandboxCredentials {
         Ok(())
     }
 
-    // formal: blocked — Read materials after local misses and revocations only after all material misses. | async, MongoDB | Decided by retirement_custody::custody. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::custody_reads_stop_at_the_first_decisive_row
+    // formal: blocked — Read materials after local misses, validate only the requested in-scope source, then read revocations after all misses. | async, MongoDB | Decided by retirement_custody::custody. Credential source equality supplies same_source. | sandbox::credential::tests::retirement_reauthorization_tests::retirement_claim_tests::custody_reads_stop_at_the_first_decisive_row
     async fn proves_retirement_key(
         &self,
         sandbox: &Sandbox,
@@ -123,7 +123,7 @@ impl ManagedSandboxCredentials {
                 .list(&sandbox.id)
                 .await
                 .map_err(custody_error)?;
-            let materials: Vec<_> = stored
+            let mut materials: Vec<_> = stored
                 .iter()
                 .map(|m| Material {
                     row: Row {
@@ -132,16 +132,29 @@ impl ManagedSandboxCredentials {
                         id: &m.authority.provider_key_id,
                     },
                     same_source: m.source == keys.source,
-                    matches_source: m.matches_source(),
+                    matches_source: None,
                 })
                 .collect();
             let inventory = Inventory {
                 owner: sandbox.owner.as_str(),
                 sandbox: sandbox.id.as_str(),
-                materials: &materials,
+                materials: &[],
                 revocations: None,
             };
-            decision = custody(id, local, Some(inventory));
+            loop {
+                decision = custody(
+                    id,
+                    local,
+                    Some(Inventory {
+                        materials: &materials,
+                        ..inventory
+                    }),
+                );
+                let Custody::CheckSource(index) = decision else {
+                    break;
+                };
+                materials[index].matches_source = Some(stored[index].matches_source());
+            }
             if decision == Custody::ReadRevocations {
                 let queued = self
                     .custody
@@ -160,6 +173,7 @@ impl ManagedSandboxCredentials {
                     id,
                     local,
                     Some(Inventory {
+                        materials: &materials,
                         revocations: Some(&rows),
                         ..inventory
                     }),
@@ -175,7 +189,7 @@ impl ManagedSandboxCredentials {
             Custody::BadRevocation => Err(CredentialError::Security(
                 "credential revocation crossed its sandbox boundary".into(),
             )),
-            Custody::ReadMaterials | Custody::ReadRevocations => {
+            Custody::ReadMaterials | Custody::CheckSource(_) | Custody::ReadRevocations => {
                 Err(CredentialError::RenewalAuthorityUnavailable)
             }
         }

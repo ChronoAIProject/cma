@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -45,3 +45,3 @@
+                 if !in_scope(list, m.row) || !m.same_source {
+-                    result is BadMaterial
++                    result is BadMaterial || (!in_scope(list, m.row) && m.matches_source is None && result == Custody::CheckSource(i as usize))
+                 } else if m.matches_source is None {

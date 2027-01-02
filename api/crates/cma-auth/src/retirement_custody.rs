@@ -25,7 +25,7 @@ pub struct Row<'a> {
 pub struct Material<'a> {
     pub row: Row<'a>,
     pub same_source: bool,
-    pub matches_source: bool,
+    pub matches_source: Option<bool>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -43,6 +43,7 @@ pub enum Custody {
     Named,
     Displaced,
     ReadMaterials,
+    CheckSource(usize),
     ReadRevocations,
     BadMaterial,
     BadRevocation,
@@ -80,12 +81,13 @@ pub fn custody(id: &str, local: Local<'_>, inventory: Option<Inventory<'_>>) -> 
     while i < list.materials.len() {
         let material = &list.materials[i];
         let row = &material.row;
-        if row.sandbox != list.sandbox
-            || row.owner != list.owner
-            || !material.same_source
-            || !material.matches_source
-        {
+        if row.sandbox != list.sandbox || row.owner != list.owner || !material.same_source {
             return BadMaterial;
+        }
+        match material.matches_source {
+            None => return CheckSource(i),
+            Some(false) => return BadMaterial,
+            Some(true) => {}
         }
         if row.id == id {
             return Named;

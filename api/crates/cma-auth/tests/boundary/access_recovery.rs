@@ -94,7 +94,7 @@ fn the_first_decisive_custody_row_wins() {
     let good = Material {
         row,
         same_source: true,
-        matches_source: true,
+        matches_source: Some(true),
     };
     let other = Row { id: "other", ..row };
     let miss = Material { row: other, ..good };
@@ -182,7 +182,7 @@ fn the_first_decisive_custody_row_wins() {
             ..good
         },
         Material {
-            matches_source: false,
+            matches_source: Some(false),
             ..good
         },
         Material {
@@ -208,4 +208,83 @@ fn the_first_decisive_custody_row_wins() {
         assert_eq!(search(&[miss], Some(&[invalid, row])), BadRevocation);
         assert_eq!(search(&[miss], Some(&[other, row, invalid])), Named);
     }
+}
+
+#[test]
+fn only_the_next_in_scope_row_can_request_source_validation() {
+    use cma_auth::retirement_custody::{custody, Custody::*, Inventory, Material, Row};
+    fn step(materials: &[Material<'_>]) -> cma_auth::retirement_custody::Custody {
+        custody(
+            "key",
+            Local {
+                current: None,
+                pending: None,
+                debt: &[],
+            },
+            Some(Inventory {
+                owner: "owner",
+                sandbox: "box",
+                materials,
+                revocations: None,
+            }),
+        )
+    }
+    let row = Row {
+        owner: "owner",
+        sandbox: "box",
+        id: "key",
+    };
+    let hit = Material {
+        row,
+        same_source: true,
+        matches_source: None,
+    };
+    let miss = Material {
+        row: Row { id: "other", ..row },
+        ..hit
+    };
+    let foreign = Material {
+        row: Row {
+            owner: "foreign",
+            ..row
+        },
+        ..hit
+    };
+    let elsewhere = Material {
+        row: Row {
+            sandbox: "other",
+            ..row
+        },
+        ..hit
+    };
+    let changed = Material {
+        same_source: false,
+        ..hit
+    };
+    for bad in [foreign, elsewhere, changed] {
+        assert_eq!(step(&[bad, hit]), BadMaterial);
+        let mut first = [hit, bad, miss];
+        assert_eq!(step(&first), CheckSource(0));
+        first[0].matches_source = Some(true);
+        assert_eq!(step(&first), Named);
+        first[0].matches_source = Some(false);
+        assert_eq!(step(&first), BadMaterial);
+        assert_eq!(
+            step(&[
+                Material {
+                    matches_source: Some(true),
+                    ..miss
+                },
+                bad
+            ]),
+            BadMaterial
+        );
+    }
+    let mut last = [miss, miss, hit];
+    for index in 0..last.len() {
+        assert_eq!(step(&last), CheckSource(index));
+        last[index].matches_source = Some(true);
+    }
+    assert_eq!(step(&last), Named);
+    assert_eq!(step(&last[..2]), ReadRevocations);
 }
