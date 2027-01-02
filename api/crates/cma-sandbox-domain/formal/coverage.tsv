@@ -224,3 +224,83 @@ workspace_bootstrap::workspace_bootstrap_allows	workspace_bootstrap.rs	Prepare r
 workspace_bootstrap::workspace_profile_slot_matches	workspace_bootstrap.rs	The declared index must select the same Workspace profile ID and revision.	proved	Contract: workspace_profile_slot_rule	workspace_profile_slot_rule	check_workspace_profile_slot_rule	workspace_profile_slot_rule	proof	cma-sandbox-domain	workspace_bootstrap::profile_slot_requires_id_and_revision	deciding
 bootstrap_inputs::provisioning_execution_valid	bootstrap_inputs.rs	Admit provisioning execution only within the original command, total and clone bounds.	proved	Contract: provisioning_execution_valid_result	provisioning_execution_valid_result	bootstrap_inputs_client::check_provisioning_execution_valid	provisioning_execution_valid_result	proof	cma-sandbox-domain	bootstrap_inputs_cases::bootstrap_inputs_obey_original_bounds_and_release	deciding
 bootstrap_inputs::home_attachment_receipt	bootstrap_inputs.rs	Only an unreleased Home can borrow the original receipt for attachment.	proved	Contract: home_attachment_receipt_result	home_attachment_receipt_result	bootstrap_inputs_client::check_home_attachment_receipt	home_attachment_receipt_result	proof	cma-sandbox-domain	bootstrap_inputs_cases::bootstrap_inputs_obey_original_bounds_and_release	deciding
+background_checkpoint_validation::background_capture_flags	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_flags_rule(published, cancelled)
+))]"	proved	Contract: background_capture_flags_rule	background_capture_flags_rule	background_checkpoint_validation_client::check_background_capture_flags	background_capture_flags_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_needs_exact_view_ready_job_and_upload	deciding
+background_checkpoint_validation::background_capture_generation	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures background_capture_generation_rule(generation, selected)
+))]"	proved	Contract: background_capture_generation_rule	background_capture_generation_rule	background_checkpoint_validation_client::check_background_capture_generation	background_capture_generation_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_keeps_owner_epoch_lease_and_generation	deciding
+background_checkpoint_validation::background_capture_owner	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_owner_rule(home, sandbox, epoch, high_water, capture, expected)
+))]"	proved	Contract: background_capture_owner_rule	background_capture_owner_rule	background_checkpoint_validation_client::check_background_capture_owner	background_capture_owner_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_keeps_owner_epoch_lease_and_generation	deciding
+background_checkpoint_validation::background_capture_publication	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_publication_rule(published, uploaded)
+))]"	proved	Contract: background_capture_publication_rule	background_capture_publication_rule	background_checkpoint_validation_client::check_background_capture_publication	background_capture_publication_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_needs_exact_view_ready_job_and_upload	deciding
+background_checkpoint_validation::background_capture_upload	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_upload_rule(job_ready)
+))]"	proved	Contract: background_capture_upload_rule	background_capture_upload_rule	background_checkpoint_validation_client::check_background_capture_upload	background_capture_upload_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_needs_exact_view_ready_job_and_upload	deciding
+background_checkpoint_validation::background_capture_view	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_view_rule(observed, expected, ready, volume)
+))]"	proved	Contract: background_capture_view_rule	background_capture_view_rule	background_checkpoint_validation_client::check_background_capture_view	background_capture_view_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_needs_exact_view_ready_job_and_upload	deciding
+background_checkpoint_validation::background_capture_work	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == background_capture_work_rule(started, ready, next_fence, lease)
+))]"	proved	Contract: background_capture_work_rule	background_capture_work_rule	background_checkpoint_validation_client::check_background_capture_work	background_capture_work_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_keeps_owner_epoch_lease_and_generation	deciding
+background_checkpoint_validation::background_export_inputs	background_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures background_export_inputs_rule(snapshot, generation, read)
+))]"	proved	Contract: background_export_inputs_rule	background_export_inputs_rule	background_checkpoint_validation_client::check_background_export_inputs	background_export_inputs_rule	proof	cma-sandbox-domain	background_checkpoint_validation::background_checkpoint_keeps_owner_epoch_lease_and_generation	deciding
+retained_checkpoint_validation::checkpoint_conversation_valid	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == checkpoint_conversation_rule(agent, conversation, archive, previous_order, new_conversation)
+))]"	proved	Contract: checkpoint_conversation_rule	checkpoint_conversation_rule	retained_checkpoint_validation_client::check_checkpoint_conversation	checkpoint_conversation_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_record_and_conversations_keep_original_evidence	deciding
+retained_checkpoint_validation::checkpoint_framed_length	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(encoded =>
+    ensures checkpoint_framed_length_rule(length, encoded)
+))]"	proved	Contract: checkpoint_framed_length_rule	checkpoint_framed_length_rule	retained_checkpoint_validation_client::check_checkpoint_framed_length	checkpoint_framed_length_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_lengths_keep_unsigned_word_boundary	deciding
+retained_checkpoint_validation::checkpoint_history_epoch	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == checkpoint_history_epoch_rule(latest, previous)
+))]"	proved	Contract: checkpoint_history_epoch_rule	checkpoint_history_epoch_rule	retained_checkpoint_validation_client::check_checkpoint_history_epoch	checkpoint_history_epoch_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_history_rejects_orphan_or_nonincreasing_epoch	deciding
+retained_checkpoint_validation::checkpoint_history_presence	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == checkpoint_history_presence_rule(latest, previous)
+))]"	proved	Contract: checkpoint_history_presence_rule	checkpoint_history_presence_rule	retained_checkpoint_validation_client::check_checkpoint_history_presence	checkpoint_history_presence_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_history_rejects_orphan_or_nonincreasing_epoch	deciding
+retained_checkpoint_validation::checkpoint_manifest_matches	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == checkpoint_manifest_rule(computed, retained)
+))]"	proved	Contract: checkpoint_manifest_rule	checkpoint_manifest_rule	retained_checkpoint_validation_client::check_checkpoint_manifest	checkpoint_manifest_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_record_and_conversations_keep_original_evidence	deciding
+retained_checkpoint_validation::checkpoint_record_valid	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == checkpoint_record_rule(epoch, object, archive, manifest, sealed_at)
+))]"	proved	Contract: checkpoint_record_rule	checkpoint_record_rule	retained_checkpoint_validation_client::check_checkpoint_record	checkpoint_record_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::checkpoint_record_and_conversations_keep_original_evidence	deciding
+retained_checkpoint_validation::retirement_archive_digests	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == retirement_archive_digests_rule(first, second, third)
+))]"	proved	Contract: retirement_archive_digests_rule	retirement_archive_digests_rule	retained_checkpoint_validation_client::check_retirement_archive_digests	retirement_archive_digests_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::retirement_archive_keeps_original_header_digests_and_phase	deciding
+retained_checkpoint_validation::retirement_archive_header	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == retirement_archive_header_rule(format, nil, operation, canonical)
+))]"	proved	Contract: retirement_archive_header_rule	retirement_archive_header_rule	retained_checkpoint_validation_client::check_retirement_archive_header	retirement_archive_header_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::retirement_archive_keeps_original_header_digests_and_phase	deciding
+retained_checkpoint_validation::retirement_archive_phase	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == retirement_archive_phase_rule(status, verified)
+))]"	proved	Contract: retirement_archive_phase_rule	retirement_archive_phase_rule	retained_checkpoint_validation_client::check_retirement_archive_phase	retirement_archive_phase_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::retirement_archive_keeps_original_header_digests_and_phase	deciding
+retained_checkpoint_validation::rotation_accounting_valid	retained_checkpoint_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == rotation_accounting_rule(rotations, timestamp)
+))]"	proved	Contract: rotation_accounting_rule	rotation_accounting_rule	retained_checkpoint_validation_client::check_rotation_accounting	rotation_accounting_rule	proof	cma-sandbox-domain	retained_checkpoint_validation::rotation_accounting_requires_joint_count_and_parsed_time	deciding
+retained_home_validation::attachment_evidence	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(evidence =>
+    ensures attachment_evidence_rule(observed, evidence)
+))]"	proved	Contract: attachment_evidence_rule	attachment_evidence_rule	retained_home_validation_client::check_attachment_evidence	attachment_evidence_rule	proof	cma-sandbox-domain	retained_home_validation::attachment_selection_keeps_only_successful_unreleased_evidence	deciding
+retained_home_validation::restore_coverage_disjoint	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == restore_disjoint_rule(covered@, uncovered@)
+))]"	proved	Contract: restore_disjoint_rule	restore_disjoint_rule	retained_home_validation_client::check_restore_coverage_disjoint	restore_disjoint_rule	proof	cma-sandbox-domain	retained_home_validation::restore_rosters_refuse_duplicate_and_overlapping_identities	deciding
+retained_home_validation::restore_identifier	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == restore_identifier_rule(value)
+))]"	proved	Contract: restore_identifier_rule	restore_identifier_rule	retained_home_validation_client::check_restore_identifier	restore_identifier_rule	proof	cma-sandbox-domain	retained_home_validation::restore_guards_use_original_identifiers_generations_and_time	deciding
+retained_home_validation::restore_receipt_header	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == restore_receipt_header_rule(inventory, home, generation, restored_to, completed_at)
+))]"	proved	Contract: restore_receipt_header_rule	restore_receipt_header_rule	retained_home_validation_client::check_restore_receipt_header	restore_receipt_header_rule	proof	cma-sandbox-domain	retained_home_validation::restore_guards_use_original_identifiers_generations_and_time	deciding
+retained_home_validation::restore_record_valid	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == restore_record_rule(
+        restore, backup, operation, requester, key, requested_at, observed_at, observed, attested,
+    )
+))]"	proved	Contract: restore_record_rule	restore_record_rule	retained_home_validation_client::check_restore_record	restore_record_rule	proof	cma-sandbox-domain	retained_home_validation::restore_guards_use_original_identifiers_generations_and_time	deciding
+retained_home_validation::restore_roster_valid	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == restore_roster_rule(values@)
+))]"	proved	Contract: restore_roster_rule	restore_roster_rule	retained_home_validation_client::check_restore_roster	restore_roster_rule	proof	cma-sandbox-domain	retained_home_validation::restore_rosters_refuse_duplicate_and_overlapping_identities	deciding
+retained_home_validation::superseded_home_authority	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == superseded_home_authority_rule(recorded, observed, old, current, previous@)
+))]"	proved	Contract: superseded_home_authority_rule	superseded_home_authority_rule	retained_home_validation_client::check_superseded_home_authority	superseded_home_authority_rule	proof	cma-sandbox-domain	retained_home_validation::superseded_homes_keep_identity_storage_and_history	deciding
+retained_home_validation::superseded_home_header	retained_home_validation.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid == superseded_home_header_rule(restore, generation, high_water, superseded_at)
+))]"	proved	Contract: superseded_home_header_rule	superseded_home_header_rule	retained_home_validation_client::check_superseded_home_header	superseded_home_header_rule	proof	cma-sandbox-domain	retained_home_validation::superseded_homes_keep_identity_storage_and_history	deciding
