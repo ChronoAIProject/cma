@@ -1,0 +1,9 @@
+name: "Build the Workspace displacement test archive"
+on:
+  push:
+    branches: ["proof-diagnostic/workspace-archive-r016-2557153ff777"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
