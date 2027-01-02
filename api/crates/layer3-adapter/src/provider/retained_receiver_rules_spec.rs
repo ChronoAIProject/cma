@@ -84,8 +84,8 @@ pub open spec fn retained_pod_capture_rule(
     status: RetainedRuntimeStatus<'_>, accepted: bool,
 ) -> bool {
     accepted <==> {
-        &&& version matches Some(revision) && revision@.len() > 0
-            && reread_version matches Some(current) && revision@ == current@
+        &&& version is Some && reread_version is Some
+        &&& (version->0)@.len() > 0 && (version->0)@ == (reread_version->0)@
         &&& before.sandbox_uid@.len() > 0 && before.pod_uid@.len() > 0
         &&& status.running && status.expected_boot@.len() > 0
         &&& (status.expected_handle@, status.expected_boot@)
