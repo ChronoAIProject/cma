@@ -169,8 +169,8 @@ pub open spec fn agent_delete_paused_evidence_rule(
 }
 
 pub open spec fn agent_delete_paused_journal_rule(
-    no_runtime_effects: bool, markers: Seq<bool>, arrays: Seq<Option<usize>>, workspace_control: bool,
-    action: DeletePausedAction<'_>,
+    no_runtime_effects: bool, markers: Seq<bool>, arrays: Seq<Option<usize>>,
+    workspace_control: bool, action: DeletePausedAction<'_>,
 ) -> bool {
     let no_open = no_runtime_effects && agent_delete_empty_journal(markers, arrays);
     &&& (action is WithoutKey <==> no_open)
