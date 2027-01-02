@@ -68,6 +68,8 @@ mod creation_settlement;
 #[path = "boundary/creation_expiry.rs"]
 mod creation_expiry;
 
+#[path = "boundary/outbox_settlement.rs"]
+mod outbox_settlement;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
