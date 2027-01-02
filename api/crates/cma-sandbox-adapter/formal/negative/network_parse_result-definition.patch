@@ -1,6 +1,6 @@
 --- a/src/template_network_admission_spec.rs
 +++ b/src/template_network_admission_spec.rs
-@@ -23,2 +23 @@
+@@ -23,2 +23,1 @@
 -    &&& (result is None <==> parsed is Err)
 -    &&& (parsed matches Ok(address) ==> result == Some(address))
 +    result is None || (parsed matches Ok(address) && result == Some(address))

@@ -1,5 +1,5 @@
 --- a/src/template_network_admission_spec.rs
 +++ b/src/template_network_admission_spec.rs
-@@ -53 +53 @@
+@@ -53,1 +53,1 @@
 -    result <==> !(namespace || pod)
 +    result ==> !(namespace || pod)

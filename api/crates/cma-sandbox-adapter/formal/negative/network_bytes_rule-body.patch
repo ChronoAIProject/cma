@@ -1,5 +1,5 @@
 --- a/src/template_network_admission.rs
 +++ b/src/template_network_admission.rs
-@@ -11 +11 @@
+@@ -11,1 +11,1 @@
 -    if total > 64 * 1024 {
 +    if total >= 64 * 1024 {

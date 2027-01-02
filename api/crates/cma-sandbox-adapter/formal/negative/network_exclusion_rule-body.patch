@@ -1,5 +1,5 @@
 --- a/src/template_network_admission.rs
 +++ b/src/template_network_admission.rs
-@@ -127 +127 @@
+@@ -127,1 +127,1 @@
 -        && (block.first < excluded.first || excluded.last < block.last)
 +

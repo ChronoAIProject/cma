@@ -1,5 +1,5 @@
 --- a/src/pool_model_admission.rs
 +++ b/src/pool_model_admission.rs
-@@ -165 +165 @@
+@@ -165,1 +165,1 @@
 -        && left.template_generation.as_str() == right.template_generation.as_str()
 +

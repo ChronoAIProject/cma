@@ -1,5 +1,5 @@
 --- a/src/template_network_admission.rs
 +++ b/src/template_network_admission.rs
-@@ -44 +44 @@
+@@ -44,1 +44,1 @@
 -        Ok(address) => Some(address),
 +        Ok(_) => None,

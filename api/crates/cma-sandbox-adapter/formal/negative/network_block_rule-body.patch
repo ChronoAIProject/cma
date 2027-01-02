@@ -1,5 +1,5 @@
 --- a/src/template_network_admission.rs
 +++ b/src/template_network_admission.rs
-@@ -118 +118 @@
+@@ -118,1 +118,1 @@
 -    raw == canonical && range.address == range.first
 +    raw == canonical
