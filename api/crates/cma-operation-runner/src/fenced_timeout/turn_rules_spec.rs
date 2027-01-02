@@ -558,4 +558,19 @@ pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> b
                         #[trigger] turn_metadata_at(wanted, observed@[0], i))),
     }
 }
+
+pub open spec fn turn_evidence_key_result(
+    expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>, equal: bool,
+) -> bool {
+    let retained = observed matches Some(current)
+        && current.claim.agent@ == expected.claim.agent@ && current.claim.command@ == expected.claim.command@
+        && current.claim.holder@ == expected.claim.holder@ && current.claim.fence == expected.claim.fence;
+    let publication = observed matches Some(current)
+        && ((expected.dispatch is None && current.dispatch is None)
+            || (expected.dispatch matches Some(left) && current.dispatch matches Some(right)
+                && left.sequence == right.sequence && left.turn == right.turn
+                && left.generation == right.generation && left.fenced_at@ == right.fenced_at@
+                && left.delivery == right.delivery));
+    equal <==> retained && publication
+}
 }

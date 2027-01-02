@@ -1672,3 +1672,44 @@ pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DispatchStamp<'a> {
+    pub sequence: u64,
+    pub turn: u64,
+    pub generation: u64,
+    pub fenced_at: &'a str,
+    pub delivery: LedgerDelivery,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct EvidenceKey<'a> {
+    pub claim: TurnClaim<'a>,
+    pub dispatch: Option<DispatchStamp<'a>>,
+}
+
+// Rule — Match the entire retained claim and, when published, the exact dispatch evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_evidence_key_result(expected, observed, equal),
+))]
+pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+    let Some(current) = observed else {
+        return false;
+    };
+    if current.claim.agent != expected.claim.agent
+        || current.claim.command != expected.claim.command
+        || current.claim.holder != expected.claim.holder
+        || current.claim.fence != expected.claim.fence
+    {
+        return false;
+    }
+    match (expected.dispatch, current.dispatch) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.sequence == right.sequence && left.turn == right.turn
+            && left.generation == right.generation && left.fenced_at == right.fenced_at
+            && left.delivery == right.delivery,
+        _ => false,
+    }
+}

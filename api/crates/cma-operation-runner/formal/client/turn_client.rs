@@ -585,4 +585,26 @@ pub fn check_turn_payload(payload: BindPayload<'_>) {
     }) && !different && !repeated && !extra;
     assert(exact); // checks turn_payload_result with turn_client::check_turn_payload in fenced_timeout::turn::payload_requires_exact_intent_text_and_ordered_metadata
 }
+
+pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) {
+    let equal = turn_evidence_key(expected, observed);
+    let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 2 };
+    let dispatch = DispatchStamp {
+        sequence: 8, turn: 3, generation: 2, fenced_at: "at", delivery: LedgerDelivery::DispatchFenced,
+    };
+    let key = EvidenceKey { claim, dispatch: Some(dispatch) };
+    let same = turn_evidence_key(key, Some(key));
+    let missing = turn_evidence_key(key, Some(EvidenceKey { dispatch: None, ..key }));
+    let newer = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { fence: 3, ..claim }, ..key }));
+    let stale = turn_evidence_key(key, Some(EvidenceKey {
+        dispatch: Some(DispatchStamp { generation: 1, ..dispatch }), ..key,
+    }));
+    let ghost exact = (equal ==> observed matches Some(current)
+        && current.claim.fence == expected.claim.fence && current.claim.holder@ == expected.claim.holder@
+        && (expected.dispatch matches Some(original) ==> current.dispatch matches Some(actual)
+            && actual.generation == original.generation && actual.turn == original.turn
+            && actual.fenced_at@ == original.fenced_at@))
+        && same && !missing && !newer && !stale;
+    assert(exact); // checks turn_evidence_key_result with turn_client::check_turn_evidence_key in fenced_timeout::turn::dispatch_evidence_requires_the_original_lease_and_publication
+}
 }

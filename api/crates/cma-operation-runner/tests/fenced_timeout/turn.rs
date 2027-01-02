@@ -1349,3 +1349,31 @@ fn payload_requires_exact_intent_text_and_ordered_metadata() {
     assert!(!check(&[MetadataFields { items: &[("a", "1"), ("b", "3")], ..row }]));
     assert!(!check(&[MetadataFields { items: &[("b", "2"), ("a", "1")], ..row }]));
 }
+
+#[test]
+fn dispatch_evidence_requires_the_original_lease_and_publication() {
+    let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 2 };
+    let dispatch = DispatchStamp {
+        sequence: 8,
+        turn: 3,
+        generation: 2,
+        fenced_at: "at",
+        delivery: LedgerDelivery::DispatchFenced,
+    };
+    let key = EvidenceKey { claim, dispatch: Some(dispatch) };
+    let held = EvidenceKey { claim, dispatch: None };
+    assert!(turn_evidence_key(key, Some(key)));
+    assert!(turn_evidence_key(held, Some(held)));
+    assert!(!turn_evidence_key(key, None));
+    assert!(!turn_evidence_key(key, Some(held)));
+    assert!(!turn_evidence_key(held, Some(EvidenceKey { claim: TurnClaim { fence: 3, ..claim }, ..held })));
+    for changed in [
+        DispatchStamp { sequence: 7, ..dispatch },
+        DispatchStamp { turn: 4, ..dispatch },
+        DispatchStamp { generation: 1, ..dispatch },
+        DispatchStamp { fenced_at: "ax", ..dispatch },
+        DispatchStamp { delivery: LedgerDelivery::WriteConfirmed, ..dispatch },
+    ] {
+        assert!(!turn_evidence_key(key, Some(EvidenceKey { dispatch: Some(changed), ..key })));
+    }
+}
