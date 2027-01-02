@@ -357,3 +357,9 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 pub mod start_agent_rules;
 
 pub mod restart_credit_rules;
+
+pub mod create_credential_dispatch;
+
+pub mod pause_effect_receipts;
+
+pub mod provision_reserved_home_release;

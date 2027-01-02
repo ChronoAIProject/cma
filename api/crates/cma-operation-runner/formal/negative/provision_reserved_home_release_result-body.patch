@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_reserved_home_release.rs
++++ b/src/fenced_timeout/provision_reserved_home_release.rs
+@@ -70,3 +70,3 @@
+             ..
+-        } => Action::Save(home, Some(release)),
++        } => Action::Save(home, None),
+         Observation::Current {

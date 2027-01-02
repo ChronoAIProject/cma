@@ -304,3 +304,12 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+#[path = "boundary/create_credential_dispatch.rs"]
+mod create_credential_dispatch;
+
+#[path = "boundary/pause_effect_receipts.rs"]
+mod pause_effect_receipts;
+
+#[path = "boundary/provision_reserved_home_release.rs"]
+mod provision_reserved_home_release;

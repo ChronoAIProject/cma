@@ -817,3 +817,12 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+#[path = "create_credential_dispatch_client.rs"]
+mod create_credential_dispatch_client;
+
+#[path = "pause_effect_receipts_client.rs"]
+mod pause_effect_receipts_client;
+
+#[path = "provision_reserved_home_release_client.rs"]
+mod provision_reserved_home_release_client;

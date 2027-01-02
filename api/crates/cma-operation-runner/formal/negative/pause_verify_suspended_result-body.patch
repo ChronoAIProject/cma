@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_effect_receipts.rs
++++ b/src/fenced_timeout/pause_effect_receipts.rs
+@@ -55,3 +55,3 @@
+         Ok(()) => Ok((runtime, home)),
+-        Err(Failure::StaleFence) => Err(PhaseBError::CustodyLost),
++        Err(Failure::StaleFence) => Err(PhaseBError::Fatal),
+         Err(

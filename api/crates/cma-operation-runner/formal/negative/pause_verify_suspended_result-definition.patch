@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_effect_receipts_spec.rs
++++ b/src/fenced_timeout/pause_effect_receipts_spec.rs
+@@ -10,3 +10,3 @@
+     match observed {
+-        Ok(()) => result == Ok((runtime, home)),
++        Ok(()) => result is Ok,
+         Err(error) => {
