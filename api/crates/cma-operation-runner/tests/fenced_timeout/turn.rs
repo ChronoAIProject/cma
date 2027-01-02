@@ -2289,3 +2289,83 @@ fn claimed_ledger_returns_the_original_claim_and_effective_command() {
     assert_eq!(turn_claimed_ledger::<String, u8>(Effective(Ok("edited".into()))), Ok("edited".into()));
     assert_eq!(turn_claimed_ledger::<String, u8>(Effective(Err(3))), Err(Conflict));
 }
+
+#[test]
+fn deferred_write_keeps_original_failure_clock_and_dispatch() {
+    use DeferredAction::*;
+    use DeferredWritePlan::{Append, ReadAttempt, ReadFailure, Record};
+    let codes = DeferredRefusals { revoked: 1, expired: 2, agent: 3, authority: 4 };
+    for (action, code) in [(Revoked, 1), (Expired, 2), (AgentUnavailable, 3), (AuthorityUnavailable, 4)] {
+        assert_eq!(turn_deferred_write::<_, u64>(DeferredWrite::Decision { action, codes, now: "now" }),
+            Record { code, at: "now" });
+    }
+    assert_eq!(turn_deferred_write::<_, usize>(DeferredWrite::Decision {
+        action: Requeue(4), codes, now: "now",
+    }), ReadAttempt(4));
+    assert_eq!(turn_deferred_write::<u8, _>(DeferredWrite::Taken(Some(17u64))), ReadFailure(17));
+    assert_eq!(turn_deferred_write::<u8, u64>(DeferredWrite::Taken(None)), DeferredWritePlan::Corrupt);
+
+    let attempt = |failure| turn_deferred_write::<u8, _>(DeferredWrite::Attempt {
+        dispatch: 17u64, failure, original_time: "old failure", fingerprint: "original fingerprint",
+        cursor: 9, delay: 4,
+    });
+    assert_eq!(attempt(Some(10)), Append {
+        dispatch: 17, at: "old failure", fingerprint: "original fingerprint", cursor: 9, retry_at: 14,
+    });
+    assert_eq!(attempt(None), DeferredWritePlan::Corrupt);
+    assert_eq!(attempt(Some(u64::MAX)), DeferredWritePlan::Corrupt);
+}
+
+#[test]
+fn retained_credit_preserves_decoded_value_and_original_binding_refusal() {
+    use RetainedCreditRead::*;
+    use RetainedCreditRefusal::*;
+
+    assert_eq!(turn_retained_credit::<u64, u8>(Decode(Ok(7))), Ok(7));
+    assert_eq!(turn_retained_credit::<u64, u8>(Decode(Err(1))), Err(Corrupt));
+    assert_eq!(turn_retained_credit::<u64, u8>(RequireBinding(Ok(Some(13)))), Ok(13));
+    assert_eq!(turn_retained_credit::<u64, u8>(RequireBinding(Ok(None))), Err(Corrupt));
+    assert_eq!(turn_retained_credit::<u64, u8>(RequireBinding(Err(17))), Err(Binding(17)));
+    assert_eq!(turn_retained_credit::<u64, u8>(Identity { matches: true, value: 19 }), Ok(19));
+    assert_eq!(turn_retained_credit::<u64, u8>(Identity { matches: false, value: 19 }), Err(Corrupt));
+}
+
+#[test]
+fn verified_evidence_keeps_the_original_fold_and_refusal() {
+    use EvidenceCustodyPlan::*;
+    use FinishStatus::*;
+    use InterruptObservation::*;
+
+    let prefix = |choice| turn_evidence_custody::<_, u8>(EvidenceCustody::Prefix { original: "fold", choice });
+    assert_eq!(prefix(VerificationStep::Start(11)), Prefix { original: "fold", cursor: 11 });
+    assert_eq!(prefix(VerificationStep::Invalid), Invalid);
+    assert_eq!(prefix(VerificationStep::Corrupt), Corrupt);
+    assert_eq!(turn_evidence_custody::<_, u8>(EvidenceCustody::Status {
+        original: "stored status", choice: VerificationStep::Verified,
+    }), Verified("stored status"));
+    assert_eq!(turn_evidence_custody::<_, u8>(EvidenceCustody::Qualified {
+        source: "terminal row", allowed: false,
+    }), None);
+    let end = |kind, observed| turn_evidence_custody::<_, u8>(EvidenceCustody::End {
+        source: "terminal row", observed, kind,
+    });
+    assert_eq!(end(MissedWrite, Ok(Completed)), Verified("terminal row"));
+    assert_eq!(end(EndedDispatch, Ok(InProgress)), Verified("terminal row"));
+    assert_eq!(end(MissedWrite, Ok(InProgress)), None);
+    assert_eq!(end(EndedDispatch, Ok(Completed)), None);
+    assert_eq!(end(MissedWrite, Err(3)), None);
+    let pending = |choice| turn_evidence_custody::<_, u8>(EvidenceCustody::Pending { fold: "fold", choice });
+    assert_eq!(pending(Ok(VerificationStep::Retain)), Retain);
+    assert_eq!(pending(Ok(VerificationStep::Apply)), Apply("fold"));
+    assert_eq!(pending(Err(9)), Refused(9));
+}
+
+#[test]
+fn only_an_actual_pending_skill_blocks_conversation() {
+    use TurnSkillState::*;
+    assert!(!turn_pending_skill(&[]));
+    assert!(!turn_pending_skill(&[Installed, Failed]));
+    assert!(turn_pending_skill(&[Pending]));
+    assert!(turn_pending_skill(&[Installed, Failed, Pending]));
+    assert!(turn_pending_skill(&[Pending, Installed, Failed]));
+}

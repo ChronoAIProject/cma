@@ -664,6 +664,42 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     );
     assert_eq!(exact.response.turn_sequence, turn);
 
+    let command_filter = doc! { "_id": saved.receipt.envelope.command_id.as_str() };
+    let mut invalid_reservation = row.clone();
+    invalid_reservation
+        .get_document_mut("turn_cancel")
+        .unwrap()
+        .insert("credit_stop", "unreadable reservation");
+    let mut orphan_dispatch = row.clone();
+    let cancel = orphan_dispatch.get_document_mut("turn_cancel").unwrap();
+    cancel.remove("credit_stop");
+    cancel.insert("credit_stop_dispatch", true);
+    let mut invalid_dispatch = row.clone();
+    invalid_dispatch
+        .get_document_mut("turn_cancel")
+        .unwrap()
+        .insert("credit_stop_dispatch", true);
+    for malformed in [invalid_reservation, orphan_dispatch, invalid_dispatch] {
+        assert_eq!(crate::store::agent_commands::records::read(&malformed).unwrap(), saved);
+        assert_eq!(
+            store.agent_commands.replace_one(command_filter.clone(), malformed)
+                .await.unwrap().matched_count,
+            1,
+        );
+        assert_eq!(
+            store.read_credit_interrupt_authority(&saved).await,
+            Err(CommandLedgerError::Corrupt),
+        );
+    }
+    assert_eq!(
+        store.agent_commands.replace_one(command_filter, row).await.unwrap().matched_count,
+        1,
+    );
+    assert_eq!(
+        store.read_credit_interrupt_authority(&saved).await.unwrap().as_ref(),
+        Some(&exact),
+    );
+
     let peer = Client::with_uri_str(uri)
         .await
         .unwrap()

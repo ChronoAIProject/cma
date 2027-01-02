@@ -1409,4 +1409,76 @@ pub open spec fn turn_claimed_ledger_result<T, E>(
                 || (value is Err && result == Err(ClaimedLedgerRefusal::Conflict)),
     }
 }
+
+pub open spec fn turn_deferred_write_result<C, D>(input: &DeferredWrite<'_, C, D>, plan: DeferredWritePlan<'_, C, D>) -> bool {
+    match input {
+        DeferredWrite::Decision { action, codes, now } => match action {
+            DeferredAction::Revoked => plan == (DeferredWritePlan::Record { code: codes.revoked, at: *now }),
+            DeferredAction::Expired => plan == (DeferredWritePlan::Record { code: codes.expired, at: *now }),
+            DeferredAction::AgentUnavailable => plan == (DeferredWritePlan::Record { code: codes.agent, at: *now }),
+            DeferredAction::AuthorityUnavailable => plan == (DeferredWritePlan::Record { code: codes.authority, at: *now }),
+            DeferredAction::Requeue(delay) => plan == DeferredWritePlan::ReadAttempt(*delay),
+            DeferredAction::Wait(_) | DeferredAction::Corrupt => plan is Corrupt,
+        },
+        DeferredWrite::Taken(dispatch) =>
+            (dispatch matches Some(value) && plan == DeferredWritePlan::ReadFailure(*value))
+                || (dispatch is None && plan is Corrupt),
+        DeferredWrite::Attempt { dispatch, failure, original_time, fingerprint, cursor, delay } => {
+            let valid = failure matches Some(at) && at as int + *delay as int <= u64::MAX;
+            (plan is Corrupt && !valid)
+                || (plan matches DeferredWritePlan::Append { dispatch: original, at, fingerprint: retained, cursor: failure_cursor, retry_at }
+                    && *dispatch == original && at == *original_time && retained == *fingerprint
+                    && failure_cursor == *cursor && (failure matches Some(failed)
+                        && retry_at as int == failed as int + *delay as int))
+        }
+    }
+}
+
+pub open spec fn turn_retained_credit_result<T, E>(
+    read: &RetainedCreditRead<T, E>, result: Result<T, RetainedCreditRefusal<E>>,
+) -> bool {
+    match read {
+        RetainedCreditRead::Decode(decoded) =>
+            (decoded matches Ok(value) && result == Ok(*value))
+                || (decoded is Err && result == Err(RetainedCreditRefusal::Corrupt)),
+        RetainedCreditRead::RequireBinding(plan) =>
+            (plan matches Ok(Some(value)) && result == Ok(*value))
+                || (plan matches Err(error) && result == Err(RetainedCreditRefusal::Binding(*error)))
+                || (plan matches Ok(None) && result == Err(RetainedCreditRefusal::Corrupt)),
+        RetainedCreditRead::Identity { matches, value } =>
+            (*matches && result == Ok(*value))
+                || (!*matches && result == Err(RetainedCreditRefusal::Corrupt)),
+    }
+}
+
+pub open spec fn turn_evidence_custody_result<T, E>(input: &EvidenceCustody<T, E>, plan: EvidenceCustodyPlan<T, E>) -> bool {
+    match input {
+        EvidenceCustody::Prefix { original, choice } =>
+            (choice matches VerificationStep::Start(cursor) && plan == (EvidenceCustodyPlan::Prefix { original: *original, cursor }))
+                || (choice is Invalid && plan is Invalid)
+                || (!(choice is Start || choice is Invalid) && plan is Corrupt),
+        EvidenceCustody::Status { original, choice } =>
+            (choice is Verified && plan == EvidenceCustodyPlan::Verified(*original))
+                || (!(choice is Verified) && plan is Corrupt),
+        EvidenceCustody::Qualified { source, allowed } =>
+            (*allowed && plan == EvidenceCustodyPlan::Verified(*source)) || (!*allowed && plan is None),
+        EvidenceCustody::End { source, observed, kind } => {
+            let exact = (kind is MissedWrite && observed == &Ok(FinishStatus::Completed))
+                || (kind is EndedDispatch && observed == &Ok(FinishStatus::InProgress));
+            (plan == EvidenceCustodyPlan::Verified(*source) && exact) || (plan is None && !exact)
+        }
+        EvidenceCustody::Pending { fold, choice } =>
+            (choice == &Ok(VerificationStep::Retain) && plan is Retain)
+                || (choice is Ok && choice != &Ok(VerificationStep::Retain) && plan == EvidenceCustodyPlan::Apply(*fold))
+                || (choice matches Err(original) && plan == EvidenceCustodyPlan::Refused(*original)),
+    }
+}
+
+pub open spec fn turn_pending_skill_at(rows: &[TurnSkillState], index: int) -> bool {
+    rows@[index] is Pending
+}
+
+pub open spec fn turn_pending_skill_result(rows: &[TurnSkillState], blocked: bool) -> bool {
+    blocked <==> exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i)
+}
 }

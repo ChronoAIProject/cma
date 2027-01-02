@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4240,3 +4240,3 @@
+                 (Ok(FinishStatus::Completed), InterruptObservation::MissedWrite)
+-                | (Ok(FinishStatus::InProgress), InterruptObservation::EndedDispatch) => Verified(source),
++                | (Ok(FinishStatus::Failed), InterruptObservation::EndedDispatch) => Verified(source),
+                 _ => None,

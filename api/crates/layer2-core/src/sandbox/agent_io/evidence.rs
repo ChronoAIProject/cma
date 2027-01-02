@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_delivery, turn_evidence, turn_evidence_key, turn_finish, turn_interrupt_evidence, turn_verification,
     turn_log_matches, turn_log_observation,
-    turn_resolution, BindLog, DeliveryStep, DispatchStamp, EvidenceKey, FinishFailure, FinishStatus,
+    turn_resolution, turn_evidence_custody, EvidenceCustody, EvidenceCustodyPlan, InterruptObservation, BindLog, DeliveryStep, DispatchStamp, EvidenceKey, FinishFailure, FinishStatus,
     FinishStep, FoldEvidence, FoldStep, InterruptEvidence, LedgerDelivery, LogObservation, LogStep, ResolutionObservation,
     ResolutionStep, Verification, VerificationStep,
 };
@@ -48,23 +48,30 @@ impl CommandEvidence {
     /// metadata. Before this fence, message evidence observes no delivery,
     /// approvals or outcome; its own TurnStarted follows the fence. Controls
     /// need the preceding active turn and must use the complete fold.
-    // formal: open — Select the exact predecessor after constructing evidence from a validated command. Ledger and trusted prefix qualification remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
+    // formal: open — Select the exact predecessor after constructing evidence from a validated command. Ledger and trusted prefix qualification remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn from_trusted_message_prefix(
         command: &AdmittedAgentCommand,
     ) -> Result<Self, CommandLedgerError> {
-        let mut evidence = Self::new(command)?;
+        let evidence = Self::new(command)?;
         let facts = Verification::Prefix {
             message: evidence.message,
             first: evidence.trigger_first,
             sequence: evidence.dispatch.operation_sequence,
             turn: evidence.dispatch.turn_sequence,
         };
-        evidence.cursor = match turn_verification(facts) {
-            VerificationStep::Start(cursor) => cursor,
-            VerificationStep::Invalid => return Err(CommandLedgerError::Invalid),
-            _ => return Err(CommandLedgerError::Corrupt),
+        let choice = turn_verification(facts);
+        let staged = EvidenceCustody::<_, CommandLedgerError>::Prefix {
+            original: evidence,
+            choice,
         };
-        Ok(evidence)
+        match turn_evidence_custody(staged) {
+            EvidenceCustodyPlan::Prefix { mut original, cursor } => {
+                original.cursor = cursor;
+                Ok(original)
+            }
+            EvidenceCustodyPlan::Invalid => Err(CommandLedgerError::Invalid),
+            _ => Err(CommandLedgerError::Corrupt),
+        }
     }
 
     pub fn new(command: &AdmittedAgentCommand) -> Result<Self, CommandLedgerError> {
@@ -347,7 +354,7 @@ impl CommandEvidence {
     /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
     /// and never changes the command or lane. A deferred source attempt is not
     /// the logical message's terminal and requires separate retry assessment.
-    // formal: open — Authenticate the cursor and dispatch evidence after validating the actual command. Full ledger validation remains a separate producer. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
+    // formal: open — Authenticate the cursor and dispatch evidence after validating the actual command. Full ledger validation remains a separate producer. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn verified_status(
         &self,
         command: &AdmittedAgentCommand,
@@ -365,10 +372,15 @@ impl CommandEvidence {
             previous: command.work.observation.as_ref().map(|observation| observation.event_cursor),
             deferred: self.has_source_deferred(),
         };
-        if turn_verification(facts) != VerificationStep::Verified {
-            return Err(CommandLedgerError::Corrupt);
+        let inspected = EvidenceCustody::<_, CommandLedgerError>::Status {
+            original: self.status,
+            choice: turn_verification(facts),
+        };
+        if let EvidenceCustodyPlan::Verified(status) = turn_evidence_custody(inspected) {
+            Ok(status)
+        } else {
+            Err(CommandLedgerError::Corrupt)
         }
-        Ok(self.status)
     }
 
     /// Verify a persisted terminal receipt against the dispatch's durable events.
@@ -402,7 +414,7 @@ impl CommandEvidence {
     }
     /// A normal end after this exact write can close a scoped Stop as failed.
     /// Never infer it from a write that arrived after the turn had ended.
-    // formal: open — Require the exact completion before releasing the original Interrupt. The staged verified-status call still depends on full ledger validation. | cma_operation_runner::fenced_timeout::turn_rules::turn_interrupt_evidence
+    // formal: open — Require the exact completion before releasing the original Interrupt. The staged verified-status call still depends on full ledger validation. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn verified_missed_interrupt(
         &self,
         command: &AdmittedAgentCommand,
@@ -415,20 +427,28 @@ impl CommandEvidence {
             active: agent.conversation.active_turn,
             turn: self.dispatch.turn_sequence,
         };
-        if !turn_interrupt_evidence(evidence) {
+        let selected = EvidenceCustody::<_, CommandLedgerError>::Qualified {
+            source: end,
+            allowed: turn_interrupt_evidence(evidence),
+        };
+        let EvidenceCustodyPlan::Verified(source) = turn_evidence_custody(selected) else {
             return None;
+        };
+        let checked = EvidenceCustody::End {
+            source,
+            observed: self.verified_status(command, agent).map(finish_status),
+            kind: InterruptObservation::MissedWrite,
+        };
+        match turn_evidence_custody(checked) {
+            EvidenceCustodyPlan::Verified(original) => Some(original),
+            _ => None,
         }
-        turn_interrupt_evidence(InterruptEvidence::Verified {
-            missed: true,
-            status: self.verified_status(command, agent).ok().map(finish_status),
-        })
-        .then_some(end)
     }
 
     /// The ordered writer rechecks the active turn before invoking a Stop.
     /// Once that turn ends, an expired dispatch cannot authorize a new write.
     /// A previously started write remains uncertain even after retirement.
-    // formal: open — Require exact dispatch and lease expiry before using the original status. Full ledger validation and wall-clock parsing remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_interrupt_evidence
+    // formal: open — Require exact dispatch and lease expiry before using the original status. Full ledger validation and wall-clock parsing remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn verified_ended_interrupt(
         &self,
         command: &AdmittedAgentCommand,
@@ -462,31 +482,41 @@ impl CommandEvidence {
             runtime: agent.conversation.runtime_generation,
             turn: self.turn,
         };
-        if !turn_interrupt_evidence(evidence) {
+        let selected = EvidenceCustody::<_, CommandLedgerError>::Qualified {
+            source: end,
+            allowed: turn_interrupt_evidence(evidence),
+        };
+        let EvidenceCustodyPlan::Verified(source) = turn_evidence_custody(selected) else {
             return None;
+        };
+        let checked = EvidenceCustody::End {
+            source,
+            observed: self.verified_status(command, agent).map(finish_status),
+            kind: InterruptObservation::EndedDispatch,
+        };
+        match turn_evidence_custody(checked) {
+            EvidenceCustodyPlan::Verified(original) => Some(original),
+            _ => None,
         }
-        turn_interrupt_evidence(InterruptEvidence::Verified {
-            missed: false,
-            status: self.verified_status(command, agent).ok().map(finish_status),
-        })
-        .then_some(end)
     }
 
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
     /// Transport success alone cannot advance the receipt or release the lane.
-    // formal: open — Hold a confirmed Interrupt for the output publisher. The full evidence fold and validated ledger remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
+    // formal: open — Hold a confirmed Interrupt for the output publisher. The full evidence fold and validated ledger remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_evidence_custody
     pub fn apply_pending_interrupt(
         self,
         command: &mut AdmittedAgentCommand,
         lane: &mut CommandLane,
         agent: &Agent,
     ) -> Result<bool, CommandLedgerError> {
-        let status = self.verified_status(command, agent)?;
-        let pending = Verification::Pending { status: finish_status(status) };
-        if turn_verification(pending) == VerificationStep::Retain {
-            return Ok(false);
+        let choice = self.verified_status(command, agent)
+            .map(|status| turn_verification(Verification::Pending { status: finish_status(status) }));
+        match turn_evidence_custody(EvidenceCustody::Pending { fold: self, choice }) {
+            EvidenceCustodyPlan::Retain => Ok(false),
+            EvidenceCustodyPlan::Apply(fold) => fold.apply(command, lane, agent),
+            EvidenceCustodyPlan::Refused(error) => Err(error),
+            _ => unreachable!("pending verification never selects another evidence stage"),
         }
-        self.apply(command, lane, agent)
     }
 
     pub fn has_source_deferred(&self) -> bool {
