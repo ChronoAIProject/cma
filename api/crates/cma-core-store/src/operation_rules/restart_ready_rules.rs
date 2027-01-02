@@ -212,3 +212,61 @@ pub fn ready_readback<'a, T>(
         Some(true) => ReadyReadback::Applied,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyHierarchy<'a> {
+    pub renewed_agent: bool,
+    pub stop_requested: bool,
+    pub active_turn: bool,
+    pub worktree: u64,
+    pub source_worktree: u64,
+    pub sandbox_active: bool,
+    pub retained_runtime: bool,
+    pub workspace_ready: bool,
+    pub worktree_ready: bool,
+    pub provenance: (&'a str, u64, &'a str, &'a str),
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+    pub reopened: &'a str,
+    pub source_conversation: &'a str,
+    pub current_conversation: Option<&'a str>,
+    pub resume: Option<&'a str>,
+    pub pinned: bool,
+}
+
+// Rule — Ready requires the unchanged idle Agent and hierarchy, the retained runtime and conversation, and the exact pinned dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_ready_hierarchy_rule(row, valid)))]
+pub fn ready_hierarchy(row: ReadyHierarchy<'_>) -> bool {
+    row.renewed_agent
+        && !row.stop_requested
+        && !row.active_turn
+        && row.worktree == row.source_worktree
+        && row.sandbox_active
+        && row.retained_runtime
+        && row.workspace_ready
+        && row.worktree_ready
+        && row.provenance.0 == row.runtime.0
+        && row.provenance.1 == row.runtime.1
+        && row.provenance.2 == row.runtime.2
+        && row.provenance.3 == row.runtime.3
+        && row.reopened == row.source_conversation
+        && matches!(row.current_conversation, Some(id) if id == row.reopened)
+        && matches!(row.resume, Some(id) if id == row.source_conversation)
+        && row.pinned
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadySnapshot<T> {
+    ReadAt(T),
+    Unconfirmed,
+}
+
+// Rule — A lost Ready commit may only open its snapshot at the transaction operation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_ready_snapshot_rule(time, step)))]
+pub fn ready_snapshot<T>(time: Option<T>) -> ReadySnapshot<T> {
+    match time {
+        Some(time) => ReadySnapshot::ReadAt(time),
+        None => ReadySnapshot::Unconfirmed,
+    }
+}

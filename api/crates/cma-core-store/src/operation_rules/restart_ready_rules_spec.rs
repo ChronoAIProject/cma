@@ -71,4 +71,22 @@ pub open spec fn restart_ready_readback_rule<T>(
         && attachment == witness.attachment && dispatch == witness.dispatch)
 }
 
+pub open spec fn restart_ready_hierarchy_rule(row: ReadyHierarchy<'_>, valid: bool) -> bool {
+    let parent = row.sandbox_active && row.retained_runtime && row.workspace_ready && row.worktree_ready
+        && row.worktree == row.source_worktree;
+    let provenance = (row.provenance.0@, row.provenance.1, row.provenance.2@, row.provenance.3@)
+        == (row.runtime.0@, row.runtime.1, row.runtime.2@, row.runtime.3@);
+    let conversation = row.reopened@ == row.source_conversation@
+        && (row.current_conversation matches Some(id) && id@ == row.reopened@)
+        && (row.resume matches Some(id) && id@ == row.source_conversation@);
+    let retained = parent && provenance && conversation && row.pinned
+        && row.renewed_agent && !row.active_turn;
+    valid <==> retained && !row.stop_requested
+}
+
+pub open spec fn restart_ready_snapshot_rule<T>(time: Option<T>, step: ReadySnapshot<T>) -> bool {
+    &&& (step is Unconfirmed <==> time is None)
+    &&& (step matches ReadySnapshot::ReadAt(at) ==> time == Some(at))
+}
+
 }

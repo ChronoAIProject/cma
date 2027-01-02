@@ -52,4 +52,16 @@ pub fn check_ready_readback() {
     assert(settled is Applied);
 }
 
+pub fn check_ready_hierarchy(row: ReadyHierarchy<'_>) {
+    let ready = ready_hierarchy(row);
+    assert(ready ==> !row.stop_requested && row.pinned); // checks restart_ready_hierarchy_rule with restart_ready_rules_client::check_ready_hierarchy in restart_ready_rules::restart_ready_requires_exact_live_hierarchy
+}
+
+pub fn check_ready_snapshot() {
+    let unknown = ready_snapshot(None::<u64>);
+    assert(unknown is Unconfirmed); // checks restart_ready_snapshot_rule with restart_ready_rules_client::check_ready_snapshot in restart_ready_rules::restart_ready_readback_needs_operation_time
+    let at = ready_snapshot(Some(17u64));
+    assert(at == ReadySnapshot::ReadAt(17));
+}
+
 }

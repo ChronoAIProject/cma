@@ -1,0 +1,6 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -240,3 +240,2 @@
+     row.renewed_agent
+-        && !row.stop_requested
+         && !row.active_turn

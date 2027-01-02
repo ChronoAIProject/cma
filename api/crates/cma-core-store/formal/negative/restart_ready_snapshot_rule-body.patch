@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_ready_rules.rs
++++ b/src/operation_rules/restart_ready_rules.rs
+@@ -268,3 +268,3 @@
+     match time {
+-        Some(time) => ReadySnapshot::ReadAt(time),
++        Some(_) => ReadySnapshot::Unconfirmed,
+         None => ReadySnapshot::Unconfirmed,
