@@ -25,6 +25,20 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_attachment_uses_the_first_receipt(first: &u64, second: &u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
+
+    proof! {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let lost = revive_reopened_slot(&[("a", None), ("a", Some(second))], "a");
+    let exact = revive_reopened_slot(&[("a", Some(first)), ("a", Some(second))], "a");
+    let later = revive_reopened_slot(&[("b", Some(first)), ("a", Some(second))], "a");
+    let absent = revive_reopened_slot(&[("b", Some(first))], "a");
+    assert(lost is None && exact == Some(first) && later == Some(second) && absent is None); // checks revive_reopened_slot_rule with revive_client::revive_attachment_uses_the_first_receipt in fenced_timeout::retained_revive::revive_attachment_refuses_a_fault_on_the_first_matching_agent
+}
+
 pub fn revive_rollback_selects_runtime_before_home(binding: u64, home: u64) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         select_revive_rollback_source, ReviveRollbackSourceDecision,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -140,3 +140,3 @@
+             }
+-            return slot;
++            return None;
+         }

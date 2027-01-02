@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
-use layer3_adapter::wire::v4::{AgentReopenOutcome, RetainedDirectoryTombstone};
+use layer3_adapter::wire::v4::{AgentReopenOutcome, Reopened, RetainedDirectoryTombstone};
 use layer3_adapter::{AdapterError, Result, RuntimeHandle};
 
 use super::conversations::DispatchedRetainedReopen;
@@ -42,7 +43,37 @@ impl VerifiedRetainedReopen {
         let AgentReopenOutcome::Reopened(slot) = outcome else {
             return None;
         };
-        Some(HostedAttachmentIdentity {
+        Some(self.reopened_attachment(slot))
+    }
+
+    // formal: blocked — Collect attachments for the current Agent roster in order. | Aggregate and Wire values | fenced_timeout::revive_rules::revive_reopened_slot selects each receipt from the original outcome roster. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contract_tests::revive_replays_a_lost_batch_reply_once_on_two_mib_workers
+    pub(crate) fn revive_attachments(
+        &self,
+        agents: &[Agent],
+    ) -> Vec<(AgentId, HostedAttachmentIdentity)> {
+        let receipts = self
+            .outcomes
+            .iter()
+            .map(|(position, outcome)| {
+                let slot = match outcome {
+                    AgentReopenOutcome::Reopened(slot) => Some(slot),
+                    AgentReopenOutcome::AgentFault(_) => None,
+                };
+                (position.id.as_str(), slot)
+            })
+            .collect::<Vec<_>>();
+        agents
+            .iter()
+            .filter_map(|agent| {
+                revive_reopened_slot(&receipts, agent.id.as_str())
+                    .map(|slot| (agent.id.clone(), self.reopened_attachment(slot)))
+            })
+            .collect()
+    }
+
+    // formal: no decision — Copy the selected slot and the verified operation and receiver fields.
+    fn reopened_attachment(&self, slot: &Reopened) -> HostedAttachmentIdentity {
+        HostedAttachmentIdentity {
             runtime: self.runtime.clone(),
             slot: slot.agent_id.clone(),
             authority_fence: self.authority_fence,
@@ -50,7 +81,7 @@ impl VerifiedRetainedReopen {
             rt_op_id: self.rt_op_id.clone(),
             conversation_id: slot.conversation_id.clone(),
             stream_id: None,
-        })
+        }
     }
 }
 

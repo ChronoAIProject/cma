@@ -76,6 +76,29 @@ fn stopped_predecessor_requires_its_exact_provider_observation() {
 }
 
 #[test]
+fn revive_attachment_refuses_a_fault_on_the_first_matching_agent() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_reopened_slot;
+
+    let first = String::from("first receipt");
+    let second = String::from("second receipt");
+    assert_eq!(
+        revive_reopened_slot(&[("first", None), ("first", Some(&second))], "first"),
+        None
+    );
+    assert!(std::ptr::eq(
+        revive_reopened_slot(&[("first", Some(&first)), ("first", Some(&second))], "first")
+            .unwrap(),
+        &first
+    ));
+    assert!(std::ptr::eq(
+        revive_reopened_slot(&[("other", Some(&first)), ("first", Some(&second))], "first")
+            .unwrap(),
+        &second
+    ));
+    assert_eq!(revive_reopened_slot(&[("other", Some(&first))], "first"), None);
+}
+
+#[test]
 fn revive_attachment_presence_follows_ready_status() {
     use cma_operation_runner::fenced_timeout::revive_rules::revive_attachment_presence_matches;
     use cma_sandbox_domain::status::AgentStatus::{Failed, Ready};

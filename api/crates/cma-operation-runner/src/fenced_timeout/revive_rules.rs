@@ -110,6 +110,41 @@ pub fn revive_roster_index(roster: &[&str], requested: &str) -> Option<usize> {
     None
 }
 
+// Rule — Use the first receipt for this Agent and return only its reopened slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures revive_reopened_slot_rule(receipts@, requested, selected),
+))]
+pub fn revive_reopened_slot<'a, S>(
+    receipts: &[(&str, Option<&'a S>)],
+    requested: &str,
+) -> Option<&'a S> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= receipts@.len(),
+        forall|i: int| 0 <= i < index ==> (#[trigger] receipts@[i]).0@ != requested@,
+        decreases receipts@.len() - index,
+    ))]
+    while index < receipts.len() {
+        let (agent, slot) = receipts[index];
+        if agent == requested {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(exists|matched: int| 0 <= matched < receipts@.len()
+                    && (#[trigger] receipts@[matched]).0@ == requested@
+                    && (forall|previous: int| 0 <= previous < matched
+                        ==> (#[trigger] receipts@[previous]).0@ != requested@)
+                    && slot == receipts@[matched].1) by {
+                    let matched = index as int;
+                    assert(receipts@[matched].0@ == requested@);
+                }
+            }
+            return slot;
+        }
+        index += 1;
+    }
+    None
+}
+
 /// Rule — A changed Agent has an attachment exactly when it is Ready.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures revive_attachment_presence_rule(status, present, accepted)

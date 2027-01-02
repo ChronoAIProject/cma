@@ -85,16 +85,7 @@ impl RetainedReviveBatch {
                     };
                     let mutation = reopen.prepare_publication(at)?;
                     followup = Some(mutation.sandbox.pending_followup_update().is_some());
-                    let attachments = reopen
-                        .agents
-                        .iter()
-                        .filter_map(|agent| {
-                            reopen
-                                .verified
-                                .attachment_identity(&agent.id)
-                                .map(|identity| (agent.id.clone(), identity))
-                        })
-                        .collect();
+                    let attachments = reopen.verified.revive_attachments(&reopen.agents);
                     let reopen_slots = reopen
                         .verified
                         .outcomes()

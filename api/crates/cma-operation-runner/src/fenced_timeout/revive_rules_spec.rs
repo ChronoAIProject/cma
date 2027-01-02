@@ -387,4 +387,14 @@ pub open spec fn revive_attachment_presence_rule(
     accepted <==> ((status is Ready) == present)
 }
 
+pub open spec fn revive_reopened_slot_rule<S>(
+    receipts: Seq<(&str, Option<&S>)>, requested: &str, selected: Option<&S>,
+) -> bool {
+    ||| exists|i: int| 0 <= i < receipts.len()
+        && (#[trigger] receipts[i]).0@ == requested@
+        && (forall|previous: int| 0 <= previous < i ==> (#[trigger] receipts[previous]).0@ != requested@)
+        && selected == receipts[i].1
+    ||| selected is None && (forall|i: int| 0 <= i < receipts.len() ==> (#[trigger] receipts[i]).0@ != requested@)
+}
+
 }
