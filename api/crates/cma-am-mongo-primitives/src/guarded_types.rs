@@ -1,25 +1,6 @@
 use std::{error::Error, fmt};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TransitionOutcome {
-    Applied,
-    Superseded,
-    StaleFence,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FenceCheck {
-    Current,
-    Superseded,
-    StaleFence,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PreemptionOutcome {
-    Applied { fence: u64 },
-    Superseded,
-    StaleFence,
-}
+pub use cma_kit_mongo::guarded::{FenceCheck, PreemptionOutcome, TransitionOutcome};
 
 /// Location of the persisted generation that authorized a metadata write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

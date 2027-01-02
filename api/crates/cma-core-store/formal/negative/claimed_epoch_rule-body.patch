@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -132,5 +132,5 @@
+ ) -> Result<u64, E> {
+     if held_epoch == 0 {
+-        Ok(0)
++        Ok(epoch)
+     } else if member == holder {
+         Ok(epoch)

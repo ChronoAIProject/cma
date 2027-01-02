@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -14,5 +14,5 @@
+     match outcome {
+         TransitionOutcome::Applied => Confirmed::Applied(()),
+-        TransitionOutcome::StaleFence => Confirmed::StaleFence,
++        TransitionOutcome::StaleFence => Confirmed::Superseded,
+         TransitionOutcome::Superseded => Confirmed::Superseded,
+     }

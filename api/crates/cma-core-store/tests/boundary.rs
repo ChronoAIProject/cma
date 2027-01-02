@@ -1632,3 +1632,7 @@ mod create_terminal_home;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+#[path = "boundary/operation_step_rules.rs"]
+mod operation_step_rules;
+#[path = "boundary/sandbox_claim_rules.rs"]
+mod sandbox_claim_rules;

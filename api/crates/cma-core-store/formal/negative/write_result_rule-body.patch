@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules.rs
++++ b/src/sandbox_transactions/phase_write_rules.rs
+@@ -50,5 +50,5 @@
+             transient: transient(error),
+         },
+-        Err(None) => PhaseResult::WriteFailed { transient: false },
++        Err(None) => PhaseResult::WriteFailed { transient: true },
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/candidate_owner_rules.rs
++++ b/src/sandbox_transactions/candidate_owner_rules.rs
+@@ -34,5 +34,5 @@
+         phases: ("executing", "fencing_rollback"),
+         not_member: member,
+-        live_after_ms: now_ms,
++        live_after_ms: 0,
+     })
+ }

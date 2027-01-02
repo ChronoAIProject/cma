@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules.rs
++++ b/src/sandbox_transactions/phase_write_rules.rs
+@@ -117,5 +117,5 @@
+     matches!(
+         outcome,
+-        MeasuredOutcome::Refused | MeasuredOutcome::ConfirmedByReadback
++        MeasuredOutcome::Refused
+     )
+ }

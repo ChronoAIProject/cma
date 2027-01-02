@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules.rs
++++ b/src/sandbox_transactions/phase_write_rules.rs
+@@ -124,5 +124,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(measured => ensures acknowledged_outcome_rule(outcome, acknowledged, measured)))]
+ pub fn acknowledged_outcome(outcome: MeasuredOutcome, acknowledged: bool) -> MeasuredOutcome {
+-    if acknowledged {
++    if !acknowledged {
+         outcome
+     } else {

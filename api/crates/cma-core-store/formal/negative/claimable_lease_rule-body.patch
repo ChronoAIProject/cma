@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_step_rules.rs
++++ b/src/sandbox_transactions/operation_step_rules.rs
+@@ -192,5 +192,5 @@
+         ended_by_ms: claim_cutoff(policy, now_ms),
+         retry_at: "op_retry_at_ms",
+-        retry_by_ms: now_ms,
++        retry_by_ms: lease_until_ms,
+     }
+ }

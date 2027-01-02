@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -111,5 +111,5 @@
+     &&& admitted ==> phase is Executing && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)
+     &&& lost is Predecessor && phase is Executing
+-        ==> (admitted <==> kind is ClaimPreparedSandbox && origin < fence)
++        ==> (admitted ==> kind is ClaimPreparedSandbox && origin < fence)
+     &&& lost is Settled && phase is Executing
+         ==> (admitted <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox)
