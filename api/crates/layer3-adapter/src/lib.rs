@@ -63,6 +63,7 @@ mod home_snapshot;
 mod home_snapshot_export;
 mod home_snapshot_job;
 mod home_snapshot_view;
+pub use cma_sandbox_contract::home_validation;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;

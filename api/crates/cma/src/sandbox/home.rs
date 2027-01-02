@@ -79,23 +79,44 @@ pub(super) async fn release_home(
     Ok(())
 }
 
+// formal: open — The original provider cleanup validator and error rendering are synchronous boundaries. | layer3_adapter::home_validation::retirement_home_cleanup proves the origin and name refusal and all original references. | sandbox::home::tests::retirement_cleanup_keeps_original_authority_and_refusal
 pub(crate) fn native_retirement_cleanup(
     home: &HomeVolumeAttachment,
 ) -> Result<NativePoolCleanup, AdapterError> {
-    let origin = home.receipt.native_authority.as_deref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original native home authority".into())
-    })?;
-    let member = origin.claim.sandbox_name.as_ref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original allocation name".into())
+    use layer3_adapter::home_validation::{
+        RetirementHomeOrigin, RetirementHomeRefusal, retirement_home_cleanup,
+    };
+
+    let origin = home
+        .receipt
+        .native_authority
+        .as_deref()
+        .map(|origin| RetirementHomeOrigin {
+            request: &origin.claim.request,
+            claim: &origin.claim,
+            assigned: origin.claim.sandbox_name.as_deref(),
+            sandbox_uid: &origin.sandbox_uid,
+            pvc_uid: &origin.pvc_uid,
+        });
+    let plan = retirement_home_cleanup(origin).map_err(|refusal| {
+        AdapterError::Rejected(
+            match refusal {
+                RetirementHomeRefusal::MissingOrigin => {
+                    "retirement has no original native home authority"
+                }
+                RetirementHomeRefusal::MissingName => "retirement has no original allocation name",
+            }
+            .into(),
+        )
     })?;
     let cleanup = NativePoolCleanup {
-        request: origin.claim.request.clone(),
-        claim: Some(origin.claim.clone()),
-        members: vec![NativePoolMember {
-            name: member.clone(),
-            uid: origin.sandbox_uid.clone(),
-            pvc_uid: Some(origin.pvc_uid.clone()),
-        }],
+        request: plan.request.clone(),
+        claim: Some(plan.claim.clone()),
+        members: vec![NativePoolMember::new(
+            plan.name.to_owned(),
+            plan.sandbox_uid.to_owned(),
+            Some(plan.pvc_uid.to_owned()),
+        )],
     };
     cleanup.validate()?;
     Ok(cleanup)
@@ -280,5 +301,117 @@ pub(crate) fn retirement_home_payload_covers(
                     .is_ok_and(|stored| &stored == expected.as_ref())
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::HomeVolumeReceipt;
+    use layer3_adapter::agent_sandbox::NativePoolHomeOrigin;
+    use serde_json::json;
+
+    #[test]
+    fn retirement_cleanup_keeps_original_authority_and_refusal() {
+        let policy = json!({
+            "mode": "native_vct_full_home_v2",
+            "storage_class": "storage",
+            "capacity_gib": 8
+        });
+        let request = json!({
+            "pool": {
+                "spec": {
+                    "cold_canary": false,
+                    "generation": 0,
+                    "image": {
+                        "uri": format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
+                        "labels": {
+                            "dev.chrono.cma.runtime-contract": "4",
+                            "dev.chrono.cma.runtime-bootstrap": "1",
+                            "dev.chrono.cma.home-layout": "2"
+                        }
+                    },
+                    "cpu_millis": 1000,
+                    "memory_mib": 2048,
+                    "home": policy
+                },
+                "pod_policy": {"service_account": "runtime", "image_pull_secrets": []},
+                "name": "pool",
+                "uid": "pool-uid",
+                "template_name": "template",
+                "template_uid": "template-uid",
+                "config_sha256": "a".repeat(64)
+            },
+            "home": {
+                "volume_id": "volume",
+                "sandbox_id": "sandbox",
+                "policy": policy,
+                "scope": "b".repeat(64)
+            },
+            "runtime_generation": 1
+        });
+        let claim = serde_json::from_value(json!({
+            "request": request,
+            "name": "claim",
+            "uid": "claim-uid",
+            "resource_version": "17",
+            "sandbox_name": "member"
+        }))
+        .unwrap();
+        let mut attachment = HomeVolumeAttachment {
+            request: serde_json::from_value(request["home"].clone()).unwrap(),
+            receipt: HomeVolumeReceipt {
+                native_authority: None,
+                volume_id: "volume".into(),
+                request_sha256: String::new(),
+                storage_reference: "home-member".into(),
+                storage_generation: "pvc-uid".into(),
+            },
+        };
+        assert!(matches!(
+            native_retirement_cleanup(&attachment),
+            Err(AdapterError::Rejected(message))
+                if message == "retirement has no original native home authority"
+        ));
+        let origin = NativePoolHomeOrigin {
+            claim,
+            sandbox_uid: "pod-uid".into(),
+            pvc_uid: "pvc-uid".into(),
+        };
+        attachment.receipt.native_authority = Some(Box::new(origin.clone()));
+        let cleanup = native_retirement_cleanup(&attachment).unwrap();
+        assert_eq!(cleanup.request, origin.claim.request);
+        assert_eq!(cleanup.claim.as_ref(), Some(&origin.claim));
+        assert_eq!(
+            cleanup.members,
+            vec![NativePoolMember::new(
+                "member".into(),
+                "pod-uid".into(),
+                Some("pvc-uid".into()),
+            )]
+        );
+
+        let recorded = attachment.receipt.native_authority.as_mut().unwrap();
+        recorded.pvc_uid = "BAD".into();
+        recorded.claim.sandbox_name = None;
+        assert!(matches!(
+            native_retirement_cleanup(&attachment),
+            Err(AdapterError::Rejected(message))
+                if message == "retirement has no original allocation name"
+        ));
+        let recorded = attachment.receipt.native_authority.as_mut().unwrap();
+        recorded.claim.sandbox_name = Some(String::new());
+        assert!(matches!(
+            native_retirement_cleanup(&attachment),
+            Err(AdapterError::Rejected(message))
+                if message == "native cleanup authority is invalid"
+        ));
+        let recorded = attachment.receipt.native_authority.as_mut().unwrap();
+        recorded.claim.sandbox_name = Some("member".into());
+        assert!(matches!(
+            native_retirement_cleanup(&attachment),
+            Err(AdapterError::Rejected(message))
+                if message == "native cleanup authority is invalid"
+        ));
     }
 }
