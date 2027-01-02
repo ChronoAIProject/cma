@@ -1296,6 +1296,7 @@ items = [
     "runtime_status::ResourceReading::stall_permille",
     "runtime_status::ResourceReading::uptime_ms",
     "runtime_status::valid_home_identity",
+    "runtime_status::validate_status_request",
     "tool_proxy",
     "tool_proxy::LOCAL_TOOL_PROXY_URL",
     "valid_home_identity",

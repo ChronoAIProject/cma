@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -261,4 +261,4 @@
+         && generation.0 == generation.1
+         && (image.0 matches Some(retained) && retained@ == image.1@)
+-        && version@.len() > 0)
++        && version@.len() >= 0)
+ }

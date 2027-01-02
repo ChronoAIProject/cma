@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules_spec.rs
++++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    matches <==> status is Ready && (assigned_agent matches Some(agent) && agent@ == roster_agent@)
++    matches ==> status is Ready && (assigned_agent matches Some(agent) && agent@ == roster_agent@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -34,3 +34,3 @@
+         ReviveResumeRoute::Inspect(retained) => dispatch == Some(retained),
+-        ReviveResumeRoute::Resume => dispatch is None,
++        ReviveResumeRoute::Resume => true,
+     }

@@ -1343,3 +1343,21 @@ items = [
     "owner_pause::credit_pause_agent_ready",
     "owner_pause::revive_may_write",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained Revive attempt and its confirmed outcome."
+items = [
+    "home_recovery::retained_home_resume_permit_matches",
+    "home_restore_custody",
+    "home_restore_custody::restore_replacement_allowed",
+    "home_restore_custody::revive_restore_pin",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Gone",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Deleting",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unbound",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Present",
+    "home_restore_custody::SandboxHomeRestoreEvidenceKind::Unreadable",
+    "lease::runtime_loss",
+    "lease::runtime_loss::runtime_loss_revive",
+]

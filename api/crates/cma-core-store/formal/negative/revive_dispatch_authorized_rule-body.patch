@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -79,1 +79,1 @@
+-        && !reuses_stopped_boot
++        && true

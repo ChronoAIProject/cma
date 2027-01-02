@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -60,3 +60,3 @@
+ pub fn revive_input_generation_matches(decoded: u64, admitted: u64) -> bool {
+-    decoded == admitted
++    decoded <= admitted
+ }

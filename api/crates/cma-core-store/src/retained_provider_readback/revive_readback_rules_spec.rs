@@ -14,6 +14,22 @@ pub open spec fn retained_read_guard_rule(
     }
 }
 
+pub open spec fn revive_input_start_rule(
+    resource: &OperationResource, kind: MajorOpKind, phase: OpExecPhase, read: bool,
+) -> bool {
+    read <==> resource is Sandbox && kind is ReviveSandbox && phase is Executing
+}
+
+pub open spec fn revive_input_generation_rule(decoded: u64, admitted: u64, accepted: bool) -> bool {
+    accepted <==> decoded == admitted
+}
+
+pub open spec fn revive_worktree_assignment_rule(
+    status: WorktreeStatus, assigned_agent: Option<&str>, roster_agent: &str, matches: bool,
+) -> bool {
+    matches <==> status is Ready && (assigned_agent matches Some(agent) && agent@ == roster_agent@)
+}
+
 pub open spec fn retained_target_rule(
     kind: MajorOpKind, target: &QuiescenceTarget, generation: u64, route: Option<RetainedTarget>,
 ) -> bool {

@@ -24,6 +24,26 @@ pub fn staged_write<T, E>(staged: Result<Confirmed<T>, E>) -> StagedWrite<T, E> 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StagedTerminal<T, E> {
+    Commit(T),
+    Abort(Result<Confirmed<()>, E>),
+}
+
+/// Rule — Commit only an applied terminal write with its actual publication data.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures staged_terminal_rule(staged, terminal, step)
+))]
+pub fn staged_terminal<T, E>(
+    staged: Result<Confirmed<()>, E>,
+    terminal: Option<T>,
+) -> StagedTerminal<T, E> {
+    match (staged, terminal) {
+        (Ok(Confirmed::Applied(())), Some(value)) => StagedTerminal::Commit(value),
+        (kept, _) => StagedTerminal::Abort(kept),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SettledCommit<E> {
     Applied,
     ReadBack(E),
@@ -38,5 +58,18 @@ pub fn settled_commit<E>(commit: CommitResolution<E>) -> SettledCommit<E> {
         CommitResolution::Unknown(error) => SettledCommit::ReadBack(error),
         CommitResolution::Retry(error) => SettledCommit::Unavailable(error),
         CommitResolution::Failed(error) => SettledCommit::Unavailable(error),
+    }
+}
+
+/// Rule — Permit readback needs the exact permit and any required stop. Dispatch keeps query-only readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    ensures retained_permit_commit_rule(compared, confirmed)
+))]
+pub fn retained_permit_commit_matches(compared: Option<(bool, Option<bool>)>) -> bool {
+    match compared {
+        Some((permit_matches, required_stop_matches)) => {
+            permit_matches && required_stop_matches.unwrap_or(true)
+        }
+        None => true,
     }
 }

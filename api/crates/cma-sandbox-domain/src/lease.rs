@@ -6,6 +6,7 @@ use cma_types::operation_keys::DeterministicKeyTree;
 use serde::{Deserialize, Serialize};
 
 mod rules;
+pub mod runtime_loss;
 
 pub use rules::budget_seconds;
 

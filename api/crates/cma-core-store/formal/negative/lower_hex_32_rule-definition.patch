@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -7,4 +7,4 @@
+ pub open spec fn lower_hex_32_rule(bytes: Seq<u8>, valid: bool) -> bool {
+-    valid == (bytes.len() == 32
++    valid == (bytes.len() == 31
+         && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_byte(#[trigger] bytes[i]))
+ }

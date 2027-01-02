@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -19,1 +19,1 @@
+-            equal.ensures((admission, stored), true) && current.ensures((), true)
++            equal.ensures((admission, stored), true) || current.ensures((), true)

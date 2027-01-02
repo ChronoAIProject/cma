@@ -26,6 +26,46 @@ verus! {
         assert((actual is Refused) == !expected && (actual is BeforeDeadline) == (expected && phase is Executing) && (actual is PhaseOnly) == (expected && phase is FencingRollback) && live is BeforeDeadline && rollback is PhaseOnly && wrong_kind is Refused && wrong_resource is Refused); // checks retained_read_guard_rule with retained_revive_readback_client::only_the_named_operation_is_read in retained_revive_readback::the_read_guard_requires_the_named_operation
     }
 
+    pub fn only_executing_revive_reads_inputs(
+        resource: &OperationResource, kind: MajorOpKind, phase: OpExecPhase,
+    ) {
+        use cma_core_store::retained_provider_readback::revive_readback_rules::revive_input_start_allowed;
+        let read = revive_input_start_allowed(resource, kind, phase);
+        let sandbox = OperationResource::Sandbox;
+        let live = revive_input_start_allowed(&sandbox, MajorOpKind::ReviveSandbox, OpExecPhase::Executing);
+        let rollback = revive_input_start_allowed(&sandbox, MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback);
+        let pause = revive_input_start_allowed(&sandbox, MajorOpKind::PauseSandbox, OpExecPhase::Executing);
+        let agent = OperationResource::Agent("agent-a".to_owned());
+        let foreign = revive_input_start_allowed(&agent, MajorOpKind::ReviveSandbox, OpExecPhase::Executing);
+        let ghost exact = read <==> (resource is Sandbox && kind is ReviveSandbox && phase is Executing);
+        assert(exact && live && !rollback && !pause && !foreign); // checks revive_input_start_rule with retained_revive_readback_client::only_executing_revive_reads_inputs in retained_revive_readback::only_executing_sandbox_revive_reads_the_input_batch
+    }
+
+    pub fn revive_input_requires_the_admitted_generation(decoded: u64, admitted: u64) {
+        use cma_core_store::retained_provider_readback::revive_readback_rules::revive_input_generation_matches;
+
+        let actual = revive_input_generation_matches(decoded, admitted);
+        let same = revive_input_generation_matches(7, 7);
+        let older = revive_input_generation_matches(6, 7);
+        let newer = revive_input_generation_matches(8, 7);
+        assert(actual == (decoded == admitted) && same && !older && !newer); // checks revive_input_generation_rule with retained_revive_readback_client::revive_input_requires_the_admitted_generation in retained_revive_readback::revive_input_generation_is_exact
+    }
+
+    pub fn revive_requires_a_ready_worktree_for_the_roster_agent(
+        status: cma_sandbox_domain::status::WorktreeStatus, assigned: Option<&str>, roster_agent: &str,
+    ) {
+        use cma_core_store::retained_provider_readback::revive_readback_rules::revive_worktree_assignment_matches;
+        use cma_sandbox_domain::status::WorktreeStatus;
+
+        let accepted = revive_worktree_assignment_matches(status, assigned, roster_agent);
+        let exact = revive_worktree_assignment_matches(WorktreeStatus::Ready, Some("agent-a"), "agent-a");
+        let foreign = revive_worktree_assignment_matches(WorktreeStatus::Ready, Some("agent-ab"), "agent-a");
+        let missing = revive_worktree_assignment_matches(WorktreeStatus::Ready, None, "agent-a");
+        let not_ready = revive_worktree_assignment_matches(WorktreeStatus::Creating, Some("agent-a"), "agent-a");
+        let ghost expected = status is Ready && (assigned matches Some(agent) && agent@ == roster_agent@);
+        assert(accepted == expected && exact && !foreign && !missing && !not_ready); // checks revive_worktree_assignment_rule with retained_revive_readback_client::revive_requires_a_ready_worktree_for_the_roster_agent in retained_revive_readback::revive_worktree_needs_current_agent_assignment
+    }
+
     pub open spec fn target_routes(
         target: QuiescenceTarget, generation: u64, revive: Option<RetainedTarget>, pause: Option<RetainedTarget>,
     ) -> bool {

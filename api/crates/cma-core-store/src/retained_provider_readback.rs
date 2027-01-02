@@ -3,7 +3,7 @@
 use crate::rules::retained_text;
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+use layer3_adapter::RuntimeTransitionPermit;
 use mongodb::{
     bson::{self, doc, Bson, Document},
     options::ReadConcern,
@@ -11,6 +11,8 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
+#[doc(hidden)]
+pub mod revive_dispatch_rules;
 pub mod revive_readback_rules;
 pub mod rules;
 pub mod settlement_rules;
@@ -21,12 +23,12 @@ use rules::{
     next_credential_generation, pause_source_authority_matches, provider_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
     revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackEvidence, PermitAction,
-    ProviderPermit, RetainedPauseSource, RetainedReviveSource, RevivePublication, StoredCounter,
+    provider_permit_view, DispatchedLossRollback, ExpectedRevivePublication, LossRollbackEvidence,
+    RetainedPauseSource, RetainedReviveSource, RevivePublication, StoredCounter,
     UnlaunchedLossRollback,
 };
 pub use rules::{
-    ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
+    permit_action, ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
 };
 
 /// The boot and payload that are authorized to receive one retained reopen.
@@ -362,30 +364,33 @@ pub fn check_revive_provider_source(
     Ok(())
 }
 
-/// Project the external runtime enum to the two verifier-visible permit actions.
-// formal: blocked — Carry the permitted transition into the permit check. | cross-crate state update | Each variant of the runtime contract is matched by name. Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::each_runtime_transition_keeps_its_permit_action
-pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
-    match action {
-        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
-        RuntimeTransitionAction::Resume => PermitAction::Resume,
-    }
-}
-
 /// Check decoded and proposed permits with the same retained identity rule.
-// formal: blocked — Observe the existing runtime permit values for the verifier-visible check. | Runtime permit representation | Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::retained_forward_permit_binds_provider_authority
+// formal: core — Apply provider_permit_view to the actual permit and require the original provider identity. | retained_provider_readback::rules::provider_permit_matches
 pub fn check_provider_permit(
     permit: &RuntimeTransitionPermit,
     expected: &ExpectedProviderPermit<'_>,
 ) -> Result<(), SandboxStoreError> {
-    let observed = ProviderPermit {
-        operation_id: &permit.operation_id,
-        action: permit_action(permit.action),
-        runtime_id: &permit.runtime.0,
-        generation: permit.generation,
-        controller_uid: &permit.controller_uid,
-        resource_version: &permit.resource_version,
-    };
+    let observed = provider_permit_view(permit);
     if !provider_permit_matches(&observed, expected) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+/// Check the exact permit and stored effect slots immediately before Resume.
+// formal: core — Decode the original permit from this row, then check the outgoing request and the same row's dispatch and rollback fields. | retained_provider_readback::rules::revive_resume_permit_matches
+pub fn check_revive_resume_slot(
+    row: &Document,
+    expected: &ExpectedProviderPermit<'_>,
+    outgoing: &RuntimeTransitionPermit,
+) -> Result<(), SandboxStoreError> {
+    let stored = read_forward_provider_permit(row, expected)?;
+    if !rules::revive_resume_permit_matches(
+        &provider_permit_view(&stored),
+        &provider_permit_view(outgoing),
+        row.contains_key("op_revive_dispatch"),
+        row.contains_key("op_revive_rollback_suspend_permit"),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

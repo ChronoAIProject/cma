@@ -5,6 +5,7 @@ use crate::sandbox_transactions::pause_source::PauseReplayTarget;
 use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
+    status::WorktreeStatus,
     OpExecPhase,
 };
 #[cfg(verus_keep_ghost)]
@@ -37,6 +38,43 @@ pub fn retained_read_guard(
         OpExecPhase::Executing => RetainedReadGuard::BeforeDeadline,
         OpExecPhase::FencingRollback => RetainedReadGuard::PhaseOnly,
     }
+}
+
+// Rule — Only an executing Revive on a Sandbox may read the input snapshot.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures revive_input_start_rule(resource, kind, phase, read)))]
+pub fn revive_input_start_allowed(
+    resource: &OperationResource,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+) -> bool {
+    matches!(
+        retained_read_guard(resource, kind, MajorOpKind::ReviveSandbox, phase),
+        RetainedReadGuard::BeforeDeadline
+    )
+}
+
+/// Rule — The decoded aggregate must have the admitted Revive generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures revive_input_generation_rule(decoded, admitted, accepted)
+))]
+pub fn revive_input_generation_matches(decoded: u64, admitted: u64) -> bool {
+    decoded == admitted
+}
+
+/// Rule — A decoded Revive Worktree must be Ready and assigned to the roster Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures revive_worktree_assignment_rule(status, assigned_agent, roster_agent, matches)
+))]
+pub fn revive_worktree_assignment_matches(
+    status: WorktreeStatus,
+    assigned_agent: Option<&str>,
+    roster_agent: &str,
+) -> bool {
+    matches!(status, WorktreeStatus::Ready)
+        && match assigned_agent {
+            Some(agent) => agent == roster_agent,
+            None => false,
+        }
 }
 
 /// The retained source that the pinned target of an operation allows it to read.

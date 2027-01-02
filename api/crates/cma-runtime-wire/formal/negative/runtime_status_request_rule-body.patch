@@ -1,0 +1,6 @@
+--- a/src/runtime_status.rs
++++ b/src/runtime_status.rs
+@@ -67,3 +67,2 @@
+     if !crate::bounded_text::valid(sandbox_id, 256, true)
+-        || generation == 0
+         || !valid_home_identity(home_identity)

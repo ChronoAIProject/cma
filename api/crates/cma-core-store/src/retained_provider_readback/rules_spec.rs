@@ -21,6 +21,30 @@ verus! {
         accepted == (attempt_matches && generation_matches)
     }
 
+    pub open spec fn permit_action_rule(action: RuntimeTransitionAction, result: PermitAction) -> bool {
+        (action is Suspend && result is Suspend) || (action is Resume && result is Resume)
+    }
+
+    pub open spec fn provider_permit_view_rule(
+        permit: &RuntimeTransitionPermit<RuntimeHandle>, view: ProviderPermit<'_>,
+    ) -> bool {
+        &&& permit_action_rule(permit.action, view.action)
+        &&& view.operation_id@ == permit.operation_id@
+        &&& view.runtime_id@ == permit.runtime.0@
+        &&& view.generation == permit.generation
+        &&& view.controller_uid@ == permit.controller_uid@
+        &&& view.resource_version@ == permit.resource_version@
+    }
+
+    pub open spec fn expected_forward_permit_rule(
+        operation: &str, action: RuntimeTransitionAction, runtime: &str,
+        generation: Option<u64>, controller: &str, expected: ExpectedProviderPermit<'_>,
+    ) -> bool {
+        &&& permit_action_rule(action, expected.action)
+        &&& (expected.operation_id@, expected.runtime_id@, expected.generation, expected.controller_uid@)
+            == (operation@, runtime@, generation, controller@)
+    }
+
     pub open spec fn provider_permit_binding(
         permit: &ProviderPermit<'_>,
         expected: &ExpectedProviderPermit<'_>,
@@ -30,6 +54,23 @@ verus! {
         let expected_identity = (expected.operation_id@, expected.runtime_id@, expected.controller_uid@);
         accepted == (retained_identity == expected_identity && permit.action == expected.action
             && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)
+    }
+
+    pub open spec fn revive_resume_permit_matches_result(
+        stored: &ProviderPermit<'_>,
+        outgoing: &ProviderPermit<'_>,
+        dispatched: bool,
+        rollback: bool,
+        accepted: bool,
+    ) -> bool {
+        let stored_provider = (stored.runtime_id@, stored.generation, stored.controller_uid@);
+        let outgoing_provider = (outgoing.runtime_id@, outgoing.generation, outgoing.controller_uid@);
+        accepted == (!dispatched && !rollback
+            && stored.action is Resume && outgoing.action is Resume
+            && stored_provider == outgoing_provider
+            && stored.operation_id@ == outgoing.operation_id@
+            && stored.resource_version@.len() > 0
+            && stored.resource_version@ == outgoing.resource_version@)
     }
 
     pub open spec fn revive_publication_rule(
@@ -126,6 +167,33 @@ verus! {
             Some(generation) => generation as int == stored as int + 1,
             None => stored == u64::MAX,
         }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn issued_revive_observations_one_answer<M: FnOnce() -> bool, X: FnOnce() -> Option<u64>>(
+        admitted: u64, generation: u64, material: M, expiry: X,
+    ) -> bool {
+        generation == admitted ==> {
+            &&& material.requires(())
+            &&& (material.ensures((), true) || material.ensures((), false))
+            &&& !(material.ensures((), true) && material.ensures((), false))
+            &&& (material.ensures((), true) ==> {
+                &&& expiry.requires(())
+                &&& (exists|value: Option<u64>| #[trigger] expiry.ensures((), value))
+                &&& (forall|left: Option<u64>, right: Option<u64>|
+                    #[trigger] expiry.ensures((), left) && #[trigger] expiry.ensures((), right)
+                        ==> left == right)
+            })
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn issued_revive_credential_rule<M: FnOnce() -> bool, X: FnOnce() -> Option<u64>>(
+        admitted: u64, generation: u64, material: M, expiry: X, deadline: i64, accepted: bool,
+    ) -> bool {
+        accepted <==> generation == admitted && deadline >= 0 && material.ensures((), true)
+            && (exists|value: Option<u64>| #[trigger] expiry.ensures((), value)
+                && (value matches Some(expires) && expires as int > deadline as int / 1_000))
     }
 
     pub open spec fn loss_rollback_evidence_rule<S, H, D, P>(

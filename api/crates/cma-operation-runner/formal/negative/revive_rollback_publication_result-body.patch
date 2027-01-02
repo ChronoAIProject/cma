@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -249,5 +249,5 @@
+     };
+     let boot_matches = match (binding.boot, source.binding.boot) {
+-        (Some(current), Some(expected)) => current == expected,
++        (Some(_), Some(_)) => true,
+         (None, None) => true,
+         _ => false,

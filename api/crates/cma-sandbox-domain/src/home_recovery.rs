@@ -113,6 +113,15 @@ pub fn retained_runtime<T>(current: Option<T>, suspended: Option<T>) -> Option<T
     }
 }
 
+// Rule — A fresh Resume permit keeps the stopped Home's observed controller and provider version.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures retained_home_resume_permit_rule(stopped, proposed, accepted)))]
+pub fn retained_home_resume_permit_matches(
+    stopped: (&str, &str),
+    proposed: (&str, &str),
+) -> bool {
+    stopped.0 == proposed.0 && stopped.1 == proposed.1
+}
+
 /// Rule — Only the executing Revive that the Sandbox still holds may use the Home that it recorded.
 #[cfg_attr(verus_keep_ghost, verus_spec(held =>
     requires revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),

@@ -1,5 +1,8 @@
 //! Exact persisted counter rules for Pause and Revive provider readback.
 
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::runtime::{RuntimeTransitionAction, RuntimeTransitionPermit};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -58,6 +61,50 @@ pub struct ExpectedProviderPermit<'a> {
     pub controller_uid: &'a str,
 }
 
+// Rule — Preserve the provider transition when checking a retained permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_action_rule(action, result)))]
+pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
+    match action {
+        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
+        RuntimeTransitionAction::Resume => PermitAction::Resume,
+    }
+}
+
+// Rule — Project the exact provider permit without changing its action, address,
+// operation, generation, controller or resource version.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures provider_permit_view_rule(permit, view)))]
+pub fn provider_permit_view(permit: &RuntimeTransitionPermit<RuntimeHandle>) -> ProviderPermit<'_> {
+    ProviderPermit {
+        operation_id: permit.operation_id.as_str(),
+        action: permit_action(permit.action),
+        runtime_id: permit.runtime.0.as_str(),
+        generation: permit.generation,
+        controller_uid: permit.controller_uid.as_str(),
+        resource_version: permit.resource_version.as_str(),
+    }
+}
+
+// Rule — The forward permit belongs to the original effect, retained runtime
+// and native controller. A missing source generation stays missing.
+#[cfg_attr(verus_keep_ghost, verus_spec(expected =>
+    ensures expected_forward_permit_rule(operation, action, runtime, generation, controller, expected)
+))]
+pub fn expected_forward_permit<'a>(
+    operation: &'a str,
+    action: RuntimeTransitionAction,
+    runtime: &'a str,
+    generation: Option<u64>,
+    controller: &'a str,
+) -> ExpectedProviderPermit<'a> {
+    ExpectedProviderPermit {
+        operation_id: operation,
+        action: permit_action(action),
+        runtime_id: runtime,
+        generation,
+        controller_uid: controller,
+    }
+}
+
 /// Reuse the original permit only for the exact effect and provider identity.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures provider_permit_binding(permit, expected, accepted)))]
 pub fn provider_permit_matches(
@@ -75,6 +122,28 @@ pub fn provider_permit_matches(
         && Some(permit.generation) == expected.generation
         && permit.controller_uid == expected.controller_uid
         && !permit.resource_version.is_empty()
+}
+
+/// Rule — Send Resume only from the exact stored permit before a receiver dispatch or rollback permit exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_resume_permit_matches_result(stored, outgoing, dispatched, rollback, accepted)))]
+pub fn revive_resume_permit_matches(
+    stored: &ProviderPermit<'_>,
+    outgoing: &ProviderPermit<'_>,
+    dispatched: bool,
+    rollback: bool,
+) -> bool {
+    let expected = ExpectedProviderPermit {
+        operation_id: outgoing.operation_id,
+        action: PermitAction::Resume,
+        runtime_id: outgoing.runtime_id,
+        generation: Some(outgoing.generation),
+        controller_uid: outgoing.controller_uid,
+    };
+    !dispatched
+        && !rollback
+        && matches!(outgoing.action, PermitAction::Resume)
+        && provider_permit_matches(stored, &expected)
+        && stored.resource_version == outgoing.resource_version
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -292,6 +361,27 @@ pub fn pause_source_authority_matches(
 #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures next_credential_generation_rule(stored, next)))]
 pub fn next_credential_generation(stored: u64) -> Option<u64> {
     stored.checked_add(1)
+}
+
+// Rule — Use issued Revive material only for the admitted generation, exact custody and expiry strictly beyond the deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires issued_revive_observations_one_answer(admitted, generation, material, expiry),
+    ensures issued_revive_credential_rule(admitted, generation, material, expiry, deadline, accepted),
+))]
+pub fn issued_revive_credential_matches(
+    admitted: u64,
+    generation: u64,
+    material: impl FnOnce() -> bool,
+    expiry: impl FnOnce() -> Option<u64>,
+    deadline: i64,
+) -> bool {
+    if generation != admitted || !material() {
+        return false;
+    }
+    match expiry() {
+        Some(expires) if deadline >= 0 => expires > deadline as u64 / 1_000,
+        _ => false,
+    }
 }
 
 /// The records of a settled rollback that can be compared.

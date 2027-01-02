@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -83,1 +83,1 @@
+-        resource_version: permit.resource_version.as_str(),
++        resource_version: permit.controller_uid.as_str(),

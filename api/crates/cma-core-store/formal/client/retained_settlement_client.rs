@@ -1,5 +1,5 @@
 use cma_core_store::retained_provider_readback::settlement_rules::{
-    settled_commit, staged_write, SettledCommit, StagedWrite,
+    retained_permit_commit_matches, settled_commit, staged_write, SettledCommit, StagedWrite,
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_operation_runner::fenced_timeout::Confirmed;
@@ -20,6 +20,24 @@ verus! {
         assert(exact); // checks staged_write_rule with retained_settlement_client::only_an_applied_write_commits in retained_revive_readback::only_an_applied_write_is_committed
     }
 
+    pub fn terminal_commit_requires_applied_and_publication_data(value: u64, error: u8) {
+        use cma_core_store::retained_provider_readback::settlement_rules::{staged_terminal, StagedTerminal};
+
+        let applied = staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), Some(value));
+        let missing = staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), None::<u64>);
+        let replayed = staged_terminal(Ok::<_, u8>(Confirmed::Replayed(())), Some(value));
+        let refused = staged_terminal(Err(error), Some(value));
+        let fenced = staged_terminal(Ok::<_, u8>(Confirmed::StaleFence), Some(value));
+        let superseded = staged_terminal(Ok::<_, u8>(Confirmed::Superseded), Some(value));
+        let ghost exact = applied == StagedTerminal::<u64, u8>::Commit(value)
+            && missing == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Applied(())))
+            && replayed == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Replayed(())))
+            && refused == StagedTerminal::<u64, u8>::Abort(Err(error))
+            && fenced == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::StaleFence))
+            && superseded == StagedTerminal::<u64, u8>::Abort(Ok(Confirmed::Superseded));
+        assert(exact); // checks staged_terminal_rule with retained_settlement_client::terminal_commit_requires_applied_and_publication_data in retained_revive_readback::terminal_commit_requires_its_actual_publication_data
+    }
+
     pub fn only_an_unknown_commit_is_read_back(error: u8) {
         let committed = settled_commit(CommitResolution::<u8>::Committed);
         let unknown = settled_commit(CommitResolution::Unknown(error));
@@ -28,5 +46,16 @@ verus! {
         let ghost exact = committed is Applied && unknown == SettledCommit::ReadBack(error)
             && retry == SettledCommit::Unavailable(error) && failed == SettledCommit::Unavailable(error);
         assert(exact); // checks settled_commit_rule with retained_settlement_client::only_an_unknown_commit_is_read_back in retained_revive_readback::only_an_unknown_commit_is_read_back
+    }
+
+    pub fn permit_readback_needs_every_required_value() {
+        let query_only = retained_permit_commit_matches(None);
+        let pair = retained_permit_commit_matches(Some((true, Some(true))));
+        let permit_only = retained_permit_commit_matches(Some((true, None)));
+        let wrong_stop = retained_permit_commit_matches(Some((true, Some(false))));
+        let wrong_permit = retained_permit_commit_matches(Some((false, Some(true))));
+        let wrong_permit_only = retained_permit_commit_matches(Some((false, None)));
+        let wrong_pair = retained_permit_commit_matches(Some((false, Some(false))));
+        assert(query_only && pair && permit_only && !wrong_stop && !wrong_permit && !wrong_permit_only && !wrong_pair); // checks retained_permit_commit_rule with retained_settlement_client::permit_readback_needs_every_required_value in retained_provider_readback::settlement::tests::only_exact_retained_permit_commit_evidence_confirms
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/runtime_status/status_rules_spec.rs
++++ b/src/runtime_status/status_rules_spec.rs
+@@ -60,3 +60,3 @@
+         StatusRefusal::Unready => result.1@ == "agent_process_restart_runtime_unready"@,
+-    }) && result.0 == (refusal is Unready)
++    })
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -503,3 +503,3 @@
+         if sandbox != parent.0 || owner != parent.1 {
+-            return false;
++            return true;
+         }

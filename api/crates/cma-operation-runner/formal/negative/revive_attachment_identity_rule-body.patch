@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -84,3 +84,3 @@
+         && observed.runtime == target.runtime
+-        && matches!(target.boot, Some(boot) if boot == observed.boot)
++        && target.boot.is_some()
+         && observed.fence > 0

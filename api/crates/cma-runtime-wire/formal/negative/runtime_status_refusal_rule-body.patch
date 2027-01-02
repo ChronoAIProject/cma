@@ -1,0 +1,7 @@
+--- a/src/runtime_status/status_rules.rs
++++ b/src/runtime_status/status_rules.rs
+@@ -96,3 +96,3 @@
+         ),
+-        StatusRefusal::Unready => (true, "agent_process_restart_runtime_unready"),
++        StatusRefusal::Unready => (false, "agent_process_restart_runtime_unready"),
+     }

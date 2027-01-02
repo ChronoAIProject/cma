@@ -5,6 +5,17 @@ use layer2_core::SandboxId;
 use mongodb::bson::doc;
 
 #[test]
+fn credential_effects_require_ordinary_provenance() {
+    use cma_core_store::legacy_sandbox::rules::require_ordinary_credentials;
+
+    assert_eq!(require_ordinary_credentials(true), Ok(()));
+    assert_eq!(
+        require_ordinary_credentials(false),
+        Err("credential effects require the original Sandbox allocation and renewable human authority")
+    );
+}
+
+#[test]
 fn ordinary_credentials_require_exact_identity_and_no_channel_keys() {
     let wanted = SandboxId("sandbox-a".into());
     let foreign = SandboxId("sandbox-b".into());

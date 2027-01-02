@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -104,3 +104,3 @@
+         if roster[index] == requested {
+-            return Some(index);
++            return Some(0);
+         }

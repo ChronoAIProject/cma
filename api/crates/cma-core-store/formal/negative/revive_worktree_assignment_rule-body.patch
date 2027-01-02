@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -66,3 +66,3 @@
+         && match assigned_agent {
+-            Some(agent) => agent == roster_agent,
++            Some(agent) => agent != roster_agent,
+             None => false,

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -50,3 +50,3 @@
+         retained_read_guard(resource, kind, MajorOpKind::ReviveSandbox, phase),
+-        RetainedReadGuard::BeforeDeadline
++        RetainedReadGuard::BeforeDeadline | RetainedReadGuard::PhaseOnly
+     )

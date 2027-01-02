@@ -229,6 +229,28 @@ fn retained_provider_readback_keeps_original_counter_shape() {
 }
 
 #[test]
+fn terminal_commit_requires_its_actual_publication_data() {
+    use cma_core_store::retained_provider_readback::settlement_rules::{staged_terminal, StagedTerminal};
+
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), Some(7)),
+        StagedTerminal::Commit(7)
+    ));
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Applied(())), None::<u64>),
+        StagedTerminal::Abort(Ok(Confirmed::Applied(())))
+    ));
+    assert!(matches!(
+        staged_terminal(Ok::<_, u8>(Confirmed::Replayed(())), Some(7)),
+        StagedTerminal::Abort(Ok(Confirmed::Replayed(())))
+    ));
+    assert!(matches!(
+        staged_terminal(Err(4), Some(7)),
+        StagedTerminal::Abort(Err(4))
+    ));
+}
+
+#[test]
 fn only_an_applied_write_is_committed() {
     use cma_core_store::retained_provider_readback::settlement_rules::{staged_write, StagedWrite};
 
@@ -477,4 +499,49 @@ fn a_stored_forward_permit_never_changes() {
         stored_permit_use(PermitPurpose::ReviveRollback, Some("v7"), Some("v8"), same),
         StoredPermitUse::Replace
     );
+}
+
+#[test]
+fn revive_input_generation_is_exact() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::revive_input_generation_matches;
+
+    assert!(revive_input_generation_matches(0, 0));
+    assert!(revive_input_generation_matches(7, 7));
+    assert!(revive_input_generation_matches(u64::MAX, u64::MAX));
+    assert!(!revive_input_generation_matches(6, 7));
+    assert!(!revive_input_generation_matches(8, 7));
+}
+
+#[test]
+fn revive_worktree_needs_current_agent_assignment() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::revive_worktree_assignment_matches;
+    use cma_sandbox_domain::status::WorktreeStatus;
+
+    assert!(revive_worktree_assignment_matches(
+        WorktreeStatus::Ready,
+        Some("agent-a"),
+        "agent-a"
+    ));
+    assert!(!revive_worktree_assignment_matches(
+        WorktreeStatus::Ready,
+        Some("agent-ab"),
+        "agent-a"
+    ));
+    assert!(!revive_worktree_assignment_matches(
+        WorktreeStatus::Ready,
+        None,
+        "agent-a"
+    ));
+    for status in [
+        WorktreeStatus::Creating,
+        WorktreeStatus::Failed,
+        WorktreeStatus::Removing,
+        WorktreeStatus::Removed,
+    ] {
+        assert!(!revive_worktree_assignment_matches(
+            status,
+            Some("agent-a"),
+            "agent-a"
+        ));
+    }
 }

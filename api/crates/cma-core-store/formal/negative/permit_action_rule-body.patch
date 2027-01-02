@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -68,1 +68,1 @@
+-        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
++        RuntimeTransitionAction::Suspend => PermitAction::Resume,

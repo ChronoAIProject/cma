@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -619,4 +619,4 @@
+         && generation.0 == generation.1
+         && image_matches
+-        && !version.is_empty()
++        && version.is_empty()
+ }

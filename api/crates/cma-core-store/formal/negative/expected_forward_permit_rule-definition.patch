@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -45,1 +45,1 @@
+-            == (operation@, runtime@, generation, controller@)
++            == (operation@, runtime@, expected.generation, controller@)

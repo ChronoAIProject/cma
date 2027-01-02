@@ -1,10 +1,352 @@
 verus! {
 
+pub open spec fn revive_predecessor_inspection_result(
+    handle: &str, observed: &str, lifecycle: &RuntimeLifecycle, original_boot: &str, boot: &str,
+    result: bool,
+) -> bool {
+    result <==> (handle@ == observed@ && original_boot@ != boot@
+        && cma_sandbox_contract::runtime::runtime_state_is_running(
+            vstd::utf8::encode_utf8(lifecycle.state@)))
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_predecessor_custody_one_answer<'a, T, E: Fn(&'a T, &'a T) -> bool, C: Fn() -> bool>(
+    admission: &'a T, reread: Option<&'a T>, equal: E, current: C,
+) -> bool {
+    match reread {
+        None => true,
+        Some(stored) => {
+            let pair = (admission, stored);
+            &&& equal.requires(pair)
+            &&& !(equal.ensures(pair, true) && equal.ensures(pair, false))
+            &&& (equal.ensures(pair, true) ==> (
+                current.requires(()) && !(current.ensures((), true) && current.ensures((), false))
+            ))
+        }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_predecessor_custody_result<'a, T, E: Fn(&'a T, &'a T) -> bool, C: Fn() -> bool>(
+    admission: &'a T, reread: Option<&'a T>, equal: E, current: C, result: bool,
+) -> bool {
+    match reread {
+        None => !result,
+        Some(stored) => if result {
+            equal.ensures((admission, stored), true) && current.ensures((), true)
+        } else {
+            equal.ensures((admission, stored), false) || current.ensures((), false)
+        },
+    }
+}
+
+pub open spec fn revive_boot_result(
+    predecessor: Option<&str>, dispatched: Option<&str>, observed: ReviveBoot, allowed: bool,
+) -> bool {
+    allowed <==> (
+        observed.installation_ready && !observed.restore_pending
+        && !(predecessor matches Some(previous) && previous@ == observed.id@)
+        && (dispatched is None || (dispatched matches Some(boot) && boot@ == observed.id@))
+    )
+}
+
+pub open spec fn revive_payload_receiver_result(
+    observed: ReviveReceiverIdentity, planned: Option<ReviveReceiverIdentity>, accepted: bool,
+) -> bool {
+    accepted <==> (planned matches Some(planned)
+        && observed.sandbox@ == planned.sandbox@
+        && observed.generation == planned.generation
+        && observed.home@ == planned.home@
+        && observed.boot@ == planned.boot@)
+}
+
+pub open spec fn revive_resume_dispatch_read_result(
+    replay_permit: bool, stopped_predecessor: bool, read: bool,
+) -> bool {
+    !read <==> (!replay_permit && stopped_predecessor)
+}
+
+pub open spec fn resume_needs_stopped_predecessor_rule<P>(
+    action: RuntimeTransitionAction, saved: Option<&P>, read: bool,
+) -> bool {
+    read <==> (action is Resume && saved is None)
+}
+
+pub open spec fn revive_resume_read_result(
+    replay_permit: bool, stopped_predecessor: Option<bool>, result: ReviveResumeRead,
+) -> bool {
+    match result {
+        ReviveResumeRead::StoppedPredecessor => !replay_permit && stopped_predecessor is None,
+        ReviveResumeRead::Dispatch => replay_permit || stopped_predecessor == Some(false),
+        ReviveResumeRead::SkipDispatch => !replay_permit && stopped_predecessor == Some(true),
+    }
+}
+
+pub open spec fn revive_resume_route_result<D>(
+    dispatch: Option<D>, result: ReviveResumeRoute<D>,
+) -> bool {
+    match result {
+        ReviveResumeRoute::Inspect(retained) => dispatch == Some(retained),
+        ReviveResumeRoute::Resume => dispatch is None,
+    }
+}
+
+pub open spec fn revive_inspection_matches_result(
+    retained: &str, dispatched: &str, sandbox: &str, generation: u64,
+    inspected: ReviveInspection, accepted: bool,
+) -> bool {
+    accepted <==> (inspected.running
+        && (inspected.handle@, inspected.sandbox@, inspected.generation) == (retained@, sandbox@, generation)
+        && retained@ == dispatched@)
+}
+
+pub open spec fn revive_inspection_route_result<S>(
+    retained: &str, dispatched: &str, sandbox: &str, generation: u64,
+    inspected: ReviveInspection, status: Option<S>, result: ReviveInspectionRoute<S>,
+) -> bool {
+    let qualified = revive_inspection_matches_result(retained, dispatched, sandbox, generation, inspected, true);
+    match result {
+        ReviveInspectionRoute::Refuse => !qualified,
+        ReviveInspectionRoute::UseObserved(observed) => qualified && status == Some(observed),
+        ReviveInspectionRoute::ReadStatus => qualified && status is None,
+    }
+}
+
+pub open spec fn revive_resume_fence_result(fenced: bool, result: ReviveResumeFence) -> bool {
+    (result is VerifyOriginal) <==> fenced
+}
+
+pub open spec fn revive_replacement_step_result<P, E>(
+    observed: ReviveReplacementObservation<P, E>, result: ReviveReplacementStep<P>,
+) -> bool {
+    match observed {
+        ReviveReplacementObservation::InitialStop(Ok(())) => result is AlreadyStopped,
+        ReviveReplacementObservation::InitialStop(Err(_)) => result is ReserveSuspend,
+        ReviveReplacementObservation::Reservation(None) => result is Yield,
+        ReviveReplacementObservation::Reservation(Some(expected)) =>
+            result matches ReviveReplacementStep::CheckPlacement(permit) && permit == expected,
+        ReviveReplacementObservation::Placement { current: false, .. } => result is Yield,
+        ReviveReplacementObservation::Placement { permit: expected, current: true } =>
+            result matches ReviveReplacementStep::StopReplacement(permit) && permit == expected,
+    }
+}
+
+pub open spec fn revive_rollback_lookup_result<P>(
+    lookup: Confirmed<Option<P>>, result: ReviveRollbackAction<P>,
+) -> bool {
+    match result {
+        ReviveRollbackAction::Refused => lookup is StaleFence || lookup is Superseded,
+        ReviveRollbackAction::VerifyOriginal => lookup == Confirmed::Applied(None)
+            || lookup == Confirmed::Replayed(None),
+        ReviveRollbackAction::FenceResume(permit) => lookup == Confirmed::Applied(Some(permit))
+            || lookup == Confirmed::Replayed(Some(permit)),
+    }
+}
+
+pub open spec fn revive_original_stop_result<E>(
+    resume_fenced: bool, observed: Result<(), E>, result: ReviveOriginalStop<E>,
+) -> bool {
+    match observed {
+        Ok(()) => result is Verified,
+        Err(error) => (resume_fenced && result is VerifyReplacement)
+            || (!resume_fenced && (result matches ReviveOriginalStop::Refused(failure) && failure == error)),
+    }
+}
+
+pub open spec fn revive_rollback_claim_result(claim: ReviveRollbackClaim, result: bool) -> bool {
+    let current = claim.resource is Sandbox && claim.claimed_sandbox@ == claim.observed_sandbox@
+        && claim.kind is ReviveSandbox && claim.phase is FencingRollback && claim.status is Reviving
+        && claim.generation == claim.high_water;
+    let allowed_restore = match claim.restore {
+        None => true,
+        Some((owner, confirmed)) => confirmed && owner@ != claim.operation@,
+    };
+    result <==> (current && allowed_restore)
+}
+
+
 pub open spec fn forward_publication_result(
     before: SandboxStatus, after: SandboxStatus, plan: Option<ForwardPublication>,
 ) -> bool {
     ((plan matches Some(step) && step is Pause) <==> (before is Pausing && after is Paused))
         && ((plan matches Some(step) && step is Revive) <==> (before is Reviving && after is Active))
+}
+
+
+pub open spec fn revive_rollback_publication_result(
+    parent: ReviveRollbackParent, source: ReviveRollbackSource, at: Option<u64>,
+    plan: Option<ReviveRollbackPublication>,
+) -> bool {
+    let expected = source.binding;
+    let parent_qualifies = match (parent.binding, parent.home, parent.updated_at, at) {
+        (Some(binding), Some(home), Some(updated), Some(event)) => {
+            let exact_boot = match (binding.boot, expected.boot) {
+                (Some(actual), Some(wanted)) => actual@ == wanted@,
+                (None, None) => true,
+                _ => false,
+            };
+            parent.status is Reviving && !parent.runtime_bound && updated <= event
+                && home@ == source.home@
+                && (binding.runtime_id@, binding.image@, binding.generation, binding.bound_at@)
+                    == (expected.runtime_id@, expected.image@, expected.generation, expected.bound_at@)
+                && exact_boot
+        },
+        _ => false,
+    };
+    let stopped_source = expected.generation == Some(source.stopped_generation);
+    let stopped_replacement = source.stopped_generation == source.attempt_generation;
+    if parent_qualifies && (stopped_source || stopped_replacement) {
+        match plan {
+            Some(ReviveRollbackPublication::KeepSource) => stopped_source,
+            Some(ReviveRollbackPublication::AdvanceSource(generation)) =>
+                !stopped_source && generation == source.stopped_generation,
+            None => false,
+        }
+    } else {
+        plan is None
+    }
+}
+
+
+#[verifier::prophetic]
+pub open spec fn revive_credential_comparison_one_answer<'a, C, F: FnOnce(&'a C, &'a C) -> bool>(
+    stored: &'a C, prepared: &'a C, same: F,
+) -> bool {
+    same.requires((stored, prepared))
+        && !(same.ensures((stored, prepared), true) && same.ensures((stored, prepared), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_publication_credential_result<'a, C, F: FnOnce(&'a C, &'a C) -> bool>(
+    stored: &'a C, prepared: &'a C, renewal: Option<u64>, dispatched: Option<u64>, same: F, allowed: bool,
+) -> bool {
+    allowed <==> same.ensures((stored, prepared), true) && renewal == dispatched
+}
+
+pub open spec fn revive_renewal_result(
+    stored: Option<u64>, dispatched: Option<u64>, accepted: bool,
+) -> bool {
+    accepted <==> match (stored, dispatched) {
+        (None, None) => true,
+        (Some(original), Some(sent)) => original == sent,
+        _ => false,
+    }
+}
+
+pub open spec fn revive_image_update_followup_result(
+    published: Confirmed<()>, pending_update: Option<bool>, follow: bool,
+) -> bool {
+    follow <==> (
+        !(published is StaleFence || published is Superseded)
+        && (pending_update is None || pending_update == Some(true))
+    )
+}
+
+
+#[verifier::prophetic]
+pub open spec fn revive_predecessor_reservation_one_answer<C: Fn() -> bool>(
+    kind: MajorOpKind, sandbox: Seq<u8>, operation: Seq<u8>, revision: u64, current: C,
+) -> bool {
+    cma_sandbox_domain::lease::runtime_loss::runtime_loss_revive_result(
+        kind, sandbox, operation, revision, true,
+    ) ==> (current.requires(()) && !(current.ensures((), true) && current.ensures((), false)))
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_predecessor_reservation_boot_result<'a, C: Fn() -> bool>(
+    kind: MajorOpKind, sandbox: Seq<u8>, operation: Seq<u8>, revision: u64,
+    boot: Option<&'a str>, current: C, result: Option<&'a str>,
+) -> bool {
+    if cma_sandbox_domain::lease::runtime_loss::runtime_loss_revive_result(
+        kind, sandbox, operation, revision, true,
+    ) && current.ensures((), true) {
+        result == boot
+    } else {
+        result is None
+    }
+}
+
+
+pub open spec fn revive_stopped_predecessor_result(
+    controller: (&str, &str), home: (Option<&str>, &str), generation: (u64, u64),
+    image: (Option<&str>, &str), version: &str, accepted: bool,
+) -> bool {
+    accepted <==> (controller.0@ == controller.1@
+        && (home.0 matches Some(retained) && retained@ == home.1@)
+        && generation.0 == generation.1
+        && (image.0 matches Some(retained) && retained@ == image.1@)
+        && version@.len() > 0)
+}
+
+pub open spec fn revive_predecessor_controller_result(permit: &str, retained: &str, matches: bool) -> bool {
+    matches <==> (permit@ == retained@)
+}
+
+
+pub open spec fn revive_roster_parent_rule(
+    parent: (&str, &str), roster: Seq<(&str, &str)>, accepted: bool,
+) -> bool {
+    accepted <==> forall|index: int| 0 <= index < roster.len() ==>
+        (#[trigger] roster[index]).0@ == parent.0@ && roster[index].1@ == parent.1@
+}
+
+pub open spec fn revive_ready_notification_prefix(roster: Seq<AgentStatus>, end: int) -> Seq<usize>
+    recommends 0 <= end <= roster.len()
+    decreases end
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let index = end - 1;
+        let previous = revive_ready_notification_prefix(roster, index);
+        if roster[index] is Ready { previous.push(index as usize) } else { previous }
+    }
+}
+
+pub open spec fn revive_ready_notification_rule(roster: Seq<AgentStatus>, selected: Seq<usize>) -> bool {
+    selected == revive_ready_notification_prefix(roster, roster.len() as int)
+}
+
+pub open spec fn revive_attachment_generation_rule(
+    previous: Option<u64>, runtime: u64, result: Option<u64>,
+) -> bool {
+    match previous {
+        Some(previous) if 0 < previous < u64::MAX => {
+            let next = previous as int + 1;
+            let required = if next >= runtime as int { next } else { runtime as int };
+            result matches Some(accepted) && accepted as int == required
+        },
+        _ => result is None,
+    }
+}
+
+pub open spec fn revive_attachment_identity_rule(
+    target: ReviveAttachmentTarget, observed: ReviveAttachment, accepted: bool,
+) -> bool {
+    let parent = (target.agent_parent.0@, target.agent_parent.1@)
+        == (target.sandbox_parent.0@, target.sandbox_parent.1@);
+    let receiver = (target.agent@, target.runtime@) == (observed.slot@, observed.runtime@)
+        && (target.boot matches Some(boot) && boot@ == observed.boot@);
+    let conversation = (target.conversation matches Some(id) && id@ == observed.conversation@)
+        && target.generation == Some(target.expected_generation);
+    accepted <==> target.status is Ready && parent && receiver
+        && observed.fence != 0 && observed.operation@.len() > 0 && conversation
+}
+
+pub open spec fn revive_roster_index_rule(
+    roster: Seq<&str>, requested: &str, index: Option<usize>,
+) -> bool {
+    match index {
+        Some(index) => index < roster.len() && roster[index as int]@ == requested@
+            && (forall|i: int| 0 <= i < index ==> (#[trigger] roster[i])@ != requested@),
+        None => forall|i: int| 0 <= i < roster.len() ==> (#[trigger] roster[i])@ != requested@,
+    }
+}
+
+pub open spec fn revive_attachment_presence_rule(
+    status: AgentStatus, present: bool, accepted: bool,
+) -> bool {
+    accepted <==> ((status is Ready) == present)
 }
 
 }

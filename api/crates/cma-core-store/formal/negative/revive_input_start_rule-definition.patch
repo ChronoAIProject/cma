@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_readback_rules_spec.rs
++++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    read <==> resource is Sandbox && kind is ReviveSandbox && phase is Executing
++    (resource is Sandbox && kind is ReviveSandbox && phase is Executing) ==> read
+ }

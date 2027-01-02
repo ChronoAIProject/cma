@@ -7,44 +7,23 @@ include!("runtime_binding_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeBinding {
     /// Process identity changes even when the provider reuses its runtime handle.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub boot_id: Option<String>,
     pub runtime_id: String,
     pub runtime_version: String,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub provision_generation: Option<u64>,
     pub bound_at: String,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "RuntimeBinding",
-    rename = "RuntimeBinding",
-    deny_unknown_fields
-)]
-struct RuntimeBindingWire {
-    /// Process identity changes even when the provider reuses its runtime handle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    boot_id: Option<String>,
-    runtime_id: String,
-    runtime_version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    provision_generation: Option<u64>,
-    bound_at: String,
-}
-
-impl Serialize for RuntimeBinding {
-    // formal: no decision — Retain the Serde runtime binding fields and defaults.
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RuntimeBindingWire::serialize(self, serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for RuntimeBinding {
-    // formal: no decision — Read the Serde runtime binding fields and defaults.
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        RuntimeBindingWire::deserialize(deserializer)
-    }
 }
 
 impl RuntimeBinding {

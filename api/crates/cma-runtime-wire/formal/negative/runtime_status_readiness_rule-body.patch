@@ -1,0 +1,7 @@
+--- a/src/runtime_status/status_rules.rs
++++ b/src/runtime_status/status_rules.rs
+@@ -81,3 +81,3 @@
+         home_identity: evidence.home_identity,
+-        boot_id: evidence.boot_id,
++        boot_id: evidence.home_identity,
+     })

@@ -1,0 +1,7 @@
+--- a/src/home_restore_custody_spec.rs
++++ b/src/home_restore_custody_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    blocked <==> (restore matches Some((owner, completed)) && (!completed || owner@ == operation@))
++    blocked ==> (restore matches Some((owner, completed)) && (!completed || owner@ == operation@))
+ }

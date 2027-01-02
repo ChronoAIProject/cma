@@ -877,3 +877,121 @@ fn each_runtime_transition_keeps_its_permit_action() {
         PermitAction::Suspend
     ));
 }
+
+#[test]
+fn fresh_revive_resume_requires_the_same_provider_version_and_empty_dispatch() {
+    use cma_core_store::retained_provider_readback::rules::PermitAction;
+    use cma_core_store::retained_provider_readback::{check_revive_resume_slot, ExpectedProviderPermit};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("runtime".into()),
+        generation: 7,
+        controller_uid: "controller".into(),
+        resource_version: "v7".into(),
+        operation_id: "resume".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let changed = RuntimeTransitionPermit {
+        resource_version: "v8".into(),
+        ..permit.clone()
+    };
+    let suspend = RuntimeTransitionPermit {
+        action: RuntimeTransitionAction::Suspend,
+        ..permit.clone()
+    };
+    let expected = ExpectedProviderPermit {
+        operation_id: "resume",
+        action: PermitAction::Resume,
+        runtime_id: "runtime",
+        generation: Some(7),
+        controller_uid: "controller",
+    };
+    let encoded = mongodb::bson::serialize_to_bson(&permit).unwrap();
+    let row = doc! { "op_runtime_transition_permit": encoded };
+    assert!(check_revive_resume_slot(&row, &expected, &permit).is_ok());
+    assert!(matches!(
+        check_revive_resume_slot(&row, &expected, &changed),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        check_revive_resume_slot(&row, &expected, &suspend),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        check_revive_resume_slot(&doc! {}, &expected, &permit),
+        Err(SandboxStoreError::Conflict)
+    ));
+    for field in ["op_revive_dispatch", "op_revive_rollback_suspend_permit"] {
+        let mut row = row.clone();
+        row.insert(field, Bson::Null);
+        assert!(matches!(
+            check_revive_resume_slot(&row, &expected, &permit),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+}
+
+#[test]
+fn the_permit_view_keeps_all_provider_coordinates() {
+    use cma_core_store::retained_provider_readback::rules::{provider_permit_view, PermitAction};
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("runtime".into()),
+        generation: u64::MAX,
+        controller_uid: "controller".into(),
+        resource_version: "version".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Suspend,
+    };
+    let view = provider_permit_view(&permit);
+    assert_eq!(view.runtime_id, "runtime");
+    assert_eq!(view.generation, u64::MAX);
+    assert_eq!(view.controller_uid, "controller");
+    assert_eq!(view.resource_version, "version");
+    assert_eq!(view.operation_id, "operation");
+    assert!(matches!(view.action, PermitAction::Suspend));
+    let resume = RuntimeTransitionPermit {
+        action: RuntimeTransitionAction::Resume,
+        ..permit
+    };
+    assert!(matches!(provider_permit_view(&resume).action, PermitAction::Resume));
+}
+
+#[test]
+fn the_forward_request_keeps_the_original_optional_generation() {
+    use cma_core_store::retained_provider_readback::rules::{expected_forward_permit, PermitAction};
+    use layer3_adapter::RuntimeTransitionAction;
+
+    let expected = expected_forward_permit(
+        "resume", RuntimeTransitionAction::Resume, "runtime", None, "controller",
+    );
+    assert_eq!(expected.operation_id, "resume");
+    assert_eq!(expected.runtime_id, "runtime");
+    assert_eq!(expected.controller_uid, "controller");
+    assert_eq!(expected.generation, None);
+    assert!(matches!(expected.action, PermitAction::Resume));
+    let pause = expected_forward_permit(
+        "suspend", RuntimeTransitionAction::Suspend, "runtime", Some(u64::MAX), "controller",
+    );
+    assert_eq!(pause.generation, Some(u64::MAX));
+    assert!(matches!(pause.action, PermitAction::Suspend));
+}
+
+#[test]
+fn issued_revive_material_requires_exact_generation_and_later_expiry() {
+    use cma_core_store::retained_provider_readback::rules::issued_revive_credential_matches;
+
+    assert!(!issued_revive_credential_matches(
+        7, 8, || panic!("material must be skipped"), || panic!("expiry must be skipped"), 1_999
+    ));
+    assert!(!issued_revive_credential_matches(
+        7, 7, || false, || panic!("expiry must be skipped"), 1_999
+    ));
+    assert!(!issued_revive_credential_matches(7, 7, || true, || None, 1_999));
+    assert!(!issued_revive_credential_matches(7, 7, || true, || Some(1), 1_999));
+    assert!(!issued_revive_credential_matches(7, 7, || true, || Some(2), -1));
+    assert!(issued_revive_credential_matches(7, 7, || true, || Some(2), 1_999));
+}
