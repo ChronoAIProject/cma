@@ -4,9 +4,7 @@
      match observed {
 -        Some(output) => ScopeCompletion::Complete(output),
 -        None => ScopeCompletion::PlacementEnded,
--    }
--}
 +        Some(Some(output)) => ScopeCompletion::Complete(Some(output)),
 +        Some(None) | None => ScopeCompletion::PlacementEnded,
-+    }
-+}
+     }
+ }

@@ -105,7 +105,7 @@ impl ReceiverScope {
                 == AuthorityDecision::Authorize
     }
 
-    // formal: blocked — Apply the checked scope identity and renewal dispositions around the fresh store read. | Async store and placement clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    // formal: blocked — Apply the checked scope identity and renewal dispositions around the fresh store read. | Async store and placement clock | Check current placement before reading and resample only after an exact renewal. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
@@ -135,7 +135,7 @@ impl ReceiverScope {
         )
     }
 
-    // formal: blocked — Apply the checked epoch, placement, owner and receiver binding dispositions in order. | Async store and custody ports | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    // formal: blocked — Apply the checked epoch, placement, owner and receiver binding dispositions in order. | Async store and custody ports | Epoch drift reads the durable binding before the challenge, then the actual acknowledgement precedes final placement. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
@@ -423,7 +423,7 @@ impl SandboxDispatchAuthority {
         self.server_clock
     }
 
-    // formal: blocked — Apply the checked entry decision on both samples, then carry the exact scoped completion or record placement loss. | Async routing and Tokio clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
+    // formal: blocked — Apply the checked entry decision on both samples, then carry the exact scoped completion or record placement loss. | Async routing and Tokio clock | Subscribe between the two entry samples, trace before polling, and log a lost placement on the outer absence. | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(in crate::sandbox::worker) async fn run<F: Future>(&self, effect: F) -> Option<F::Output> {
         let remaining = self
             .enter_before
