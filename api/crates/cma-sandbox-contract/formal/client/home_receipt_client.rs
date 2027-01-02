@@ -1,10 +1,11 @@
 use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
+use cma_runtime_wire::home_volume::volume_identifier_rule;
 use cma_sandbox_contract::home_receipt::{
     assigned_sandbox_name, home_receipt_decision, home_receipt_has_one_answer, home_receipt_rule,
     home_storage_reference_matches, names_native_home, native_receipt_result, receipt_names_allocation,
     home_receipt_decision_with, ExpectedHomeDigest, HomeAllocation, HomeReceiptCheckError,
     HomeReceiptIdentity, HomeReceiptRefusal, NativeHomeIdentity, observed_receipt_has_one_answer,
-    observed_receipt_rule, raw_receipt_inputs,
+    observed_receipt_rule, raw_receipt_inputs, receipt_digest_matches,
 };
 use vstd::prelude::*;
 
@@ -61,28 +62,75 @@ pub fn check_raw_receipt_inputs(digest: &str) {
     assert(exact); // checks raw_receipt_inputs_rule with home_receipt_client::check_raw_receipt_inputs in boundary::home_receipt::a_receipt_names_its_own_volume_and_claim
 }
 
-pub fn check_observed_home_receipt() {
+pub fn check_observed_home_receipt(reference: &str, generation: &str, wrong_generation: &str)
+    requires
+        volume_identifier_rule(reference),
+        volume_identifier_rule(generation),
+        generation@ != wrong_generation@,
+{
+    proof {
+        reveal_strlit("digest");
+        reveal_strlit("other");
+    }
     let receipt = HomeReceiptIdentity {
-        volume_id: "volume", request_sha256: "digest", storage_reference: "home-worker",
-        storage_generation: "pvc-one",
+        volume_id: "volume", request_sha256: "digest", storage_reference: reference,
+        storage_generation: generation,
     };
-    let correct = NativeHomeIdentity { home: 12u64, pvc_uid: "pvc-one", sandbox_name: Some("worker") };
-    let wrong = NativeHomeIdentity { home: 12u64, pvc_uid: "pvc-two", sandbox_name: Some("worker") };
+    let correct = NativeHomeIdentity { home: 12u64, pvc_uid: generation, sandbox_name: Some("worker") };
+    let wrong = NativeHomeIdentity { home: 12u64, pvc_uid: wrong_generation, sandbox_name: Some("worker") };
     let compare = |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right };
     let yes = || -> (digest: String) ensures digest@ == "digest"@, { "digest".to_string() };
     let no = || -> (digest: String) ensures digest@ == "other"@, { "other".to_string() };
     let unread = || -> (answer: Result<String, u64>) requires false, { Err(0) };
     let fail = || -> (answer: Result<String, u64>) ensures answer == Err(81u64), { Err(81) };
+    let good_digest = "digest".to_string();
+    let bad_digest = "other".to_string();
+    proof {
+        assert(yes.ensures((), good_digest));
+        assert(no.ensures((), bad_digest));
+        assert(compare.ensures((12u64, 12u64), true));
+        assert(fail.ensures((), Err(81u64)));
+        assert(good_digest@ == receipt.request_sha256@);
+        assert(bad_digest@ != receipt.request_sha256@);
+        assert(!receipt_digest_matches(receipt, ExpectedHomeDigest::Deferred(yes), false)) by {
+            assert forall|expected: String| #[trigger] yes.ensures((), expected) implies
+                expected@ == receipt.request_sha256@ by {}
+        }
+        assert(exists|expected: String| #[trigger] yes.ensures((), expected)
+            && receipt.request_sha256@ == expected@) by {
+            assert(yes.ensures((), good_digest));
+        }
+        assert forall|expected: String| #[trigger] no.ensures((), expected) implies
+            expected@ != receipt.request_sha256@ by {}
+        assert(!receipt_digest_matches(receipt, ExpectedHomeDigest::Deferred(no), true));
+        assert(exists|expected: String| #[trigger] no.ensures((), expected)
+            && receipt.request_sha256@ != expected@) by {
+            assert(no.ensures((), bad_digest));
+        }
+        let ghost mismatch = ExpectedHomeDigest::Deferred(no);
+        match mismatch {
+            ExpectedHomeDigest::Deferred(read) => {
+                assert(read.ensures((), bad_digest));
+                assert(false == (receipt.request_sha256@ == bad_digest@));
+                assert(exists|expected: String| #[trigger] read.ensures((), expected)
+                    && false == (receipt.request_sha256@ == expected@)) by {
+                    assert(read.ensures((), bad_digest));
+                }
+            }
+            ExpectedHomeDigest::Supplied(_) => assert(false),
+        }
+        assert(receipt_digest_matches(receipt, mismatch, false));
+    }
     let ghost record = receipt;
     let ghost claim = correct;
     let error = home_receipt_decision_with(receipt, 12u64, "volume", true, Some(correct),
         ExpectedHomeDigest::Deferred(yes), compare, Some(fail));
     let uid_mismatch = home_receipt_decision_with(
-        HomeReceiptIdentity { volume_id: "volume", request_sha256: "digest", storage_reference: "home-worker", storage_generation: "pvc-one" },
+        HomeReceiptIdentity { volume_id: "volume", request_sha256: "digest", storage_reference: reference, storage_generation: generation },
         12u64, "volume", true, Some(wrong), ExpectedHomeDigest::Deferred(yes), compare, Some(unread));
     let digest_mismatch = home_receipt_decision_with(
-        HomeReceiptIdentity { volume_id: "volume", request_sha256: "digest", storage_reference: "home-worker", storage_generation: "pvc-one" },
-        12u64, "volume", true, Some(NativeHomeIdentity { home: 12u64, pvc_uid: "pvc-one", sandbox_name: Some("worker") }),
+        HomeReceiptIdentity { volume_id: "volume", request_sha256: "digest", storage_reference: reference, storage_generation: generation },
+        12u64, "volume", true, Some(NativeHomeIdentity { home: 12u64, pvc_uid: generation, sandbox_name: Some("worker") }),
         ExpectedHomeDigest::Deferred(no), compare, Some(unread));
     let ghost exact = error == Err(HomeReceiptCheckError::Provider(81u64))
         && uid_mismatch == Err(HomeReceiptCheckError::Refused(HomeReceiptRefusal::Authority))
