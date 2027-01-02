@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_store_spec.rs
++++ b/src/fenced_timeout/remove_workspace_store_spec.rs
+@@ -84,1 +84,1 @@
+-        terminal.ensures((), allowed)
++        terminal.ensures((), allowed) || !allowed

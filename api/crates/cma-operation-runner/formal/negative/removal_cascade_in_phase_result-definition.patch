@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/remove_workspace_store_spec.rs
++++ b/src/fenced_timeout/remove_workspace_store_spec.rs
+@@ -64,1 +64,2 @@
+-    removal_cascade_result(victims_match, terminal, phase is FencingRollback, action)
++    removal_cascade_result(victims_match, terminal, phase is FencingRollback, action)
++        || (victims_match && !terminal && action is StageChildControls)

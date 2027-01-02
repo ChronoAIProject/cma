@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_store.rs
++++ b/src/fenced_timeout/remove_workspace_store.rs
+@@ -20,1 +20,1 @@
+-        Ok(budget) => Some(budget),
++        Ok(_) => None,
