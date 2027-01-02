@@ -295,10 +295,14 @@ pub open spec fn image_reopen_material_result(read: ImageReopenMaterialRead, ste
             {
                 step is CheckSource
             } else {
-                step is Done && !step->0
+                step matches ImageReopenMaterialStep::Done(ready) && !ready
             },
-        ImageReopenMaterialRead::Source(valid) => (step is CheckConnection) == valid
-            && (!valid ==> step is Done && !step->0),
+        ImageReopenMaterialRead::Source(valid) =>
+            if valid {
+                step is CheckConnection
+            } else {
+                step matches ImageReopenMaterialStep::Done(ready) && !ready
+            },
         ImageReopenMaterialRead::Connection(valid) => step == ImageReopenMaterialStep::Done(valid),
     }
 }
