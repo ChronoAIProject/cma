@@ -11,6 +11,9 @@ use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
+use cma_sandbox_ops::credential_custody_error::{
+    image_credential_custody_error, ImageCustodyRefusal,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
@@ -193,12 +196,7 @@ impl NativeImageUpdate {
             .custody
             .get(&sandbox.id, authority.generation)
             .await
-            .map_err(|error| match error {
-                CredentialCustodyError::Unavailable(_) => {
-                    PhaseBError::RetryAfter(Duration::from_secs(1))
-                }
-                _ => PhaseBError::Fatal,
-            })?
+            .map_err(image_custody_error)?
             .filter(|material| {
                 material.sandbox_id == sandbox.id
                     && material.owner == sandbox.owner
@@ -328,5 +326,34 @@ impl NativeImageUpdate {
             image: boot.image,
             attempt,
         })
+    }
+}
+
+// formal: no decision — Render the exact retry interval or fatal answer from cma_sandbox_ops::credential_custody_error::image_credential_custody_error.
+fn image_custody_error(error: CredentialCustodyError) -> PhaseBError {
+    match image_credential_custody_error(&error) {
+        ImageCustodyRefusal::RetryAfterSeconds(seconds) => {
+            PhaseBError::RetryAfter(Duration::from_secs(seconds))
+        }
+        ImageCustodyRefusal::Fatal => PhaseBError::Fatal,
+    }
+}
+
+#[cfg(test)]
+mod credential_custody_tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_custody_waits_one_second_and_other_errors_stop() {
+        assert!(matches!(
+            image_custody_error(CredentialCustodyError::Unavailable("unavailable".into())),
+            PhaseBError::RetryAfter(delay) if delay == Duration::from_secs(1)
+        ));
+        for error in [
+            CredentialCustodyError::Corrupt("corrupt".into()),
+            CredentialCustodyError::Duplicate,
+        ] {
+            assert!(matches!(image_custody_error(error), PhaseBError::Fatal));
+        }
     }
 }
