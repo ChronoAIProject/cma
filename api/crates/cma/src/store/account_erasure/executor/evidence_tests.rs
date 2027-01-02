@@ -310,6 +310,25 @@ async fn committed_drain_proof_survives_receipt_expiry_and_rejects_invalid_recei
         .await
         .unwrap();
     assert_eq!(restored.modified_count, 1);
+    // A well-formed completed receipt at the same ID cannot attest another instant.
+    let different_time = "2000-01-01T00:00:00Z";
+    assert_ne!(completed_at, different_time);
+    let shifted = receipts
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"completed_at": different_time}},
+        )
+        .write_concern(WriteConcern::majority())
+        .await
+        .unwrap();
+    assert_eq!(shifted.modified_count, 1);
+    assert!(read_record(receipts.find_one(filter.clone()).await.unwrap().unwrap()).is_ok());
+    rows.update_one(filter.clone(), doc! {"$set": {"claim.at": stale}})
+        .await
+        .unwrap();
+    publish_unpublished(&db).await;
+    assert!(lines.drain_lines().is_empty());
+    assert!(!rows.find_one(filter.clone()).await.unwrap().unwrap().get_bool("published").unwrap());
     // Remove the completed receipt as the TTL monitor would.
     let expired = receipts
         .delete_one(filter.clone())
@@ -390,4 +409,23 @@ fn publication_requires_exact_receipt_or_retained_proof() {
     ] {
         assert_eq!(completion_publication(proof, receipt), expected);
     }
+}
+
+#[test]
+fn completion_receipt_distinguishes_absence_invalid_and_exact() {
+    let id = "acd_00000000000000000000000000000000";
+    let at = "2025-01-01T00:00:00Z";
+    let receipt = receipt_fixture(id, at);
+    assert_eq!(classify_completion_receipt(None, at), CompletionReceipt::Missing);
+    assert_eq!(classify_completion_receipt(Some(receipt.clone()), at), CompletionReceipt::Exact);
+    assert_eq!(
+        classify_completion_receipt(Some(receipt.clone()), "2025-01-01T00:00:01Z"),
+        CompletionReceipt::Invalid,
+    );
+    let mut noncompleted = receipt.clone();
+    noncompleted.insert("status", "blocked");
+    assert_eq!(classify_completion_receipt(Some(noncompleted), at), CompletionReceipt::Invalid);
+    let mut unreadable = receipt;
+    unreadable.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION + 1);
+    assert_eq!(classify_completion_receipt(Some(unreadable), at), CompletionReceipt::Invalid);
 }

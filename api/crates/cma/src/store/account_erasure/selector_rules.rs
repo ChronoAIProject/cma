@@ -63,6 +63,15 @@ pub fn destructive_selector(rule: Erasure) -> bool {
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(participates =>
+    ensures account_residue_rule_participation_rule(rule, indexed, indexed_pass, participates),
+))]
+pub fn residue_rule_participates(rule: Erasure, indexed: bool, indexed_pass: bool) -> bool {
+    indexed == indexed_pass
+        && (destructive_selector(rule)
+            || matches!(rule, Erasure::ProvenAbsent(_) | Erasure::ProvenAbsentJson(_)))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiptAuthorRead {
     pub receipts: [&'static str; 2],

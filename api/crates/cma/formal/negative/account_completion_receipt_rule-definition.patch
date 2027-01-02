@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/completion_rules_spec.rs
++++ b/src/store/account_erasure/completion_rules_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (receipt is Missing) == observed.is_none()
+-    &&& ((receipt is Exact) ==> (completed && time_matches))
++    &&& ((receipt is Exact) ==> completed)
+     &&& ((completed && time_matches) ==> (receipt is Exact))

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules_spec.rs
++++ b/src/store/account_erasure/residue_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    skip <==> ((managed && !present) || exists|i: int| 0 <= i < observed.len()
++    skip ==> ((managed && !present) || exists|i: int| 0 <= i < observed.len()
+         && namespace_matches(collection, &#[trigger] observed[i]))

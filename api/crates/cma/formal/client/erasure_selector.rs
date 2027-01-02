@@ -1,5 +1,6 @@
 use cma::store::account_erasure::selector_rules::{
-    destructive_selector, receipt_author_matches, receipt_author_read, Erasure, ReferenceRule,
+    destructive_selector, receipt_author_matches, receipt_author_read, residue_rule_participates,
+    Erasure, ReferenceRule,
 };
 use cma::store::account_erasure::selector_rules::{
     selector_activity_target, selector_field_identity_result, selector_join, selector_key_prefixes, selector_key_read, selector_names_overlap,
@@ -10,6 +11,20 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+fn both_absence_rules_participate_only_in_their_own_pass() {
+    let json = Erasure::ProvenAbsentJson(&["record"]);
+    let literal = Erasure::ProvenAbsent(&["owner"]);
+    let destructive = Erasure::Owner(&["owner"]);
+    let retained = Erasure::Reference(ReferenceRule::Documents);
+    let json_unindexed = residue_rule_participates(json, false, false);
+    let json_other_pass = residue_rule_participates(json, false, true);
+    let literal_indexed = residue_rule_participates(literal, true, true);
+    let literal_other_pass = residue_rule_participates(literal, true, false);
+    let owner_indexed = residue_rule_participates(destructive, true, true);
+    let reference = residue_rule_participates(retained, false, false);
+    assert(json_unindexed && !json_other_pass && literal_indexed && !literal_other_pass && owner_indexed && !reference); // checks account_residue_rule_participation_rule with both_absence_rules_participate_only_in_their_own_pass in store::account_erasure::executor::residue::tests::owner_census_detects_a_match_only_in_serialized_absence
+}
 
 fn diagnostic_activity_and_documents_take_their_exact_paths() {
     let diagnostic = destructive_selector(Erasure::Reference(ReferenceRule::DiagnosticBindings));

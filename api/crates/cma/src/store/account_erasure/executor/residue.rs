@@ -1,7 +1,8 @@
 //! VerifyNoResidue: a fresh owner-wide check over every authority. Completion
 //! needs every read to succeed; a failed or partial read keeps the receipt open.
 use super::super::residue_rules::{every_census_count_is_clear, observed_any};
-use super::super::{batches, catalog, indexed, scan, selectors};
+use super::super::selector_rules::residue_rule_participates;
+use super::super::{batches, catalog, indexed, scan};
 use super::checkpoint::Checkpoint;
 use super::*;
 use layer2_core::account_deletion::{KeyReceipt, ResidueReport};
@@ -150,15 +151,8 @@ pub(super) async fn owner_rows(
         let rules: Vec<_> = entry
             .rules
             .iter()
-            .filter(|rule| rule.indexed == indexed_rules)
+            .filter(|rule| residue_rule_participates(rule.erasure, rule.indexed, indexed_rules))
             .map(|rule| rule.erasure)
-            .filter(|rule| {
-                selectors::destructive(*rule)
-                    || matches!(
-                        rule,
-                        catalog::Erasure::ProvenAbsent(_) | catalog::Erasure::ProvenAbsentJson(_)
-                    )
-            })
             .collect();
         if rules.is_empty() {
             continue;
@@ -250,6 +244,37 @@ mod tests {
         assert!(!every_census_count_is_clear(&[0], 0, 1, 0, true));
         assert!(!every_census_count_is_clear(&[0], 0, 0, 1, true));
         assert!(!every_census_count_is_clear(&[0], 0, 0, 0, false));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn owner_census_detects_a_match_only_in_serialized_absence() {
+        use mongodb::bson::doc;
+        use super::super::super::tests::database;
+
+        static ENTRY: catalog::Entry = catalog::Entry {
+            collection: "account_fixture_json_residue",
+            rules: &[
+                catalog::Rule { erasure: catalog::Erasure::Owner(&["owner"]), indexed: false },
+                catalog::Rule {
+                    erasure: catalog::Erasure::ProvenAbsentJson(&["record"]),
+                    indexed: false,
+                },
+            ],
+        };
+        let db = database().await;
+        let rows = db.collection::<mongodb::bson::Document>(ENTRY.collection);
+        rows.insert_many([
+            doc! {"_id":"match", "owner":"someone-else", "record":r#"{"actor":"fixture-owner"}"#},
+            doc! {"_id":"foreign", "owner":"someone-else", "record":r#"{"actor":"someone-else"}"#},
+        ]).await.unwrap();
+        let mut context = context::Context::default();
+        context.subject = "fixture-owner".into();
+        let contexts = [context];
+        assert_eq!(owner_rows(&db, &ENTRY, &contexts).await.unwrap(), 1);
+        rows.delete_one(doc! {"_id":"match"}).await.unwrap();
+        assert_eq!(owner_rows(&db, &ENTRY, &contexts).await.unwrap(), 0);
+        db.drop().await.unwrap();
     }
 
     #[test]

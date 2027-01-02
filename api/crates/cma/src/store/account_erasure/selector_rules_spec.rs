@@ -10,6 +10,15 @@ pub open spec fn erasure_selector_destructive_rule(rule: Erasure, delete: bool) 
     }
 }
 
+pub open spec fn account_residue_rule_participation_rule(
+    rule: Erasure, indexed: bool, indexed_pass: bool, participates: bool,
+) -> bool {
+    participates <==> (indexed == indexed_pass && match rule {
+        Erasure::ProvenAbsent(_) | Erasure::ProvenAbsentJson(_) => true,
+        _ => erasure_selector_destructive_rule(rule, true),
+    })
+}
+
 pub open spec fn erasure_receipt_author_read_rule(read: ReceiptAuthorRead) -> bool {
     read.receipts@[0]@ == "record.receipts"@
     && read.receipts@[1]@ == "audit.receipts"@

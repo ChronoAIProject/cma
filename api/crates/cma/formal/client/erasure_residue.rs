@@ -43,4 +43,27 @@ fn a_waiting_batch_does_not_continue_or_complete() {
     assert(hold is Wait && next is Continue && done is Complete); // checks account_records_batch_rule with a_waiting_batch_does_not_continue_or_complete in store::account_erasure::executor::records::tests::record_page_holds_before_save_and_reads_only_the_durable_scope
 }
 
+fn a_namespace_may_only_use_its_own_absence() {
+    let observed: &[NamespaceAbsence<'_>] = &[
+        NamespaceAbsence { collection: "guild_launch_uses", absent: false },
+        NamespaceAbsence { collection: "guild_launch_grants", absent: true },
+    ];
+    let uses = skips_namespace("guild_launch_uses", observed, false, false);
+    let grants = skips_namespace("guild_launch_grants", observed, false, false);
+    let foreign = skips_namespace("guild_launch_grants_other", observed, false, false);
+    let execution = skips_namespace("resource_execution_grants_v1", observed, true, true);
+    let missing_execution = skips_namespace("resource_execution_grants_v1", observed, true, false);
+    assert(!uses && grants && !foreign && !execution && missing_execution); // checks account_skip_namespace_rule with a_namespace_may_only_use_its_own_absence in store::account_erasure::optional::tests::optional_receipt_binds_each_absence_to_its_collection
+}
+
+fn each_change_needs_a_durable_scope_before_reading() {
+    let inventory = record_scope_changed(false, 2, 2, 3, 3);
+    let home = record_scope_changed(true, 2, 3, 3, 3);
+    let mint = record_scope_changed(true, 2, 2, 3, 4);
+    let unchanged = record_scope_changed(true, 2, 2, 3, 3);
+    let after_home = record_preflight(true, Some(0), home);
+    let after_mint = record_preflight(true, Some(0), mint);
+    assert(inventory && home && mint && !unchanged && after_home is SaveScope && after_mint is SaveScope); // checks account_record_scope_change_rule with each_change_needs_a_durable_scope_before_reading in store::account_erasure::executor::records::tests::every_release_and_each_scope_change_precede_record_access
+}
+
 }

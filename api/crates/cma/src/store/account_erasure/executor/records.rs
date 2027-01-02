@@ -1,7 +1,11 @@
 //! EraseRecords: one bounded record batch per run, under a freshly verified
 //! operator qualification and a fresh pre-purge provider gate.
-use super::super::residue_rules::{record_batch, record_preflight, RecordBatch, RecordPreflight};
-use super::super::retirement_executor_rules::release_owner;
+use super::super::residue_rules::{
+    record_batch, record_preflight, record_scope_changed, RecordBatch, RecordPreflight,
+};
+use super::super::retirement_executor_rules::{
+    release_owner, release_summary, ReleaseObservation, ReleaseSummary,
+};
 use super::super::{
     drain_qualification::worker_drain_bound, erase_records_with_options, progress,
     qualification_record, Batch,
@@ -22,19 +26,21 @@ pub(super) async fn run(
     let mut inventory = deletion.inventory.clone();
     let retained_before = (checkpoint.homes.len(), checkpoint.mint_operations.len());
     let sandboxes = owner_sandboxes(executor, subject).await?;
-    let mut released = true;
+    let mut release = Vec::new();
     for sandbox in &sandboxes {
         if !release_owner(sandbox.owner.as_str(), subject.as_str()) {
             continue;
         }
         retain(&mut inventory, &mut checkpoint, executor, sandbox).await?;
-        if !super::sandboxes::retired(executor, sandbox).await? {
-            released = false;
-            continue;
-        }
-        let known = known_from(&inventory, &checkpoint);
-        released &= super::homes::sandbox_released(executor, subject, sandbox, &known).await?;
+        let ready = if super::sandboxes::retired(executor, sandbox).await? {
+            let known = known_from(&inventory, &checkpoint);
+            super::homes::sandbox_released(executor, subject, sandbox, &known).await?
+        } else {
+            false
+        };
+        release.push(ReleaseObservation { ready, count: 0 });
     }
+    let released = matches!(release_summary(&release), ReleaseSummary::Ready(_));
     // One complete native census for every Sandbox the receipt knows.
     let scope = inventory.sandboxes.iter().cloned().collect();
     let native = if released {
@@ -42,8 +48,13 @@ pub(super) async fn run(
     } else {
         None
     };
-    let changed_scope = inventory != deletion.inventory
-        || (checkpoint.homes.len(), checkpoint.mint_operations.len()) != retained_before;
+    let changed_scope = record_scope_changed(
+        inventory == deletion.inventory,
+        retained_before.0,
+        checkpoint.homes.len(),
+        retained_before.1,
+        checkpoint.mint_operations.len(),
+    );
     match record_preflight(released, native, changed_scope) {
         RecordPreflight::Wait => return Ok(pending(inventory, &checkpoint)),
         RecordPreflight::SaveScope => {
@@ -230,5 +241,24 @@ mod tests {
         assert_eq!(record_batch(true, true), RecordBatch::Wait);
         assert_eq!(record_batch(false, true), RecordBatch::Continue);
         assert_eq!(record_batch(false, false), RecordBatch::Complete);
+    }
+
+    #[test]
+    fn every_release_and_each_scope_change_precede_record_access() {
+        for ready in [[false, true], [true, false], [false, false], [true, true]] {
+            let observed = ready.map(|ready| ReleaseObservation { ready, count: 0 });
+            assert_eq!(
+                matches!(release_summary(&observed), ReleaseSummary::Ready(_)),
+                ready == [true, true]
+            );
+        }
+        for (same_inventory, homes, mints) in [(false, 2, 3), (true, 3, 3), (true, 2, 4)] {
+            let changed = record_scope_changed(same_inventory, 2, homes, 3, mints);
+            assert_eq!(record_preflight(true, Some(0), changed), RecordPreflight::SaveScope);
+        }
+        assert_eq!(
+            record_preflight(true, Some(0), record_scope_changed(true, 2, 2, 3, 3)),
+            RecordPreflight::Read
+        );
     }
 }

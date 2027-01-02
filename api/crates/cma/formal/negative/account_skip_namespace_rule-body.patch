@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -89,3 +89,3 @@
+             proof! { assert(namespace_matches(collection, &observed@[index as int])); }
+-            return true;
++            return index == 0;
+         }

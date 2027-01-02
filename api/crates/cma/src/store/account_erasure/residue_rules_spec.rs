@@ -15,6 +15,24 @@ pub open spec fn account_namespace_absence_rule(enabled: Option<bool>, present: 
     allowed <==> enabled == Some(false) && !present
 }
 
+pub open spec fn namespace_matches(collection: &str, observation: &NamespaceAbsence<'_>) -> bool {
+    observation.absent && observation.collection@ == collection@
+}
+
+pub open spec fn account_skip_namespace_rule(
+    collection: &str, observed: Seq<NamespaceAbsence<'_>>, managed: bool, present: bool, skip: bool,
+) -> bool {
+    skip <==> ((managed && !present) || exists|i: int| 0 <= i < observed.len()
+        && namespace_matches(collection, &#[trigger] observed[i]))
+}
+
+pub open spec fn account_record_scope_change_rule(
+    inventory_equal: bool, old_homes: usize, homes: usize, old_mints: usize, mints: usize,
+    changed: bool,
+) -> bool {
+    !changed <==> (inventory_equal && old_homes == homes && old_mints == mints)
+}
+
 pub open spec fn account_records_preflight_rule(
     released: bool, native: Option<usize>, scope_changed: bool, action: RecordPreflight,
 ) -> bool {

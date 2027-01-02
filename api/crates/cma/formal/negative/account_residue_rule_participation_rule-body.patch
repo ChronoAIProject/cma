@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -71,3 +71,3 @@
+         && (destructive_selector(rule)
+-            || matches!(rule, Erasure::ProvenAbsent(_) | Erasure::ProvenAbsentJson(_)))
++            || matches!(rule, Erasure::ProvenAbsent(_)))
+ }

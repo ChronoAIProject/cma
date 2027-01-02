@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/completion_rules.rs
++++ b/src/store/account_erasure/completion_rules.rs
+@@ -67,3 +67,2 @@
+         && decoded.completed
+-        && decoded.completed_at == Some(committed_at)
+     {

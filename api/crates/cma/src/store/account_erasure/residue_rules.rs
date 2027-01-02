@@ -58,6 +58,56 @@ pub fn namespace_absence_allowed(enabled: Option<bool>, present: bool) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NamespaceAbsence<'a> {
+    pub collection: &'a str,
+    pub absent: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(skip =>
+    ensures account_skip_namespace_rule(collection, observed@, managed, present, skip),
+))]
+pub fn skips_namespace(
+    collection: &str,
+    observed: &[NamespaceAbsence<'_>],
+    managed: bool,
+    present: bool,
+) -> bool {
+    if managed && !present {
+        return true;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(), !(managed && !present),
+            forall|i: int| 0 <= i < index ==> !namespace_matches(collection, &#[trigger] observed@[i]),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let row = &observed[index];
+        if row.collection == collection && row.absent {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(namespace_matches(collection, &observed@[index as int])); }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(changed =>
+    ensures account_record_scope_change_rule(inventory_equal, old_homes, homes, old_mints, mints, changed),
+))]
+pub fn record_scope_changed(
+    inventory_equal: bool,
+    old_homes: usize,
+    homes: usize,
+    old_mints: usize,
+    mints: usize,
+) -> bool {
+    !inventory_equal || old_homes != homes || old_mints != mints
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordPreflight {
     Wait,

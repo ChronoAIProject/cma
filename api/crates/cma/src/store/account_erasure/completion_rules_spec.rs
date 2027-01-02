@@ -19,4 +19,17 @@ pub open spec fn account_completion_publication_rule(
     &&& (plan is Hold) == (!can_emit && !must_save_proof)
 }
 
+pub open spec fn account_completion_receipt_rule(
+    observed: Option<ReceiptObservation<'_>>, committed_at: &str, receipt: CompletionReceipt,
+) -> bool {
+    let completed = observed matches Some(row)
+        && (row.stored_status matches Some(status) && status@ == "completed"@)
+        && (row.decoded matches Some(decoded) && decoded.completed);
+    let time_matches = observed matches Some(row) && row.decoded matches Some(decoded)
+        && decoded.completed_at matches Some(at) && at@ == committed_at@;
+    &&& (receipt is Missing) == observed.is_none()
+    &&& ((receipt is Exact) ==> (completed && time_matches))
+    &&& ((completed && time_matches) ==> (receipt is Exact))
+}
+
 }

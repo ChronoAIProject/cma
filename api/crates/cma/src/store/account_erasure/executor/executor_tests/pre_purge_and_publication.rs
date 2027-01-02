@@ -34,6 +34,17 @@ async fn the_pre_purge_gate_rechecks_the_second_sandbox_before_any_record_page()
     };
     let intents = db.collection::<Document>("sandbox_credential_issuance");
     let sandboxes = db.collection::<Document>("sandboxes");
+    // A clear second Sandbox cannot erase the first one's release refusal.
+    runtime.live.lock().unwrap().insert("sbx_owned".into());
+    let first_held = handed_back(
+        records::run(&erasure, &deletion, &owner, checkpoint::Checkpoint::default())
+            .await
+            .unwrap(),
+    );
+    assert!(first_held.cursor.drain_started.is_none());
+    assert!(first_held.counts.is_empty());
+    intact().await;
+    runtime.live.lock().unwrap().clear();
     // Each fault sits only on the second Sandbox, so a first-only scan passes it.
     for fault in [
         "runtime",
@@ -168,6 +179,23 @@ async fn the_pre_purge_gate_rechecks_the_second_sandbox_before_any_record_page()
         .inventory
         .sandboxes
         .contains(&"sbx_second".to_owned()));
+    intact().await;
+    // The receipt already knows both Sandboxes. A single newly observed Mint
+    // still needs a checkpoint write before the qualified engine opens a drain.
+    put(
+        &db,
+        "sandbox_credential_issuance",
+        issuance("sbx_second", OWNER, MINT),
+    )
+    .await;
+    let mint_only = records::run(&erasure, &deletion, &owner, retained)
+        .await
+        .unwrap();
+    let before = deletion.inventory.clone();
+    let retained = resumed(&mut deletion, mint_only);
+    assert_eq!(deletion.inventory, before);
+    assert!(retained.mint_operations.iter().any(|operation| operation == MINT));
+    assert!(retained.cursor.drain_started.is_none());
     intact().await;
     let opened = handed_back(
         records::run(&erasure, &deletion, &owner, retained)

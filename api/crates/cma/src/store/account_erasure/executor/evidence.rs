@@ -3,8 +3,8 @@
 //! and published as the checker's line. A replayed publication of the same
 //! row prints an identical line, never a conflicting one.
 use super::super::completion_rules::{
-    completion_proof_kind, completion_publication, CompletionProof, CompletionPublication,
-    CompletionReceipt,
+    completion_proof_kind, completion_publication, completion_receipt, CompletionProof,
+    CompletionPublication, CompletionReceipt, DecodedCompletion, ReceiptObservation,
 };
 use super::super::DrainReceipt;
 use super::checkpoint::Checkpoint;
@@ -157,21 +157,7 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
         .find_one(doc! {"_id": id})
         .read_concern(ReadConcern::majority())
         .await?;
-    let observed = match receipt {
-        Some(row) => {
-            let completed = matches!(row.get_str("status"), Ok("completed"))
-                && read_record(row).is_ok_and(|receipt| {
-                    receipt.status == AccountDeletionStatus::Completed
-                        && receipt.completed_at.as_deref() == Some(committed_at)
-                });
-            if completed {
-                CompletionReceipt::Exact
-            } else {
-                CompletionReceipt::Invalid
-            }
-        }
-        None => CompletionReceipt::Missing,
-    };
+    let observed = classify_completion_receipt(receipt, committed_at);
     let publication = completion_publication(kind, observed);
     if publication == CompletionPublication::Hold {
         tracing::warn!(
@@ -214,6 +200,24 @@ async fn claim_and_emit(db: &Database, id: &str) -> Result<(), mongodb::error::E
     rows.update_one(exact_claim, doc! {"$set": {"published": true}})
         .await?;
     Ok(())
+}
+
+// formal: core — Classify the majority-read completion receipt. | BSON and receipt decoder | Keep absence, malformed rows, both status observations and the two original timestamps distinct. | store::account_erasure::completion_rules::completion_receipt
+fn classify_completion_receipt(row: Option<Document>, committed_at: &str) -> CompletionReceipt {
+    let observed = row
+        .as_ref()
+        .map(|row| row.get_str("status").ok().map(str::to_owned));
+    let decoded = row.and_then(|row| read_record(row).ok());
+    completion_receipt(
+        observed.map(|stored_status| ReceiptObservation {
+            stored_status: stored_status.as_deref(),
+            decoded: decoded.as_ref().map(|receipt| DecodedCompletion {
+                completed: receipt.status == AccountDeletionStatus::Completed,
+                completed_at: receipt.completed_at.as_deref(),
+            }),
+        }),
+        committed_at,
+    )
 }
 
 #[cfg(test)]

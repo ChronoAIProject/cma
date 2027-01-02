@@ -39,6 +39,41 @@ pub enum CompletionReceipt {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiptObservation<'a> {
+    pub stored_status: Option<&'a str>,
+    pub decoded: Option<DecodedCompletion<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DecodedCompletion<'a> {
+    pub completed: bool,
+    pub completed_at: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(receipt =>
+    ensures account_completion_receipt_rule(observed, committed_at, receipt),
+))]
+pub fn completion_receipt(
+    observed: Option<ReceiptObservation<'_>>,
+    committed_at: &str,
+) -> CompletionReceipt {
+    let Some(row) = observed else {
+        return CompletionReceipt::Missing;
+    };
+    let Some(decoded) = row.decoded else {
+        return CompletionReceipt::Invalid;
+    };
+    if row.stored_status == Some("completed")
+        && decoded.completed
+        && decoded.completed_at == Some(committed_at)
+    {
+        CompletionReceipt::Exact
+    } else {
+        CompletionReceipt::Invalid
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompletionPublication {
     Hold,

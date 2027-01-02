@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/residue_rules.rs
++++ b/src/store/account_erasure/residue_rules.rs
+@@ -104,3 +104,3 @@
+ ) -> bool {
+-    !inventory_equal || old_homes != homes || old_mints != mints
++    !inventory_equal || old_homes != homes
+ }

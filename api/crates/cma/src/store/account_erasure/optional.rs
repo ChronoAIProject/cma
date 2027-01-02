@@ -1,5 +1,5 @@
 //! Fresh namespace and command authority receipts, never persisted capabilities.
-use super::residue_rules::{namespace_absence_allowed, observed_any};
+use super::residue_rules::{namespace_absence_allowed, skips_namespace, NamespaceAbsence};
 use super::{CohortBlock, Error};
 use crate::store::{
     agent_observation, allocation_buckets, creation_outcomes, durability::majority_collection,
@@ -19,45 +19,19 @@ use std::collections::BTreeSet;
 pub(super) struct Receipt {
     pub allocation_absent: bool,
     pub observer_absent: bool,
-    pub creation_proofs_absent: bool,
     pub usage_projections_absent: bool,
-    pub active_log_proofs_absent: bool,
-    pub legacy_answer_proofs_absent: bool,
-    pub guild_shares_absent: bool,
-    pub guild_launch_grants_absent: bool,
-    pub guild_launch_uses_absent: bool,
-    pub guild_launch_marks_absent: bool,
-    pub account_notices_absent: bool,
-    pub notification_namespaces_absent: BTreeSet<&'static str>,
-    pub credit_standing_absent: bool,
-    pub pool_claim_leases_absent: bool,
+    namespaces: Vec<NamespaceAbsence<'static>>,
     pub execution_namespaces: BTreeSet<String>,
 }
 impl Receipt {
-    // formal: core — Skip only an exact optional namespace with an absence receipt. | Namespace catalogue | Submit every named optional absence and the managed-execution condition to the checked fold. | store::account_erasure::residue_rules::observed_any
+    // formal: core — Skip only an exact optional namespace with an absence receipt. | Namespace catalogue | Submit the previously observed names and the requested execution namespace to the checked selector. | store::account_erasure::residue_rules::skips_namespace
     pub fn skips(&self, collection: &str) -> bool {
-        observed_any(&[
-            self.notification_namespaces_absent.contains(collection),
-            super::resource_execution::managed(collection)
-                && !self.execution_namespaces.contains(collection),
-            self.allocation_absent && collection == allocation_buckets::COLLECTION,
-            self.observer_absent && collection == agent_observation::COLLECTION,
-            self.creation_proofs_absent && collection == creation_outcomes::COLLECTION,
-            self.usage_projections_absent && collection == usage_projections::COLLECTION,
-            self.active_log_proofs_absent
-                && collection == crate::store::agent_log_segments::active_proof::COLLECTION,
-            self.legacy_answer_proofs_absent
-                && collection == crate::store::legacy_answer::COLLECTION,
-            self.guild_shares_absent && collection == crate::store::guild_shares::COLLECTION,
-            self.guild_launch_grants_absent && collection == crate::store::guild_launch::GRANTS,
-            self.guild_launch_uses_absent && collection == crate::store::guild_launch::USES,
-            self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS,
-            self.account_notices_absent && collection == crate::store::account_notices::COLLECTION,
-            self.credit_standing_absent
-                && collection == cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
-            self.pool_claim_leases_absent
-                && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,
-        ])
+        skips_namespace(
+            collection,
+            &self.namespaces,
+            super::resource_execution::managed(collection),
+            self.execution_namespaces.contains(collection),
+        )
     }
 }
 
@@ -80,67 +54,45 @@ pub(super) async fn inspect(
     allocation_rollups_enabled: Option<bool>,
     agent_shared_observation: Option<bool>,
 ) -> Result<Receipt, Error> {
-    let mut notification_namespaces_absent = BTreeSet::new();
-    for collection in [
-        NOTIFICATION_ITEMS,
-        NOTIFICATION_COMMANDS,
-        NOTIFICATION_RECEIPTS,
-        NOTIFICATION_USER_STATE,
-    ] {
-        if absent(db, collection, Some(false)).await? {
-            notification_namespaces_absent.insert(collection);
-        }
-    }
-    Ok(Receipt {
-        notification_namespaces_absent,
-        allocation_absent: absent(
-            db,
-            allocation_buckets::COLLECTION,
-            allocation_rollups_enabled,
-        )
-        .await?,
-        observer_absent: absent(db, agent_observation::COLLECTION, agent_shared_observation)
-            .await?,
-        // Disabling the reader can leave proofs that still belong to this owner.
-        creation_proofs_absent: absent(db, creation_outcomes::COLLECTION, Some(false)).await?,
-        usage_projections_absent: absent(db, usage_projections::COLLECTION, Some(false)).await?,
-        active_log_proofs_absent: absent(
-            db,
+    let mut namespaces = Vec::new();
+    for (collection, enabled) in [
+        (NOTIFICATION_ITEMS, Some(false)),
+        (NOTIFICATION_COMMANDS, Some(false)),
+        (NOTIFICATION_RECEIPTS, Some(false)),
+        (NOTIFICATION_USER_STATE, Some(false)),
+        (allocation_buckets::COLLECTION, allocation_rollups_enabled),
+        (agent_observation::COLLECTION, agent_shared_observation),
+        (creation_outcomes::COLLECTION, Some(false)),
+        (usage_projections::COLLECTION, Some(false)),
+        (
             crate::store::agent_log_segments::active_proof::COLLECTION,
             Some(false),
-        )
-        .await?,
-        legacy_answer_proofs_absent: absent(
-            db,
-            crate::store::legacy_answer::COLLECTION,
-            Some(false),
-        )
-        .await?,
-        // Turning the switch off keeps the shares already recorded for this owner.
-        guild_shares_absent: absent(db, crate::store::guild_shares::COLLECTION, Some(false))
-            .await?,
-        // Grants and their uses stay the owner's with every switch off.
-        guild_launch_grants_absent: absent(db, crate::store::guild_launch::GRANTS, Some(false))
-            .await?,
-        guild_launch_uses_absent: absent(db, crate::store::guild_launch::USES, Some(false)).await?,
-        // Its own schema step creates this one, later than the two above.
-        guild_launch_marks_absent: absent(db, crate::store::guild_launch::MARKS, Some(false))
-            .await?,
-        // A notice not yet acted on still names its person with the switch off.
-        account_notices_absent: absent(db, crate::store::account_notices::COLLECTION, Some(false))
-            .await?,
-        credit_standing_absent: absent(
-            db,
+        ),
+        (crate::store::legacy_answer::COLLECTION, Some(false)),
+        (crate::store::guild_shares::COLLECTION, Some(false)),
+        (crate::store::guild_launch::GRANTS, Some(false)),
+        (crate::store::guild_launch::USES, Some(false)),
+        (crate::store::guild_launch::MARKS, Some(false)),
+        (crate::store::account_notices::COLLECTION, Some(false)),
+        (
             cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
             Some(false),
-        )
-        .await?,
-        pool_claim_leases_absent: absent(
-            db,
+        ),
+        (
             cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,
             Some(false),
-        )
-        .await?,
+        ),
+    ] {
+        namespaces.push(NamespaceAbsence {
+            collection,
+            absent: absent(db, collection, enabled).await?,
+        });
+    }
+    Ok(Receipt {
+        allocation_absent: skips_namespace(allocation_buckets::COLLECTION, &namespaces, false, false),
+        observer_absent: skips_namespace(agent_observation::COLLECTION, &namespaces, false, false),
+        usage_projections_absent: skips_namespace(usage_projections::COLLECTION, &namespaces, false, false),
+        namespaces,
         execution_namespaces: super::resource_execution::namespaces(db).await?,
     })
 }
@@ -188,5 +140,36 @@ mod tests {
         assert!(!namespace_absence_allowed(Some(false), true));
         assert!(!namespace_absence_allowed(Some(true), false));
         assert!(!namespace_absence_allowed(None, false));
+    }
+
+    #[test]
+    fn optional_receipt_binds_each_absence_to_its_collection() {
+        use crate::store::guild_launch::{GRANTS, USES};
+        use crate::store::resource_access::execution::erasure::GRANTS as EXECUTION_GRANTS;
+
+        let mut receipt = Receipt {
+            allocation_absent: false,
+            observer_absent: false,
+            usage_projections_absent: false,
+            namespaces: vec![
+                NamespaceAbsence { collection: GRANTS, absent: true },
+                NamespaceAbsence { collection: USES, absent: false },
+                NamespaceAbsence { collection: NOTIFICATION_RECEIPTS, absent: true },
+                NamespaceAbsence {
+                    collection: cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
+                    absent: true,
+                },
+            ],
+            execution_namespaces: BTreeSet::from([EXECUTION_GRANTS.to_owned()]),
+        };
+        assert!(receipt.skips(GRANTS));
+        assert!(!receipt.skips(USES));
+        assert!(receipt.skips(NOTIFICATION_RECEIPTS));
+        assert!(!receipt.skips(NOTIFICATION_ITEMS));
+        assert!(receipt.skips(cma_usage::credit_standing::CREDIT_STANDING_COLLECTION));
+        assert!(!receipt.skips("guild_launch_grants_other"));
+        assert!(!receipt.skips(EXECUTION_GRANTS));
+        receipt.execution_namespaces.clear();
+        assert!(receipt.skips(EXECUTION_GRANTS));
     }
 }
