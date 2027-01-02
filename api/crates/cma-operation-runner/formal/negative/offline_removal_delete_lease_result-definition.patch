@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -55,1 +55,1 @@
+-    accepted <==> status is Deleting && (lease matches Some(claim)
++    accepted ==> status is Deleting && (lease matches Some(claim)

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline.rs
++++ b/src/fenced_timeout/remove_workspace_offline.rs
+@@ -192,1 +192,1 @@
+-    let suffix = removal_suffix(name.as_bytes(), b"wt-")?;
++    let suffix = removal_suffix(name.as_bytes(), b"wk-")?;

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -102,1 +102,1 @@
+-        None => status is Deleted,
++        None => status is Deleted || status is Deleting,

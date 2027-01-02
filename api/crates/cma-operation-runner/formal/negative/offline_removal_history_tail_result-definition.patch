@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -60,1 +60,1 @@
+-    matches <==> tail == Some(sequence) || (tail is None && sequence == 0)
++    matches ==> tail == Some(sequence) || (tail is None && sequence == 0)

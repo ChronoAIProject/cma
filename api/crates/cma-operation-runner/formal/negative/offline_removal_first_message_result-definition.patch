@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -65,1 +65,1 @@
+-        OfflineRemovalFirstMessage::Preserve => message is None || (message matches Some((_, delivery)) && (delivery is Completed || delivery is Failed)),
++        OfflineRemovalFirstMessage::Preserve => message is None || message.is_some(),

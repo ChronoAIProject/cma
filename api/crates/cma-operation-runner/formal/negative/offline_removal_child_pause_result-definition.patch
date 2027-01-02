@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_offline_spec.rs
++++ b/src/fenced_timeout/remove_workspace_offline_spec.rs
+@@ -51,1 +51,1 @@
+-    pause <==> status is Ready || status is Working || status is WaitingApproval
++    pause ==> status is Ready || status is Working || status is WaitingApproval
