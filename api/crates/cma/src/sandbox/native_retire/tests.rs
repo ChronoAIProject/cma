@@ -45,8 +45,22 @@ fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {
 
 #[test]
 fn retention_time_rejects_negative_and_overflowing_instants() {
-    assert!(retirement_time(-1, Duration::ZERO).is_err());
-    assert!(retirement_time(i64::MAX, Duration::MAX).is_err());
+    assert!(matches!(
+        retirement_time(-1, Duration::MAX),
+        Err(SandboxStoreError::InvalidTransaction(
+            "retirement time precedes the epoch"
+        ))
+    ));
+    assert!(matches!(
+        retirement_time(i64::MAX, Duration::MAX),
+        Err(SandboxStoreError::InvalidTransaction(
+            "retirement timestamp overflow"
+        ))
+    ));
+    assert_eq!(
+        retirement_time(0, Duration::ZERO).unwrap(),
+        "1970-01-01T00:00:00Z"
+    );
     assert_eq!(
         retirement_time(1_000, Duration::from_secs(3)).unwrap(),
         "1970-01-01T00:00:04Z"

@@ -81,23 +81,35 @@ impl Parent {
         retire_prefetch::load_for_seal(store, tx, sandbox_id, owner, claim).await
     }
 
+    // formal: no decision — Supply the original field lookups and decoders to cma_core_store::retirement_parent_row::decode_retirement_parent_row and pack its result.
     pub(super) fn from_row(row: Document) -> Result<Self, ApplyError> {
-        let aggregate = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let status = row.get("status").ok_or_else(|| corrupt("missing status"))?;
+        use cma_core_store::retirement_parent_row::{
+            decode_retirement_parent_row, RetirementParentLease,
+        };
+
+        let (aggregate, status, revision, lease) = decode_retirement_parent_row(
+            crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain),
+            || row.get("status"),
+            |value| mongodb::bson::deserialize_from_bson(value.clone()).map_err(corrupt),
+            corrupt("missing status"),
+            || row.get_i64("revision").map_err(corrupt),
+            || match row.get("op_lease") {
+                None => RetirementParentLease::Missing,
+                Some(Bson::Null) => RetirementParentLease::Null,
+                Some(value) => RetirementParentLease::Stored(value),
+            },
+            |value| mongodb::bson::deserialize_from_bson(value.clone()).map_err(corrupt),
+        )?;
         Ok(Self {
-            status: mongodb::bson::deserialize_from_bson(status.clone()).map_err(corrupt)?,
-            revision: row.get_i64("revision").map_err(corrupt)?,
-            lease: row
-                .get("op_lease")
-                .filter(|value| **value != Bson::Null)
-                .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
-                .transpose()
-                .map_err(corrupt)?,
+            status,
+            revision,
+            lease,
             row,
             aggregate,
         })
     }
 
+    // formal: no decision — Pass the original MongoDB row to cma_core_store::retirement_archive::evidence::pending through crate::store::retirement_archive::archive_pending.
     pub(in crate::store) fn archive_pending(&self) -> Result<bool, ApplyError> {
         crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
     }
@@ -630,6 +642,56 @@ mod retirement_origin_tests {
             Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease),
             Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
                 if message == "retirement seal lineage disagrees"
+        ));
+    }
+
+    #[test]
+    fn parent_row_mirrors_valid_bson_and_preserves_aggregate_refusal() {
+        let sandbox = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
+            "retire-parent-fixture",
+        );
+        let mut row = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
+        row.remove("op_lease");
+        for input in [row.clone(), {
+            let mut null_lease = row.clone();
+            null_lease.insert("op_lease", Bson::Null);
+            null_lease
+        }] {
+            let parent = Parent::from_row(input.clone()).unwrap();
+            assert_eq!(parent.status, sandbox.status);
+            assert_eq!(parent.revision, i64::try_from(sandbox.revision).unwrap());
+            assert!(parent.lease.is_none());
+            assert_eq!(parent.row, input);
+            assert!(!parent.archive_pending().unwrap());
+        }
+        let lease = ActiveOpLease::successor(
+            None,
+            "retire-numbered-parent".into(),
+            MajorOpKind::RetireSandbox,
+            "retire-parent-worker".into(),
+            1_500,
+        )
+        .unwrap();
+        let mut retiring = sandbox.clone();
+        retiring
+            .begin_retirement("1970-01-01T00:00:02Z".into(), lease.clone())
+            .unwrap();
+        let numbered = crate::store::sandboxes::sandbox_document(&retiring, 0).unwrap();
+        let parent = Parent::from_row(numbered.clone()).unwrap();
+        assert_eq!(parent.lease, Some(lease));
+        assert_eq!(parent.status, SandboxStatus::Retiring);
+        assert_eq!(parent.row, numbered);
+        let mut malformed = row;
+        malformed.insert("status", Bson::Null);
+        malformed.insert("revision", Bson::String("not an integer".into()));
+        malformed.insert("op_lease", Bson::String("not a lease".into()));
+        let expected = match crate::store::sandboxes::read_sandbox(&malformed) {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("competing malformed stored fields must refuse"),
+        };
+        assert!(matches!(
+            Parent::from_row(malformed),
+            Err(ApplyError::Domain(error)) if error.to_string() == expected
         ));
     }
 }

@@ -120,15 +120,22 @@ impl RetireRequest<'_> {
     }
 }
 
+// formal: open — Feed the original two checked SystemTime additions to cma_core_store::retirement_parent_row::retirement_clock, then render the exact time or existing refusal.
 pub(crate) fn retirement_time(now_ms: i64, elapsed: Duration) -> Result<String, SandboxStoreError> {
-    let millis = u64::try_from(now_ms)
-        .map_err(|_| SandboxStoreError::InvalidTransaction("retirement time precedes the epoch"))?;
-    let instant = UNIX_EPOCH
-        .checked_add(Duration::from_millis(millis))
-        .and_then(|time| time.checked_add(elapsed))
-        .ok_or(SandboxStoreError::InvalidTransaction(
-            "retirement timestamp overflow",
-        ))?;
+    use cma_core_store::retirement_parent_row::{retirement_clock, RetirementTimeRefusal};
+
+    let instant = retirement_clock(
+        now_ms,
+        elapsed,
+        |millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)),
+        |time, elapsed| time.checked_add(elapsed),
+    )
+    .map_err(|refusal| {
+        SandboxStoreError::InvalidTransaction(match refusal {
+            RetirementTimeRefusal::BeforeEpoch => "retirement time precedes the epoch",
+            RetirementTimeRefusal::Overflow => "retirement timestamp overflow",
+        })
+    })?;
     Ok(layer2_core::rfc3339_at(instant))
 }
 

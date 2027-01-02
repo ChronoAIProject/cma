@@ -310,6 +310,7 @@ pub(in crate::store) async fn retirement_allows_removal(
     seal.is_settled(store, tx, target.write_fence).await
 }
 
+// formal: open — Pass the original row to cma_core_store::retirement_archive::evidence::pending with the existing original-seal validator.
 pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
     pending(row, |row, request, bytes| {
         accepted(row, request, bytes)?;
