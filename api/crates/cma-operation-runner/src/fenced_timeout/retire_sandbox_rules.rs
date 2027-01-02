@@ -3,6 +3,8 @@
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::SandboxStatus;
 
+pub use cma_sandbox_domain::lease::origin_fence;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -430,4 +432,67 @@ pub fn retirement_write<'a>(
         at,
         purge_after,
     })
+}
+
+/// The two stored Home fields eligible for settlement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementHomeFields<'a, Stored> {
+    pub primary: Option<&'a Stored>,
+    pub superseded: Option<&'a Stored>,
+}
+
+// Rule — Decode the primary Home only when present and non-null. Decode the
+// superseded list whenever present, including a malformed null value.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures retirement_home_fields_result(primary, superseded, &fields)))]
+pub fn retirement_home_fields<'a, Stored>(
+    primary: Option<(&'a Stored, bool)>,
+    superseded: Option<&'a Stored>,
+) -> RetirementHomeFields<'a, Stored> {
+    RetirementHomeFields {
+        primary: match primary {
+            Some((stored, false)) => Some(stored),
+            _ => None,
+        },
+        superseded,
+    }
+}
+
+/// How to fill a missing native Home cleanup plan from its retained evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementHomeCleanup<Attachment> {
+    Keep,
+    RecordAttachment(Attachment),
+    RecordReservation,
+}
+
+/// The postimage of the two flags and any missing native Home cleanup.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementHomePlan<Attachment> {
+    pub cleanup: RetirementHomeCleanup<Attachment>,
+    pub native_cleaned: bool,
+    pub home_released: bool,
+}
+
+// Rule — Mark the Home released and any native reservation cleaned. Preserve
+// existing cleanup. Otherwise prefer the exact retained native attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retirement_home_plan_result(native_cleanup_present, attachment, &plan)))]
+pub fn retirement_home_plan<Attachment>(
+    native_cleanup_present: Option<bool>,
+    attachment: Option<(Attachment, bool)>,
+) -> RetirementHomePlan<Attachment> {
+    let cleanup = match (native_cleanup_present, attachment) {
+        (Some(false), Some((attachment, true))) => {
+            RetirementHomeCleanup::RecordAttachment(attachment)
+        }
+        (Some(false), _) => RetirementHomeCleanup::RecordReservation,
+        _ => RetirementHomeCleanup::Keep,
+    };
+    RetirementHomePlan {
+        cleanup,
+        native_cleaned: native_cleanup_present.is_some(),
+        home_released: true,
+    }
 }

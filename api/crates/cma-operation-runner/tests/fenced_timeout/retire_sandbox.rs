@@ -595,3 +595,43 @@ fn retirement_terminal_records_only_a_confirmed_write() {
         None
     );
 }
+
+#[test]
+fn retirement_home_plan_keeps_the_exact_stored_evidence() {
+    use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
+        retirement_home_fields, retirement_home_plan, RetirementHomeCleanup, RetirementHomeFields,
+        RetirementHomePlan,
+    };
+    use RetirementHomeCleanup::*;
+
+    assert_eq!(
+        retirement_home_fields(Some((&17, true)), Some(&29)),
+        RetirementHomeFields {
+            primary: None,
+            superseded: Some(&29)
+        }
+    );
+    assert_eq!(
+        retirement_home_fields(Some((&17, false)), None),
+        RetirementHomeFields {
+            primary: Some(&17),
+            superseded: None
+        }
+    );
+    for (retained, attachment, cleanup, native_cleaned) in [
+        (None, Some((7, true)), Keep, false),
+        (Some(true), Some((7, true)), Keep, true),
+        (Some(false), None, RecordReservation, true),
+        (Some(false), Some((7, false)), RecordReservation, true),
+        (Some(false), Some((7, true)), RecordAttachment(7), true),
+    ] {
+        assert_eq!(
+            retirement_home_plan(retained, attachment),
+            RetirementHomePlan {
+                cleanup,
+                native_cleaned,
+                home_released: true
+            }
+        );
+    }
+}
