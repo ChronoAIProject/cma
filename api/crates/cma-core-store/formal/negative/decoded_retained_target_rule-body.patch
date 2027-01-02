@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/permit_readback_rules.rs
++++ b/src/retained_provider_readback/permit_readback_rules.rs
+@@ -68,3 +68,3 @@
+     match decoded {
+-        Some(Ok(target)) => Some(target),
++        Some(Ok(_)) => None,
+         None | Some(Err(_)) => None,

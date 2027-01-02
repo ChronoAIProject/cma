@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/permit_readback_rules.rs
++++ b/src/retained_provider_readback/permit_readback_rules.rs
+@@ -19,3 +19,3 @@
+     match controller {
+-        Some(uid) => Ok(uid),
++        Some(_) => Ok(""),
+         None => Err(conflict),

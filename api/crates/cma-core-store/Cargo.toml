@@ -126,6 +126,20 @@ items = [
 check = "exports"
 text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
 items = [
+    "retained_provider_readback::permit_readback_rules",
+    "retained_provider_readback::permit_readback_rules::require_forward_controller",
+    "retained_provider_readback::permit_readback_rules::WORKSPACE_RUNTIME_STOP",
+    "retained_provider_readback::permit_readback_rules::workspace_stop_commit_terms",
+    "retained_provider_readback::permit_readback_rules::decoded_retained_target",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::PermitField",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::PermitField::held",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::PermitField::field",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::PermitField::permit",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::LiteralPair",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::LiteralPair::held",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::LiteralPair::permit",
+    "retained_provider_readback::permit_readback_rules::WorkspaceStopCommitFilter::LiteralPair::stop",
     "retained_provider_readback::provider_row_matches_target",
     "retained_provider_readback::revive_readback_rules::retained_row_matches",
     "retained_provider_readback::transition_permit_rules::qualified_permit_route",

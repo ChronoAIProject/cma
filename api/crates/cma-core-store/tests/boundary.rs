@@ -1479,6 +1479,8 @@ mod home_backup_retention;
 
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
+#[path = "boundary/permit_readback.rs"]
+mod permit_readback;
 
 #[path = "boundary/retained_revive_agents.rs"]
 mod retained_revive_agents;
