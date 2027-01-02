@@ -5,7 +5,12 @@ use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
     image_update::{execute_image_update_target, ImageUpdateTargetPort},
-    image_update_rules::{image_leg, reuse_permit, ImageLeg},
+    image_update_rules::{
+        confirmed_image_permit, image_leg, original_suspend, prepared_image_permit,
+        prepared_predecessor, reuse_permit, stopped_provider, unpublished_source,
+        unpublished_suspend, ImageLeg, OriginalSuspend, PreparedImagePermit, StoppedProvider,
+        UnpublishedSource, UnpublishedSuspend,
+    },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
@@ -299,24 +304,34 @@ impl NativeImageUpdate {
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
             .await;
-        let (transition, prior) = match (transition, prior) {
-            (Ok(transition), prior) => (transition, prior),
-            // The target can have entered Suspended while its Pod is still
-            // terminating. The pinned path can check exact stop finality.
-            (Err(AdapterError::AdmittedSandboxSpecDrift), Some(permit)) => return Ok(permit),
-            (Err(error), _) => return Err(adapter_error(error)),
-        };
+        let drift = matches!(transition, Err(AdapterError::AdmittedSandboxSpecDrift));
+        let (transition, prior) =
+            match prepared_image_permit(prior, transition, drift).map_err(adapter_error)? {
+                PreparedImagePermit::Prepare { transition, prior } => (transition, prior),
+                // The target can have entered Suspended while its Pod is still
+                // terminating. The pinned path can check exact stop finality.
+                PreparedImagePermit::Retain(permit) => return Ok(permit),
+            };
         let predecessor = if action == RuntimeTransitionAction::Resume {
-            let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
-                proof.generation == predecessor.generation
-                    && predecessor.expected_image.as_ref() == Some(&proof.image)
-                    && predecessor.spec.home_volume.as_ref().is_some_and(|home| {
-                        home.identity()
-                            .is_ok_and(|identity| identity == proof.home_identity)
-                    })
-            });
+            let evidence = super::worker::stopped_sandbox_provider(ctx)?;
+            let identity = predecessor
+                .spec
+                .home_volume
+                .as_ref()
+                .and_then(|home| home.identity().ok());
+            let scoped = stopped_provider(
+                predecessor.generation,
+                predecessor.expected_image.as_deref(),
+                identity.as_deref(),
+                evidence.as_ref().map(|proof| StoppedProvider {
+                    source: proof,
+                    generation: proof.generation,
+                    image: &proof.image,
+                    home: &proof.home_identity,
+                }),
+            );
             let observed = match scoped {
-                Some(proof) => proof,
+                Some(proof) => proof.clone(),
                 None => self
                     .adapter
                     .retained_startup_policy()
@@ -325,9 +340,12 @@ impl NativeImageUpdate {
                     .await
                     .map_err(adapter_error)?,
             };
-            if observed.uid != transition.controller_uid
-                || observed.resource_version != transition.resource_version
-            {
+            if !prepared_predecessor(
+                &transition.controller_uid,
+                &transition.resource_version,
+                &observed.uid,
+                &observed.resource_version,
+            ) {
                 return Err(PhaseBError::RetryAfter(Duration::from_secs(1)));
             }
             Some(observed)
@@ -364,20 +382,25 @@ impl NativeImageUpdate {
         source: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<(), PhaseBError> {
-        let Some(recovery) = &sandbox.lifecycle.unpublished_recovery else {
-            return self.suspend(ctx, source, effect).await;
+        let recovery = sandbox.lifecycle.unpublished_recovery.as_deref();
+        let quiescent =
+            recovery.is_some() && sandbox.require_unpublished_runtime_quiescence().is_ok();
+        let recovery = match original_suspend(
+            recovery.map(|state| (state, state.proof.boot_id.is_some())),
+            quiescent,
+        ) {
+            OriginalSuspend::Ordinary => return self.suspend(ctx, source, effect).await,
+            OriginalSuspend::Retry => return Err(PhaseBError::RetryAfter(Duration::from_secs(1))),
+            OriginalSuspend::Inspect(state) => state,
         };
-        sandbox
-            .require_unpublished_runtime_quiescence()
-            .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        if recovery.proof.boot_id.is_some() {
-            return self.suspend(ctx, source, effect).await;
-        }
 
         // A confirmed Suspend may already have removed the original Pod before
         // its reply was lost. Only accept exact provider absence on replay.
         let prior = self.read_permit(ctx, effect).await?;
-        if prior.is_some() && self.adapter.verify_suspended_runtime(source).await.is_ok() {
+        let stopped =
+            prior.is_some() && self.adapter.verify_suspended_runtime(source).await.is_ok();
+        let plan = unpublished_suspend(prior, stopped);
+        if matches!(plan, UnpublishedSuspend::Stopped) {
             return Ok(());
         }
         let provider = self.adapter.runtime_recovery().ok_or(PhaseBError::Fatal)?;
@@ -395,7 +418,7 @@ impl NativeImageUpdate {
             .verify_nonexecuting_recovery(&verification)
             .await
             .map_err(retry_refusal)?;
-        let permit = if let Some(prior) = &prior {
+        let permit = if let UnpublishedSuspend::Refresh(prior) = plan {
             super::worker::require_sandbox_provider_placement(ctx)?;
             let transition = self
                 .adapter
@@ -411,7 +434,7 @@ impl NativeImageUpdate {
                 predecessor: None,
             };
             self.store
-                .refresh_image_update_suspend_permit(ctx, effect, prior, &proposed)
+                .refresh_image_update_suspend_permit(ctx, effect, &prior, &proposed)
                 .await
                 .map_err(store_error)
                 .and_then(confirmed_permit)?
@@ -424,15 +447,17 @@ impl NativeImageUpdate {
             .read_image_update_unlaunched_source(ctx)
             .await
             .map_err(store_error)?;
-        if current.as_ref().is_none_or(|(current, _, _)| {
-            current.lifecycle.unpublished_recovery.as_deref() != Some(recovery.as_ref())
-                || current.lifecycle.home != sandbox.lifecycle.home
-                || current.lifecycle.suspended_runtime != sandbox.lifecycle.suspended_runtime
-                || current.runtime.is_some()
-        }) || self
-            .read_permit(ctx, effect)
-            .await?
-            .is_none_or(|stored| !stored.matches_permit(&permit))
+        let observed = current.as_ref().map(|(current, _, _)| UnpublishedSource {
+            recovery: current.lifecycle.unpublished_recovery.as_deref() == Some(recovery),
+            home: current.lifecycle.home == sandbox.lifecycle.home,
+            suspended: current.lifecycle.suspended_runtime == sandbox.lifecycle.suspended_runtime,
+            running: current.runtime.is_some(),
+        });
+        if !unpublished_source(observed)
+            || self
+                .read_permit(ctx, effect)
+                .await?
+                .is_none_or(|stored| !stored.matches_permit(&permit))
         {
             return Err(PhaseBError::CustodyLost);
         }
@@ -470,10 +495,7 @@ impl NativeImageUpdate {
 fn confirmed_permit(
     permit: Confirmed<Option<ImageUpdatePermit>>,
 ) -> Result<Option<ImageUpdatePermit>, PhaseBError> {
-    match permit {
-        Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
-        Confirmed::StaleFence | Confirmed::Superseded => Err(PhaseBError::CustodyLost),
-    }
+    confirmed_image_permit(permit).map_err(|()| PhaseBError::CustodyLost)
 }
 
 fn store_error(error: SandboxStoreError) -> PhaseBError {
