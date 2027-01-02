@@ -775,6 +775,7 @@ mod retained_delete_selection_client;
 mod retained_provider_readback_client;
 mod retained_revive_readback_client;
 mod retained_settlement_client;
+mod revive_forward_replay_client;
 mod retained_transition_permit_client;
 mod title_evidence_client;
 

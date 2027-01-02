@@ -716,6 +716,8 @@ mod pause_store_intake;
 
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
+#[path = "boundary/revive_forward_replay.rs"]
+mod revive_forward_replay;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 

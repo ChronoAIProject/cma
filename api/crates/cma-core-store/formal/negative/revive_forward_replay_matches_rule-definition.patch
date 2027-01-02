@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_forward_replay_spec.rs
++++ b/src/retained_provider_readback/revive_forward_replay_spec.rs
+@@ -8,4 +8,4 @@
+     let dispatch = stored.0 matches Some(digest) && digest@ == expected.0@;
+     let receipt = stored.1 matches Some(digest) && digest@ == expected.1@;
+-    confirmed <==> (dispatch && receipt)
++    ((dispatch && receipt) ==> confirmed) && (confirmed ==> dispatch)
+ }
