@@ -1,6 +1,10 @@
 //! Select the retained lifecycle transitions that require current write custody.
 
-use super::{pause_rules::pause_publication_needs_current_custody, Confirmed, OperationResource};
+use super::{
+    pause_rules::pause_publication_needs_current_custody, projected_provider_object, Confirmed,
+    OperationContext, OperationResource, QuiescenceTarget,
+};
+use crate::receiver::provider_object_frame_matches;
 pub use cma_sandbox_domain::home_recovery::retained_home_resume_permit_matches;
 pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use cma_sandbox_contract::runtime::{RuntimeLifecycle, RuntimeTransitionAction};
@@ -733,6 +737,32 @@ pub fn revive_rollback_claim(claim: ReviveRollbackClaim<'_>) -> bool {
         return false;
     }
     !revive_restore_pin(claim.restore, claim.operation)
+}
+
+/// Rule — Bind Revive rollback evidence to the same Sandbox, operation, fence and exact allocation coordinates.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched =>
+    ensures revive_rollback_allocation_rule(observed, requested, matched),
+))]
+pub fn revive_rollback_allocation_matches(
+    observed: &OperationContext,
+    requested: &OperationContext,
+) -> bool {
+    let (
+        QuiescenceTarget::Allocation { allocation_id, claim, controller },
+        QuiescenceTarget::Allocation {
+            allocation_id: expected, claim: expected_claim, controller: expected_controller,
+        },
+    ) = (&observed.quiescence_target, &requested.quiescence_target) else {
+        return false;
+    };
+    let observed_lease = observed.lease.observe();
+    let requested_lease = requested.lease.observe();
+    observed.sandbox_id.as_str() == requested.sandbox_id.as_str()
+        && observed_lease.id == requested_lease.id
+        && observed_lease.fence == requested_lease.fence
+        && allocation_id.as_str() == expected.as_str()
+        && provider_object_frame_matches(projected_provider_object(claim), projected_provider_object(expected_claim))
+        && provider_object_frame_matches(projected_provider_object(controller), projected_provider_object(expected_controller))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

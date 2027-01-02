@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn revive_rollback_allocation_rule(
+    observed: &OperationContext, requested: &OperationContext, matched: bool,
+) -> bool {
+    let observed_lease = cma_sandbox_domain::lease::lease_facts(&observed.lease);
+    let requested_lease = cma_sandbox_domain::lease::lease_facts(&requested.lease);
+    let claim = (observed.sandbox_id.0@, observed_lease.0, observed_lease.2)
+        == (requested.sandbox_id.0@, requested_lease.0, requested_lease.2);
+    let held = super::context::target_frame(&requested.quiescence_target);
+    matched <==> claim && held.0 == 0
+        && super::context::target_frame(&observed.quiescence_target) == held
+}
+
 pub open spec fn revive_predecessor_inspection_result(
     handle: &str, observed: &str, lifecycle: &RuntimeLifecycle, original_boot: &str, boot: &str,
     result: bool,

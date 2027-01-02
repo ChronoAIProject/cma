@@ -1663,6 +1663,7 @@ items = [
     "fenced_timeout::revive_rules::ReviveStartAdmissionError::ChangedAdmission",
     "fenced_timeout::revive_rules::revive_credential_publication",
     "fenced_timeout::revive_rules::revive_guarded_publication",
+    "fenced_timeout::revive_rules::revive_rollback_allocation_matches",
     "fenced_timeout::revive_rules::revive_publication_events",
     "fenced_timeout::revive_rules::RevivePublicationEvent",
     "fenced_timeout::revive_rules::RevivePublicationEvent::BecameActive",

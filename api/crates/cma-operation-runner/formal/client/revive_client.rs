@@ -111,6 +111,22 @@ pub fn revive_publication_observes_only_the_reached_callbacks() {
     assert(conflict == Err(1) && refused == Err(2) && prepared == Ok(11)); // checks revive_guarded_publication_rule with revive_client::revive_publication_observes_only_the_reached_callbacks in fenced_timeout::retained_revive::revive_publication_prepares_only_the_original_verified_receipt
 }
 
+pub fn revive_rollback_allocation_compares_the_actual_fence(
+    recorded: &cma_operation_runner::fenced_timeout::OperationContext,
+    foreign: &cma_operation_runner::fenced_timeout::OperationContext,
+)
+    requires
+        recorded.quiescence_target is Allocation,
+        cma_sandbox_domain::lease::lease_facts(&recorded.lease).2
+            != cma_sandbox_domain::lease::lease_facts(&foreign.lease).2,
+{
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_allocation_matches;
+
+    let matched = revive_rollback_allocation_matches(recorded, recorded);
+    let changed = revive_rollback_allocation_matches(recorded, foreign);
+    assert(matched && !changed); // checks revive_rollback_allocation_rule with revive_client::revive_rollback_allocation_compares_the_actual_fence in fenced_timeout::retained_revive::revive_rollback_allocation_keeps_both_provider_versions
+}
+
 proof fn revive_guarded_publication_has_one_complete_answer<V, M, E, F, G>(
     guarded: bool, conflict: E, verify: F, prepare: G, first: Result<M, E>, second: Result<M, E>,
 )

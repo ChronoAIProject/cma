@@ -98,6 +98,41 @@ fn revive_publication_prepares_only_the_original_verified_receipt() {
 }
 
 #[test]
+fn revive_rollback_allocation_keeps_both_provider_versions() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::revive_rollback_allocation_matches, OperationContext, OperationResource,
+        ProviderObjectVersion, QuiescenceTarget,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let recorded = OperationContext {
+        sandbox_id: cma_types::SandboxId("sandbox".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap(),
+        owner_epoch: 4,
+        runtime_generation: 8,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: Some(ProviderObjectVersion { uid: "claim".into(), resource_version: "1".into() }),
+            controller: Some(ProviderObjectVersion { uid: "controller".into(), resource_version: "2".into() }),
+        },
+    };
+    assert!(revive_rollback_allocation_matches(&recorded, &recorded));
+    for change_claim in [false, true] {
+        let mut changed = recorded.clone();
+        if let QuiescenceTarget::Allocation { claim, controller, .. } = &mut changed.quiescence_target {
+            let object = if change_claim { claim } else { controller };
+            object.as_mut().unwrap().resource_version = "new version".into();
+        }
+        assert!(!revive_rollback_allocation_matches(&recorded, &changed));
+    }
+    let mut stale = recorded.clone();
+    stale.lease.op_fence += 1;
+    assert!(!revive_rollback_allocation_matches(&recorded, &stale));
+}
+
+#[test]
 fn revive_publication_orders_events_with_and_without_renewal() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_publication_events, RevivePublicationEvent::*,

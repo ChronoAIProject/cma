@@ -220,21 +220,18 @@ pub(in crate::sandbox) struct RetainedReviveRollback {
 }
 
 impl RetainedReviveRollback {
+    // formal: blocked — Use the original allocation proof only for the same held Revive. | Typed operation key and receipt construction | revive_rollback_allocation_matches checks the actual Sandbox, operation, fence and provider objects before QuiescenceProof::confirm checks finality. | sandbox::worker::lifecycle::unpublished_recovery::tests::retained_revive_rollback_refuses_changed_allocation
     pub(in crate::sandbox) fn quiescence_proof(
         &self,
         ctx: &OperationContext,
     ) -> Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof> {
         use crate::sandbox::worker::fenced_timeout::{
-            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
+            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
         };
+        use cma_operation_runner::fenced_timeout::revive_rules::revive_rollback_allocation_matches;
 
         let observed = &self.operation;
-        if observed.sandbox_id != ctx.sandbox_id
-            || observed.lease.op_id != ctx.lease.op_id
-            || observed.lease.op_fence != ctx.lease.op_fence
-            || observed.quiescence_target != ctx.quiescence_target
-            || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
-        {
+        if !revive_rollback_allocation_matches(observed, ctx) {
             return None;
         }
         QuiescenceProof::confirm(
@@ -448,6 +445,49 @@ impl ReviveRollbackPort for RetainedReviveRollbackEffects<'_> {
 #[cfg(test)]
 mod tests {
     use super::numbered::{quiescence_failure, quiescence_failure_kind};
+
+    #[test]
+    fn retained_revive_rollback_refuses_changed_allocation() {
+        use super::RetainedReviveRollback;
+        use crate::sandbox::worker::fenced_timeout::{
+            OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+        };
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+        use layer2_core::{sandbox::RuntimeBinding, SandboxId};
+
+        let mut lease = ActiveOpLease::successor(None, "revive".into(), MajorOpKind::ReviveSandbox, "member".into(), 100).unwrap();
+        lease.phase = OpExecPhase::FencingRollback;
+        let ctx = OperationContext {
+            sandbox_id: SandboxId("sandbox".into()),
+            resource: OperationResource::Sandbox,
+            lease,
+            owner_epoch: 1,
+            runtime_generation: 8,
+            attempt: 1,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "allocation".into(),
+                claim: Some(ProviderObjectVersion { uid: "claim".into(), resource_version: "1".into() }),
+                controller: None,
+            },
+        };
+        let reached = RetainedReviveRollback {
+            operation: ctx.clone(),
+            source: RuntimeBinding {
+                boot_id: Some("a".repeat(32)), runtime_id: "runtime".into(), runtime_version: "image".into(),
+                provision_generation: Some(7), bound_at: "2026-01-01T00:00:00Z".into(),
+            },
+            home_identity: "a".repeat(43),
+            suspended_generation: 8,
+        };
+        assert!(reached.quiescence_proof(&ctx).is_some());
+
+        let mut other = ctx;
+        let QuiescenceTarget::Allocation { claim, .. } = &mut other.quiescence_target else {
+            panic!("allocation target required");
+        };
+        claim.as_mut().unwrap().resource_version = "2".into();
+        assert!(reached.quiescence_proof(&other).is_none());
+    }
     use super::*;
     use crate::sandbox::worker::fenced_timeout::PhaseBError;
     use layer2_core::sandbox::work_retry::WorkRetryFailure;
