@@ -1019,7 +1019,8 @@ fn bind_preserves_authority_custody_and_expiry_order() {
         first: false,
         channel_actor: false,
         channel_source: false,
-        owner_matches: false,
+        owner: TurnOwner::Organization("a"),
+        subject: "a",
     };
     assert_eq!(turn_bind_gate(personal), Conflict);
     let queue = |dispatched, expired, proposed, command, stopping| BindGate::Queue {
@@ -1258,4 +1259,29 @@ fn runtime_loss_wins_over_interruption_in_both_orders() {
     assert_eq!(turn_finish(true, false, false, false, false), Corrupt);
     assert_eq!(turn_finish(true, true, false, false, true), RetainFailure);
     assert_eq!(turn_finish(false, false, false, false, false), Apply);
+}
+
+#[test]
+fn lease_comparison_includes_all_identity_and_deadline_bytes() {
+    let claim = TurnClaim {
+        agent: "a",
+        command: "i",
+        holder: "h",
+        fence: 3,
+    };
+    let held = TurnLease { claim, expires_at: "at" };
+    assert!(turn_lease_matches(None, None));
+    assert!(turn_lease_matches(Some(held), Some(held)));
+    assert!(!turn_lease_matches(Some(held), None));
+    assert!(!turn_lease_matches(None, Some(held)));
+    for other in [
+        TurnClaim { agent: "b", ..claim },
+        TurnClaim { command: "j", ..claim },
+        TurnClaim { holder: "q", ..claim },
+        TurnClaim { fence: 4, ..claim },
+    ] {
+        assert!(!turn_lease_matches(Some(held), Some(TurnLease { claim: other, ..held })));
+    }
+    let changed = TurnLease { expires_at: "later", ..held };
+    assert!(!turn_lease_matches(Some(held), Some(changed)));
 }

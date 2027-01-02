@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -521,5 +521,4 @@
+             && left.claim.agent@ == right.claim.agent@ && left.claim.command@ == right.claim.command@
+-            && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence
+-            && left.expires_at@ == right.expires_at@)
+-}
+-}
++            && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence)
++}
++}

@@ -352,7 +352,7 @@ pub fn check_turn_bind_gate(gate: BindGate<'_>) {
         same_lease: true, order: 2, last_order: 2, execution: true, trigger: true,
     });
     let foreign = turn_bind_gate(BindGate::Personal {
-        first: false, channel_actor: false, channel_source: false, owner_matches: false,
+        first: false, channel_actor: false, channel_source: false, owner: TurnOwner::Organization("a"), subject: "a",
     });
     let expired = turn_bind_gate(BindGate::Queue {
         guarded: true, before_restart: false, restarting: false, queued: true, dispatched: false,
@@ -518,5 +518,20 @@ pub fn check_turn_finish(
     let ghost exact = (step is Apply ==> !has_failure && (!terminal || same || cancelled_then_loss))
         && old is Keep && new is Apply && conflict is Corrupt && retained is RetainFailure;
     assert(exact); // checks turn_finish_result with turn_client::check_turn_finish in fenced_timeout::turn::runtime_loss_wins_over_interruption_in_both_orders
+}
+
+pub fn check_turn_lease(lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>) {
+    let equal = turn_lease_matches(lane, command);
+    let claim = TurnClaim { agent: "a", command: "i", holder: "h", fence: 3 };
+    let held = TurnLease { claim, expires_at: "at" };
+    let other = TurnLease { claim: TurnClaim { fence: 4, ..claim }, ..held };
+    let changed = turn_lease_matches(Some(held), Some(other));
+    let missing = turn_lease_matches(Some(held), None);
+    let original = turn_lease_matches(Some(held), Some(held));
+    let ghost exact = (equal && lane is Some ==> command is Some
+        && lane.unwrap().claim.fence == command.unwrap().claim.fence
+        && lane.unwrap().expires_at@ == command.unwrap().expires_at@)
+        && !changed && !missing && original;
+    assert(exact); // checks turn_lease_result with turn_client::check_turn_lease in fenced_timeout::turn::lease_comparison_includes_all_identity_and_deadline_bytes
 }
 }

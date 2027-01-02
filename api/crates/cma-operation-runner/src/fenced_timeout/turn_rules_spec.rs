@@ -315,8 +315,9 @@ pub open spec fn turn_bind_gate_result(gate: BindGate<'_>, step: BindGateStep) -
                 _ => step is Personal && held && !execution && !trigger,
             }
         }
-        BindGate::Personal { first, channel_actor, channel_source, owner_matches } => {
-            let ordinary = owner_matches && !first && !channel_actor && !channel_source;
+        BindGate::Personal { first, channel_actor, channel_source, owner, subject } => {
+            let ordinary = !first && !channel_actor && !channel_source
+                && (owner matches TurnOwner::Person(person) && person@ == subject@);
             (step is Personal && ordinary) || (step is Conflict && !ordinary)
         }
         BindGate::Queue {
@@ -511,5 +512,15 @@ pub open spec fn turn_finish_result(
         FinishStep::RetainFailure => accepted && has_failure,
         FinishStep::Apply => accepted && !has_failure,
     }
+}
+
+pub open spec fn turn_lease_result(
+    lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>, equal: bool,
+) -> bool {
+    equal <==> (lane is None && command is None)
+        || (lane matches Some(left) && command matches Some(right)
+            && left.claim.agent@ == right.claim.agent@ && left.claim.command@ == right.claim.command@
+            && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence
+            && left.expires_at@ == right.expires_at@)
 }
 }

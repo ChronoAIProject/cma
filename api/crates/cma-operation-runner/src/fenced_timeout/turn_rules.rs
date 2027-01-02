@@ -894,7 +894,8 @@ pub enum BindGate<'a> {
         first: bool,
         channel_actor: bool,
         channel_source: bool,
-        owner_matches: bool,
+        owner: TurnOwner<'a>,
+        subject: &'a str,
     },
     Queue {
         guarded: bool,
@@ -953,11 +954,14 @@ pub fn turn_bind_gate(gate: BindGate<'_>) -> BindGateStep {
             }
             BindGateStep::Personal
         }
-        BindGate::Personal { first, channel_actor, channel_source, owner_matches } => {
-            if first || channel_actor || channel_source || !owner_matches {
+        BindGate::Personal { first, channel_actor, channel_source, owner, subject } => {
+            if first || channel_actor || channel_source {
                 return BindGateStep::Conflict;
             }
-            BindGateStep::Personal
+            match owner {
+                TurnOwner::Person(person) if person == subject => BindGateStep::Personal,
+                _ => BindGateStep::Conflict,
+            }
         }
         BindGate::Queue {
             guarded, before_restart, restarting, queued, dispatched, expired,
@@ -1528,5 +1532,30 @@ pub fn turn_finish(
         FinishStep::RetainFailure
     } else {
         FinishStep::Apply
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnLease<'a> {
+    pub claim: TurnClaim<'a>,
+    pub expires_at: &'a str,
+}
+
+// Rule — A lane and its command must carry the same claim and the same retained deadline bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_lease_result(lane, command, equal),
+))]
+pub fn turn_lease_matches(lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>) -> bool {
+    match (lane, command) {
+        (None, None) => true,
+        (Some(lane), Some(command)) => {
+            lane.claim.agent == command.claim.agent
+                && lane.claim.command == command.claim.command
+                && lane.claim.holder == command.claim.holder
+                && lane.claim.fence == command.claim.fence
+                && lane.expires_at == command.expires_at
+        }
+        _ => false,
     }
 }
