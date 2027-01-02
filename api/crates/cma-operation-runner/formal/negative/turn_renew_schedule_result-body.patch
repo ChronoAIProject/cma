@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2795,3 +2795,3 @@
+                 Poll
+-            } else if scheduled <= remaining {
++            } else if scheduled < remaining {
+                 SleepUntilScheduled

@@ -572,6 +572,12 @@ pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> b
 pub open spec fn turn_evidence_key_result(
     expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>, equal: bool,
 ) -> bool {
+    equal <==> exact_evidence_key(expected, observed)
+}
+
+pub open spec fn exact_evidence_key(
+    expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>,
+) -> bool {
     let retained = observed matches Some(current)
         && current.claim.agent@ == expected.claim.agent@ && current.claim.command@ == expected.claim.command@
         && current.claim.holder@ == expected.claim.holder@ && current.claim.fence == expected.claim.fence;
@@ -581,7 +587,7 @@ pub open spec fn turn_evidence_key_result(
                 && left.sequence == right.sequence && left.turn == right.turn
                 && left.generation == right.generation && left.fenced_at@ == right.fenced_at@
                 && left.delivery == right.delivery));
-    equal <==> retained && publication
+    retained && publication
 }
 
 pub open spec fn turn_log_observation_result(event: LogObservation<'_>, step: LogStep) -> bool {
@@ -732,5 +738,484 @@ pub open spec fn turn_lineage_result(
         && left.worktree_id@ == right.worktree_id@ && left.path@ == right.path@
         && left.branch@ == right.branch@ && left.base@ == right.base@ && turn_optional_text(left.assigned, right.assigned)
         && left.worktree_revision <= right.worktree_revision)
+}
+
+pub open spec fn turn_preparation_result<C>(
+    check: PreparationCheck<C>, step: PreparationStep<C>,
+) -> bool {
+    match check {
+        PreparationCheck::Row { queued, dispatched, lease_until, now, deadline } => {
+            let available = queued && !dispatched
+                && !(now matches Some(at) && lease_until matches Some(end) && at < end)
+                && !(now matches Some(at) && deadline matches Some(limit) && at >= limit);
+            (step is CheckAuthority && available) || (step is Stop && !available)
+        }
+        PreparationCheck::Authority { supplied, exact_revival } =>
+            (step is PrepareQueued && !supplied)
+                || (step is PrepareRevival && supplied && exact_revival)
+                || (step is Corrupt && supplied && !exact_revival),
+        PreparationCheck::Outcome { rejection } =>
+            (step is Recheck && rejection is None)
+                || (step matches PreparationStep::Reject(code) && rejection == Some(code)),
+        PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+            let fast = priority == 0 || (channel_actor && channel_source);
+            (step is Fast && fast) || (step is ReadAge && !fast)
+        }
+    }
+}
+
+pub open spec fn turn_claim_access_result(check: ClaimAccess<'_>, step: ClaimAccessStep) -> bool {
+    match check {
+        ClaimAccess::Source { allowed } => (step is ValidateLedger && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Ledger { valid } => (step is CheckAuthority && valid) || (step is Corrupt && !valid),
+        ClaimAccess::Envelope { allowed } => (step is ReadLease && allowed) || (step is Forbidden && !allowed),
+        ClaimAccess::Personal { caller, owner, direct_subject, continuation } => {
+            let personal = !continuation && (owner matches TurnOwner::Person(subject) && subject@ == caller@)
+                && (direct_subject matches Some(actor) && actor@ == caller@);
+            (step is ReadLease && personal) || (step is Forbidden && !personal)
+        }
+        ClaimAccess::Lease { present } => (step is CheckLease && present) || (step is Conflict && !present),
+        ClaimAccess::Held { valid, dispatched } =>
+            (step is Fund && valid && !dispatched) || (step is Conflict && (!valid || dispatched)),
+        ClaimAccess::Effective { valid } => (step is Execute && valid) || (step is Conflict && !valid),
+    }
+}
+
+pub open spec fn turn_interrupt_gate_result(check: InterruptCheck, step: InterruptStep) -> bool {
+    match check {
+        InterruptCheck::Status { mode, turn } => {
+            let active = turn matches Some(sequence) && sequence > 0;
+            (step is StatusConflict && mode is Other)
+                || (step is NoActiveTurn && !(mode is Other) && !active)
+                || (step is RequestProof && !(mode is Other) && active)
+        }
+        InterruptCheck::First { delivery } => {
+            let blocked = delivery matches Some(state)
+                && (state is Queued || state is DispatchFenced || state is RecoveryRequired);
+            (step is FirstReserved && blocked) || (step is CheckOperation && !blocked)
+        }
+        InterruptCheck::Operation { installing, dispatch } => {
+            let fenced = dispatch matches Some((state, _)) && state is DispatchFenced;
+            let recovery = dispatch matches Some((state, _)) && state is RecoveryRequired;
+            (step is StatusConflict && installing)
+                || (!installing && ((step matches InterruptStep::InProgress(seq) && fenced && seq == dispatch.unwrap().1)
+                    || (step matches InterruptStep::RecoveryRequired(seq) && recovery && seq == dispatch.unwrap().1)
+                    || (step is CheckParent && !fenced && !recovery)))
+        }
+    }
+}
+
+pub open spec fn turn_memory_bind_result(check: MemoryBind, step: MemoryBindStep) -> bool {
+    match check {
+        MemoryBind::Start { claim } => (step is ReadCustody && claim) || (step is Done && !claim),
+        MemoryBind::Custody { lane, agent } =>
+            (step is ReadPolicy && lane && agent) || (step is Conflict && (!lane || !agent)),
+        MemoryBind::Policy { execution, policy } =>
+            (step is ValidateExecution && execution)
+                || (step is ReadPersonal && !execution && policy)
+                || (step is ReadCommand && !execution && !policy),
+        MemoryBind::Personal { sandbox, personal } =>
+            (step is Conflict && (!sandbox || (personal matches Some(owner) && !owner)))
+                || (step is Corrupt && sandbox && personal is None)
+                || (step is ReadCommand && sandbox && (personal matches Some(owner) && owner)),
+        MemoryBind::Parent { continuation, retained } =>
+            (step is Bind && !continuation)
+                || (step is ValidateParent && continuation && retained)
+                || (step is Conflict && continuation && !retained),
+        MemoryBind::Bound { execution } => (step is Audit && execution) || (step is Done && !execution),
+    }
+}
+
+pub open spec fn turn_reconcile_hint_result(
+    observed: Option<ReconcileHint<'_>>, step: ReconcileHintStep,
+) -> bool {
+    let current = observed matches Some(row) && !row.terminal && !row.failure && row.cursor == row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.generation == Some(row.dispatched_generation)
+        && (!row.message || row.active_turn == Some(row.dispatched_turn))
+        && (!(row.delivery is WriteConfirmed || row.delivery is ExecutionObserved) || !row.leased);
+    let streaming = observed matches Some(row) && row.ordinary_append && row.in_progress && !row.leased
+        && !row.failure && row.delivery is ExecutionObserved && row.cursor < row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.working
+        && row.generation == Some(row.dispatched_generation) && row.active_turn == Some(row.dispatched_turn);
+    (step is Current && current) || (step is Streaming && streaming)
+        || (step is Read && !current && !streaming)
+}
+
+pub open spec fn turn_ownership_result(check: OwnershipCheck, step: OwnershipStep) -> bool {
+    match check {
+        OwnershipCheck::Scope { configured, needs_agent } =>
+            (step is Acquire && configured && needs_agent)
+                || (step is Ledger && (!configured || !needs_agent)),
+        OwnershipCheck::Prompt { owned, message, can_start } => {
+            let prompt = owned && message;
+            (step is CheckPrompt && prompt && can_start is None)
+                || (step is Cooldown && prompt && (can_start matches Some(open) && !open))
+                || (step is Ready && (!prompt || (can_start matches Some(open) && open)))
+        }
+        OwnershipCheck::Reconcile { stale, configured, continuation } => {
+            let retry = stale && configured && continuation;
+            (step is RetryOwned && retry) || (step is UseResult && !retry)
+        }
+        OwnershipCheck::Readback { missing, terminal } =>
+            (step is Stop && (missing || terminal)) || (step is Pace && !missing && !terminal),
+        OwnershipCheck::Refusal { available } => (step is Write && available) || (step is Wait && !available),
+    }
+}
+
+pub open spec fn turn_reconcile_head_result(
+    working: bool, external_wait: Option<bool>, open: bool,
+) -> bool {
+    open <==> working && (external_wait is None || (external_wait matches Some(waiting) && !waiting))
+}
+
+pub open spec fn turn_acquisition_result(
+    reply: AcquisitionReply, refusal: Option<&'static str>, step: AcquisitionStep,
+) -> bool {
+    let default = step matches AcquisitionStep::Wait(reason)
+        && ((reply is Missing && reason@ == "no_local_owner"@)
+            || (reply is Stale && reason@ == "stale_authority"@)
+            || (reply is Incompatible && reason@ == "incompatible_protocol"@)
+            || (reply is Invalid && reason@ == "invalid_ownership_record"@)
+            || (reply is Unavailable && reason@ == "ownership_unavailable"@));
+    (reply is Granted && step is Owned)
+        || (reply is TimedOut && (step matches AcquisitionStep::Wait(reason)
+            && reason@ == "ownership_timeout"@))
+        || (!(reply is Granted || reply is TimedOut)
+            && ((refusal is None && default)
+                || (refusal matches Some(code) && step matches AcquisitionStep::Wait(reason)
+                    && code@ == reason@)))
+}
+
+pub open spec fn turn_waiting_at(rows: Seq<ApprovalWait>, index: int) -> bool {
+    rows[index].started_at_ms is Some && !rows[index].resolved
+}
+
+pub open spec fn turn_approval_wait_result(
+    open: bool, rows: &[ApprovalWait], waiting: bool,
+) -> bool {
+    let pending = exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_waiting_at(rows@, i);
+    waiting <==> open && pending
+}
+
+pub open spec fn turn_renew_schedule_result(observed: RenewalObservation, step: RenewalAction) -> bool {
+    match observed {
+        RenewalObservation::Wake { scheduled, remaining } =>
+            (step is Poll && scheduled == 0)
+                || (step is SleepUntilScheduled && 0 < scheduled && scheduled <= remaining)
+                || (step is SleepUntilCutoff && 0 < scheduled && remaining < scheduled),
+        RenewalObservation::Confirmed { failures } =>
+            (step is Schedule && failures == 0)
+                || (step matches RenewalAction::Recovered(count) && failures > 0 && count == failures),
+        RenewalObservation::Transient { reply } =>
+            (step is Timeout && reply is TimedOut)
+                || (step is Unavailable && reply is Unavailable)
+                || (step is Stop && (reply is Confirmed || reply is Refused)),
+    }
+}
+
+pub open spec fn turn_task_at(
+    expected: Seq<TaskPart<'_>>, proposed: Seq<TaskPart<'_>>, index: int,
+) -> bool {
+    let left = expected[index];
+    let right = proposed[index];
+    match left {
+        TaskPart::Header { task, version, turn, verdict, reason, history_incomplete } =>
+            right matches TaskPart::Header { task: other, version: observed_version, turn: observed_turn,
+                verdict: observed_verdict, reason: observed_reason, history_incomplete: incomplete }
+            && task@ == other@ && version == observed_version && turn == observed_turn
+            && verdict@ == observed_verdict@ && reason == observed_reason && history_incomplete == incomplete,
+        TaskPart::Requirement { id, required, kind, value, revision } =>
+            right matches TaskPart::Requirement { id: other, required: observed_required, kind: observed_kind,
+                value: observed_value, revision: observed_revision }
+            && id@ == other@ && required == observed_required && kind@ == observed_kind@
+            && value@ == observed_value@ && revision == observed_revision,
+        TaskPart::Step { id } => right matches TaskPart::Step { id: other } && id@ == other@,
+        TaskPart::Delivery { id, answer, delivery, verified_at } =>
+            right matches TaskPart::Delivery { id: other, answer: observed_answer, delivery: observed_delivery,
+                verified_at: observed_at }
+            && id@ == other@ && answer@ == observed_answer@ && delivery@ == observed_delivery@
+            && verified_at@ == observed_at@,
+    }
+}
+
+pub open spec fn turn_task_result(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>], equal: bool) -> bool {
+    equal <==> expected@.len() == proposed@.len()
+        && (forall |i: int| 0 <= i < expected@.len() ==> #[trigger] turn_task_at(expected@, proposed@, i))
+}
+
+pub open spec fn turn_interrupt_evidence_result(evidence: InterruptEvidence<'_>, accepted: bool) -> bool {
+    match evidence {
+        InterruptEvidence::Missed { completed, delivery, active, turn } =>
+            accepted <==> completed && delivery is WriteConfirmed && active != Some(turn),
+        InterruptEvidence::Ended {
+            interrupt, operation, retained, observed, target, status, failure, observation,
+            lease, claim, now, expiry, ready, active, runtime, turn,
+        } => {
+            let unresolved = operation.delivery is DispatchFenced || operation.delivery is RecoveryRequired;
+            let stamp = operation.sequence == retained.sequence && operation.fenced_at@ == retained.fenced_at@
+                && operation.generation == retained.generation && operation.turn == retained.turn;
+            let same = lease.agent@ == claim.agent@ && lease.command@ == claim.command@
+                && lease.holder@ == claim.holder@ && lease.fence == claim.fence;
+            let expired = now matches Some(at) && expiry matches Some(end) && at >= end;
+            accepted <==> interrupt && unresolved && operation.delivery == observed && stamp
+                && retained.delivery is DispatchFenced && target == Some(operation.turn)
+                && status is InProgress && !failure
+                && (observation is None || observation == Some(LedgerDelivery::DispatchFenced)
+                    || observation == Some(observed))
+                && same && expired && ready && active is None
+                && runtime == Some(operation.generation) && turn == Some(operation.turn)
+        }
+        InterruptEvidence::Verified { missed, status } =>
+            accepted <==> (missed && status == Some(FinishStatus::Completed))
+                || (!missed && status == Some(FinishStatus::InProgress)),
+    }
+}
+
+pub open spec fn turn_deferred_result(source: DeferredSource, action: DeferredAction) -> bool {
+    match source {
+        DeferredSource::Remaining { retry, now } => {
+            let waiting = retry matches Some(end) && now matches Some(at) && at < end;
+            action matches DeferredAction::Wait(seconds)
+                && (waiting ==> seconds as int == retry.unwrap() as int - now.unwrap() as int)
+                && (!waiting ==> seconds == 0)
+        }
+        DeferredSource::Retry { allowed, clock, stopping, ready, active, attempts, limit, dispatch } => {
+            let expired = clock.now matches Some(at) && clock.deadline matches Some(end) && at >= end;
+            let available = !stopping && ready && active is None;
+            let eligible = allowed && !expired && available && attempts < limit;
+            (action is Revoked && !allowed)
+                || (action is Expired && allowed && expired)
+                || (action is AgentUnavailable && allowed && !expired && !available)
+                || (action is AuthorityUnavailable && allowed && !expired && available && attempts >= limit)
+                || (action is Corrupt && eligible && !dispatch)
+                || (action matches DeferredAction::Requeue(delay) && eligible && dispatch
+                    && (attempts == 0 ==> delay == 2) && (attempts == 1 ==> delay == 4)
+                    && (attempts == 2 ==> delay == 8) && (attempts == 3 ==> delay == 16)
+                    && (attempts == 4 ==> delay == 32) && (attempts == 5 ==> delay == 64)
+                    && (attempts == 6 ==> delay == 128) && (attempts >= 7 ==> delay == 256))
+        }
+    }
+}
+
+pub open spec fn turn_worker_result<C>(check: WorkerCheck<'_, C>, step: WorkerStep<C>) -> bool {
+    match check {
+        WorkerCheck::Pickup { interrupt, status, dispatch, lease, clock } => {
+            let free = clock.now is None || lease is None || lease.unwrap() <= clock.now.unwrap();
+            let live = clock.now is None || clock.deadline is None || clock.now.unwrap() < clock.deadline.unwrap();
+            let usable = interrupt && status is Queued && !dispatch && free && live;
+            (step is UsePickup && usable) || (step is Read && !usable)
+        }
+        WorkerCheck::Missing { funding } => (step is RecheckFunding && funding) || (step is Stop && !funding),
+        WorkerCheck::Identity { expected, observed } =>
+            (step is Funding && expected@ == observed@) || (step is Corrupt && expected@ != observed@),
+        WorkerCheck::Retained { status, dispatch } => {
+            let terminal = status is Completed || status is Failed || status is Cancelled;
+            (step is Terminal && terminal) || (step is Reconcile && !terminal && dispatch)
+                || (step is CheckDelay && !terminal && !dispatch)
+        }
+        WorkerCheck::Deferred { delay, expired } =>
+            (step == WorkerStep::Wait(delay) && !expired && delay > 0)
+                || (step is CheckClaim && (expired || delay == 0)),
+        WorkerCheck::Awaiting { status, dispatch, lease, now } => {
+            let free = now is None || lease is None || lease.unwrap() <= now.unwrap();
+            let eligible = status is Queued && !dispatch && free;
+            (step is CheckOwner && eligible) || (step is Stop && !eligible)
+        }
+        WorkerCheck::Owner { followup, interrupt, expired, configured } => {
+            let needs = configured && !expired && (followup || interrupt);
+            (step is InspectOwner && needs) || (step is CheckReadiness && !needs)
+        }
+        WorkerCheck::Adoption { ready, deferred } =>
+            (step is CheckLocal && ready && !deferred) || (step is Cooldown && (!ready || deferred)),
+        WorkerCheck::Readiness { expired } => (step is Timeout && expired) || (step is Authorize && !expired),
+        WorkerCheck::Checked { reply } =>
+            (step is Prepare && reply is NeedsPreparation)
+                || (step is WaitForTurn && (reply is WaitingForActiveTurn || reply is WaitingForAttachment))
+                || (step is Retry && reply is Retry) || (step is Acquire && reply is Ready)
+                || (step matches WorkerStep::Reject(code) && reply == WorkerReadiness::Reject(code)),
+        WorkerCheck::Authority { revival } => (step is Corrupt && revival) || (step is Acquire && !revival),
+        WorkerCheck::Scope { available } => (step is Drive && available) || (step is Cooldown && !available),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn turn_readback_single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F,
+) -> bool {
+    let values = match pair {
+        ReadbackPair::Receipt { original, observed, .. } => (original, observed),
+        ReadbackPair::Command { original, observed, .. } => (original, observed),
+    };
+    equal.requires(values) && (equal.ensures(values, true) != equal.ensures(values, false))
+}
+
+#[verifier::prophetic]
+pub open spec fn turn_readback_result<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: ReadbackPair<'a, T>, equal: F, matches: bool,
+) -> bool {
+    match pair {
+        ReadbackPair::Receipt {
+            original, observed, admitted, actual_admission, order, actual_order, cursor, actual_cursor,
+        } => {
+            let same = admitted@ == actual_admission@ && order == actual_order && cursor == actual_cursor;
+            (same && equal.ensures((original, observed), matches)) || (!same && !matches)
+        }
+        ReadbackPair::Command {
+            original, observed, key, actual_key, revision, actual_revision, target, actual_target,
+        } => {
+            let same = key@ == actual_key@ && revision == actual_revision && target == actual_target;
+            (same && equal.ensures((original, observed), matches)) || (!same && !matches)
+        }
+    }
+}
+
+pub open spec fn turn_verification_result(facts: Verification<'_>, step: VerificationStep) -> bool {
+    match facts {
+        Verification::Prefix { message, first, sequence, turn } => {
+            let ordinary = message && !first && sequence as int + 1 == turn as int;
+            (step is Invalid && !ordinary) || (step is Corrupt && ordinary && sequence == 0)
+                || (step matches VerificationStep::Start(cursor) && ordinary && cursor as int + 1 == sequence as int)
+        }
+        Verification::Status {
+            agent, last, cursor, fence_seen, turn_seen, expected, observed, previous, deferred,
+        } => {
+            let complete = agent@ == expected.claim.agent@ && last == cursor && fence_seen && turn_seen
+                && exact_evidence_key(expected, observed)
+                && (previous is None || previous.unwrap() <= cursor) && !deferred;
+            (step is Verified && complete) || (step is Corrupt && !complete)
+        }
+        Verification::Terminal { status, stored, failure, recorded, delivery, observation } => {
+            let terminal = status is Completed || status is Failed || status is Cancelled;
+            let same = (failure is None && recorded is None)
+                || (failure matches Some((code, at)) && recorded matches Some((other, time))
+                    && code == other && at@ == time@);
+            let exact = terminal && status == stored && same && observation == Some(delivery);
+            (step is Match && exact) || (step is Mismatch && !exact)
+        }
+        Verification::Pending { status } =>
+            (step is Retain && status is Completed) || (step is Apply && !(status is Completed)),
+    }
+}
+
+pub open spec fn turn_profile_skill(expected: TurnProfile<'_>, observed: TurnProfile<'_>, index: int) -> bool {
+    let left = expected.skills@[index];
+    let right = observed.skills@[index];
+    left.source == right.source && left.id@ == right.id@
+        && ((left.version is None && right.version is None)
+            || (left.version matches Some(a) && right.version matches Some(b) && a@ == b@))
+}
+
+pub open spec fn turn_profile_result(expected: TurnProfile<'_>, observed: TurnProfile<'_>, equal: bool) -> bool {
+    let model = (expected.model is None && observed.model is None)
+        || (expected.model matches Some(left) && observed.model matches Some(right) && left@ == right@);
+    equal <==> expected.id@ == observed.id@ && expected.revision == observed.revision
+        && expected.digest@ == observed.digest@ && expected.isolated == observed.isolated
+        && model && expected.effort == observed.effort && expected.permission == observed.permission
+        && expected.prompt@ == observed.prompt@ && expected.skills@.len() == observed.skills@.len()
+        && (forall |i: int| 0 <= i < expected.skills@.len() ==> #[trigger] turn_profile_skill(expected, observed, i))
+}
+
+pub open spec fn turn_execution_proof_result(facts: ExecutionProof<'_>, allowed: bool) -> bool {
+    match facts {
+        ExecutionProof::Actor {
+            valid, api, ui, sandbox, binding_only, binding, subject, caller, delegated,
+            delegation_authority,
+        } => {
+            let principal = subject matches Some(id) && id@ == caller@;
+            let authority = sandbox || (api && binding && binding_only);
+            allowed <==> valid && principal && (api || ui) && authority
+                && (delegated ==> api && delegation_authority)
+        }
+        ExecutionProof::Personal { owner, caller, delegated } =>
+            allowed <==> !delegated && (owner matches TurnOwner::Person(id) && id@ == caller@),
+        ExecutionProof::Guild { valid, launch, message, interrupt } =>
+            allowed <==> valid && launch && (message || interrupt),
+        ExecutionProof::Grant { admits, interrupts } => allowed <==> admits || interrupts,
+        ExecutionProof::Owner { scope, envelope } =>
+            allowed <==> (scope matches TurnOwner::Person(left) && envelope matches TurnOwner::Person(right)
+                && left@ == right@)
+                || (scope matches TurnOwner::Organization(left) && envelope matches TurnOwner::Organization(right)
+                    && left@ == right@),
+        ExecutionProof::Binding { proof, binding, launch, guild } =>
+            allowed <==> proof || (!binding && launch == guild),
+    }
+}
+
+pub open spec fn turn_timeout_open_result(disposition: ApprovalDisposition, open: bool) -> bool {
+    open <==> !(disposition is Terminal || disposition is Superseded)
+}
+
+pub open spec fn retained_claim_valid(claim: RetainedClaim<'_>, agent: &str, command: &str) -> bool {
+    claim.identity.fence > 0 && claim.holder_has_text
+        && claim.identity.agent@ == agent@ && claim.identity.command@ == command@
+}
+
+pub open spec fn turn_retained_work_result(work: RetainedWork<'_>, valid: bool) -> bool {
+    let observation = work.observation is None
+        || (work.observation matches Some(cursor) && work.dispatch matches Some(dispatch)
+            && cursor >= dispatch.sequence);
+    let terminal = work.status is Completed || work.status is Failed || work.status is Cancelled;
+    let lease = work.lease is None || (work.lease matches Some((claim, at))
+        && at is Some && !terminal && retained_claim_valid(claim, work.agent, work.command));
+    let dispatch = work.dispatch is None || (work.dispatch matches Some(item)
+        && retained_claim_valid(item.claim, work.agent, work.command)
+        && item.sequence > 0 && item.turn > 0 && item.generation > 0 && item.timestamp is Some);
+    let queued = work.status is Queued;
+    valid <==> observation && lease && dispatch && (!(work.failure is Some) || work.failure.unwrap() is Some)
+        && (queued ==> work.dispatch is None && work.failure is None)
+}
+
+pub open spec fn attempt_predecessor(history: AttemptHistory<'_>, index: int) -> u64 {
+    if index == 0 { 0 } else { history.attempts@[index - 1].cursor }
+}
+
+pub open spec fn turn_retained_attempt(history: AttemptHistory<'_>, index: int) -> bool {
+    let row = history.attempts@[index];
+    row.claim.agent@ == history.agent@ && row.claim.command@ == history.command@
+        && row.claim.fence > 0 && row.claim.holder@.len() > 0 && row.generation > 0
+        && row.delivery is DispatchFenced
+        && row.operation > attempt_predecessor(history, index)
+        && row.turn as int == row.operation as int + 1 && row.cursor > row.turn
+        && row.fingerprint@ == history.fingerprint@
+        && (row.fenced_at matches Some(fence) && row.failed_at matches Some(failed)
+            && row.retry_at matches Some(retry) && fence <= failed
+            && 0 < retry as int - failed as int <= 300)
+}
+
+pub open spec fn turn_attempt_history_result(history: AttemptHistory<'_>, valid: bool) -> bool {
+    valid <==> history.attempts@.len() <= history.limit
+        && (history.attempts@.len() == 0 || history.continuation)
+        && (forall |i: int| 0 <= i < history.attempts@.len() ==> #[trigger] turn_retained_attempt(history, i))
+        && (history.current_operation is None
+            || history.current_operation.unwrap() > attempt_predecessor(history, history.attempts@.len() as int))
+}
+
+pub open spec fn retained_key_byte(byte: u8) -> bool {
+    (b'0' <= byte <= b'9') || (b'a' <= byte <= b'f')
+}
+
+pub open spec fn turn_retained_record_result(record: RetainedRecord<'_>, valid: bool) -> bool {
+    match record {
+        RetainedRecord::Continuation {
+            valid: proof, grant, binding_generation, binding_authority, command,
+        } => valid <==> proof && grant == Some(binding_generation) && binding_authority
+            && (command matches Some(input) && input.append && !input.external_event && !input.has_metadata),
+        RetainedRecord::Envelope {
+            schema, expected_schema, command, agent, correlation_len, correlation_has_text,
+            authority_has_text, policy, grant, replay_principal,
+        } => valid <==> schema == expected_schema && command@.len() > 0 && agent@.len() > 0
+            && correlation_has_text && correlation_len <= 256 && authority_has_text
+            && policy > 0 && grant != Some(0) && replay_principal,
+        RetainedRecord::Fingerprint { stored, canonical } => valid <==> stored@ == canonical@,
+        RetainedRecord::Receipt { order, admission, message, response } =>
+            valid <==> order > 0 && admission is Some && (response is None && !message
+                || (response matches Some(id) && id@.len() > 0)),
+        RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry } =>
+            valid <==> key@.len() == 64 && revision > 0
+                && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i]))
+                && (admission matches Some(start) && deadline matches Some(end) && start < end
+                    && (source_expiry is None || (source_expiry matches Some(source)
+                        && end <= source && end as int - start as int <= 86_400))),
+    }
 }
 }

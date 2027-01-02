@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1185,3 +1185,3 @@
+ pub open spec fn turn_attempt_history_result(history: AttemptHistory<'_>, valid: bool) -> bool {
+-    valid <==> history.attempts@.len() <= history.limit
++    valid ==> history.attempts@.len() <= history.limit
+         && (history.attempts@.len() == 0 || history.continuation)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3644,3 +3644,3 @@
+                 (Some(start), Some(end)) =>
+-                    end > start && (match source_expiry {
++                    end >= start && (match source_expiry {
+                         Some(source) => end <= source && end.saturating_sub(start) <= 86_400,
