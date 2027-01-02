@@ -1,0 +1,7 @@
+--- a/src/create_rollback/cleanup_record.rs
++++ b/src/create_rollback/cleanup_record.rs
+@@ -26,3 +26,3 @@
+         CleanupField::Missing => Err(CleanupFieldRefusal::Missing),
+-        CleanupField::WrongType => Err(CleanupFieldRefusal::WrongType),
++        CleanupField::WrongType => Err(CleanupFieldRefusal::Missing),
+         CleanupField::Document(document) => Ok(document),

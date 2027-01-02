@@ -21,6 +21,21 @@ role = "adapter"
 draft = false
 
 [[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the observed cleanup field shape before checking the original rollback receipt."
+items = [
+    "create_rollback::cleanup_record",
+    "create_rollback::cleanup_record::CleanupField",
+    "create_rollback::cleanup_record::CleanupField::Missing",
+    "create_rollback::cleanup_record::CleanupField::WrongType",
+    "create_rollback::cleanup_record::CleanupField::Document",
+    "create_rollback::cleanup_record::CleanupFieldRefusal",
+    "create_rollback::cleanup_record::CleanupFieldRefusal::Missing",
+    "create_rollback::cleanup_record::CleanupFieldRefusal::WrongType",
+    "create_rollback::cleanup_record::cleanup_document",
+]
+
+[[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 

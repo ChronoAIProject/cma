@@ -1346,6 +1346,8 @@ mod recovery_lineage_cursor;
 #[path = "boundary/agent_tool_open_fence.rs"]
 mod agent_tool_open_fence;
 
+#[path = "boundary/create_cleanup_record.rs"]
+mod create_cleanup_record;
 #[path = "boundary/create_terminal_custody.rs"]
 mod create_terminal_custody;
 

@@ -1,6 +1,7 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
 use super::{
+    cleanup_record::{cleanup_document, CleanupField},
     rules::{
         detached_cleanup_admitted, detached_home_route, detached_home_step, detached_stored_home,
         home_cleanup_target, ordinary_home_route, DetachedHomeStep, OrdinaryHomeRoute,
@@ -163,7 +164,20 @@ fn rollback_home_candidate(
         })
 }
 
-// formal: blocked — Compare the whole selected record with the encoded request. | BSON Document equality and Serde | Decided by create_rollback::terminal_custody::create_cleanup_read and create_rollback::terminal_custody::recorded_cleanup. | create_terminal_custody::persisted_cleanup_selects_and_compares_the_original_record
+// formal: blocked — Observe the actual selected BSON field and return its document. | BSON Document | Match original BSON presence and type before applying create_rollback::cleanup_record::cleanup_document. | create_terminal_custody::wrong_type_cleanup_path_refuses_before_encoding
+fn required_cleanup_document<'a>(
+    parent: &'a Document,
+    field: &str,
+) -> Result<&'a Document, SandboxStoreError> {
+    let observed = match parent.get(field) {
+        None => CleanupField::Missing,
+        Some(Bson::Document(document)) => CleanupField::Document(document),
+        Some(_) => CleanupField::WrongType,
+    };
+    cleanup_document(observed).map_err(|_| SandboxStoreError::Conflict)
+}
+
+// formal: blocked — Compare the whole selected record with the encoded request. | BSON Document equality and Serde | Decided by create_rollback::terminal_custody::create_cleanup_read, create_rollback::cleanup_record::cleanup_document and create_rollback::terminal_custody::recorded_cleanup. | create_terminal_custody::persisted_cleanup_selects_and_compares_the_original_record
 pub fn validate_cleanup<'a>(
     row: &'a Document,
     kind: MajorOpKind,
@@ -174,7 +188,7 @@ pub fn validate_cleanup<'a>(
             CreateCleanupRead::Absent => return Ok(None),
             CreateCleanupRead::Required => return Err(SandboxStoreError::Conflict),
             CreateCleanupRead::Prepared { cleanup, field } => {
-                (field, row.get_document(field), cleanup)
+                (field, required_cleanup_document(row, field)?, cleanup)
             }
             CreateCleanupRead::Journal {
                 cleanup,
@@ -184,13 +198,14 @@ pub fn validate_cleanup<'a>(
                 path,
             } => (
                 path,
-                row.get_document(posts)
-                    .and_then(|posts| posts.get_document(claim))
-                    .and_then(|claim| claim.get_document(field)),
+                required_cleanup_document(
+                    required_cleanup_document(required_cleanup_document(row, posts)?, claim)?,
+                    field,
+                )?,
                 cleanup,
             ),
         };
-    let kept = recorded_cleanup(recorded.ok(), |recorded| {
+    let kept = recorded_cleanup(Some(recorded), |recorded| {
         bson::serialize_to_document(cleanup)
             .map(|expected| *recorded == expected)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
