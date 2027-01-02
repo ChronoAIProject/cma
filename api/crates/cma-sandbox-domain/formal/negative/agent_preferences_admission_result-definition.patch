@@ -1,11 +1,11 @@
 --- a/src/agent_preferences_spec.rs
 +++ b/src/agent_preferences_spec.rs
-@@ -74,8 +74,8 @@
+@@ -80,8 +80,8 @@
      );
--    valid <==> agent_preferences_empty_result(preferences, true) || (
+-    valid <==> agent_preferences_are_default(preferences) || (
 -        created matches Some(created)
 -        && same_title_text(created.stored_title, stored)
-+    let default = agent_preferences_empty_result(preferences, true);
++    let default = agent_preferences_are_default(preferences);
 +    let reproduced = created matches Some(created)
          && same_title_text(created.preferences.title, preferences.title)
 -        && created.preferences.revision == preferences.revision

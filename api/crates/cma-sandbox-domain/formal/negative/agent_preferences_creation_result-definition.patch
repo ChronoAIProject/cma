@@ -1,6 +1,6 @@
 --- a/src/agent_preferences_spec.rs
 +++ b/src/agent_preferences_spec.rs
-@@ -56,3 +56,4 @@
+@@ -62,3 +62,4 @@
  ) -> bool {
 -    result == expected_initial_agent_preferences(name, cleaned, origin, revision)
 +    let expected = expected_initial_agent_preferences(name, cleaned, origin, revision);

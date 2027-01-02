@@ -2,10 +2,14 @@ use crate::agent_preference_record::valid_title_rule;
 
 verus! {
 
+pub open spec fn agent_preferences_are_default(preferences: AgentPreferencesView<'_>) -> bool {
+    preferences.title is None && preferences.revision == 0
+}
+
 pub open spec fn agent_preferences_empty_result(
     preferences: AgentPreferencesView<'_>, empty: bool,
 ) -> bool {
-    empty <==> preferences.title is None && preferences.revision == 0
+    empty <==> agent_preferences_are_default(preferences)
 }
 
 pub open spec fn agent_preferences_validation_result(
@@ -23,7 +27,9 @@ pub open spec fn expected_initial_agent_preferences<'a>(
 ) -> Option<InitialAgentPreferences<'a>> {
     if let Some(name) = name {
         if let Some(title) = cleaned {
-            if valid_title_rule(name@, true) && name@.len() > 0 && title@.len() > 0 && revision == 0
+            let valid = exists |accepted: bool|
+                #[trigger] valid_title_rule(name@, accepted) && accepted;
+            if valid && name@.len() > 0 && title@.len() > 0 && revision == 0
                 && (origin is Manual || origin is Lifecycle || name@ == title@)
             {
                 Some(InitialAgentPreferences {
@@ -72,7 +78,7 @@ pub open spec fn agent_preferences_admission_result(
     let created = expected_initial_agent_preferences(
         preferences.title, cleaned, origin, preferences.revision,
     );
-    valid <==> agent_preferences_empty_result(preferences, true) || (
+    valid <==> agent_preferences_are_default(preferences) || (
         created matches Some(created)
         && same_title_text(created.stored_title, stored)
         && same_title_text(created.preferences.title, preferences.title)
