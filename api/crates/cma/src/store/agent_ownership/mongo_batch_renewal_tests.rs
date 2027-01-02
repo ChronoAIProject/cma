@@ -826,6 +826,108 @@ async fn fully_matched_startup_renewals_share_the_clock_read_and_majority_commit
 }
 
 #[tokio::test]
+#[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn numbered_lifecycle_renewal_reads_each_collection_after_its_commit_time() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::{
+        bson::{serialize_to_document, Timestamp},
+        event::{command::CommandEvent, EventHandler},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let name = format!("cma_lifecycle_renewal_readback_{}", uuid::Uuid::new_v4().simple());
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    let commit_times = Arc::new(Mutex::new(Vec::<Timestamp>::new()));
+    let reads = Arc::new(Mutex::new(Vec::<(String, Document, Document)>::new()));
+    let (commits, readbacks) = (commit_times.clone(), reads.clone());
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Succeeded(event)
+            if event.command_name == "commitTransaction"
+                && event.reply.contains_key("writeConcernError") =>
+        {
+            commits.lock().unwrap().push(event.reply.get_timestamp("operationTime").unwrap());
+        }
+        CommandEvent::Started(event) if event.command_name == "find" => {
+            let name = event.command.get_str("find").unwrap();
+            if matches!(name, "agents" | "workspaces") {
+                let concern = event.command.get_document("readConcern").cloned().unwrap_or_default();
+                let session = event.command.get_document("lsid").unwrap().clone();
+                readbacks.lock().unwrap().push((name.to_owned(), concern, session));
+            }
+        }
+        _ => {}
+    }));
+    let client = Client::with_options(options).unwrap();
+    let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+    store.register(member(INSTANCE)).await.unwrap();
+
+    let now = store.server_now().await.unwrap();
+    let mut claims = Vec::new();
+    for (resource, id, status, kind) in [
+        (LifecycleResource::Agent, "agent-fixture", "starting", MajorOpKind::StartAgent),
+        (LifecycleResource::Workspace, "workspace-fixture", "preparing", MajorOpKind::CreateWorkspace),
+    ] {
+        let lease = ActiveOpLease::successor(None, id.into(), kind, INSTANCE.into(), now - 1000)
+            .unwrap();
+        store
+            .database
+            .collection::<Document>(lifecycle_coll(resource))
+            .insert_one(doc! {
+                "_id": id, "status": status, "op_lease": serialize_to_document(&lease).unwrap(),
+            })
+            .await
+            .unwrap();
+        claims.push(LifecycleLeaseClaim { resource, resource_id: id.into(), status: status.into(), lease });
+    }
+    reads.lock().unwrap().clear();
+
+    let admin = client.database("admin");
+    admin.run_command(doc! {
+        "configureFailPoint": "failCommand", "mode": {"times": 5_i32}, "data": {
+            "appName": &name, "failCommands": ["commitTransaction"],
+            "writeConcernError": {
+                "code": 50_i32, "codeName": "MaxTimeMSExpired",
+                "errmsg": "injected ambiguous numbered lifecycle renewal",
+            },
+        },
+    }).await.unwrap();
+    let renewed = store.renew_lifecycle_leases(INSTANCE, &claims).await;
+    admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"}).await.unwrap();
+
+    let commits = std::mem::take(&mut *commit_times.lock().unwrap());
+    assert!(!commits.is_empty());
+    let commit_time = commits.into_iter().max().unwrap();
+    let mut readbacks = std::mem::take(&mut *reads.lock().unwrap());
+    readbacks.sort_by(|left, right| left.0.cmp(&right.0));
+    let [agent, workspace] = readbacks.as_slice() else {
+        panic!("expected one exact readback per collection, got {readbacks:?}");
+    };
+    assert_eq!((agent.0.as_str(), workspace.0.as_str()), ("agents", "workspaces"));
+    assert_eq!(agent.2, workspace.2);
+    for (_, concern, _) in &readbacks {
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
+        assert!(concern.get_timestamp("afterClusterTime").unwrap() >= commit_time);
+    }
+    let renewed = renewed.unwrap();
+    assert_eq!(renewed.len(), claims.len());
+    for original in &claims {
+        let after = renewed.iter().find(|claim| claim.resource == original.resource).unwrap();
+        assert!(after.lease.lease_until_ms > original.lease.lease_until_ms);
+        let mut expected = original.clone();
+        expected.lease.lease_until_ms = after.lease.lease_until_ms;
+        assert_eq!(after, &expected);
+        let row = store.database.collection::<Document>(lifecycle_coll(after.resource))
+            .find_one(doc! {"_id": &after.resource_id})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await.unwrap().unwrap();
+        assert_eq!(row.get_document("op_lease").unwrap(), &serialize_to_document(&after.lease).unwrap());
+    }
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
     for (resource, active, terminal) in [
