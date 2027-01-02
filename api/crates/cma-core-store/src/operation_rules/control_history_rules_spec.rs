@@ -19,8 +19,8 @@ pub open spec fn control_history_step_result<'a, T, F: Fn(&'a T, &'a T) -> bool>
     match observation {
         ControlHistoryObservation::Segmented(observed) => {
             &&& (action is ReadSegmented <==> observed is None)
-            &&& (action is Confirmed <==> observed matches Some(matched) && matched)
-            &&& (action is Absent <==> observed matches Some(matched) && !matched)
+            &&& (action is Confirmed <==> (observed matches Some(matched) && matched))
+            &&& (action is Absent <==> (observed matches Some(matched) && !matched))
         },
         ControlHistoryObservation::Legacy { expected, read } => {
             match expected {
