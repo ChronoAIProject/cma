@@ -2559,3 +2559,65 @@ pub fn turn_memory_bind(check: MemoryBind) -> MemoryBindStep {
         MemoryBind::Bound { execution } => if execution { Audit } else { Done },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReconcileHint<'a> {
+    pub agent: &'a str,
+    pub dispatch_agent: &'a str,
+    pub live: bool,
+    pub working: bool,
+    pub generation: Option<u64>,
+    pub dispatched_generation: u64,
+    pub active_turn: Option<u64>,
+    pub dispatched_turn: u64,
+    pub cursor: u64,
+    pub head: u64,
+    pub delivery: LedgerDelivery,
+    pub terminal: bool,
+    pub in_progress: bool,
+    pub failure: bool,
+    pub leased: bool,
+    pub message: bool,
+    pub ordinary_append: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconcileHintStep {
+    Read,
+    Current,
+    Streaming,
+}
+
+// Rule — Only a current head or an executing append may defer a full reconciliation read.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_reconcile_hint_result(observed, step),
+))]
+pub fn turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) -> ReconcileHintStep {
+    use ReconcileHintStep::*;
+    let Some(row) = observed else {
+        return Read;
+    };
+    if row.failure || row.agent != row.dispatch_agent || !row.live
+        || row.generation != Some(row.dispatched_generation)
+    {
+        return Read;
+    }
+    let same_turn = row.active_turn == Some(row.dispatched_turn);
+    if row.cursor == row.head {
+        if row.terminal || (row.message && !same_turn)
+            || (row.leased && matches!(row.delivery, LedgerDelivery::WriteConfirmed | LedgerDelivery::ExecutionObserved))
+        {
+            return Read;
+        }
+        return Current;
+    }
+    if row.cursor < row.head && row.ordinary_append && row.in_progress && !row.leased
+        && matches!(row.delivery, LedgerDelivery::ExecutionObserved) && row.working && same_turn
+    {
+        Streaming
+    } else {
+        Read
+    }
+}

@@ -1176,4 +1176,41 @@ pub fn check_turn_memory_bind(check: MemoryBind) {
         && absent is Bind && parent is ValidateParent && orphan is Conflict && audit is Audit && done is Done;
     assert(exact); // checks turn_memory_bind_result with turn_client::check_turn_memory_bind in fenced_timeout::turn::memory_dispatch_checks_policy_and_parent_before_audit
 }
+
+pub fn check_turn_reconcile_hint(observed: Option<ReconcileHint<'_>>) {
+    let step = turn_reconcile_hint(observed);
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let row = ReconcileHint {
+        agent: "a", dispatch_agent: "a", live: true, working: true, generation: Some(5),
+        dispatched_generation: 5, active_turn: Some(3), dispatched_turn: 3, cursor: 8, head: 8,
+        delivery: LedgerDelivery::ExecutionObserved, terminal: false, in_progress: true,
+        failure: false, leased: false, message: true, ordinary_append: true,
+    };
+    let current = turn_reconcile_hint(Some(row));
+    let missing = turn_reconcile_hint(None);
+    let later = turn_reconcile_hint(Some(ReconcileHint { head: 9, ..row }));
+    let behind = turn_reconcile_hint(Some(ReconcileHint { head: 7, ..row }));
+    let foreign = turn_reconcile_hint(Some(ReconcileHint { agent: "b", ..row }));
+    let generation = turn_reconcile_hint(Some(ReconcileHint { generation: Some(6), ..row }));
+    let turn = turn_reconcile_hint(Some(ReconcileHint { active_turn: None, ..row }));
+    let control = turn_reconcile_hint(Some(ReconcileHint { message: false, active_turn: None, ..row }));
+    let leased = turn_reconcile_hint(Some(ReconcileHint { leased: true, ..row }));
+    let pending = turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RecoveryRequired, ..row
+    }));
+    let failure = turn_reconcile_hint(Some(ReconcileHint { failure: true, ..row }));
+    let terminal = turn_reconcile_hint(Some(ReconcileHint { terminal: true, ..row }));
+    let waiting = turn_reconcile_hint(Some(ReconcileHint { head: 9, working: false, ..row }));
+    let ghost exact = (step is Current ==> (observed matches Some(item) && item.cursor == item.head
+        && !item.failure && !item.terminal))
+        && (step is Streaming ==> (observed matches Some(item) && item.cursor < item.head
+            && item.ordinary_append && item.in_progress && !item.leased && item.working))
+        && current is Current && later is Streaming && control is Current && pending is Current
+        && missing is Read && behind is Read && foreign is Read && generation is Read && turn is Read
+        && leased is Read && failure is Read && terminal is Read && waiting is Read;
+    assert(exact); // checks turn_reconcile_hint_result with turn_client::check_turn_reconcile_hint in fenced_timeout::turn::reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix
+}
 }

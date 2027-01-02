@@ -1682,3 +1682,30 @@ fn memory_dispatch_checks_policy_and_parent_before_audit() {
     assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: true }), Audit);
     assert_eq!(turn_memory_bind(MemoryBind::Bound { execution: false }), Done);
 }
+
+#[test]
+fn reconciliation_hints_keep_the_exact_dispatch_and_streaming_prefix() {
+    use ReconcileHintStep::*;
+    let row = ReconcileHint {
+        agent: "a", dispatch_agent: "a", live: true, working: true, generation: Some(5),
+        dispatched_generation: 5, active_turn: Some(3), dispatched_turn: 3, cursor: 8, head: 8,
+        delivery: LedgerDelivery::ExecutionObserved, terminal: false, in_progress: true,
+        failure: false, leased: false, message: true, ordinary_append: true,
+    };
+    assert_eq!(turn_reconcile_hint(None), Read);
+    assert_eq!(turn_reconcile_hint(Some(row)), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, ..row })), Streaming);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 7, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { live: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { active_turn: None, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { active_turn: None, message: false, ..row })), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { leased: true, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint {
+        leased: true, delivery: LedgerDelivery::RecoveryRequired, ..row
+    })), Current);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, working: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, ordinary_append: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, in_progress: false, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, generation: None, ..row })), Read);
+    assert_eq!(turn_reconcile_hint(Some(ReconcileHint { head: 9, agent: "b", ..row })), Read);
+}

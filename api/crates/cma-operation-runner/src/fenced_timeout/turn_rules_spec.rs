@@ -819,4 +819,19 @@ pub open spec fn turn_memory_bind_result(check: MemoryBind, step: MemoryBindStep
         MemoryBind::Bound { execution } => (step is Audit && execution) || (step is Done && !execution),
     }
 }
+
+pub open spec fn turn_reconcile_hint_result(
+    observed: Option<ReconcileHint<'_>>, step: ReconcileHintStep,
+) -> bool {
+    let current = observed matches Some(row) && !row.terminal && !row.failure && row.cursor == row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.generation == Some(row.dispatched_generation)
+        && (!row.message || row.active_turn == Some(row.dispatched_turn))
+        && (!(row.delivery is WriteConfirmed || row.delivery is ExecutionObserved) || !row.leased);
+    let streaming = observed matches Some(row) && row.ordinary_append && row.in_progress && !row.leased
+        && !row.failure && row.delivery is ExecutionObserved && row.cursor < row.head
+        && row.agent@ == row.dispatch_agent@ && row.live && row.working
+        && row.generation == Some(row.dispatched_generation) && row.active_turn == Some(row.dispatched_turn);
+    (step is Current && current) || (step is Streaming && streaming)
+        || (step is Read && !current && !streaming)
+}
 }
