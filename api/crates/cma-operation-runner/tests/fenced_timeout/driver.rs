@@ -794,12 +794,47 @@ async fn typed_stale_custody_stops_guard_at_each_refresh() {
     let mut rollback = executing.clone();
     rollback.lease.phase = OpExecPhase::FencingRollback;
 
-    for (context, refreshes, expected_steps) in [
-        (&executing, vec![StaleFence], &["retry", "refresh"][..]),
-        (&rollback, vec![StaleFence], &["refresh"][..]),
+    for (context, now, refreshes, expected, expected_steps) in [
+        (
+            &executing,
+            10,
+            vec![StaleFence],
+            Outcome::StaleFence,
+            &["retry", "refresh"][..],
+        ),
+        (
+            &executing,
+            executing.lease.deadline_at_ms,
+            vec![StaleFence],
+            Outcome::StaleFence,
+            &["refresh"][..],
+        ),
         (
             &rollback,
+            10,
+            vec![StaleFence],
+            Outcome::StaleFence,
+            &["refresh"][..],
+        ),
+        (
+            &rollback,
+            10,
+            vec![Missing],
+            Outcome::Superseded,
+            &["refresh"][..],
+        ),
+        (
+            &rollback,
+            10,
             vec![Current(()), StaleFence],
+            Outcome::StaleFence,
+            &["refresh", "fence", "finality", "refresh"][..],
+        ),
+        (
+            &rollback,
+            10,
+            vec![Current(()), Missing],
+            Outcome::Superseded,
             &["refresh", "fence", "finality", "refresh"][..],
         ),
     ] {
@@ -807,7 +842,7 @@ async fn typed_stale_custody_stops_guard_at_each_refresh() {
             steps: Mutex::default(),
             refreshes: Mutex::new(refreshes.into()),
         };
-        let outcome = FencedTimeoutGuard::new(&port, &|| 10)
+        let outcome = FencedTimeoutGuard::new(&port, &|| now)
             .run(
                 context,
                 async {
@@ -825,7 +860,7 @@ async fn typed_stale_custody_stops_guard_at_each_refresh() {
             )
             .await
             .unwrap();
-        assert_eq!(outcome, Outcome::StaleFence);
+        assert_eq!(outcome, expected);
         assert_eq!(*port.steps.lock().unwrap(), expected_steps);
         assert!(port.refreshes.lock().unwrap().is_empty());
     }
