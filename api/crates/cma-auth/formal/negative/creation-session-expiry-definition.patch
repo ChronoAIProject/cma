@@ -1,5 +1,5 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
 @@ -269,1 +269,1 @@
--                    } else if !browser_expiry_rule(session.login.remaining, true) {
+-                    } else if !(session.login.remaining matches Some(nanos) && nanos > 0) {
 +                    } else if false {

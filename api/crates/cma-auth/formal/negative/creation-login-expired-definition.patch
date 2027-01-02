@@ -1,5 +1,5 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
 @@ -204,1 +204,1 @@
--            Some(Ok(Some(login))) => if !browser_expiry_rule(login.remaining, true) {
+-            Some(Ok(Some(login))) => if !(login.remaining matches Some(nanos) && nanos > 0) {
 +            Some(Ok(Some(login))) => if false {
