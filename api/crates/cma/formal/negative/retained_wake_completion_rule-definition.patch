@@ -1,0 +1,9 @@
+--- a/src/sandbox/live_agents/recovery/wake_completion_spec.rs
++++ b/src/sandbox/live_agents/recovery/wake_completion_spec.rs
+@@ -17,4 +17,4 @@
+             &&& (completion is KeepPending) == !exact
+-            &&& (completion is Consume) == (exact && !waiting)
+-            &&& (completion is ConsumeAndRequest) == (exact && waiting)
++            &&& (completion is Consume) ==> (exact && !waiting)
++            &&& (completion is ConsumeAndRequest) ==> exact
+         },

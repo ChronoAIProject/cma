@@ -1,3 +1,6 @@
+#[path = "retained_wake_completion.rs"]
+mod retained_wake_completion;
+
 use maintenance_producer::wake_rule::{connection_retry_wake, elapsed_connection_retry, ConnectionRetryWake};
 use vstd::prelude::*;
 
