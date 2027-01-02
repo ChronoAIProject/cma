@@ -252,6 +252,158 @@ fn access_authority_refuses_changed_lineage_provenance_and_open_fence() {
 }
 
 #[test]
+fn original_open_requires_present_parents_and_current_publication() {
+    use crate::store::agent_tool_open::{matches, matches_options, published};
+
+    let state = snapshot();
+    let open = request(&state);
+    let mut lineage = state.resource.lineage;
+    assert!(matches(&lineage, &open));
+    assert!(matches_options(&lineage, &open));
+    assert!(!published(&lineage, &open));
+
+    lineage
+        .agent
+        .as_mut()
+        .unwrap()
+        .conversation
+        .runtime_generation = Some(1);
+    assert!(published(&lineage, &open));
+    lineage
+        .sandbox
+        .runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(2);
+    assert!(!published(&lineage, &open));
+
+    lineage.worktree = None;
+    assert!(!matches_options(&lineage, &open));
+    assert!(!matches(&lineage, &open));
+    lineage.agent = None;
+    assert!(!matches(&lineage, &open));
+    assert!(!published(&lineage, &open));
+}
+
+#[test]
+fn published_startup_requires_exact_retained_witness_and_preserves_corrupt_data() {
+    use crate::store::agent_tool_open::{verify_published_row, OpenIdentity, OpenPublication};
+    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
+
+    let mut lineage = snapshot().resource.lineage;
+    let tree = lineage.worktree.as_mut().unwrap();
+    tree.status = WorktreeStatus::Ready;
+    let agent = lineage.agent.as_mut().unwrap();
+    let lease = agent.operation_lease().unwrap().clone();
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    let conversation = "original-native";
+    agent.conversation.conversation_id = Some(conversation.into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.work = AgentWorkState::settled(NOW.into());
+    agent.hydrate_operation_lease(None);
+    agent.hydrate_operation_fence(lease.op_fence);
+
+    let runtime = lineage.sandbox.runtime.as_ref().unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: lineage.sandbox.id.to_string(),
+            generation: runtime.provision_generation.unwrap(),
+            home_identity: lineage
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+        },
+        workspace_id: Some(agent.workspace_id.to_string()),
+    };
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete")
+        .to_string();
+    let digest = "4".repeat(64);
+    let proof = AgentStartupReady {
+        agent_id: agent.id.clone(),
+        authority_fence: lease.op_fence,
+        conversation_id: conversation.into(),
+        runtime_generation: 1,
+        worktree_path: tree.path.clone(),
+        worktree_branch: tree.branch.clone(),
+        worktree_base_commit: tree.base_commit.clone(),
+        open_request_sha256: digest.clone(),
+        effect_key: effect.clone(),
+    };
+    let expected = OpenIdentity {
+        effect_id: &effect,
+        request_sha256: &digest,
+        provenance: &provenance,
+        conversation_id: Some(conversation),
+        write_fence: lease.op_fence,
+    };
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    let revision = i64::try_from(agent.revision).unwrap();
+    let mut row = crate::store::agents::agent_document(agent).unwrap();
+    row.insert("op_lease", doc! {"op_fence": fence});
+    let witness = doc! {
+        "operation_id": lease.op_id.clone(),
+        "originating_fence": i64::try_from(lease.originating_fence()).unwrap(),
+        "agent_created_at": &agent.created_at,
+        "open_request_sha256": &digest,
+        "proof": record_bson(&proof).unwrap(),
+        "open_provenance": record_bson(&provenance).unwrap(),
+    };
+    row.insert("startup_ready_receipt", witness);
+    assert_eq!(
+        verify_published_row(&row, &lineage, &expected).unwrap(),
+        Some(OpenPublication::Published)
+    );
+
+    row.insert(
+        "agent_settled_operation",
+        doc! {
+            "operation_id": lease.op_id,
+            "op_fence": fence,
+            "observation_generation": revision + 1,
+        },
+    );
+    assert_eq!(
+        verify_published_row(&row, &lineage, &expected).unwrap(),
+        None
+    );
+    row.remove("agent_settled_operation");
+
+    let mut changed = proof;
+    changed.worktree_base_commit = "foreign".into();
+    row.get_document_mut("startup_ready_receipt")
+        .unwrap()
+        .insert("proof", record_bson(&changed).unwrap());
+    assert_eq!(
+        verify_published_row(&row, &lineage, &expected).unwrap(),
+        None
+    );
+
+    row.get_document_mut("startup_ready_receipt")
+        .unwrap()
+        .insert("proof", "malformed");
+    assert!(matches!(
+        verify_published_row(&row, &lineage, &expected),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    row.insert("op_lease", doc! {"op_fence": fence + 1});
+    assert_eq!(
+        verify_published_row(&row, &lineage, &expected).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn numbered_startup_waits_only_for_pending_credential_delivery() {
     let mut state = snapshot();
     let runtime = RuntimeHandle("access-runtime".into());

@@ -156,6 +156,21 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
     );
     check_changed_identity(&store, lineage, &identity).await;
 
+    let exact_row = row.clone();
+    let dispatch = row
+        .get_document_mut("agent_restart_open_qualification")
+        .unwrap();
+    dispatch.insert("write_fence", fence + 1);
+    save_agent_row(&store, &filter, &row).await;
+    assert_eq!(observe(&store, lineage, &identity).await, None);
+
+    let mut row = exact_row.clone();
+    let finality = row.get_document_mut("agent_restart_finality").unwrap();
+    finality.insert("operation", "startup");
+    save_agent_row(&store, &filter, &row).await;
+    assert_eq!(observe(&store, lineage, &identity).await, None);
+    save_agent_row(&store, &filter, &exact_row).await;
+
     lineage
         .sandbox
         .runtime

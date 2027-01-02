@@ -12,15 +12,23 @@ use cma_core_store::{
     },
     agent_tool_open_admission::{
         tool_open_agent_qualified, tool_open_is_published, tool_open_options_match,
-        tool_open_restart_settled, tool_open_runtime_matches, ObservedOpenRuntime, OpenQualification,
+        tool_open_restart_settled, tool_open_runtime_matches, ObservedOpenRuntime,
+        OpenQualification,
     },
     agent_tool_open_fence::{
         tool_open_live_fence, tool_open_pending_fence, tool_open_settled_fence, OpenLease,
         PendingOpenFence,
     },
     agent_tool_open_identity::{
-        tool_open_published_row, tool_open_read, tool_open_restart_reply, tool_open_settlement,
-        OpenSettlement, RestartOpenReply, ToolOpenRead,
+        tool_open_published_row, tool_open_read, tool_open_restart_reply, OpenSettlement,
+        RestartOpenReply, ToolOpenRead,
+    },
+    operation_rules::tool_open_helpers::{
+        tool_open_decoded, tool_open_lineage, tool_open_parent_pair, tool_open_provenance,
+        tool_open_restart_attachment, tool_open_restart_dispatch, tool_open_restart_witness_tag,
+        tool_open_settled_entry, tool_open_settled_route, tool_open_startup_witness,
+        tool_open_subject, tool_open_witness_fence, OpenRestartAttachment, OpenRestartDispatch,
+        OpenStartupExpected, OpenStartupWitness, SettledOpenRoute,
     },
     restart_ready_custody::RetainedRuntime,
 };
@@ -39,51 +47,55 @@ use layer2_core::resource_access::ResourceLineage;
 use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
-// formal: blocked — Check the original Open before checking its options. | cross-crate call | cma-core-store proves tool_initial_attachment. CMA supplies the original Agent, operation key and lazy option check. | store::agent_access_tools::tests::access_authority_refuses_changed_lineage_provenance_and_open_fence
+// formal: no decision — Carry the original Agent into cma_core_store::operation_rules::tool_open_helpers::tool_open_subject and forward the original attachment and lazy options checks to cma_core_store::agent_tool_attachment_admission::tool_initial_attachment.
 pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
-    let Some(agent) = &lineage.agent else {
-        return false;
-    };
-    tool_initial_attachment(initial_attachment(agent, request), || {
-        matches_options(lineage, request)
+    tool_open_subject(lineage.agent.as_ref(), |agent| {
+        tool_initial_attachment(initial_attachment(agent, request), || {
+            matches_options(lineage, request)
+        })
     })
+    .is_some()
 }
 
-// formal: blocked — Match the digest, original options and requested conversation. | cross-crate call | cma-core-store proves tool_open_options_match. CMA supplies the existing digest validation and lazy runtime options comparison. | store::agent_access_tools::tests::access_authority_refuses_changed_lineage_provenance_and_open_fence
+// formal: no decision — Carry the original Agent and Worktree through cma_core_store::operation_rules::tool_open_helpers::tool_open_parent_pair and pass the exact requested options and comparison to cma_core_store::agent_tool_open_admission::tool_open_options_match.
 pub(super) fn matches_options(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
-    let (Some(agent), Some(tree)) = (&lineage.agent, &lineage.worktree) else {
+    let Some((agent, tree)) =
+        tool_open_parent_pair(lineage.agent.as_ref(), lineage.worktree.as_ref())
+    else {
         return false;
     };
     tool_open_options_match(
         request.has_valid_sha256(),
         &request.options,
         || crate::sandbox::runtime_options(agent, &lineage.sandbox, tree),
-        |requested, observed| requested == &observed,
+        |requested, observed| PartialEq::eq(requested, &observed),
         request.resume_conversation.as_deref(),
         agent.conversation.conversation_id.as_deref(),
     )
 }
 
-// formal: blocked — Require the matching Open and its published generation. | cross-crate call | cma-core-store proves tool_open_is_published. CMA supplies attachment validation and the two retained generation fields. | store::agent_access_tools::tests::mongo_agent_access_tools_require_confirmed_open_and_preserve_worker_takeover
+// formal: no decision — Use cma_core_store::operation_rules::tool_open_helpers::tool_open_subject, then forward the original Open and both generation fields to cma_core_store::agent_tool_open_admission::tool_open_is_published.
 pub(super) fn published(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
-    let Some(agent) = &lineage.agent else {
-        return false;
-    };
-    tool_open_is_published(matches(lineage, request), || {
-        (
-            agent.conversation.runtime_generation,
-            lineage
-                .sandbox
-                .runtime
-                .as_ref()
-                .and_then(|runtime| runtime.provision_generation),
-        )
+    tool_open_subject(lineage.agent.as_ref(), |agent| {
+        tool_open_is_published(matches(lineage, request), || {
+            (
+                agent.conversation.runtime_generation,
+                lineage
+                    .sandbox
+                    .runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.provision_generation),
+            )
+        })
     })
+    .is_some()
 }
 
 // formal: blocked — Read the live start fence only for the original positive request. | cross-crate call | cma-core-store proves tool_live_attachment. CMA supplies the lease and clock observation. | store::agent_access_tools::tests::access_authority_refuses_changed_lineage_provenance_and_open_fence
 pub(super) fn valid_fence(agent: &Agent, request: &AgentOpenRequest, fence: u64) -> bool {
-    tool_live_attachment(initial_attachment(agent, request), fence, || live_start_fence(agent))
+    tool_live_attachment(initial_attachment(agent, request), fence, || {
+        live_start_fence(agent)
+    })
 }
 
 // formal: no decision — Project the original operation incarnation, Agent status and active lease kind.
@@ -217,26 +229,26 @@ pub(in crate::store) fn verify_published_row(
     settled(row, lineage, expected)
 }
 
-// formal: blocked — Qualify the original Agent and current Open evidence. | cross-crate call | cma-core-store proves tool_open_agent_qualified. CMA supplies the Worktree lineage and lazy runtime observation. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
+// formal: no decision — Forward the actual Agent and lineage validation result to cma_core_store::operation_rules::tool_open_helpers and the retained runtime observation to cma_core_store::agent_tool_open_admission::tool_open_agent_qualified.
 fn qualified_agent<'a>(
     lineage: &'a ResourceLineage,
     expected: &OpenIdentity<'_>,
 ) -> Option<&'a Agent> {
-    let agent = lineage.agent.as_ref()?;
-    tool_open_agent_qualified(
-        OpenQualification {
-            lineage_valid: lineage.validate_worktree_agent(agent).is_ok(),
-            stop_requested: agent.requested_stop_reason.is_some(),
-            workspace_status: lineage.workspace.as_ref().map(|workspace| workspace.status),
-            sandbox_status: lineage.sandbox.status,
-            originating_fence: expected.provenance.originating_fence,
-            write_fence: expected.write_fence,
-            effect_id: expected.effect_id.as_bytes(),
-            request_digest: expected.request_sha256.as_bytes(),
-        },
-        || matches_runtime(lineage, expected.provenance),
-    )
-    .then_some(agent)
+    tool_open_subject(lineage.agent.as_ref(), |agent| {
+        tool_open_agent_qualified(
+            OpenQualification {
+                lineage_valid: tool_open_lineage(lineage.validate_worktree_agent(agent)),
+                stop_requested: agent.requested_stop_reason.is_some(),
+                workspace_status: lineage.workspace.as_ref().map(|workspace| workspace.status),
+                sandbox_status: lineage.sandbox.status,
+                originating_fence: expected.provenance.originating_fence,
+                write_fence: expected.write_fence,
+                effect_id: expected.effect_id.as_bytes(),
+                request_digest: expected.request_sha256.as_bytes(),
+            },
+            || matches_runtime(lineage, expected.provenance),
+        )
+    })
 }
 
 // formal: blocked — Match the exact Workspace, runtime binding, boot and Home. | cross-crate call | cma-core-store proves tool_open_runtime_matches. CMA supplies the original binding and lazy Home codec. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
@@ -245,7 +257,10 @@ fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -
     let runtime = &provenance.runtime;
     tool_open_runtime_matches(
         provenance.workspace_id.as_deref(),
-        lineage.workspace.as_ref().map(|workspace| workspace.id.as_str()),
+        lineage
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.id.as_str()),
         RetainedRuntime {
             sandbox: runtime.sandbox_id.as_str(),
             generation: runtime.generation,
@@ -260,7 +275,10 @@ fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -
             })
         },
         || {
-            parent.lifecycle.home.as_ref()
+            parent
+                .lifecycle
+                .home
+                .as_ref()
                 .and_then(|home| home.attachment())
                 .and_then(|attachment| attachment.identity().ok())
         },
@@ -324,7 +342,7 @@ fn pending(
     Ok(qualified.then_some(OpenPublication::Pending))
 }
 
-// formal: blocked — Qualify restart settlement before publishing the Open. | cross-crate call | cma-core-store proves tool_open_restart_settled. CMA decodes the lease, dispatch and finality and reads the separate startup witness. | store::agent_access_tools::tests::numbered_open::tool_open_requires_dispatched_successor_or_completed_receipt
+// formal: no decision — Decode the stored lease and publication witnesses and forward them to cma_core_store::operation_rules::tool_open_helpers. Restart uses cma_core_store::agent_tool_open_admission::tool_open_restart_settled with the original dispatch and finality checks.
 fn settled(
     row: &Document,
     lineage: &ResourceLineage,
@@ -332,43 +350,47 @@ fn settled(
 ) -> Result<Option<OpenPublication>, SandboxStoreError> {
     let agent = lineage.agent.as_ref().expect("qualified lineage");
     let tree = lineage.worktree.as_ref().expect("qualified lineage");
-    if tree.status != WorktreeStatus::Ready
-        || expected.conversation_id.is_none()
-        || agent.conversation.conversation_id.as_deref() != expected.conversation_id
-    {
+    if !tool_open_settled_entry(
+        tree.status,
+        expected.conversation_id,
+        agent.conversation.conversation_id.as_deref(),
+    ) {
         return Ok(None);
     }
-    let Ok(lease) = row.get_document("op_lease") else {
+    let Some(lease) = tool_open_decoded(row.get_document("op_lease")) else {
         return Ok(None);
     };
-    if number(lease, "op_fence") != Some(expected.write_fence) {
+    if !tool_open_witness_fence(expected.write_fence, number(lease, "op_fence")) {
         return Ok(None);
     }
-    let settlement = row.get_document("agent_settled_operation").ok();
-    if lease.get_str("op_kind").ok() == Some("restart_agent") {
-        let Some(settlement) = settlement else {
-            return Ok(None);
-        };
-        let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? else {
-            return Ok(None);
-        };
-        let operation_id = dispatch.operation_id.as_str();
-        let qualified = tool_open_restart_settled(
-            lease.get_str("op_id").ok(),
-            operation_id,
-            expected.write_fence,
-            agent.revision,
-            || settlement_values(settlement),
-            || restart_matches(lineage, expected, &dispatch),
-            || restart_finality(row, expected, agent),
-        )?;
-        return Ok(qualified.then_some(OpenPublication::Published));
+    let settlement = tool_open_decoded(row.get_document("agent_settled_operation"));
+    match tool_open_settled_route(
+        tool_open_decoded(lease.get_str("op_kind")),
+        lease.contains_key("op_id"),
+        lease.contains_key("op_kind"),
+        settlement,
+    ) {
+        SettledOpenRoute::Restart(settlement) => {
+            let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)?
+            else {
+                return Ok(None);
+            };
+            let operation_id = dispatch.operation_id.as_str();
+            let qualified = tool_open_restart_settled(
+                tool_open_decoded(lease.get_str("op_id")),
+                operation_id,
+                expected.write_fence,
+                agent.revision,
+                || settlement_values(settlement),
+                || restart_matches(lineage, expected, &dispatch),
+                || restart_finality(row, expected, agent),
+            )?;
+            return Ok(qualified.then_some(OpenPublication::Published));
+        }
+        SettledOpenRoute::Startup => {}
+        _ => return Ok(None),
     }
-    // Startup clears the active lease fields after writing its own Ready receipt.
-    if lease.contains_key("op_id") || lease.contains_key("op_kind") {
-        return Ok(None);
-    }
-    let Ok(witness) = row.get_document("startup_ready_receipt") else {
+    let Some(witness) = tool_open_decoded(row.get_document("startup_ready_receipt")) else {
         return Ok(None);
     };
     let Some(proof) = field::<AgentStartupReady>(witness, "proof")? else {
@@ -382,42 +404,55 @@ fn settled(
         expected.provenance.originating_fence,
     )
     .supervisor_operation_key("open_agent_complete");
-    let settlement_matches = settlement.is_none_or(|settlement| {
-        tool_open_settlement(
-            settlement_values(settlement),
-            operation_id,
-            expected.write_fence,
-            agent.revision,
-        )
-    });
-    let qualified = !operation_id.is_empty()
-        && settlement_matches
-        && number(witness, "originating_fence") == Some(expected.provenance.originating_fence)
-        && witness.get_str("open_request_sha256").ok() == Some(expected.request_sha256)
-        && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
-        && pinned.as_ref() == Some(expected.provenance)
-        && proof.agent_id == agent.id
-        && proof.effect_key == expected.effect_id
-        && effect.as_str() == expected.effect_id
-        && proof.open_request_sha256 == expected.request_sha256
-        && proof.authority_fence == expected.write_fence
-        && Some(proof.conversation_id.as_str()) == expected.conversation_id
-        && Some(proof.runtime_generation) == agent.conversation.runtime_generation
-        && proof.worktree_path == tree.path
-        && proof.worktree_branch == tree.branch
-        && proof.worktree_base_commit == tree.base_commit;
+    let qualified = tool_open_startup_witness(
+        &OpenStartupExpected {
+            operation: operation_id,
+            revision: agent.revision,
+            created_at: &agent.created_at,
+            originating_fence: expected.provenance.originating_fence,
+            write_fence: expected.write_fence,
+            request_digest: expected.request_sha256,
+            effect_id: expected.effect_id,
+            agent: agent.id.as_str(),
+            conversation: expected.conversation_id,
+            generation: agent.conversation.runtime_generation,
+            path: &tree.path,
+            branch: &tree.branch,
+            base_commit: &tree.base_commit,
+            provenance: expected.provenance,
+        },
+        &OpenStartupWitness {
+            settlement: settlement.map(settlement_values),
+            originating_fence: number(witness, "originating_fence"),
+            request_digest: tool_open_decoded(witness.get_str("open_request_sha256")),
+            created_at: tool_open_decoded(witness.get_str("agent_created_at")),
+            provenance: pinned.as_ref(),
+            agent: proof.agent_id.as_str(),
+            effect_id: &proof.effect_key,
+            derived_effect: effect.as_str(),
+            proof_digest: &proof.open_request_sha256,
+            write_fence: proof.authority_fence,
+            conversation: &proof.conversation_id,
+            generation: proof.runtime_generation,
+            path: &proof.worktree_path,
+            branch: &proof.worktree_branch,
+            base_commit: &proof.worktree_base_commit,
+        },
+        MutationProvenance::eq,
+    );
     Ok(qualified.then_some(OpenPublication::Published))
 }
 
 // formal: no decision — Project the optional existing operation, fence and observation fields.
 fn settlement_values(settlement: &Document) -> OpenSettlement<'_> {
     OpenSettlement {
-        operation: settlement.get_str("operation_id").ok(),
+        operation: tool_open_decoded(settlement.get_str("operation_id")),
         fence: number(settlement, "op_fence"),
         generation: number(settlement, "observation_generation"),
     }
 }
 
+// formal: no decision — Supply the stored dispatch, derived key, provenance and attachment to cma_core_store::operation_rules::tool_open_helpers::tool_open_restart_dispatch, cma_core_store::operation_rules::tool_open_helpers::tool_open_provenance and cma_core_store::operation_rules::tool_open_helpers::tool_open_restart_attachment.
 fn restart_matches(
     lineage: &ResourceLineage,
     expected: &OpenIdentity<'_>,
@@ -431,51 +466,84 @@ fn restart_matches(
         expected.provenance.originating_fence,
     )
     .supervisor_operation_key("restart_agent");
-    Ok(tree.status == WorktreeStatus::Ready
-        && dispatch.write_fence == expected.write_fence
-        && dispatch.provenance == *expected.provenance
-        && dispatch.payload.rt_op_id == expected.effect_id
-        && effect.as_str() == expected.effect_id
-        && dispatch.payload_sha256 == expected.request_sha256
-        && content_digest(&dispatch.payload).map_err(corrupt)? == expected.request_sha256
-        && dispatch.payload.agent.agent_id.as_str() == agent.id.as_str()
-        && Some(dispatch.payload.agent.conversation_id.0.as_ref()) == expected.conversation_id
-        && agent.conversation.conversation_id.as_deref() == expected.conversation_id
-        && dispatch.attachment.operation_id == expected.effect_id
-        && dispatch.attachment.resume_conversation.as_deref() == expected.conversation_id
-        && dispatch.attachment.has_valid_sha256()
-        && dispatch.attachment.options
-            == crate::sandbox::runtime_options(agent, &lineage.sandbox, tree))
+    if !tool_open_restart_dispatch(
+        tree.status,
+        OpenRestartDispatch {
+            fence: expected.write_fence,
+            effect: expected.effect_id,
+            digest: expected.request_sha256,
+        },
+        OpenRestartDispatch {
+            fence: dispatch.write_fence,
+            effect: &dispatch.payload.rt_op_id,
+            digest: &dispatch.payload_sha256,
+        },
+        effect.as_str(),
+    ) || !tool_open_provenance(
+        Some(&dispatch.provenance),
+        expected.provenance,
+        MutationProvenance::eq,
+    ) {
+        return Ok(false);
+    }
+    let digest = content_digest(&dispatch.payload).map_err(corrupt)?;
+    Ok(tool_open_restart_attachment(
+        expected.request_sha256,
+        agent.id.as_str(),
+        expected.conversation_id,
+        expected.effect_id,
+        OpenRestartAttachment {
+            digest: &digest,
+            agent: dispatch.payload.agent.agent_id.as_str(),
+            conversation: Some(dispatch.payload.agent.conversation_id.0.as_ref()),
+            live_conversation: agent.conversation.conversation_id.as_deref(),
+            operation: &dispatch.attachment.operation_id,
+            resume: dispatch.attachment.resume_conversation.as_deref(),
+        },
+    ) && tool_open_options_match(
+        dispatch.attachment.has_valid_sha256(),
+        &dispatch.attachment.options,
+        || crate::sandbox::runtime_options(agent, &lineage.sandbox, tree),
+        |requested, actual| PartialEq::eq(requested, &actual),
+        None,
+        None,
+    ))
 }
 
+// formal: no decision — Decode the retained finality response and forward the stored tag, provenance and reply to cma_core_store::operation_rules::tool_open_helpers::tool_open_restart_witness_tag, cma_core_store::operation_rules::tool_open_helpers::tool_open_provenance and cma_core_store::agent_tool_open_identity::tool_open_restart_reply.
 fn restart_finality(
     row: &Document,
     expected: &OpenIdentity<'_>,
     agent: &Agent,
 ) -> Result<bool, SandboxStoreError> {
-    let Ok(witness) = row.get_document("agent_restart_finality") else {
+    let Some(witness) = tool_open_decoded(row.get_document("agent_restart_finality")) else {
         return Ok(false);
     };
     let Some(reply) = field::<RestartAgentResponse>(witness, "response")? else {
         return Ok(false);
     };
-    Ok(witness.get_str("operation").ok() == Some("restart")
-        && field::<MutationProvenance>(witness, "provenance")?.as_ref()
-            == Some(expected.provenance)
-        && tool_open_restart_reply(
-            RestartOpenReply {
-                fence: reply.authority_fence,
-                effect: &reply.receipt.rt_op_id,
-                agent: reply.receipt.reopened.agent_id.as_str(),
-                conversation: Some(reply.receipt.reopened.conversation_id.0.as_ref()),
-            },
-            RestartOpenReply {
-                fence: expected.write_fence,
-                effect: expected.effect_id,
-                agent: agent.id.as_str(),
-                conversation: expected.conversation_id,
-            },
-        ))
+    Ok(
+        tool_open_restart_witness_tag(tool_open_decoded(witness.get_str("operation")))
+            && tool_open_provenance(
+                field::<MutationProvenance>(witness, "provenance")?.as_ref(),
+                expected.provenance,
+                MutationProvenance::eq,
+            )
+            && tool_open_restart_reply(
+                RestartOpenReply {
+                    fence: reply.authority_fence,
+                    effect: &reply.receipt.rt_op_id,
+                    agent: reply.receipt.reopened.agent_id.as_str(),
+                    conversation: Some(reply.receipt.reopened.conversation_id.0.as_ref()),
+                },
+                RestartOpenReply {
+                    fence: expected.write_fence,
+                    effect: expected.effect_id,
+                    agent: agent.id.as_str(),
+                    conversation: expected.conversation_id,
+                },
+            ),
+    )
 }
 
 fn field<T: DeserializeOwned>(
