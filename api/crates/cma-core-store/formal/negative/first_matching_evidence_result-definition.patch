@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_reads_spec.rs
++++ b/src/retirement_evidence_reads_spec.rs
+@@ -17,3 +17,3 @@
+         Ok(Some(index)) => (index as int) < rows.len()
+-            && all_evidence_missed(rows, matches_row, index as int)
++            && (index as int) <= rows.len()
+             && matches_row.ensures((&rows[index as int],), Ok(true)),

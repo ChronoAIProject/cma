@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_reads_spec.rs
++++ b/src/retirement_evidence_reads_spec.rs
+@@ -41,3 +41,3 @@
+         Some(value) if value >= 0 => result == Ok(Some(value as u64)),
+-        Some(_) => result == Err(invalid),
++        Some(_) => result is Err,
+         None => result == Ok(None),

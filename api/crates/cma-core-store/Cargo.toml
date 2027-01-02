@@ -9489,3 +9489,14 @@ items = [
     "stored_value::rules::readable",
     "stored_value::rules::stored_value",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the first exact retained evidence and preserve the qualified read and start refusals."
+items = [
+    "retirement_evidence_reads",
+    "retirement_evidence_reads::first_matching_evidence",
+    "retirement_evidence_reads::retirement_child_fence_number",
+    "retirement_evidence_reads::retirement_cleanup_start",
+    "retirement_evidence_reads::retirement_pool_claim_adoption",
+]

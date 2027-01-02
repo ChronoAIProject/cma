@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_reads_spec.rs
++++ b/src/retirement_evidence_reads_spec.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    result <==> (observed matches Some(evidence) && evidence@ == adopted@)
++    result ==> (observed is Some)
+ }

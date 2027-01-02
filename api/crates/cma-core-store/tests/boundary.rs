@@ -1496,6 +1496,8 @@ mod retained_revive_agents;
 
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+#[path = "boundary/retirement_evidence_reads.rs"]
+mod retirement_evidence_reads;
 
 #[path = "boundary/retirement_parent_custody.rs"]
 mod retirement_parent_custody;

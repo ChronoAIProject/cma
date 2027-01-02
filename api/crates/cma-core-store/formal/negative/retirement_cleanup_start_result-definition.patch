@@ -1,0 +1,7 @@
+--- a/src/retirement_evidence_reads_spec.rs
++++ b/src/retirement_evidence_reads_spec.rs
+@@ -31,3 +31,3 @@
+         Err((transient, error)) if transient && has_retry => result == Ok(None),
+-        Err((_, error)) => result == Err(error),
++        Err((_, _)) => result is Err,
+     }

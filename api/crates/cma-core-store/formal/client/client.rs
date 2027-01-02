@@ -1077,6 +1077,7 @@ mod home_backup_retention_client;
 mod retained_revive_agents_client;
 
 mod retirement_prefetch_client;
+mod retirement_evidence_reads_client;
 
 mod folded_claim_client;
 
