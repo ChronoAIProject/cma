@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -119,3 +119,3 @@
+ ) -> bool {
+-    sandbox == original
++    sandbox == sandbox
+         && matches!(change, Some((from, SandboxStatus::Retiring)) if from == predecessor)

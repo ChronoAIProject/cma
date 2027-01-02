@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -52,3 +52,3 @@
+         {
+-            if has_seal {
++            if !has_seal {
+                 OperatorSealRoute::ReadSeal(lease)

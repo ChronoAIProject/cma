@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -52,3 +52,3 @@
+         let transition = change matches Some((from, to)) && from == predecessor && to is Retiring;
+-        matches == (sandbox@ == original@ && transition)
++        (matches == (sandbox@ == original@ && transition)) || (matches && transition)
+     }

@@ -4211,6 +4211,47 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify the original admitted operator retirement before sealing its stored effects."
+items = [
+    "sandbox_storage::retirement_operator",
+    "sandbox_storage::retirement_operator::operator_retirement_read",
+    "sandbox_storage::retirement_operator::operator_seal_route",
+    "sandbox_storage::retirement_operator::operator_unsealed_admission",
+    "sandbox_storage::retirement_operator::operator_admitted_at",
+    "sandbox_storage::retirement_operator::operator_rebuilt_lease_matches",
+    "sandbox_storage::retirement_operator::operator_admission_event_matches",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead::Missing",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead::Found",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead::Found::0",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead::Failed",
+    "sandbox_storage::retirement_operator::OperatorRetirementRead::Failed::0",
+    "sandbox_storage::retirement_operator::OperatorSealRoute",
+    "sandbox_storage::retirement_operator::OperatorSealRoute::Conflict",
+    "sandbox_storage::retirement_operator::OperatorSealRoute::ReadSeal",
+    "sandbox_storage::retirement_operator::OperatorSealRoute::ReadSeal::0",
+    "sandbox_storage::retirement_operator::OperatorSealRoute::Recover",
+    "sandbox_storage::retirement_operator::OperatorSealRoute::Recover::0",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::status",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::predecessor_revision",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::current_revision",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::original_operation",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::admission_operation",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::lease_operation",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::admission_fence",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::lease_fence",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::has_expected_debts",
+    "sandbox_storage::retirement_operator::OperatorAdmissionEvidence::has_no_effect_proofs",
+    "sandbox_storage::retirement_operator::OperatorRebuiltLease",
+    "sandbox_storage::retirement_operator::OperatorRebuiltLease::Refused",
+    "sandbox_storage::retirement_operator::OperatorRebuiltLease::Replay",
+    "sandbox_storage::retirement_operator::OperatorRebuiltLease::Seal",
+    "sandbox_storage::retirement_operator::OperatorRebuiltLease::Seal::exact",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Match a migrated retirement debt to an exact original key and fence."
 items = [
     "sandbox_storage::retirement_prefetch::matches_migrated_debt",

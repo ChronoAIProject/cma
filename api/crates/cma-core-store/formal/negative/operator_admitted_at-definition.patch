@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator_spec.rs
++++ b/src/sandbox_storage/retirement_operator_spec.rs
+@@ -40,3 +40,3 @@
+         &&& ((at is None) <==> (difference < i64::MIN as int || difference > i64::MAX as int))
+-        &&& (at matches Some(accepted) ==> accepted as int == difference)
++        &&& (at matches Some(accepted) ==> (accepted as int == difference || accepted as int == deadline as int + budget as int))
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -92,3 +92,3 @@
+ pub fn operator_admitted_at(deadline: i64, budget: i64) -> Option<i64> {
+-    deadline.checked_sub(budget)
++    deadline.checked_add(budget)
+ }

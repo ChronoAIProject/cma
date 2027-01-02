@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_operator.rs
++++ b/src/sandbox_storage/retirement_operator.rs
+@@ -106,3 +106,3 @@
+     match rebuilt {
+-        OperatorRebuiltLease::Seal { exact } => exact,
++        OperatorRebuiltLease::Seal { .. } => true,
+         _ => false,
