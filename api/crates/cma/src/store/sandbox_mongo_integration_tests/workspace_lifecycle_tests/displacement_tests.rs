@@ -671,6 +671,26 @@ async fn runtime_loss_fixture(
         ));
     };
     assert_waits().await;
+    let stored_permit = mongodb::bson::serialize_to_document(&permit).unwrap();
+    let filter = doc! {"_id": reviving.id.as_str()};
+    // Simulate a permit reserved by a Manager that predates Workspace stop recording.
+    store.sandboxes.update_one(
+        filter.clone(),
+        doc! {"$set": {"op_runtime_transition_permit": stored_permit}},
+    ).await.unwrap();
+    assert!(matches!(
+        store.retained_transition_permit(&ctx, &reviving, None).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert_waits().await;
+    assert!(matches!(
+        store.read_revive_resume_replay(&ctx).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    store.sandboxes.update_one(
+        filter,
+        doc! {"$unset": {"op_runtime_transition_permit": ""}},
+    ).await.unwrap();
     let damaged_stop = store
         .workspaces
         .update_one(
@@ -723,8 +743,13 @@ async fn runtime_loss_fixture(
             .retained_runtime_loss_resume_permit(&ctx, &reviving, &permit, &stopped, &captured)
             .await
             .unwrap(),
-        Confirmed::Applied(Some(permit))
+        Confirmed::Applied(Some(permit.clone()))
     );
+    assert_eq!(
+        store.retained_transition_permit(&ctx, &reviving, None).await.unwrap(),
+        Confirmed::Replayed(Some(permit.clone()))
+    );
+    assert_eq!(store.read_revive_resume_replay(&ctx).await.unwrap(), Some(permit));
     let row = store
         .workspaces
         .find_one(doc! {"_id": workspace.as_str()})

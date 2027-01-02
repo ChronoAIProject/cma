@@ -44,15 +44,21 @@ impl MongoSandboxStore {
         let source = sandbox
             .retained_runtime_binding()
             .ok_or(SandboxStoreError::Conflict)?;
-        read_forward_permit(
+        let permit = read_forward_permit(
             ctx,
             &sandbox,
             source,
             &row,
             layer3_adapter::RuntimeTransitionAction::Resume,
             "revive.resume",
-        )
-        .map(Some)
+        )?;
+        if dispatch_open(ctx.lease.phase) && sandbox.is_runtime_loss_revive(&ctx.lease) {
+            return match self.retained_transition_permit(ctx, &sandbox, None).await? {
+                Confirmed::Replayed(Some(current)) if current == permit => Ok(Some(current)),
+                _ => Err(SandboxStoreError::Conflict),
+            };
+        }
+        Ok(Some(permit))
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
@@ -253,7 +259,25 @@ impl MongoSandboxStore {
             match stored_permit_use(purpose, stored.as_ref(), proposed, |current, next| {
                 current == next
             }) {
-                StoredPermitUse::Replay => return Ok(Confirmed::Replayed(stored)),
+                StoredPermitUse::Replay => {
+                    if let Some(permit) = &stored {
+                        // The rollback uses the original permit to prevent an effect.
+                        // A forward Resume must also have the original physical stop.
+                        if dispatch_open(ctx.lease.phase)
+                            && permit.action == RuntimeTransitionAction::Resume
+                            && expected.is_runtime_loss_revive(&ctx.lease)
+                            && crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
+                                self, &mut session, expected,
+                                Some((&ctx.lease, permit, row.get(WORKSPACE_RUNTIME_STOP))),
+                            ).await?
+                        {
+                            return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
+                                "Workspace predecessor observation is pending".into(),
+                            )));
+                        }
+                    }
+                    return Ok(Confirmed::Replayed(stored));
+                }
                 StoredPermitUse::Reserve => {}
                 StoredPermitUse::Replace => {
                     predicate.insert(field, stored_value.cloned());
@@ -273,7 +297,7 @@ impl MongoSandboxStore {
             if decision == WorkspaceResumeStop::ObservePins {
                 let pinned =
                     crate::store::work_publication::workspace::displacement::needs_runtime_loss_evidence(
-                        self, &mut session, expected,
+                        self, &mut session, expected, None,
                     ).await?;
                 decision = resume_workspace_stop(resume, runtime_loss, has_evidence, Some(pinned));
             }
