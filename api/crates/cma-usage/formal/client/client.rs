@@ -42,9 +42,9 @@ pub fn check_spend_total() {
 }
 
 pub fn check_period() {
-    let actual = period(Some(7), Some(7));
+    let actual = cma_platform::rules::period(Some(7), Some(7));
     assert(actual.is_none());
-    let other = period(Some(7), Some(8));
+    let other = cma_platform::rules::period(Some(7), Some(8));
     assert(other == Some((7, 8)));
 }
 
