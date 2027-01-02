@@ -1,6 +1,8 @@
 use cma_operation_runner::fenced_timeout::retire_sandbox_rules::{
     retirement_action, retirement_cursor, retirement_finality_action, retirement_home_fields,
     retirement_home_plan, retirement_home_write, retirement_home_commit, retirement_progress,
+    retirement_home_cleanup_answers, retirement_home_write_result, retirement_home_commit_answers,
+    retirement_home_commit_result, RetirementHomeWrite,
     retirement_publication_source, retirement_readback_matches, retirement_seal_action,
     retirement_sweep_gate, retirement_terminal_action, retirement_write, RetireSandboxTarget,
     RetirementAction, RetirementCleanupWrite, RetirementNativeHome, RetirementCursor, RetirementFence, RetirementFinality,
@@ -281,6 +283,107 @@ pub fn check_retirement_home_commit() {
     );
     let ghost exact = original == Err(41) && apply == Err(27) && postimage == Err(41) && valid == Ok(5);
     assert(exact); // checks retirement_home_commit_result with retire_sandbox_client::check_retirement_home_commit in fenced_timeout::retire_sandbox::retirement_home_validates_preimage_then_exact_postimage
+}
+
+pub proof fn retirement_home_write_has_one_answer<
+    'a, R, C, A, K, E, F: FnOnce(A) -> Result<K, E>,
+>(
+    native: &Option<RetirementNativeHome<'a, R, C>>,
+    released: bool,
+    receipt: &Option<(A, bool)>,
+    build: F,
+    first: &Result<RetirementHomeWrite<'a, R, C, K>, E>,
+    second: &Result<RetirementHomeWrite<'a, R, C, K>, E>,
+)
+    requires
+        retirement_home_cleanup_answers(native, released, receipt, build),
+        retirement_home_write_result(native, released, receipt, build, first),
+        retirement_home_write_result(native, released, receipt, build, second),
+    ensures
+        first == second,
+{
+    match (native, released, receipt) {
+        (Some(original), false, Some((attachment, true))) if !original.cleanup_present => {
+            let answer = |output: &Result<RetirementHomeWrite<'a, R, C, K>, E>|
+                match output {
+                    Err(error) => Err(*error),
+                    Ok(out) => Ok(out.native->Some_0.cleanup->Attachment_0),
+                };
+            assert(build.ensures((*attachment,), answer(first)));
+            assert(build.ensures((*attachment,), answer(second)));
+            assert(answer(first) == answer(second));
+        }
+        _ => {}
+    }
+}
+
+proof fn retirement_home_commit_witness<
+    H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
+>(
+    home: &H,
+    validate: V,
+    apply: A,
+    output: &Result<H, E>,
+) -> (observed: Result<H, E>)
+    requires
+        retirement_home_commit_answers(home, validate, apply),
+        retirement_home_commit_result(home, validate, apply, output),
+        validate.ensures((home,), Ok(())),
+    ensures
+        apply.ensures((*home,), observed),
+        match observed {
+            Err(error) => *output == Err(error),
+            Ok(next) => match output {
+                Ok(exact) => *exact == next && validate.ensures((&next,), Ok(())),
+                Err(error) => validate.ensures((&next,), Err(*error)),
+            },
+        },
+{
+    match output {
+        Ok(next) => Ok(*next),
+        Err(error) => {
+            assert(!validate.ensures((home,), Err(*error)));
+            if apply.ensures((*home,), Err(*error)) {
+                Err(*error)
+            } else {
+                let next = choose|next: H| #[trigger] apply.ensures((*home,), Ok(next))
+                    && validate.ensures((&next,), Err(*error));
+                Ok(next)
+            }
+        },
+    }
+}
+
+pub proof fn retirement_home_commit_has_one_answer<
+    H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
+>(
+    home: &H,
+    validate: V,
+    apply: A,
+    first: &Result<H, E>,
+    second: &Result<H, E>,
+)
+    requires
+        retirement_home_commit_answers(home, validate, apply),
+        retirement_home_commit_result(home, validate, apply, first),
+        retirement_home_commit_result(home, validate, apply, second),
+    ensures
+        first == second,
+{
+    if validate.ensures((home,), Ok(())) {
+        let left = retirement_home_commit_witness(home, validate, apply, first);
+        let right = retirement_home_commit_witness(home, validate, apply, second);
+        assert(left == right);
+        if let Ok(next) = left {
+            let validation = |output: &Result<H, E>| match output {
+                Ok(_) => Ok(()),
+                Err(error) => Err(*error),
+            };
+            assert(validate.ensures((&next,), validation(first)));
+            assert(validate.ensures((&next,), validation(second)));
+            assert(validation(first) == validation(second));
+        }
+    }
 }
 
 }
