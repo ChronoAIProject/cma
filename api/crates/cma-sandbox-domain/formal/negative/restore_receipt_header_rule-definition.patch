@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -37,3 +37,3 @@
+     digest_rule(inventory.spec_bytes()) && restore_identifier_rule(home)
+-        && generation > 0 && restored_to is Some && completed_at is Some
++        && generation == 0 && restored_to is Some && completed_at is Some
+ }

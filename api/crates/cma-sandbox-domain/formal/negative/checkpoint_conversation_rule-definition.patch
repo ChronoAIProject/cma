@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -45,3 +45,3 @@
+         && conversation.spec_bytes().len() <= 512 && digest_rule(archive.spec_bytes())
+-        && (previous_order is None || previous_order matches Some(Ordering::Less))
++        && (previous_order is None || previous_order matches Some(Ordering::Less | Ordering::Equal))
+         && new_conversation

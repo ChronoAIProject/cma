@@ -9,6 +9,8 @@ use cma_sandbox_domain::home_recovery::{
     claim_is_retained, native_claim_source, received_home_claim,
     ReceivedHomeClaim,
 };
+use cma_sandbox_domain::retained_home_validation::attachment_evidence;
+use layer3_adapter::agent_sandbox::retained_native_request_matches;
 use layer3_adapter::{
     agent_sandbox::{
         retained_native_claim_fields, retained_native_cleanup_observation,
@@ -267,6 +269,7 @@ mod tests {
             },
         )
         .unwrap();
+        assert_eq!(home.attachment(), None);
         let receipt = HomeVolumeReceipt {
             native_authority: None,
             volume_id: home.request.volume_id.clone(),
@@ -279,6 +282,9 @@ mod tests {
         let mut reopened: SandboxHome = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(reopened, home);
         reopened.bind(receipt.clone()).unwrap();
+        let attached = reopened.attachment().unwrap();
+        assert_eq!(attached.request, reopened.request);
+        assert_eq!(attached.receipt, receipt);
         let mut replacement = receipt.clone();
         replacement.storage_generation = "reused-name".into();
         assert!(reopened.bind(replacement).is_err());

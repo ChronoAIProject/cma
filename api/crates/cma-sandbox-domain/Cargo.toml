@@ -1499,3 +1499,50 @@ items = [
     "bootstrap_inputs::provisioning_execution_valid",
     "bootstrap_inputs::home_attachment_receipt",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained checkpoint, archive and rotation accounting evidence."
+items = [
+    "retained_checkpoint_validation",
+    "retained_checkpoint_validation::checkpoint_history_presence",
+    "retained_checkpoint_validation::checkpoint_history_epoch",
+    "retained_checkpoint_validation::rotation_accounting_valid",
+    "retained_checkpoint_validation::retirement_archive_digests",
+    "retained_checkpoint_validation::retirement_archive_header",
+    "retained_checkpoint_validation::retirement_archive_phase",
+    "retained_checkpoint_validation::checkpoint_record_valid",
+    "retained_checkpoint_validation::checkpoint_conversation_valid",
+    "retained_checkpoint_validation::checkpoint_manifest_matches",
+    "retained_checkpoint_validation::checkpoint_framed_length",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Home attachment and restore evidence."
+items = [
+    "retained_home_validation",
+    "retained_home_validation::attachment_evidence",
+    "retained_home_validation::restore_identifier",
+    "retained_home_validation::restore_record_valid",
+    "retained_home_validation::restore_receipt_header",
+    "retained_home_validation::restore_roster_valid",
+    "retained_home_validation::restore_coverage_disjoint",
+    "retained_home_validation::superseded_home_header",
+    "retained_home_validation::superseded_home_authority",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained background snapshot, work lease, job view and publication evidence."
+items = [
+    "background_checkpoint_validation",
+    "background_checkpoint_validation::background_capture_owner",
+    "background_checkpoint_validation::background_capture_work",
+    "background_checkpoint_validation::background_capture_generation",
+    "background_checkpoint_validation::background_capture_flags",
+    "background_checkpoint_validation::background_capture_view",
+    "background_checkpoint_validation::background_capture_upload",
+    "background_checkpoint_validation::background_capture_publication",
+    "background_checkpoint_validation::background_export_inputs",
+]

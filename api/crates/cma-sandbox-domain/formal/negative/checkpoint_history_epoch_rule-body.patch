@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -25,3 +25,3 @@
+ pub fn checkpoint_history_epoch(latest: Option<u64>, previous: u64) -> bool {
+-    matches!(latest, Some(epoch) if epoch > previous)
++    matches!(latest, Some(epoch) if epoch >= previous)
+ }

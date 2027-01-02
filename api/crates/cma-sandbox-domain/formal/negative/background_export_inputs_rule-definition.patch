@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -50,3 +50,3 @@
+     &&& (read is Some) == (snapshot is Some && generation is Some)
+-    &&& read is Some ==> read->0 == (snapshot->0, generation->0)
++    &&& read is Some ==> read->0 == (snapshot->0, 0u64)
+ }

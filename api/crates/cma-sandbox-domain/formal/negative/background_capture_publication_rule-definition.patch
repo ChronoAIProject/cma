@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn background_capture_publication_rule(published: bool, uploaded: bool) -> bool {
+-    published ==> uploaded
++    uploaded
+ }

@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn checkpoint_history_presence_rule(latest: bool, previous: bool) -> bool {
+-    previous ==> latest
++    latest
+ }

@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn restore_roster_rule(values: Seq<&str>) -> bool {
+-    restore_roster_prefix(values, values.len() as int)
++    restore_roster_prefix(values, values.len() as int) && values.len() == 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -194,3 +194,3 @@
+                 };
+-                !scope_matches || reference != old.1 || generation != old.2
++                !scope_matches || reference != old.1
+             }

@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    home@ == sandbox@ && epoch <= high_water && capture@ == expected@
++    home@ == sandbox@ && epoch < high_water && capture@ == expected@
+ }

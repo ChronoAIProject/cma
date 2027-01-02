@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation.rs
++++ b/src/background_checkpoint_validation.rs
+@@ -49,3 +49,3 @@
+     match generation {
+-        Some(value) if value > 0 => Some(value),
++        Some(value) if value > 1 => Some(value),
+         _ => None,

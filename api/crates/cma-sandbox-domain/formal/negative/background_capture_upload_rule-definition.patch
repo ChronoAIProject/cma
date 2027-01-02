@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn background_capture_upload_rule(job_ready: Option<bool>) -> bool {
+-    job_ready matches Some(ready) && ready
++    job_ready is Some
+ }

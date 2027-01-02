@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation_spec.rs
++++ b/src/retained_home_validation_spec.rs
+@@ -30,3 +30,3 @@
+         && digest_rule(key.spec_bytes()) && requested_at is Some && observed_at is Some
+-        && optional_restore_identifier(observed) && optional_restore_identifier(attested)
++        && optional_restore_identifier(attested)
+ }

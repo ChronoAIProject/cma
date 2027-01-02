@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation.rs
++++ b/src/retained_checkpoint_validation.rs
+@@ -61,3 +61,3 @@
+     matches!(status, SandboxStatus::Retiring)
+-        || (matches!(status, SandboxStatus::Retired) && verified)
++        || (matches!(status, SandboxStatus::Retired))
+ }

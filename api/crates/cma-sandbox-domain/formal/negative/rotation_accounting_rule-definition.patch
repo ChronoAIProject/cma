@@ -1,0 +1,7 @@
+--- a/src/retained_checkpoint_validation_spec.rs
++++ b/src/retained_checkpoint_validation_spec.rs
+@@ -15,3 +15,3 @@
+     (rotations == 0 && timestamp is None)
+-        || (rotations > 0 && timestamp matches Some(Some(_)))
++        || (timestamp matches Some(Some(_)))
+ }

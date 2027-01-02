@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_validation_spec.rs
++++ b/src/background_checkpoint_validation_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn background_capture_flags_rule(published: bool, cancelled: bool) -> bool {
+-    !(published && cancelled)
++    !(published || cancelled)
+ }

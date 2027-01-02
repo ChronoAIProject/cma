@@ -1,0 +1,7 @@
+--- a/src/retained_home_validation.rs
++++ b/src/retained_home_validation.rs
+@@ -171,3 +171,3 @@
+         && generation != 0
+-        && generation <= high_water
++        && generation < high_water
+         && superseded_at.is_some()

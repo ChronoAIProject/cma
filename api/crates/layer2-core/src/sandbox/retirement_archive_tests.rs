@@ -78,3 +78,43 @@ fn legacy_records_remain_unchanged_and_future_gate_versions_fail_closed() {
     raw["lifecycle"]["retirement_archive"]["unknown_release_authority"] = serde_json::json!(true);
     assert!(serde_json::from_value::<Sandbox>(raw).is_err());
 }
+
+#[test]
+fn archive_validation_rejects_noncanonical_uuid_and_each_invalid_receipt_digest() {
+    let original = held();
+    let valid = original.lifecycle.retirement_archive.as_ref().unwrap();
+    let invalid = SandboxModelError::invalid_value(
+        "permanent retirement archive requirement is invalid or held",
+    );
+
+    for operation_id in [
+        "garbage",
+        "00000000-0000-0000-0000-000000000000",
+        "DE98646F-1234-4234-8234-0123456789AB",
+    ] {
+        let mut gate = valid.clone();
+        gate.operation_id = operation_id.into();
+        assert_eq!(gate.validate(), Err(invalid.clone()));
+    }
+
+    let verified = RetirementArchiveReceipt {
+        manifest_sha256: "d".repeat(64),
+        custody_sha256: "e".repeat(64),
+        verification_sha256: "f".repeat(64),
+    };
+    let mut gate = valid.clone();
+    gate.verified = Some(verified.clone());
+    assert_eq!(gate.validate(), Ok(()));
+
+    let mut wrong_manifest = verified.clone();
+    wrong_manifest.manifest_sha256 = "D".repeat(64);
+    let mut wrong_custody = verified.clone();
+    wrong_custody.custody_sha256 = "0".repeat(63);
+    let mut wrong_verification = verified;
+    wrong_verification.verification_sha256 = "g".repeat(64);
+
+    for receipt in [wrong_manifest, wrong_custody, wrong_verification] {
+        gate.verified = Some(receipt);
+        assert_eq!(gate.validate(), Err(invalid.clone()));
+    }
+}
