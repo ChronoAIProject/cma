@@ -63,6 +63,7 @@ impl<S: CapacityRecoveryStore, R: CapacityRecoveryRuntime> CapacityRecoveryServi
         self.store.admit(caller, snapshot, work, next_agent).await
     }
 
+    // formal: blocked — Re-read the activation after native attachment. | Store and native receiver calls | capacity_activation_readback_rule requires exact equality for AlreadyActivated. Reattached may use verified control, then checks the fresh confirmation before acknowledging. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress
     async fn activate_completed(
         &self,
         caller: &Caller,
@@ -73,7 +74,9 @@ impl<S: CapacityRecoveryStore, R: CapacityRecoveryRuntime> CapacityRecoveryServi
         // Re-read authority, parents and the immutable result after native IO.
         let current = self.store.activation(caller, completed).await?;
         match attached {
-            CompletedAttachment::AlreadyActivated if current == activation => Ok(()),
+            CompletedAttachment::AlreadyActivated if activation.accepts_readback(&current, false) => {
+                Ok(())
+            }
             CompletedAttachment::AlreadyActivated => Err(RecoveryError::Conflict),
             CompletedAttachment::Reattached {
                 attachment,
