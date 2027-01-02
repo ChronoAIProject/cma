@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication.rs
+@@ -41,3 +41,2 @@
+         }
+-        && home_equal
+         && expected.runtime_high_water == observed.runtime_high_water

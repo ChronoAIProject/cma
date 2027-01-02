@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    allowed <==> (expected.owner@, expected.status, expected.credential_generation, expected.runtime_high_water)
++    allowed ==> (expected.owner@, expected.status, expected.credential_generation, expected.runtime_high_water)
+         == (observed.owner@, observed.status, observed.credential_generation, observed.runtime_high_water)

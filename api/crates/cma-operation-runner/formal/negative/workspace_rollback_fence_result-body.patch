@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication.rs
+@@ -89,3 +89,3 @@
+         rollback_phase: "fencing_rollback",
+-        deadline_comparison: "$lte",
++        deadline_comparison: "$lt",
+     })
