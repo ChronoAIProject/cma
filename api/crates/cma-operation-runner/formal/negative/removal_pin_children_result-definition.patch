@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_rules_spec.rs
 +++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
-@@ -100,1 +100,1 @@
+@@ -94,1 +94,1 @@
 -    result <==> terminal && crate::removal::same_victim_ids(admitted@, observed@)
 +    result ==> terminal && crate::removal::same_victim_ids(admitted@, observed@)

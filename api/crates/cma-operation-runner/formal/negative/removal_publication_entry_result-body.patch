@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -608,1 +607,0 @@
+-        && !removal_fence_expired(lease.phase, now_ms, lease.deadline_ms)
