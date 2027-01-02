@@ -233,6 +233,113 @@ pub fn record_orphan_identity(
     true
 }
 
+/// Rule — Check size, then the optional continuation, then each observation before its identity.
+/// Return the first refusal or the complete set of identities in the page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires hash_set_inv(&progress.tokens), hash_set_inv(&progress.identities),
+        orphan_page_observation_answers(entries, observe),
+    ensures orphan_page_rule(progress, entries, next, observe, refusals, result),
+))]
+pub fn validate_orphan_page<'a, Row, Error, Observe>(
+    progress: &ScanProgress,
+    entries: &'a [Row],
+    next: Option<&String>,
+    observe: Observe,
+    refusals: (Error, Error, Error),
+) -> Result<HashMap<String, ()>, Error>
+where
+    Observe: Fn(&'a Row) -> Result<String, Error>,
+{
+    if !page_size_allowed(entries.len()) {
+        return Err(refusals.0);
+    }
+    if let Some(token) = next {
+        if !continuation_allowed(&progress.tokens, token) {
+            return Err(refusals.1);
+        }
+    }
+
+    let mut identities = scan_empty_page();
+    let mut index = 0;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost replies = orphan_page_observations(entries, observe);
+        let ghost prior = progress.identities.deep_view();
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(orphan_page_prefix_keys(replies, 0) =~= Set::<Seq<char>>::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= entries.len(), entries.len() <= 20,
+            hash_set_inv(&progress.identities), hash_map_inv(&identities),
+            next matches Some(token) ==> token_rule(progress.tokens.deep_view(), token@, true),
+            orphan_page_observation_answers(entries, observe),
+            replies == orphan_page_observations(entries, observe),
+            replies.len() == entries.len(),
+            prior == progress.identities.deep_view(),
+            orphan_page_prefix_clear(replies, prior, index as int),
+            identities.deep_view().dom() =~= orphan_page_prefix_keys(replies, index as int),
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        let row = &entries[index];
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(row == &entries@[index as int]);
+            assert(call_requires(observe, (row,)));
+        }
+        let answer = observe(row);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(call_ensures(observe, (row,), answer));
+            assert(call_ensures(observe, (row,), replies[index as int]));
+            assert(replies[index as int] == answer);
+        }
+        let id = match answer {
+            Ok(id) => id,
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(orphan_page_refusal_at(replies, prior, index as int, refusals.2)
+                        == Some(error));
+                    assert(exists |first: int| 0 <= first < entries@.len()
+                        && orphan_page_prefix_clear(replies, prior, first)
+                        && #[trigger] orphan_page_refusal_at(replies, prior, first, refusals.2)
+                            == Some(error));
+                }
+                return Err(error);
+            }
+        };
+        if !record_orphan_identity(&progress.identities, &mut identities, &id) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(orphan_page_refusal_at(replies, prior, index as int, refusals.2)
+                    == Some(refusals.2));
+                assert(exists |first: int| 0 <= first < entries@.len()
+                    && orphan_page_prefix_clear(replies, prior, first)
+                    && #[trigger] orphan_page_refusal_at(replies, prior, first, refusals.2)
+                        == Some(refusals.2));
+            }
+            return Err(refusals.2);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let i = index as int;
+            assert(orphan_page_prefix_keys(replies, i + 1) =~=
+                orphan_page_prefix_keys(replies, i).insert(id@));
+            assert forall |j: int| 0 <= j < i + 1 implies
+                #[trigger] orphan_page_id_available(replies, prior, j) by {
+                if j < i {
+                    assert(orphan_page_id_available(replies, prior, j));
+                }
+            }
+        }
+        index += 1;
+    }
+    Ok(identities)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CatalogGrantActions {
     pub first: &'static str,

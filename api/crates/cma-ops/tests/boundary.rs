@@ -185,6 +185,77 @@ async fn orphan_page_checks_precede_every_catalog_write() {
 }
 
 #[tokio::test]
+async fn orphan_page_returns_the_first_refusal_and_remembers_every_accepted_identity() {
+    let bad_time = "2026-11-17T00:00:00Z".to_owned();
+    let mut oversized = page(&["duplicate"; 21], Some("\n"));
+    oversized.entries[0].creation_time = Some(bad_time.clone());
+    let mut invalid_token = page(&["duplicate", "duplicate"], Some("\n"));
+    invalid_token.entries[0].creation_time = Some(bad_time.clone());
+
+    let mut invalid_before_duplicate = page(&["new", "known-tail", "new"], None);
+    invalid_before_duplicate.entries[1].creation_time = Some(bad_time.clone());
+    let mut duplicate_before_invalid = page(&["known-head", "later"], None);
+    duplicate_before_invalid.entries[1].creation_time = Some(bad_time);
+
+    let ports = Arc::new(ScanPorts {
+        listings: Mutex::new(
+            [
+                Ok(oversized),
+                Ok(invalid_token),
+                Ok(page(&["known-head", "known-tail"], Some("first-cursor"))),
+                Ok(invalid_before_duplicate),
+                Ok(page(&["known-head", "known-tail"], Some("second-cursor"))),
+                Ok(duplicate_before_invalid),
+                Ok(page(&["known-head", "known-tail"], Some("third-cursor"))),
+                Ok(page(&["known-tail"], None)),
+            ]
+            .into(),
+        ),
+        calls: Mutex::new(vec![]),
+        refuse_once: Mutex::new(None),
+    });
+    let mut scanner = OrphanScanner::new(OrphanSources {
+        inventory: ports.clone(),
+        catalog: ports.clone(),
+    });
+    let duplicate = HomeBackupError::Invalid("orphan inventory repeats a backup identity");
+    for expected in [
+        Err(HomeBackupError::Invalid("orphan inventory exceeds page limit")),
+        Err(HomeBackupError::Invalid("orphan inventory token did not advance")),
+        Ok(2),
+        Err(HomeBackupError::Invalid("orphan capture is in the future")),
+        Ok(2),
+        Err(duplicate.clone()),
+        Ok(2),
+        Err(duplicate),
+    ] {
+        assert_eq!(
+            scanner.reconcile_page("2026-11-16T00:00:00Z").await,
+            expected
+        );
+    }
+    assert_eq!(
+        *ports.calls.lock().unwrap(),
+        [
+            Call::List(None, 20),
+            Call::List(None, 20),
+            Call::List(None, 20),
+            Call::Admit("known-head".into()),
+            Call::Admit("known-tail".into()),
+            Call::List(Some("first-cursor".into()), 20),
+            Call::List(None, 20),
+            Call::Admit("known-head".into()),
+            Call::Admit("known-tail".into()),
+            Call::List(Some("second-cursor".into()), 20),
+            Call::List(None, 20),
+            Call::Admit("known-head".into()),
+            Call::Admit("known-tail".into()),
+            Call::List(Some("third-cursor".into()), 20),
+        ],
+    );
+}
+
+#[tokio::test]
 async fn scanner_refuses_the_page_after_4096_without_reading_it() {
     let listings = (1..=4096)
         .map(|next| Ok(page(&[], Some(&next.to_string()))))

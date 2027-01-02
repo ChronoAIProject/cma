@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -363,3 +363,3 @@
+                 && orphan_page_prefix_clear(replies, prior, length)
+-                && identities.deep_view().dom() =~= orphan_page_prefix_keys(replies, length),
++                && identities.deep_view().dom().subset_of(orphan_page_prefix_keys(replies, length)),
+             Err(error) => exists |index: int| 0 <= index < length

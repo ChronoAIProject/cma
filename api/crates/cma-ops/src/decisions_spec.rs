@@ -280,6 +280,95 @@ pub open spec fn orphan_identity_rule(
     &&& after =~= if unique { current.insert(id) } else { current }
 }
 
+#[verifier::prophetic]
+pub open spec fn orphan_page_observation_answers<'a, Row, Error, Observe>(
+    entries: &'a [Row], observe: Observe,
+) -> bool where Observe: Fn(&'a Row) -> Result<String, Error> {
+    &&& forall |i: int| 0 <= i < entries@.len() ==>
+        #[trigger] call_requires(observe, (&entries@[i],))
+    &&& forall |i: int| #![trigger entries@[i]] 0 <= i < entries@.len() ==>
+        exists |answer: Result<String, Error>| call_ensures(observe, (&entries@[i],), answer)
+    &&& forall |i: int, first: Result<String, Error>, second: Result<String, Error>|
+        #![trigger call_ensures(observe, (&entries@[i],), first),
+                   call_ensures(observe, (&entries@[i],), second)]
+        0 <= i < entries@.len()
+        && call_ensures(observe, (&entries@[i],), first)
+        && call_ensures(observe, (&entries@[i],), second) ==> first == second
+}
+
+#[verifier::prophetic]
+pub open spec fn orphan_page_observations<'a, Row, Error, Observe>(
+    entries: &'a [Row], observe: Observe,
+) -> Seq<Result<String, Error>> where Observe: Fn(&'a Row) -> Result<String, Error> {
+    Seq::new(entries@.len(), |i: int| choose |answer| call_ensures(observe, (&entries@[i],), answer))
+}
+
+pub open spec fn orphan_page_prefix_keys<Error>(
+    replies: Seq<Result<String, Error>>, length: int,
+) -> Set<Seq<char>> decreases if length <= 0 { 0 } else { length } {
+    if length <= 0 {
+        Set::empty()
+    } else {
+        let prior = orphan_page_prefix_keys(replies, length - 1);
+        match replies[length - 1] {
+            Ok(id) => prior.insert(id@),
+            Err(_) => prior,
+        }
+    }
+}
+
+pub open spec fn orphan_page_id_available<Error>(
+    replies: Seq<Result<String, Error>>, prior: Set<Seq<char>>, index: int,
+) -> bool {
+    replies[index] matches Ok(id) && !prior.contains(id@)
+        && !orphan_page_prefix_keys(replies, index).contains(id@)
+}
+
+pub open spec fn orphan_page_prefix_clear<Error>(
+    replies: Seq<Result<String, Error>>, prior: Set<Seq<char>>, length: int,
+) -> bool {
+    forall |index: int| 0 <= index < length ==>
+        #[trigger] orphan_page_id_available(replies, prior, index)
+}
+
+pub open spec fn orphan_page_refusal_at<Error>(
+    replies: Seq<Result<String, Error>>, prior: Set<Seq<char>>, index: int, repeat: Error,
+) -> Option<Error> {
+    match replies[index] {
+        Err(error) => Some(error),
+        Ok(_) => if orphan_page_id_available(replies, prior, index) { None } else { Some(repeat) },
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn orphan_page_rule<'a, Row, Error, Observe>(
+    progress: &ScanProgress,
+    entries: &'a [Row],
+    next: Option<&String>,
+    observe: Observe,
+    refusals: (Error, Error, Error),
+    result: Result<HashMap<String, ()>, Error>,
+) -> bool where Observe: Fn(&'a Row) -> Result<String, Error> {
+    let replies = orphan_page_observations(entries, observe);
+    let prior = progress.identities.deep_view();
+    let length = entries@.len() as int;
+    if length > 20 {
+        result == Err(refusals.0)
+    } else if next matches Some(token)
+        && !token_rule(progress.tokens.deep_view(), token@, true) {
+        result == Err(refusals.1)
+    } else {
+        match result {
+            Ok(identities) => hash_map_inv(&identities)
+                && orphan_page_prefix_clear(replies, prior, length)
+                && identities.deep_view().dom() =~= orphan_page_prefix_keys(replies, length),
+            Err(error) => exists |index: int| 0 <= index < length
+                && orphan_page_prefix_clear(replies, prior, index)
+                && #[trigger] orphan_page_refusal_at(replies, prior, index, refusals.2) == Some(error),
+        }
+    }
+}
+
 pub open spec fn catalog_grant_rule(collection: bool, actions: CatalogGrantActions) -> bool {
     match actions.second {
         Some(indexes) => collection && actions.first@ == "find"@ && indexes@ == "listIndexes"@,

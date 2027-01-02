@@ -203,6 +203,76 @@ pub fn check_orphan_identity() {
     assert(page.deep_view().dom().contains(id@) && !page.deep_view().dom().contains(other@));
 }
 
+pub fn check_orphan_page() {
+    let progress = scan_start_progress();
+    let head = "head".to_owned();
+    let tail = "tail".to_owned();
+    let refusals = (41u8, 42u8, 43u8);
+    let rows: &[&String] = &[&head, &tail];
+    let observe = |row: &&String| -> (answer: Result<String, u8>)
+        ensures answer == Ok(**row),
+    {
+        Ok((*row).clone())
+    };
+    proof {
+        reveal_strlit("head");
+        reveal_strlit("tail");
+        assert(head@ != tail@);
+        assert(rows@ =~= seq![&head, &tail]);
+        assert forall |i: int| 0 <= i < rows@.len() implies
+            #[trigger] call_requires(observe, (&rows@[i],)) by {
+        }
+        assert forall |i: int| #![trigger rows@[i]] 0 <= i < rows@.len() implies
+            exists |answer: Result<String, u8>| call_ensures(observe, (&rows@[i],), answer) by {
+            let row = &rows@[i];
+            assert(call_ensures(observe, (row,), Ok(**row)));
+        }
+        assert forall |i: int, first: Result<String, u8>, second: Result<String, u8>|
+            #![trigger call_ensures(observe, (&rows@[i],), first),
+                       call_ensures(observe, (&rows@[i],), second)]
+            0 <= i < rows@.len()
+                && call_ensures(observe, (&rows@[i],), first)
+                && call_ensures(observe, (&rows@[i],), second)
+            implies first == second by {
+        }
+        assert(orphan_page_observation_answers(rows, observe));
+    }
+    let result = validate_orphan_page(&progress, rows, None, observe, refusals);
+    proof {
+        let replies = orphan_page_observations(rows, observe);
+        assert(call_ensures(observe, (&rows@[0],), Ok(head)));
+        assert(call_ensures(observe, (&rows@[1],), Ok(tail)));
+        assert(replies[0] == Ok(head) && replies[1] == Ok(tail));
+        assert(orphan_page_prefix_keys(replies, 0) =~= set![]);
+        assert(orphan_page_prefix_keys(replies, 1) =~= set![head@]);
+        assert(orphan_page_prefix_keys(replies, 2) =~= set![head@, tail@]);
+        if let Err(error) = result {
+            let i = choose |i: int| 0 <= i < 2
+                && orphan_page_prefix_clear(replies, progress.identities.deep_view(), i)
+                && #[trigger] orphan_page_refusal_at(replies, progress.identities.deep_view(), i, 43u8)
+                    == Some(error);
+            assert(i == 0 || i == 1);
+            assert(orphan_page_refusal_at(replies, progress.identities.deep_view(), i, 43u8) is None);
+        }
+    }
+    assert(result is Ok && result->Ok_0.deep_view().dom() =~= set![head@, tail@]); // checks orphan_page_rule as orphan-page with check_orphan_page in orphan_page_returns_the_first_refusal_and_remembers_every_accepted_identity
+}
+
+pub fn check_orphan_page_refuses_two_observation_answers() {
+    let rows: &[u8] = &[1];
+    let weak = |_row: &u8| -> (answer: Result<String, u8>)
+        ensures answer is Err,
+    {
+        Err(1)
+    };
+    proof {
+        assert(rows@ =~= seq![1u8]);
+        assert(call_ensures(weak, (&rows@[0],), Err(1u8)));
+        assert(call_ensures(weak, (&rows@[0],), Err(2u8)));
+        assert(!orphan_page_observation_answers(rows, weak));
+    }
+}
+
 pub fn check_catalog_grant(collection: bool) {
     let actions = catalog_grant_actions(collection);
     assert(actions.second is Some ==> collection && actions.first@ == "find"@);

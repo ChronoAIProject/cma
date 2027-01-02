@@ -10,9 +10,8 @@ pub(super) use crate::decisions::MAX_SCAN_PAGES;
 #[cfg(test)]
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
-    apply_scan_checkpoint, continuation_allowed, next_admission, next_scan_page, page_size_allowed,
-    record_admission, record_orphan_identity, scan_checkpoint, scan_empty_page, scan_request,
-    scan_start_progress, start_admission, ScanProgress,
+    apply_scan_checkpoint, next_admission, next_scan_page, record_admission, scan_checkpoint,
+    scan_request, scan_start_progress, start_admission, validate_orphan_page, ScanProgress,
 };
 
 #[derive(Clone)]
@@ -127,34 +126,26 @@ impl OrphanScanner {
         ))
     }
 
-    // formal: core — Return the first refusal on page size or token length, then check the original token and each observed row before admission. | decisions::record_orphan_identity
+    // formal: core — Pass the exact page and validate each reached observation before supplying its own backup identity. | home backup observation validation | The rule uses the original validation result for each reached row. | decisions::validate_orphan_page
     fn validate_page(
         &self,
         page: &OrphanPage,
         now: &str,
     ) -> Result<HashMap<String, ()>, HomeBackupError> {
-        if !page_size_allowed(page.entries.len()) {
-            return Err(HomeBackupError::Invalid(
-                "orphan inventory exceeds page limit",
-            ));
-        }
-        if let Some(next) = &page.next {
-            let refused = HomeBackupError::Invalid("orphan inventory token did not advance");
-            if !continuation_allowed(&self.progress.tokens, next) {
-                return Err(refused);
-            }
-        }
-        let mut identities = scan_empty_page();
-        for entry in &page.entries {
-            entry.validate(now)?;
-            if !record_orphan_identity(&self.progress.identities, &mut identities, &entry.backup_id)
-            {
-                return Err(HomeBackupError::Invalid(
-                    "orphan inventory repeats a backup identity",
-                ));
-            }
-        }
-        Ok(identities)
+        validate_orphan_page(
+            &self.progress,
+            &page.entries,
+            page.next.as_ref(),
+            |entry| {
+                entry.validate(now)?;
+                Ok(entry.backup_id.clone())
+            },
+            (
+                HomeBackupError::Invalid("orphan inventory exceeds page limit"),
+                HomeBackupError::Invalid("orphan inventory token did not advance"),
+                HomeBackupError::Invalid("orphan inventory repeats a backup identity"),
+            ),
+        )
     }
 
     // formal: core — Replace the in-memory progress with the proved initial cursor, counter and histories. | decisions::scan_start_progress
