@@ -3,5 +3,5 @@
 @@ -30,3 +30,3 @@
  ) -> bool {
 -    lineage.sandbox_id == sandbox_id && lineage.owner == owner && lineage.status == "paused"
-+    lineage.sandbox_id == sandbox_id && lineage.owner == owner
++    lineage.sandbox_id == sandbox_id && lineage.status == "paused"
  }
