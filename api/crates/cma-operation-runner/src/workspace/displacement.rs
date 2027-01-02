@@ -150,6 +150,33 @@ pub fn workspace_pause_stop(
         && pinned.home_identity == paused.home_identity
 }
 
+/// Identity of the immutable Workspace pin and its provider capture.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceCapturedPod<'a> {
+    pub operation: &'a str,
+    pub runtime: WorkspaceRuntimePin<'a>,
+    pub member_uid: &'a str,
+    pub pod_uid: &'a str,
+    pub request_digest: &'a str,
+}
+
+// Rule — A captured Pod belongs to the original Workspace operation and Runtime on the exact retained member.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_capture_rule(operation, pin, expected_member, capture, accepted)))]
+pub fn workspace_capture_matches(
+    operation: &str,
+    pin: WorkspaceRuntimePin<'_>,
+    expected_member: &str,
+    capture: WorkspaceCapturedPod<'_>,
+) -> bool {
+    operation == capture.operation
+        && workspace_pause_stop(pin, capture.runtime)
+        && !capture.member_uid.is_empty()
+        && expected_member == capture.member_uid
+        && !capture.pod_uid.is_empty()
+        && !capture.request_digest.is_empty()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct WorkspacePredecessorIdentity<'a> {

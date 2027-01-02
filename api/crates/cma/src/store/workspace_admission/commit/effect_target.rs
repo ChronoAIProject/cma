@@ -101,22 +101,13 @@ async fn pin_target(
         let target = fields
             .get_document("workspace_effect_target")
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let generation = i64::try_from(pod.generation).map_err(|_| SandboxStoreError::Conflict)?;
-        let member = current
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.receipt.as_ref())
-            .and_then(|receipt| receipt.native_authority.as_ref());
         if lease.op_kind != MajorOpKind::CreateWorkspace
-            || pod.sandbox_id != current.id.as_str()
-            || target.get_str("runtime").ok() != Some(pod.runtime_id.as_str())
-            || target.get_i64("generation").ok() != Some(generation)
-            || target.get_str("boot").ok() != Some(pod.boot_id.as_str())
-            || target.get_str("home").ok() != Some(pod.home_identity.as_str())
-            || member.is_none_or(|native| native.sandbox_uid != pod.member_uid)
-            || pod.pod_uid.is_empty()
-            || pod.request_sha256.is_empty()
+            || !crate::store::work_publication::workspace::displacement::workspace_pod_for_effect(
+                &current,
+                target,
+                &lease.op_id,
+                pod,
+            )?
         {
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);

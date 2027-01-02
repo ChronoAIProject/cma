@@ -75,6 +75,18 @@ pub open spec fn workspace_pause_stop_rule(
     same_workspace_runtime_rule(pinned, paused, accepted)
 }
 
+pub open spec fn workspace_capture_rule(
+    operation: &str, pin: WorkspaceRuntimePin<'_>, expected_member: &str,
+    capture: WorkspaceCapturedPod<'_>, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& same_workspace_runtime_rule(pin, capture.runtime, true)
+        &&& (capture.operation@, capture.member_uid@) == (operation@, expected_member@)
+        &&& capture.member_uid@.len() > 0 && capture.pod_uid@.len() > 0
+        &&& capture.request_digest@.len() > 0
+    }
+}
+
 pub open spec fn workspace_runtime_loss_predecessor_rule(
     stopped: WorkspacePredecessorIdentity<'_>, captured: WorkspacePredecessorIdentity<'_>,
     retained_member: &str, stopped_version: &str, permit_version: &str, accepted: bool,

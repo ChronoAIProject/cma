@@ -590,6 +590,29 @@ async fn runtime_loss_fixture(
         .await
         .unwrap()
         .unwrap();
+    let member = "workspace_effect_predecessor_pod_v1.pod.member_uid";
+    let foreign = store
+        .workspaces
+        .update_one(
+            doc! {"_id": workspace.as_str()},
+            doc! {"$set": {(member): "foreign-provider-member"}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign.modified_count, 1);
+    assert_eq!(
+        store.observe_workspace_predecessor_pod(&reviving).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    let restored = store
+        .workspaces
+        .update_one(
+            doc! {"_id": workspace.as_str()},
+            doc! {"$set": {(member): &captured.member_uid}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
     assert_eq!(
         store
             .retained_runtime_loss_resume_permit(&ctx, &reviving, &permit, &stopped, &captured)

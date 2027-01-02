@@ -92,6 +92,29 @@ pub fn check_workspace_pause_stop(
     assert(exact && !foreign); // checks workspace_pause_stop_rule with workspace_displacement_client::check_workspace_pause_stop in workspace_displacement::recorded_pause_requires_the_exact_pin
 }
 
+pub fn check_workspace_capture() {
+    proof {
+        reveal_strlit("operation");
+        reveal_strlit("member");
+        reveal_strlit("foreign");
+        reveal_strlit("pod");
+        reveal_strlit("request");
+    }
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4,
+        boot_id: "boot", home_identity: "home",
+    };
+    let capture = WorkspaceCapturedPod {
+        operation: "operation", runtime: pin, member_uid: "member", pod_uid: "pod",
+        request_digest: "request",
+    };
+    let exact = workspace_capture_matches("operation", pin, "member", capture);
+    let foreign = workspace_capture_matches("foreign", pin, "member", capture);
+    let different_member = workspace_capture_matches("operation", pin, "foreign", capture);
+    assert(!foreign); // checks workspace_capture_rule with workspace_displacement_client::check_workspace_capture in workspace_displacement::capture_names_the_original_operation_runtime_and_member
+    assert(exact && !different_member);
+}
+
 pub fn check_workspace_runtime_loss_predecessor() {
     proof {
         reveal_strlit("member");

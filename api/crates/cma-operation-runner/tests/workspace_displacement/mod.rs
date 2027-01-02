@@ -190,6 +190,73 @@ fn recorded_pause_requires_the_exact_pin() {
 }
 
 #[test]
+fn capture_names_the_original_operation_runtime_and_member() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_capture_matches, WorkspaceCapturedPod,
+    };
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "boot",
+        home_identity: "home",
+    };
+    let capture = WorkspaceCapturedPod {
+        operation: "operation",
+        runtime: pin,
+        member_uid: "member",
+        pod_uid: "pod",
+        request_digest: "request",
+    };
+    assert!(workspace_capture_matches(
+        "operation",
+        pin,
+        "member",
+        capture
+    ));
+    assert!(!workspace_capture_matches(
+        "foreign", pin, "member", capture
+    ));
+    assert!(!workspace_capture_matches(
+        "operation",
+        pin,
+        "foreign",
+        capture
+    ));
+    for different in [
+        WorkspaceCapturedPod {
+            runtime: WorkspaceRuntimePin {
+                generation: 5,
+                ..pin
+            },
+            ..capture
+        },
+        WorkspaceCapturedPod {
+            runtime: WorkspaceRuntimePin {
+                boot_id: "other",
+                ..pin
+            },
+            ..capture
+        },
+        WorkspaceCapturedPod {
+            pod_uid: "",
+            ..capture
+        },
+        WorkspaceCapturedPod {
+            request_digest: "",
+            ..capture
+        },
+    ] {
+        assert!(!workspace_capture_matches(
+            "operation",
+            pin,
+            "member",
+            different
+        ));
+    }
+}
+
+#[test]
 fn runtime_loss_requires_the_original_request_and_resume_revision() {
     use cma_operation_runner::workspace::displacement::{
         workspace_runtime_loss_predecessor, WorkspacePredecessorIdentity,

@@ -6,10 +6,11 @@ use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
-    interruption_readback, workspace_displacement, workspace_pause_stop,
+    interruption_readback, workspace_capture_matches, workspace_displacement, workspace_pause_stop,
     workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_source,
-    WorkspaceDisplacement, WorkspaceObservedParent, WorkspacePredecessorIdentity,
-    WorkspaceReplacementObservation, WorkspaceRuntimePin, WorkspaceStopSource,
+    WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
+    WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
+    WorkspaceStopSource,
 };
 use layer2_core::sandbox::store::WorkAuthority;
 use mongodb::{
@@ -98,6 +99,7 @@ fn read_captured_pod(
     row: &Document,
     operation: &str,
     pinned: WorkspaceRuntimePin<'_>,
+    parent: &Sandbox,
 ) -> Result<Option<layer3_adapter::RetainedRuntimePod>, SandboxStoreError> {
     let Some(raw) = row.get(WORKSPACE_PREDECESSOR_POD) else {
         return Ok(None);
@@ -109,24 +111,61 @@ fn read_captured_pod(
     let captured: CapturedPredecessorPod =
         bson::deserialize_from_document(envelope.clone()).map_err(corrupt)?;
     let pod = captured.pod;
-    if captured.operation != operation
-        || pod.pod_uid.is_empty()
-        || pod.member_uid.is_empty()
-        || pod.request_sha256.is_empty()
-        || !workspace_pause_stop(
-            pinned,
-            WorkspaceRuntimePin {
+    if !captured_pod_matches(parent, operation, pinned, &captured.operation, &pod) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(Some(pod))
+}
+
+// formal: blocked — Compare the exact saved pin against the observed Pod before writing the capture.
+pub(in crate::store) fn workspace_pod_for_effect(
+    parent: &Sandbox,
+    target: &Document,
+    operation: &str,
+    pod: &layer3_adapter::RetainedRuntimePod,
+) -> Result<bool, SandboxStoreError> {
+    let target: EffectTarget = bson::deserialize_from_document(target.clone()).map_err(corrupt)?;
+    Ok(captured_pod_matches(
+        parent,
+        operation,
+        target.runtime.borrow(parent.id.as_str()),
+        &target.operation,
+        pod,
+    ))
+}
+
+// formal: blocked — Supply the exact retained member from the parent, then the operation and Runtime from the pin and Pod.
+fn captured_pod_matches(
+    parent: &Sandbox,
+    operation: &str,
+    pin: WorkspaceRuntimePin<'_>,
+    recorded_operation: &str,
+    pod: &layer3_adapter::RetainedRuntimePod,
+) -> bool {
+    let member = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref());
+    workspace_capture_matches(
+        operation,
+        pin,
+        member.map_or("", |native| native.sandbox_uid.as_str()),
+        WorkspaceCapturedPod {
+            operation: recorded_operation,
+            runtime: WorkspaceRuntimePin {
                 sandbox_id: &pod.sandbox_id,
                 runtime_id: &pod.runtime_id,
                 generation: pod.generation,
                 boot_id: &pod.boot_id,
                 home_identity: &pod.home_identity,
             },
-        )
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(Some(pod))
+            member_uid: &pod.member_uid,
+            pod_uid: &pod.pod_uid,
+            request_digest: &pod.request_sha256,
+        },
+    )
 }
 
 // formal: blocked — Project the actual provider and captured Pod identities into the stopped-Resume rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace
@@ -325,7 +364,7 @@ pub(in crate::store) async fn runtime_loss_predecessor_pod(
             .and_then(|target| target.get_str("operation").ok())
             .ok_or_else(conflict)?;
         let Some(pod) =
-            read_captured_pod(&row, operation, pinned).map_err(LifecycleError::Domain)?
+            read_captured_pod(&row, operation, pinned, parent).map_err(LifecycleError::Domain)?
         else {
             return Err(LifecycleError::Domain(SandboxStoreError::Unavailable(
                 "Workspace predecessor Pod is unconfirmed".into(),
@@ -616,7 +655,8 @@ fn observe(
                     return Err(SandboxStoreError::Conflict);
                 }
                 PhysicalStop::Replacement { captured, observed } => {
-                    if read_captured_pod(row, &target.operation, pinned)?.as_ref() != Some(captured)
+                    if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()
+                        != Some(captured)
                         || captured.member_uid != observed.member_uid
                         || captured.pod_uid == observed.pod_uid
                         || !recorded_replacement_matches(pinned, parent, observed)?
@@ -647,7 +687,8 @@ fn observe(
                         *revive_originating_fence,
                     )
                     .supervisor_operation_key("revive.resume");
-                    if read_captured_pod(row, &target.operation, pinned)?.as_ref() != Some(captured)
+                    if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()
+                        != Some(captured)
                         || revive_operation.is_empty()
                         || *revive_originating_fence == 0
                         || !stopped_predecessor_matches(
@@ -709,7 +750,7 @@ async fn observe_replacement(
     let pin = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
     let target: EffectTarget = bson::deserialize_from_document(pin.clone()).map_err(corrupt)?;
     let pinned = target.runtime.borrow(parent.id.as_str());
-    let Some(captured) = read_captured_pod(row, &target.operation, pinned)? else {
+    let Some(captured) = read_captured_pod(row, &target.operation, pinned, parent)? else {
         return Ok(None);
     };
     let Some(home) = parent
