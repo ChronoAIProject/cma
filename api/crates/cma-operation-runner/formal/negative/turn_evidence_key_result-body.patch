@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1760,3 +1760,3 @@
+ pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+-    evidence_key_matches(expected, observed)
++    evidence_key_matches(expected, None)
+ }

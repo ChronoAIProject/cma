@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2839,3 +2839,3 @@
+ pub fn turn_task_matches(expected: &[TaskPart<'_>], proposed: &[TaskPart<'_>]) -> bool {
+-    if expected.len() != proposed.len() {
++    if expected.len() != proposed.len() || expected.len() == 1 {
+         return false;
