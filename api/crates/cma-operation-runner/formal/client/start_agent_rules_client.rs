@@ -17,7 +17,7 @@ use cma_sandbox_domain::{
     agent_startup_ready::AgentStartupReady,
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::PROTOCOL_VERSION,
-    placement::{bucket_has_shard, WorkScope},
+    placement::{bucket_has_shard, buckets_sorted, WorkScope},
     status::{AgentStatus, WorkspaceStatus},
 };
 use cma_types::{AgentId, SandboxId};
