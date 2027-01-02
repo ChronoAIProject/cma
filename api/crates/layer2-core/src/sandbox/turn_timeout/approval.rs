@@ -334,11 +334,18 @@ impl ApprovalBudget {
         if !open {
             return turn_approval_wait(open, &[]);
         }
-        let rows: Vec<_> = self.operations.iter().map(|operation| ApprovalWait {
-            started_at_ms: operation.started_at_ms,
-            resolved: operation.resolution.is_some(),
-        }).collect();
-        turn_approval_wait(open, &rows)
+        turn_approval_wait(open, &self.waiting_rows())
+    }
+
+    // formal: no decision — Project the original start time and resolution presence in stored order.
+    fn waiting_rows(&self) -> Vec<ApprovalWait> {
+        self.operations
+            .iter()
+            .map(|operation| ApprovalWait {
+                started_at_ms: operation.started_at_ms,
+                resolved: operation.resolution.is_some(),
+            })
+            .collect()
     }
 
     pub(super) fn has_operations(&self) -> bool {

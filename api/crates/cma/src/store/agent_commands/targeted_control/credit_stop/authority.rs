@@ -1,6 +1,9 @@
 use cma_core_store::credit_standing::{
     owner_pause::credit_pause_cause, CreditStopAction, CreditStopTarget,
 };
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_retained_credit, RetainedCreditRead, RetainedCreditRefusal,
+};
 use layer2_core::resource_access::ResourcePolicyFence;
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmittedAgentCommand, AgentCommand, AgentSourceKind, CommandDispatch,
@@ -36,7 +39,7 @@ struct CreditReservation {
     attempt: u64,
 }
 
-// formal: blocked — Decode the private credit reservation and verify the original command identity. | BSON codec | Route the marker through credit_interrupt_marker and check credit_interrupt_identity_matches against the deterministic coordinates. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+// formal: open — Preserve the exact BSON marker, decode, binding, dispatch and command identity order. | cma_operation_runner::fenced_timeout::turn_rules::turn_retained_credit | credit_interrupt_authority_uses_the_committed_target_after_top_up
 pub(in crate::store::agent_commands) fn retained_credit_stop(
     row: &Document,
     record: &AdmittedAgentCommand,
@@ -57,15 +60,16 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         CreditInterruptMarker::Credit(value) => value,
         CreditInterruptMarker::Corrupt => return Err(CommandLedgerError::Corrupt),
     };
-    let saved: CreditReservation = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    let Some((binding, cancel)) = read_turn_cancel(row, record)? else {
-        return Err(CommandLedgerError::Corrupt);
-    };
-    let dispatched: Option<CommandDispatch> = dispatch
-        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
+    let saved: CreditReservation = decode_retained_credit(mongodb::bson::deserialize_from_bson(value.clone()))?;
+    let (binding, cancel) = turn_retained_credit(RetainedCreditRead::RequireBinding(
+        read_turn_cancel(row, record),
+    ))
+    .map_err(retained_credit_binding_error)?;
+    let dispatched: Option<CommandDispatch> = decode_retained_credit(
+        dispatch
+            .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+            .transpose(),
+    )?;
     let envelope = &record.receipt.envelope;
     let payer = SubjectId::new(saved.payer.as_str());
     let target = CreditStopTarget {
@@ -80,15 +84,15 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         },
     };
     let episode = (&*saved.payer, &*saved.service, saved.episode);
-    let prefix = sandbox_key(episode, &target).map_err(|_| CommandLedgerError::Corrupt)?;
-    let original = control_key(&prefix, &target).map_err(|_| CommandLedgerError::Corrupt)?;
+    let prefix = decode_retained_credit(sandbox_key(episode, &target))?;
+    let original = decode_retained_credit(control_key(&prefix, &target))?;
     let key = attempt_key(&original, saved.attempt);
     let policy = ResourcePolicyFence {
         sandbox_id: target.sandbox.clone(),
         sandbox_created_at: target.sandbox_created_at.clone(),
         policy_revision: saved.policy_revision,
     };
-    if !credit_interrupt_identity_matches(
+    let matches = credit_interrupt_identity_matches(
         CreditInterruptIdentity {
             source_reference: &format!("credit-stop:{prefix}"),
             command: &format!("cmd_credit_{prefix}_{key}"),
@@ -120,9 +124,9 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         dispatched.as_ref(),
         record.work.dispatch.as_ref(),
         CommandDispatch::eq,
-    ) {
-        return Err(CommandLedgerError::Corrupt);
-    }
+    );
+    turn_retained_credit::<_, CommandLedgerError>(RetainedCreditRead::Identity { matches, value: () })
+        .map_err(retained_credit_binding_error)?;
     Ok(Some(CreditInterruptAuthority {
         payer,
         service: saved.service,
@@ -133,6 +137,19 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         policy,
         attempt: saved.attempt,
     }))
+}
+
+// formal: open — Convert only a private decode or derived coordinate failure to the stored Corrupt result.
+fn decode_retained_credit<T, E>(decoded: Result<T, E>) -> Result<T, CommandLedgerError> {
+    turn_retained_credit(RetainedCreditRead::Decode(decoded)).map_err(|_| CommandLedgerError::Corrupt)
+}
+
+// formal: open — Materialize the exact proved refusal from the retained binding.
+fn retained_credit_binding_error(error: RetainedCreditRefusal<CommandLedgerError>) -> CommandLedgerError {
+    match error {
+        RetainedCreditRefusal::Corrupt => CommandLedgerError::Corrupt,
+        RetainedCreditRefusal::Binding(original) => original,
+    }
 }
 
 impl MongoSandboxStore {

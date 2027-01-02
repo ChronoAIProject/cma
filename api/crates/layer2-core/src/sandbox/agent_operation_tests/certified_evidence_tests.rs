@@ -176,7 +176,15 @@ async fn terminal_readback_requires_the_exact_original_history_and_record() {
         proof.observe(row).unwrap();
     }
     let settled = case.parity();
+    assert_eq!(proof.verified_status(&settled, &case.agent), Ok(AgentResponseStatus::Failed));
     assert!(proof.matches_terminal_observation(&settled, &case.agent).unwrap());
+    let mut nonadjacent = case.command.clone();
+    nonadjacent.work.dispatch.as_mut().unwrap().turn_sequence += 1;
+    nonadjacent.validate().unwrap();
+    assert!(matches!(
+        CommandEvidence::from_trusted_message_prefix(&nonadjacent),
+        Err(CommandLedgerError::Invalid),
+    ));
     let mut wrong = settled.clone();
     wrong.work.failure.as_mut().unwrap().code = CommandFailureCode::RuntimeLost;
     assert!(!proof.matches_terminal_observation(&wrong, &case.agent).unwrap());
@@ -233,6 +241,14 @@ async fn missed_interrupt_requires_the_confirmed_write_before_the_original_turn_
     };
     let before = lane.clone();
     assert!(!fold(&case.log).apply_pending_interrupt(&mut pending, &mut lane, &case.agent).unwrap());
+    assert_eq!(pending, case.command);
+    assert_eq!(lane, before);
+    let mut wrong = case.agent.clone();
+    wrong.conversation.last_seq += 1;
+    assert_eq!(
+        fold(&case.log).apply_pending_interrupt(&mut pending, &mut lane, &wrong),
+        Err(CommandLedgerError::Corrupt),
+    );
     assert_eq!(pending, case.command);
     assert_eq!(lane, before);
     let mut active = case.agent.clone();

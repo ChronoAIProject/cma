@@ -402,7 +402,7 @@ fn retained_readback_rejects_changed_receipt_lease_and_edit() {
     };
     use crate::SubjectId;
 
-    let id = AgentCommandId("command".into());
+    let id = crate::ids::AgentCommandId("command".into());
     let agent = AgentId("agent".into());
     let record = AdmittedAgentCommand {
         receipt: AdmissionReceipt {

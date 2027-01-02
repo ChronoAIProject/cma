@@ -1,7 +1,8 @@
 //! Retry only an exact durable proof that the ordered writer performed no IO.
 use super::*;
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_attempt_history, turn_deferred, AttemptHistory, DeferredAction, DeferredSource, RetainedAttempt, TurnClock,
+    turn_attempt_history, turn_deferred, turn_deferred_write, AttemptHistory, DeferredAction,
+    DeferredRefusals, DeferredSource, DeferredWrite, DeferredWritePlan, RetainedAttempt, TurnClock,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +51,7 @@ impl AdmittedAgentCommand {
         std::time::Duration::from_secs(seconds)
     }
 
-    // formal: open — Preserve refusal order, retained fingerprint and backoff. Conversion of the original failure timestamp and materialization of the retry deadline still sit in this caller. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred
+    // formal: open — Preserve refusal order, retained fingerprint and backoff. Use the whole original attempt and exact retry timestamp before applying the records. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred_write
     pub(super) fn defer_source_attempt(
         &mut self,
         agent: &crate::sandbox::Agent,
@@ -72,30 +73,48 @@ impl AdmittedAgentCommand {
             limit: MAX_DEFERRED_ATTEMPTS,
             dispatch: self.work.dispatch.is_some(),
         };
-        let delay = match turn_deferred(source) {
-            DeferredAction::Requeue(delay) => delay,
-            DeferredAction::Corrupt | DeferredAction::Wait(_) => return Err(CommandLedgerError::Corrupt),
-            refusal => {
-                let code = match refusal {
-                    DeferredAction::Revoked => CommandFailureCode::AuthorityRevoked,
-                    DeferredAction::Expired => CommandFailureCode::QueueTimeout,
-                    DeferredAction::AgentUnavailable => CommandFailureCode::AgentUnavailable,
-                    DeferredAction::AuthorityUnavailable => CommandFailureCode::AuthorityUnavailable,
-                    _ => return Err(CommandLedgerError::Corrupt),
-                };
-                self.work.failure = Some(CommandFailure { code, at: now });
+        let selection = DeferredWrite::<_, CommandDispatch>::Decision {
+            action: turn_deferred(source),
+            codes: DeferredRefusals {
+                revoked: CommandFailureCode::AuthorityRevoked,
+                expired: CommandFailureCode::QueueTimeout,
+                agent: CommandFailureCode::AgentUnavailable,
+                authority: CommandFailureCode::AuthorityUnavailable,
+            },
+            now: &now,
+        };
+        let delay = match turn_deferred_write(selection) {
+            DeferredWritePlan::Record { code, at } => {
+                self.work.failure = Some(CommandFailure { code, at: at.into() });
                 return Ok(());
             }
+            DeferredWritePlan::ReadAttempt(delay) => delay,
+            _ => return Err(CommandLedgerError::Corrupt),
         };
-        let dispatch = self.work.dispatch.take().ok_or(CommandLedgerError::Corrupt)?;
-        let failed = crate::seconds_from_rfc3339(at).ok_or(CommandLedgerError::Corrupt)?;
+        let taken = DeferredWrite::<CommandFailureCode, _>::Taken(self.work.dispatch.take());
+        let DeferredWritePlan::ReadFailure(dispatch) = turn_deferred_write(taken) else {
+            return Err(CommandLedgerError::Corrupt);
+        };
+        let attempt = DeferredWrite::<CommandFailureCode, _>::Attempt {
+            dispatch,
+            failure: crate::seconds_from_rfc3339(at),
+            original_time: at,
+            fingerprint: &self.receipt.envelope.request_fingerprint,
+            cursor,
+            delay,
+        };
+        let DeferredWritePlan::Append { dispatch, at, fingerprint, cursor, retry_at } =
+            turn_deferred_write(attempt)
+        else {
+            return Err(CommandLedgerError::Corrupt);
+        };
         self.work.deferred_attempts.push(DeferredCommandAttempt {
             dispatch,
-            fingerprint: self.receipt.envelope.request_fingerprint.clone(),
+            fingerprint: fingerprint.into(),
             failure_cursor: cursor,
             failed_at: at.into(),
             retry_after: crate::rfc3339_at(
-                std::time::UNIX_EPOCH + std::time::Duration::from_secs(failed + delay),
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(retry_at),
             ),
         });
         self.status = AgentResponseStatus::Queued;

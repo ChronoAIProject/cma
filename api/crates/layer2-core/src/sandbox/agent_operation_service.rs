@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind_retry, turn_execution, turn_interrupt_gate, turn_issued_target, BindRetry, FirstSend,
+    turn_bind_retry, turn_execution, turn_interrupt_gate, turn_issued_target, turn_pending_skill, BindRetry, FirstSend,
     InterruptCheck, InterruptMode, InterruptStep, PromptPhase, TurnClock, TurnExecution,
-    TurnExecutionStep, TurnParentPhase,
+    TurnExecutionStep, TurnParentPhase, TurnSkillState,
 };
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -398,11 +398,7 @@ impl AgentOperationService {
                 return Err(AgentOperationError::FirstMessageReserved { state });
             }
             let operation = InterruptCheck::Operation {
-                installing: current
-                    .work
-                    .live_skills
-                    .iter()
-                    .any(|skill| skill.status == AgentSkillInstallStatus::Pending),
+                installing: has_pending_skill(&current),
                 dispatch: current.conversation.operation.as_ref().map(|record| {
                     (
                         super::agent_io::ledger_delivery(record.state),
@@ -535,17 +531,13 @@ impl AgentOperationService {
         require_first_send(agent, true)
     }
 
-    // formal: open — Read the pending skill state before returning the exact retained dispatch refusal. | cma_operation_runner::fenced_timeout::turn_rules::turn_execution
+    // formal: open — Apply the actual skill roster and exact retained dispatch refusal. | cma_operation_runner::fenced_timeout::turn_rules::turn_pending_skill and turn_execution
     pub(super) fn require_dispatch_available(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
         let check = TurnExecution::Dispatch {
-            installing: agent
-                .work
-                .live_skills
-                .iter()
-                .any(|skill| skill.status == AgentSkillInstallStatus::Pending),
+            installing: has_pending_skill(agent),
             delivery: agent.conversation.operation.as_ref().map(|record| {
                 (
                     super::agent_io::ledger_delivery(record.state),
@@ -566,6 +558,16 @@ impl AgentOperationService {
             }),
         }
     }
+}
+
+// formal: open — Preserve all three stored skill-state variants and return the roster rule's result. | cma_operation_runner::fenced_timeout::turn_rules::turn_pending_skill
+fn has_pending_skill(agent: &Agent) -> bool {
+    let rows: Vec<_> = agent.work.live_skills.iter().map(|skill| match skill.status {
+        AgentSkillInstallStatus::Pending => TurnSkillState::Pending,
+        AgentSkillInstallStatus::Installed => TurnSkillState::Installed,
+        AgentSkillInstallStatus::Failed => TurnSkillState::Failed,
+    }).collect();
+    turn_pending_skill(&rows)
 }
 
 // formal: open — Group statuses that cannot start either prompt route before projecting the phase.
