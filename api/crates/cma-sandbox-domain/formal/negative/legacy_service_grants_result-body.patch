@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/grants.rs
++++ b/src/sandbox_service_rosters/grants.rs
+@@ -108,3 +108,3 @@
+     if grants.is_empty() {
+-        return Ok(());
++        return Err(invalid);
+     }

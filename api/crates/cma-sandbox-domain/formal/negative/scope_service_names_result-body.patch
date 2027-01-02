@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/scope.rs
++++ b/src/sandbox_service_rosters/scope.rs
+@@ -94,3 +94,3 @@
+     }
+-    valid
++    !valid
+ }

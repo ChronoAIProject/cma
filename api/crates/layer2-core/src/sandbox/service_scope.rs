@@ -1,7 +1,7 @@
 //! Exact owner scope revisions retain runtime, home and conversation identity.
-use cma_sandbox_domain::sandbox_service_validation::{
-    sandbox_runtime_service, sandbox_service_pair, sandbox_service_scope_floor,
-    sandbox_service_scope_identity, sandbox_service_scope_stamps,
+use cma_sandbox_domain::sandbox_service_rosters::scope::{
+    scope_service_names, validate_revised_service_scope, ScopeConnection, ServiceScopeParent,
+    StoredServiceScope,
 };
 
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
@@ -10,58 +10,39 @@ use super::credential::ServiceConnectionSelection;
 use super::{Sandbox, SandboxModelError, SandboxServiceScopeRevision, SandboxStatus};
 
 impl Sandbox {
+    // formal: blocked — Validate the actual optional owner revision and its exact runtime and service rosters. | cross-crate call | Domain validates all original scope, connection, runtime and floor fields in order. | sandbox::service_scope_tests::stored_scope_keeps_original_connection_runtime_and_historical_roster
     pub(super) fn validate_service_scope(&self) -> Result<(), SandboxModelError> {
-        let Some(scope) = &self.credential.service_scope else {
-            return Ok(());
-        };
-        if !sandbox_service_scope_identity(
-            self.credential.source.is_managed(),
-            scope.revision,
-            self.owner.as_str(),
-            scope.authorized_by.as_str(),
-        ) || !valid_services(&scope.services)
-            || scope
-                .connection
-                .as_ref()
-                .is_some_and(|connection| !connection.matches_scope(&scope.services))
-            || !scope
-                .services
-                .windows(2)
-                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
-            || !super::lifecycle_execution_support::valid_runtime_binding(
-                &scope.runtime,
-                &scope.runtime.bound_at,
-            )
-            || scope
-                .runtime
-                .provision_generation
-                .is_none_or(|generation| generation == 0)
-            || !scope
-                .runtime_services
-                .windows(2)
-                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
-            || scope
-                .runtime_services
-                .iter()
-                .any(|service| !sandbox_runtime_service(service.as_str()))
-            || !sandbox_service_scope_stamps(
-                &scope.runtime.bound_at,
-                &scope.authorized_at,
-                &self.created_at,
-                &self.updated_at,
-            )
-            || !sandbox_service_scope_floor(
-                scope.credential_generation_floor,
-                self.credential.key_generation,
-                self.credential
+        validate_revised_service_scope(
+            ServiceScopeParent {
+                managed: self.credential.source.is_managed(),
+                owner: self.owner.as_str(),
+                created: &self.created_at,
+                updated: &self.updated_at,
+                reserved: self.credential.key_generation,
+                last_grant: self
+                    .credential
                     .service_grants
                     .last()
                     .map(|grant| grant.credential_generation_floor),
-            )
-        {
-            return Err(invalid());
-        }
-        Ok(())
+            },
+            self.credential
+                .service_scope
+                .as_ref()
+                .map(|scope| StoredServiceScope {
+                    revision: scope.revision,
+                    services: &scope.services,
+                    connection: scope.connection.as_ref().map(|connection| ScopeConnection {
+                        service: connection.service.as_str(),
+                        identifier: connection.connection_id.as_bytes(),
+                    }),
+                    author: scope.authorized_by.as_str(),
+                    authorized_at: &scope.authorized_at,
+                    floor: scope.credential_generation_floor,
+                    runtime: &scope.runtime,
+                    bound_at: &scope.runtime.bound_at,
+                    runtime_services: &scope.runtime_services,
+                }),
+        )
     }
 
     /// Admit the exact owner-authorized scope and a new credential delivery.
@@ -153,15 +134,9 @@ impl Sandbox {
     }
 }
 
+// formal: blocked — Validate the exact original owner service identifiers and bounded roster. | cross-crate call | Domain scope_service_names applies the existing grammar to all actual typed names. | sandbox::service_scope_tests::stored_scope_keeps_original_connection_runtime_and_historical_roster
 fn valid_services(services: &[ServiceId]) -> bool {
-    if services.is_empty() || services.len() > 32 {
-        return false;
-    }
-    let names = services
-        .iter()
-        .map(|service| service.as_str().to_owned())
-        .collect::<Vec<_>>();
-    cma_sandbox_domain::validate_access_services(&names, ()).is_ok()
+    scope_service_names(services)
 }
 
 fn invalid() -> SandboxModelError {

@@ -1,6 +1,6 @@
-use cma_sandbox_domain::sandbox_service_validation::{
-    sandbox_additional_service, sandbox_service_count, sandbox_service_grant, sandbox_service_pair,
-    ServiceGrant,
+use cma_sandbox_domain::{
+    sandbox_service_rosters::grants::{validate_legacy_service_grants, LegacyServiceParent, StoredServiceGrant},
+    sandbox_service_validation::sandbox_additional_service,
 };
 use std::collections::BTreeSet;
 
@@ -11,52 +11,30 @@ use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, S
 const MAX_ADDITIONAL_SERVICES: usize = 32;
 
 impl Sandbox {
+    // formal: blocked — Forward the revised-scope refusal first, then validate every legacy grant and its original membership/floor/time. | cross-crate call | Domain validates the exact actual immutable reaches and ordered grant roster. | sandbox::service_access_tests::retained_grant_history_keeps_original_membership_and_limits
     pub(super) fn validate_service_access(&self) -> Result<(), SandboxModelError> {
         self.validate_service_scope()?;
-        if self.credential.service_grants.is_empty() {
-            return Ok(());
-        }
-        let created = seconds_from_rfc3339(&self.created_at).ok_or_else(invalid_access)?;
-        let updated = seconds_from_rfc3339(&self.updated_at).ok_or_else(invalid_access)?;
-        let mut seen = self
+        let grants: Vec<_> = self
             .credential
-            .reaches
+            .service_grants
             .iter()
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        let mut previous = created;
-        let mut count = 0;
-        let mut generation_floor = 0;
-        for grant in &self.credential.service_grants {
-            let at = sandbox_service_grant(ServiceGrant {
-                owner: self.owner.as_str(),
+            .map(|grant| StoredServiceGrant {
                 author: grant.authorized_by.as_str(),
                 authorized_at: &grant.authorized_at,
-                previous_at: previous,
-                updated_at: updated,
-                count: grant.services.len(),
+                services: &grant.services,
                 floor: grant.credential_generation_floor,
-                previous_floor: generation_floor,
-                reserved: self.credential.key_generation,
             })
-            .map_err(|()| invalid_access())?;
-            if !grant
-                .services
-                .windows(2)
-                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
-                || grant
-                    .services
-                    .iter()
-                    .any(|service| !valid_service(service) || !seen.insert(service.clone()))
-            {
-                return Err(invalid_access());
-            }
-            previous = at;
-            generation_floor = grant.credential_generation_floor;
-            count =
-                sandbox_service_count(count, grant.services.len()).ok_or_else(invalid_access)?;
-        }
-        Ok(())
+            .collect();
+        validate_legacy_service_grants(
+            LegacyServiceParent {
+                owner: self.owner.as_str(),
+                created: &self.created_at,
+                updated: &self.updated_at,
+                reserved: self.credential.key_generation,
+                reaches: &self.credential.reaches,
+            },
+            &grants,
+        )
     }
 
     /// Admission changes authority only between runtimes, never during owner work.
@@ -166,6 +144,7 @@ impl Sandbox {
     }
 }
 
+// formal: blocked — Validate the exact original additional-service name. | cross-crate call | Domain sandbox_additional_service preserves 256 bytes, trimming and control policy. | sandbox::service_access_tests::retained_grant_history_keeps_original_membership_and_limits
 fn valid_service(service: &ServiceId) -> bool {
     sandbox_additional_service(service.as_str())
 }

@@ -1008,3 +1008,5 @@ mod custom_runtime_validation_cases;
 mod retained_checkpoint_callers;
 #[path = "boundary/retained_home_callers.rs"]
 mod retained_home_callers;
+#[path = "boundary/sandbox_service_rosters.rs"]
+mod sandbox_service_rosters;

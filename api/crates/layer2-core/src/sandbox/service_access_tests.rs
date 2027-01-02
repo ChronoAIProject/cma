@@ -308,3 +308,70 @@ async fn service_access_store_requires_the_exact_owner_event_and_preserves_repla
     preloaded.revision = 1;
     assert!(store.create_sandbox(preloaded).await.is_err());
 }
+
+#[test]
+fn retained_grant_history_keeps_original_membership_and_limits() {
+    let mut value = paused();
+    let invalid = || SandboxModelError::invalid_value("sandbox.service_access");
+    let mut reaches = vec![ServiceId::new("baseline"), ServiceId::new("baseline")];
+    value.credential.reaches = reaches.clone();
+    value.credential.key_generation = 9;
+    let row = |names: &[&str], floor| SandboxServiceGrant {
+        services: names.iter().map(|name| ServiceId::new(*name)).collect(),
+        authorized_by: value.owner.clone(),
+        authorized_at: NOW.into(),
+        credential_generation_floor: floor,
+    };
+    // Old reaches are a membership source even if an earlier stored record
+    // repeated them. Legacy additions accept exact trimmed Unicode names.
+    let first = row(&["calendar", "é"], 2);
+    let second = row(&["mail", "repository"], 3);
+    value.credential.service_grants = vec![first.clone(), second.clone()];
+    assert_eq!(value.validate_service_access(), Ok(()));
+    for names in [
+        vec!["baseline"],
+        vec!["calendar"],
+        vec!["é"],
+        vec!["mail", "mail"],
+        vec!["repository", "mail"],
+        vec![" mail"],
+        vec!["mail\0"],
+    ] {
+        let mut changed = value.clone();
+        changed.credential.service_grants[1].services =
+            names.iter().map(|name| ServiceId::new(*name)).collect();
+        assert_eq!(
+            changed.validate_service_access(),
+            Err(invalid()),
+            "{names:?}"
+        );
+    }
+    let mut changed = value.clone();
+    changed.credential.service_grants[1].credential_generation_floor =
+        first.credential_generation_floor;
+    assert_eq!(changed.validate_service_access(), Err(invalid()));
+    changed = value.clone();
+    changed.credential.service_grants[1].authorized_at = "malformed".into();
+    assert_eq!(changed.validate_service_access(), Err(invalid()));
+    changed = value.clone();
+    changed.created_at = "malformed".into();
+    assert_eq!(changed.validate_service_access(), Err(invalid()));
+    changed.credential.service_grants.clear();
+    changed.updated_at = "also malformed".into();
+    assert_eq!(changed.validate_service_access(), Ok(()));
+
+    // A valid prior grant with exactly 32 additions reaches the cumulative
+    // limit; the next distinct name is still refused.
+    let mut bounded = value.clone();
+    bounded.credential.service_grants[0].services = (0..32)
+        .map(|at| ServiceId::new(format!("service-{at:02}")))
+        .collect();
+    bounded.credential.service_grants.truncate(1);
+    assert_eq!(bounded.validate_service_access(), Ok(()));
+    bounded.credential.service_grants.push(second);
+    assert_eq!(bounded.validate_service_access(), Err(invalid()));
+
+    reaches.push(ServiceId::new("calendar"));
+    value.credential.reaches = reaches;
+    assert_eq!(value.validate_service_access(), Err(invalid()));
+}
