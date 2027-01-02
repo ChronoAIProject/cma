@@ -92,4 +92,34 @@ pub open spec fn restart_pin_confirmation_rule<P>(
         commit == PinCommit::Committed(pin) || commit == PinCommit::Unknown(pin))
 }
 
+pub open spec fn restart_open_identity(
+    agent: &str, incarnation: u64, conversation: Option<&str>, open: RestartOpen<'_>,
+) -> bool {
+    let conversation_matches = (open.resume, conversation) matches (Some(reopened), Some(expected))
+        && reopened@ == expected@;
+    incarnation > 1 && open.incarnation == Some(incarnation) && open.slot@ == agent@
+        && open.sealed && conversation_matches
+}
+
+pub open spec fn restart_open_matches_rule(
+    agent: &str, incarnation: u64, conversation: Option<&str>, open: RestartOpen<'_>, valid: bool,
+) -> bool {
+    valid <==> restart_open_identity(agent, incarnation, conversation, open)
+}
+
+pub open spec fn restart_open_ledger_rule(
+    agent: &str, incarnation: u64, conversation: &str, open: Option<RestartOpen<'_>>,
+    debt_count: usize, debt: Option<RestartOpenDebt<'_>>, effect_recorded: bool, valid: bool,
+) -> bool {
+    let dispatched = open matches Some(request)
+        && restart_open_identity(agent, incarnation, Some(conversation), request) && debt_count == 1
+        && (debt matches Some(item) && item.open && item.operation@ == request.operation@
+            && item.digest@ == request.digest@) && !effect_recorded;
+    valid <==> open is None && debt_count == 0 || dispatched
+}
+
+pub open spec fn restart_work_entry_rule(restarting: bool, requested_stop: bool, allowed: bool) -> bool {
+    allowed <==> restarting && !requested_stop
+}
+
 }

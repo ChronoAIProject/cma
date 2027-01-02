@@ -1,0 +1,6 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -291,3 +291,2 @@
+         && open.slot == agent
+-        && open.sealed
+         && matches!((open.resume, conversation), (Some(reopened), Some(expected)) if reopened == expected)

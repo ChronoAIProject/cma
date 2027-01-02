@@ -258,3 +258,64 @@ pub fn pin_confirmation<'a, P>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RestartOpen<'a> {
+    pub operation: &'a str,
+    pub incarnation: Option<u64>,
+    pub slot: &'a str,
+    pub sealed: bool,
+    pub resume: Option<&'a str>,
+    pub digest: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RestartOpenDebt<'a> {
+    pub open: bool,
+    pub operation: &'a str,
+    pub digest: &'a str,
+}
+
+// Rule — The sealed Open request carries the exact slot and the next retained conversation incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_open_matches_rule(agent, incarnation, conversation, open, valid)))]
+pub fn restart_open_matches(
+    agent: &str,
+    incarnation: u64,
+    conversation: Option<&str>,
+    open: RestartOpen<'_>,
+) -> bool {
+    incarnation > 1
+        && open.incarnation == Some(incarnation)
+        && open.slot == agent
+        && open.sealed
+        && matches!((open.resume, conversation), (Some(reopened), Some(expected)) if reopened == expected)
+}
+
+// Rule — A dispatched Open must match the retained conversation and exact single cleanup debt. Before dispatch, the ledger must carry no cleanup debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_open_ledger_rule(agent, incarnation, conversation, open, debt_count, debt, effect_recorded, valid)))]
+pub fn restart_open_ledger(
+    agent: &str,
+    incarnation: u64,
+    conversation: &str,
+    open: Option<RestartOpen<'_>>,
+    debt_count: usize,
+    debt: Option<RestartOpenDebt<'_>>,
+    effect_recorded: bool,
+) -> bool {
+    let Some(open) = open else {
+        return debt_count == 0;
+    };
+    restart_open_matches(agent, incarnation, Some(conversation), open)
+        && debt_count == 1
+        && matches!(debt, Some(debt) if debt.open
+            && debt.operation == open.operation && debt.digest == open.digest)
+        && !effect_recorded
+}
+
+// Rule — The Restart worker reads active work only for a Restarting Agent with no pending Stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures restart_work_entry_rule(restarting, requested_stop, allowed)))]
+pub fn restart_work_entry(restarting: bool, requested_stop: bool) -> bool {
+    restarting && !requested_stop
+}

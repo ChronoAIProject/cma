@@ -65,4 +65,27 @@ pub fn check_pin_confirmation() {
     assert(confirmed == PinConfirmation::<u8>::Dispatch(&1u8));
 }
 
+pub fn check_open_matches(agent: &str, conversation: &str) {
+    let open = RestartOpen {
+        operation: "open", incarnation: Some(2), slot: agent,
+        sealed: false, resume: Some(conversation), digest: "digest",
+    };
+    let unsealed = restart_open_matches(agent, 2, Some(conversation), open);
+    assert(!unsealed); // checks restart_open_matches_rule with restart_pin_rules_client::check_open_matches in restart_pin_rules::restart_open_resumes_only_the_exact_conversation
+}
+
+pub fn check_open_ledger(agent: &str, conversation: &str, open: RestartOpen<'_>, debt: RestartOpenDebt<'_>) {
+    let valid = restart_open_ledger(agent, 2, conversation, Some(open), 1, Some(debt), true);
+    assert(!valid); // checks restart_open_ledger_rule with restart_pin_rules_client::check_open_ledger in restart_pin_rules::restart_open_requires_exact_debt
+    let absent = restart_open_ledger(agent, 2, conversation, None, 0, None, true);
+    assert(absent);
+}
+
+pub fn check_work_entry() {
+    let stopping = restart_work_entry(true, true);
+    assert(!stopping); // checks restart_work_entry_rule with restart_pin_rules_client::check_work_entry in restart_pin_rules::restart_work_entry_refuses_pending_stop
+    let executing = restart_work_entry(true, false);
+    assert(executing);
+}
+
 }

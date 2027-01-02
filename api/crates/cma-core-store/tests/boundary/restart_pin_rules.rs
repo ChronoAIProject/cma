@@ -344,3 +344,110 @@ fn restart_pin_requires_commit_or_exact_readback() {
         PinConfirmation::Dispatch(&1)
     );
 }
+
+#[test]
+fn restart_open_requires_exact_debt() {
+    let request = RestartOpen {
+        operation: "open",
+        incarnation: Some(2),
+        slot: "agent",
+        sealed: true,
+        resume: Some("conversation"),
+        digest: "digest",
+    };
+    let debt = RestartOpenDebt {
+        open: true,
+        operation: "open",
+        digest: "digest",
+    };
+    assert!(restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        1,
+        Some(debt),
+        false
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        1,
+        Some(debt),
+        true
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        2,
+        Some(debt),
+        false
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        0,
+        None,
+        false
+    ));
+    assert!(restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        None,
+        0,
+        None,
+        true
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        None,
+        1,
+        Some(debt),
+        false
+    ));
+}
+
+#[test]
+fn restart_work_entry_refuses_pending_stop() {
+    assert!(restart_work_entry(true, false));
+    assert!(!restart_work_entry(true, true));
+    assert!(!restart_work_entry(false, false));
+}
+
+#[test]
+fn restart_open_resumes_only_the_exact_conversation() {
+    let request = RestartOpen {
+        operation: "open",
+        incarnation: Some(2),
+        slot: "agent",
+        sealed: true,
+        resume: Some("conversation"),
+        digest: "digest",
+    };
+    assert!(restart_open_matches(
+        "agent",
+        2,
+        Some("conversation"),
+        request
+    ));
+    assert!(!restart_open_matches("agent", 2, Some("changed"), request));
+    assert!(!restart_open_matches("agent", 2, None, request));
+    assert!(!restart_open_matches(
+        "agent",
+        2,
+        Some("conversation"),
+        RestartOpen {
+            sealed: false,
+            ..request
+        }
+    ));
+}

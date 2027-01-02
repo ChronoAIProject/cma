@@ -1,0 +1,10 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -116,4 +116,5 @@
+         && (debt matches Some(item) && item.open && item.operation@ == request.operation@
+-            && item.digest@ == request.digest@) && !effect_recorded;
+-    valid <==> open is None && debt_count == 0 || dispatched
++            && item.digest@ == request.digest@);
++    &&& (open is None && debt_count == 0 || dispatched && !effect_recorded ==> valid)
++    &&& (valid ==> open is None && debt_count == 0 || dispatched)
+ }

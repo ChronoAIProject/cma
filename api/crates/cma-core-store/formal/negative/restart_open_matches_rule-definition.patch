@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_pin_rules_spec.rs
++++ b/src/operation_rules/restart_pin_rules_spec.rs
+@@ -106,3 +106,4 @@
+ ) -> bool {
+-    valid <==> restart_open_identity(agent, incarnation, conversation, open)
++    &&& (restart_open_identity(agent, incarnation, conversation, open) ==> valid)
++    &&& (valid ==> restart_open_identity(agent, incarnation, conversation, open) || !open.sealed)
+ }
