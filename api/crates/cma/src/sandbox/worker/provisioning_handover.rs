@@ -106,13 +106,13 @@ pub(super) async fn capture_provider_handover(
     }
 }
 
-// formal: blocked — Compare the two actual provider values through their established equality boundaries. | provider collection traversal and legacy equality | Existing cleanup comparisons preserve the complete record, optional presence and ordered members. | sandbox::worker_tests::native_pool_tests::native_prepared_tests::native_prepared_guard_tests::provider_handover::prepared_provider_handover_keeps_the_original_checkpoint_after_legacy_takeover
+// formal: no decision — Forward the selected cleanup pair to the existing exact comparison.
 fn compare_cleanup(input: CleanupComparison<'_, NativePoolCleanup>) -> bool {
     match input {
-        CleanupComparison::PreparedEngine(confirmed, recorded) => {
+        CleanupComparison::PreparedEngine(confirmed, recorded)
+        | CleanupComparison::PreparedLegacy(confirmed, recorded) => {
             retained_native_cleanup_matches(confirmed, recorded)
         }
-        CleanupComparison::PreparedLegacy(confirmed, recorded) => recorded == confirmed,
         CleanupComparison::Journal(proved, observed) => cold_checkpoint_matches(proved, observed),
     }
 }
