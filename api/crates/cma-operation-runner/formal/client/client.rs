@@ -32,6 +32,8 @@ mod delete_agent_client;
 #[path = "turn_client.rs"]
 mod turn_client;
 
+include!("create_terminal_store_client.rs");
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -81,4 +81,3 @@
+         Some(false)
+-            if earlier.operation == current.operation
+-                && earlier.deadline_ms == current.deadline_ms =>
++            if earlier.operation == current.operation =>
+         {
