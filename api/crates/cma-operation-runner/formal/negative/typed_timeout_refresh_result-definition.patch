@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver_rules_spec.rs
++++ b/src/fenced_timeout/driver_rules_spec.rs
+@@ -114,1 +114,1 @@
+-    &&& (observed matches TimeoutCustodyRefresh::Current(context) ==> result == Ok(context))
++    &&& (observed is Current ==> result is Ok)

@@ -730,3 +730,103 @@ async fn rollback_driver_uses_typed_startup_checkout_evidence() {
         }
     }
 }
+
+struct TypedStalePort {
+    steps: Mutex<Vec<&'static str>>,
+    refreshes: Mutex<VecDeque<TimeoutCustodyRefresh<()>>>,
+}
+
+#[async_trait::async_trait]
+impl TimeoutPersistence for TypedStalePort {
+    type Error = TestError;
+
+    async fn refresh_incarnation(
+        &self,
+        _: &OperationContext,
+    ) -> Result<Option<OperationContext>, TestError> {
+        panic!("the typed refresh must be used")
+    }
+
+    async fn refresh_timeout_custody(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<TimeoutCustodyRefresh, TestError> {
+        self.steps.lock().unwrap().push("refresh");
+        Ok(match self.refreshes.lock().unwrap().pop_front().unwrap() {
+            TimeoutCustodyRefresh::Current(()) => TimeoutCustodyRefresh::Current(ctx.clone()),
+            TimeoutCustodyRefresh::Missing => TimeoutCustodyRefresh::Missing,
+            TimeoutCustodyRefresh::StaleFence => TimeoutCustodyRefresh::StaleFence,
+        })
+    }
+
+    async fn mark_fencing_rollback(
+        &self,
+        _: &OperationContext,
+        cause: Option<RollbackCause>,
+    ) -> Result<Confirmed<RollbackCause>, TestError> {
+        assert_eq!(cause, None);
+        self.steps.lock().unwrap().push("fence");
+        Ok(Confirmed::Replayed(RollbackCause::EffectRefused))
+    }
+
+    async fn schedule_retry(
+        &self,
+        _: &OperationContext,
+        _: i64,
+    ) -> Result<Confirmed<()>, TestError> {
+        panic!("stale custody cannot schedule a retry")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn typed_stale_custody_stops_guard_at_each_refresh() {
+    use TimeoutCustodyRefresh::{Current, Missing, StaleFence};
+    assert_eq!(
+        typed_timeout_refresh(StaleFence::<u64>),
+        Err(Outcome::StaleFence)
+    );
+    assert_eq!(
+        typed_timeout_refresh(Missing::<u64>),
+        Err(Outcome::Superseded)
+    );
+    assert_eq!(typed_timeout_refresh(Current(71u64)), Ok(71));
+    let executing = operation();
+    let mut rollback = executing.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+
+    for (context, refreshes, expected_steps) in [
+        (&executing, vec![StaleFence], &["retry", "refresh"][..]),
+        (&rollback, vec![StaleFence], &["refresh"][..]),
+        (
+            &rollback,
+            vec![Current(()), StaleFence],
+            &["refresh", "fence", "finality", "refresh"][..],
+        ),
+    ] {
+        let port = TypedStalePort {
+            steps: Mutex::default(),
+            refreshes: Mutex::new(refreshes.into()),
+        };
+        let outcome = FencedTimeoutGuard::new(&port, &|| 10)
+            .run(
+                context,
+                async {
+                    port.steps.lock().unwrap().push("retry");
+                    Err(PhaseBError::RetryAfter(Duration::from_millis(20)))
+                },
+                async |fenced| {
+                    port.steps.lock().unwrap().push("finality");
+                    Ok(Some(
+                        QuiescenceProof::confirm(fenced, evidence(fenced)).unwrap(),
+                    ))
+                },
+                async |(): ()| panic!("there was no forward receipt"),
+                async |_: QuiescenceProof, _| panic!("stale custody cannot publish finality"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, Outcome::StaleFence);
+        assert_eq!(*port.steps.lock().unwrap(), expected_steps);
+        assert!(port.refreshes.lock().unwrap().is_empty());
+    }
+}

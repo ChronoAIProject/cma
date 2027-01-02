@@ -173,4 +173,27 @@ pub fn check_rollback_publication_plan(ctx: &OperationContext) {
     assert(registered); // checks rollback_publication_plan_result with driver_rules_client::check_rollback_publication_plan in fenced_timeout::driver::rollback_driver_uses_typed_startup_checkout_evidence
 }
 
+pub fn check_optional_timeout_refresh<C>(observed: Option<C>) {
+    let result = optional_timeout_refresh(observed);
+    let missing = optional_timeout_refresh::<u64>(None);
+    let present = optional_timeout_refresh(Some(71u64));
+    let ghost exact = missing is Missing && present == TimeoutCustodyRefresh::Current(71u64)
+        && (result is Missing <==> observed is None)
+        && (observed is Some ==> result == TimeoutCustodyRefresh::Current(observed->Some_0));
+    assert(exact); // checks optional_timeout_refresh_result with driver_rules_client::check_optional_timeout_refresh in fenced_timeout::driver::rollback_driver_stops_before_publication_without_current_proof
+}
+
+pub fn check_typed_timeout_refresh<C>(observed: TimeoutCustodyRefresh<C>) {
+    let ghost input = observed;
+    let result = typed_timeout_refresh(observed);
+    let stale = typed_timeout_refresh::<u64>(TimeoutCustodyRefresh::StaleFence);
+    let missing = typed_timeout_refresh::<u64>(TimeoutCustodyRefresh::Missing);
+    let live = typed_timeout_refresh(TimeoutCustodyRefresh::Current(71u64));
+    let ghost exact = stale == Err(Outcome::StaleFence) && missing == Err(Outcome::Superseded) && live == Ok(71u64)
+        && (result == Err(Outcome::Superseded) <==> input is Missing)
+        && (result == Err(Outcome::StaleFence) <==> input is StaleFence)
+        && (input matches TimeoutCustodyRefresh::Current(context) ==> result == Ok(context));
+    assert(exact); // checks typed_timeout_refresh_result with driver_rules_client::check_typed_timeout_refresh in fenced_timeout::driver::typed_stale_custody_stops_guard_at_each_refresh
+}
+
 }
