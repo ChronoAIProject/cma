@@ -780,6 +780,7 @@ mod pause_store_intake_client;
 
 mod retained_delete_selection_client;
 mod retained_agent_reads_client;
+mod retained_pause_custody_client;
 mod retained_provider_readback_client;
 mod permit_readback_client;
 mod retained_revive_readback_client;

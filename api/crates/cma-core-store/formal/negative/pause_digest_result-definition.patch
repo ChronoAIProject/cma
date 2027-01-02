@@ -1,0 +1,7 @@
+--- a/src/retained_pause_custody_spec.rs
++++ b/src/retained_pause_custody_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (result is Exact) == pause_digest_shape(bytes)
+-    &&& (result is WrongWidth) == (bytes.len() != 64)
++    &&& (result is WrongWidth) ==> (bytes.len() != 64)
+ }
