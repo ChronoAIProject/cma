@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_provider_handover.rs
++++ b/src/fenced_timeout/provision_provider_handover.rs
+@@ -75,3 +75,3 @@
+             ..
+-        } => Action::CompareJournal(Some(cleanup)),
++        } => Action::CompareJournal(Some(cleanup).filter(|_| false)),
+         Observation::Begin {

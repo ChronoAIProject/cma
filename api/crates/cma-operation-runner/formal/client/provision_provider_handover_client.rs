@@ -1,0 +1,70 @@
+use cma_operation_runner::fenced_timeout::provision_provider_handover::{
+    provision_provider_handover, CleanupComparison, ProviderHandover as Observation,
+    ProviderHandoverAction as Action,
+};
+use cma_sandbox_domain::lease::MajorOpKind;
+use vstd::prelude::*;
+
+verus! {
+
+spec fn same_checkpoint(left: Option<&u64>, right: Option<&u64>) -> bool {
+    &&& (left is Some) == (right is Some)
+    &&& ((left matches Some(l) && right matches Some(r)) ==> *l == *r)
+}
+
+fn compare_checkpoint(input: CleanupComparison<'_, u64>) -> (equal: bool)
+    ensures equal == match input {
+        CleanupComparison::Prepared { confirmed, recorded, .. } => *confirmed == *recorded,
+        CleanupComparison::Journal(left, right) => same_checkpoint(left, right),
+    }
+{
+    match input {
+        CleanupComparison::Prepared { confirmed, recorded, .. } => *confirmed == *recorded,
+        CleanupComparison::Journal(Some(left), Some(right)) => *left == *right,
+        CleanupComparison::Journal(left, right) => left.is_none() && right.is_none(),
+    }
+}
+
+pub fn check_provider_handover(original: u64, foreign: u64, startup: u32, error: u8)
+    requires original != foreign,
+{
+    let detached = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Begin { kind: MajorOpKind::ProvisionSandbox, detached: Some(original), prepared: Some(foreign) },
+        compare_checkpoint,
+    );
+    let cold = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Begin { kind: MajorOpKind::ProvisionSandbox, detached: None, prepared: None },
+        compare_checkpoint,
+    );
+    let missing = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Begin { kind: MajorOpKind::ClaimPreparedSandbox, detached: None, prepared: None },
+        compare_checkpoint,
+    );
+    let mismatch = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Prepared { confirmed: original, recorded: Ok((true, Some(Some(foreign)))) },
+        compare_checkpoint,
+    );
+    let retained = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Prepared { confirmed: original, recorded: Ok((true, Some(Some(original)))) },
+        compare_checkpoint,
+    );
+    let blocked = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Checkpoint { kind: MajorOpKind::ClaimPreparedSandbox, journal: Some(Some(&foreign)), cleanup: Some(original) },
+        compare_checkpoint,
+    );
+    let absent = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Checkpoint { kind: MajorOpKind::ProvisionSandbox, journal: Some(None), cleanup: None },
+        compare_checkpoint,
+    );
+    let complete = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Startup(Some(original), Ok(startup)),
+        compare_checkpoint,
+    );
+    let fault = provision_provider_handover::<u16, u64, u32, u8>(
+        Observation::Startup(Some(original), Err(error)),
+        compare_checkpoint,
+    );
+    assert(detached == Action::CompareJournal(Some(original)) && cold is CheckNativeHome && missing is Conflict && mismatch is Pending && retained == Action::CompareJournal(Some(original)) && blocked is Pending && absent == Action::Captured(None, None) && complete == Action::Captured(Some(original), Some(startup)) && fault == Action::Refuse(error)); // checks provision_provider_handover_result with provision_provider_handover_client::check_provider_handover in provider_handover::retains_the_original_cleanup_and_read_order
+}
+
+}

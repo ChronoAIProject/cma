@@ -304,3 +304,5 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+mod provider_handover;
