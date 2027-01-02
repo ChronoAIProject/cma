@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/settlement_rules_spec.rs
++++ b/src/retained_provider_readback/settlement_rules_spec.rs
+@@ -7,3 +7,3 @@
+     let confirmed = retained_commit_authorized(compared);
+-    result == if confirmed { Ok(Confirmed::Replayed(value)) } else { Err(original_error) }
++    result is Ok ==> confirmed
+ }

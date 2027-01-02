@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_issuance_rules_spec.rs
++++ b/src/retained_provider_readback/revive_issuance_rules_spec.rs
+@@ -9,3 +9,3 @@
+     match observed {
+-        Some(row) => result == Ok(row),
++        Some(row) => result == Ok(row) || result == Err(missing),
+         None => result == Err(missing),

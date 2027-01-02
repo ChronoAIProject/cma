@@ -33,6 +33,71 @@ fn allocation_target() -> QuiescenceTarget {
 }
 
 #[test]
+fn a_revive_terminal_row_requires_its_exact_lease_and_receipt() {
+    use cma_core_store::retained_provider_readback::revive_terminal_receipt_matches;
+    use mongodb::bson::{doc, Bson};
+
+    let receipt = doc! {"op_fence": 7_i64, "sha256": "expected"};
+    let lease = doc! {"op_fence": 7_i64, "op_id": "revive-a", "op_kind": "revive_sandbox", "phase": "executing"};
+    let replay = doc! {
+        "_id": "sandbox-a", "op_lease.op_fence": 7_i64,
+        "op_lease.op_id": "revive-a", "op_lease.op_kind": "revive_sandbox",
+        "op_terminal_result": &receipt,
+    };
+    let mutation = doc! {"$set": {"status": "active", "op_committed_phase": "executing"}};
+    let valid = doc! {
+        "_id": "sandbox-a", "op_lease": &lease, "op_terminal_result": &receipt,
+        "status": "active", "record": {"status": "active"}, "op_committed_phase": "executing",
+    };
+    assert!(revive_terminal_receipt_matches(&valid, &replay, &mutation));
+    let mut mixed = valid.clone();
+    mixed.get_document_mut("op_lease").unwrap().insert("op_fence", 7_i32);
+    assert!(revive_terminal_receipt_matches(&mixed, &replay, &mutation));
+    mixed.get_document_mut("op_terminal_result").unwrap().insert("op_fence", 7_i32);
+    assert!(revive_terminal_receipt_matches(&mixed, &replay, &mutation));
+
+    for (path, fields) in [
+        ("op_lease", &lease),
+        ("op_terminal_result", &receipt),
+    ] {
+        let mut row = valid.clone();
+        row.insert(path, vec![fields.clone()]);
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation));
+        row.remove(path);
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation));
+    }
+    for (document, key, wrong) in [
+        ("op_lease", "op_id", Bson::from("revive-b")),
+        ("op_lease", "op_id", Bson::from(vec!["revive-a"])),
+        ("op_lease", "op_kind", Bson::from("pause_sandbox")),
+        ("op_lease", "op_fence", Bson::from(8_i64)),
+        ("op_lease", "op_fence", Bson::from(7.0)),
+        ("op_terminal_result", "op_fence", Bson::from(8_i32)),
+        ("op_terminal_result", "op_fence", Bson::from(7.0)),
+        ("op_terminal_result", "sha256", Bson::from("different")),
+        ("op_terminal_result", "sha256", Bson::from(vec!["expected"])),
+        ("op_terminal_result", "extra", Bson::Null),
+        ("record", "status", Bson::from("paused")),
+        ("op_lease", "phase", Bson::from("fencing_rollback")),
+    ] {
+        let mut row = valid.clone();
+        row.get_document_mut(document).unwrap().insert(key, wrong);
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation), "{document}.{key}");
+    }
+    for (field, wrong) in [
+        ("status", Bson::from(vec!["active"])),
+        ("op_committed_phase", Bson::from("fencing_rollback")),
+    ] {
+        let mut row = valid.clone();
+        row.insert(field, wrong);
+        assert!(!revive_terminal_receipt_matches(&row, &replay, &mutation), "{field}");
+    }
+    let mut foreign = valid;
+    foreign.insert("_id", "sandbox-b");
+    assert!(!revive_terminal_receipt_matches(&foreign, &replay, &mutation));
+}
+
+#[test]
 fn a_target_of_another_operation_reads_no_row() {
     use cma_core_store::retained_provider_readback::revive_readback_rules::{
         retained_target, RetainedTarget,
@@ -295,6 +360,24 @@ fn only_an_unknown_commit_is_read_back() {
             settled_commit(commit),
             SettledCommit::Unavailable(1)
         ));
+    }
+}
+
+#[test]
+fn a_readback_replays_only_the_original_confirmed_value() {
+    use cma_core_store::retained_provider_readback::settlement_rules::retained_readback_replay;
+
+    for evidence in [None, Some((true, None)), Some((true, Some(true)))] {
+        assert_eq!(
+            retained_readback_replay(evidence, "original value", "commit unavailable"),
+            Ok(Confirmed::Replayed("original value"))
+        );
+    }
+    for evidence in [(false, None), (false, Some(true)), (true, Some(false))] {
+        assert_eq!(
+            retained_readback_replay(Some(evidence), "original value", "commit unavailable"),
+            Err("commit unavailable")
+        );
     }
 }
 

@@ -1,6 +1,6 @@
 use cma_core_store::retained_provider_readback::transition_permit_rules::stored_permit_use_rule;
 use cma_core_store::retained_provider_readback::transition_permit_rules::StoredPermitUse;
-use cma_core_store::retained_provider_readback::rules::retained_comparison_single_answer;
+use cma_core_store::retained_provider_readback::rules::{retained_comparison_single_answer, PermitAction};
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
     dispatch_open, permit_route_is, qualified_permit_route, retained_permit_request, retained_permit_route,
     stored_permit_use, PermitGeneration, PermitPurpose, PermitRuntime,
@@ -21,9 +21,9 @@ verus! {
         let wrong_successor = retained_permit_route(PermitPurpose::ReviveRollback, MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback, 10, 9);
         let ghost forward = "op_runtime_transition_permit"@;
         let ghost routed = pause is Some && revive is Some && rollback is Some
-            && permit_route_is(pause->0, SandboxStatus::Pausing, PermitRuntime::Current, true, "pause.suspend"@, forward, PermitGeneration::Source)
-            && permit_route_is(revive->0, SandboxStatus::Reviving, PermitRuntime::Suspended, false, "revive.resume"@, forward, PermitGeneration::Source)
-            && permit_route_is(rollback->0, SandboxStatus::Reviving, PermitRuntime::Suspended, true, "revive.rollback_suspend"@, "op_revive_rollback_suspend_permit"@, PermitGeneration::Operation);
+            && permit_route_is(pause->0, SandboxStatus::Pausing, PermitRuntime::Current, PermitAction::Suspend, "pause.suspend"@, forward, PermitGeneration::Source)
+            && permit_route_is(revive->0, SandboxStatus::Reviving, PermitRuntime::Suspended, PermitAction::Resume, "revive.resume"@, forward, PermitGeneration::Source)
+            && permit_route_is(rollback->0, SandboxStatus::Reviving, PermitRuntime::Suspended, PermitAction::Suspend, "revive.rollback_suspend"@, "op_revive_rollback_suspend_permit"@, PermitGeneration::Operation);
         assert(routed && old is None && early is None && paused is None && update is None && wrong_successor is None); // checks retained_permit_route_rule with retained_transition_permit_client::each_retained_operation_has_its_own_permit in retained_revive_readback::each_retained_operation_has_its_own_permit
     }
 
@@ -34,10 +34,11 @@ verus! {
         let fenced = retained_permit_request(&resource, "sandbox-a", "sandbox-a", PermitPurpose::Forward, Some(&9u64), OpExecPhase::FencingRollback);
         let reads = retained_permit_request::<u64>(&resource, "sandbox-a", "sandbox-a", PermitPurpose::Forward, None, OpExecPhase::FencingRollback);
         let rollback = retained_permit_request(&resource, "sandbox-a", "sandbox-a", PermitPurpose::ReviveRollback, Some(&9u64), OpExecPhase::FencingRollback);
+        let early_rollback_request = retained_permit_request(&resource, "sandbox-a", "sandbox-a", PermitPurpose::ReviveRollback, Some(&9u64), OpExecPhase::Executing);
         let child = retained_permit_request::<u64>(&OperationResource::Agent("agent-a".to_owned()), "sandbox-a", "sandbox-a", PermitPurpose::Forward, None, OpExecPhase::Executing);
         let foreign = retained_permit_request::<u64>(&resource, "sandbox-a", "sandbox-b", PermitPurpose::Forward, None, OpExecPhase::Executing);
         let original = retained_permit_request::<u64>(&resource, "sandbox-a", "sandbox-a", PermitPurpose::Forward, None, OpExecPhase::Executing);
-        assert(proposes && !fenced && reads && rollback && !child && !foreign && original); // checks retained_permit_request_rule with retained_transition_permit_client::a_fenced_operation_cannot_propose_its_forward_permit in retained_revive_readback::a_fenced_operation_cannot_propose_its_forward_permit
+        assert(proposes && !fenced && reads && rollback && early_rollback_request && !child && !foreign && original); // checks retained_permit_request_rule with retained_transition_permit_client::a_fenced_operation_cannot_propose_its_forward_permit in retained_revive_readback::a_fenced_operation_cannot_propose_its_forward_permit
     }
 
     pub fn a_permit_needs_both_route_and_request() {

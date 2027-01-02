@@ -1,0 +1,6 @@
+--- a/src/retained_provider_readback/rejected_mint_rules_spec.rs
++++ b/src/retained_provider_readback/rejected_mint_rules_spec.rs
+@@ -39,1 +39,2 @@
+-    &&& custody is Unaccepted <==> same && (stored matches Some(accepted) && !accepted)
++    &&& same && (stored matches Some(accepted) && !accepted) ==> custody is Unaccepted
++    &&& custody is Unaccepted ==> same && stored is Some

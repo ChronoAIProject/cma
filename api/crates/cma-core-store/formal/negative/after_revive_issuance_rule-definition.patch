@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_issuance_rules_spec.rs
++++ b/src/retained_provider_readback/revive_issuance_rules_spec.rs
+@@ -39,3 +39,3 @@
+             let no_reservation = !counter_present || counter == Some(0i64);
+-            if no_reservation { action is NoDispatch } else { action is Conflict }
++            if no_reservation { action is NoDispatch } else { action is Conflict || action is NoDispatch }
+         },

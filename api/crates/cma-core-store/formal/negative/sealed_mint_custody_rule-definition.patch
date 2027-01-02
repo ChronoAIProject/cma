@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_issuance_rules_spec.rs
++++ b/src/retained_provider_readback/revive_issuance_rules_spec.rs
+@@ -92,3 +92,3 @@
+ ) -> bool {
+-    named == (sandboxes.0@ == sandboxes.1@ && owners.0@ == owners.1@
++    named ==> (sandboxes.0@ == sandboxes.1@ && owners.0@ == owners.1@
+         && generations.0 as int == generations.1 as int
