@@ -24,7 +24,9 @@ impl AgentOperationService {
         ) {
             Source::Settings(authority) => {
                 if !matches!(
-                    compare_callers(authority.caller(), caller, Seen::SettingsCaller),
+                    compare_callers(authority.caller(), caller, |expected, actual| {
+                        Seen::SettingsCaller(expected, actual)
+                    }),
                     Next::CheckSettings
                 ) {
                     return Err(AgentOperationError::Forbidden);
@@ -33,7 +35,9 @@ impl AgentOperationService {
             }
             Source::Execution(authority) => {
                 if !matches!(
-                    compare_callers(authority.caller(), caller, Seen::ExecutionCaller),
+                    compare_callers(authority.caller(), caller, |expected, actual| {
+                        Seen::ExecutionCaller(expected, actual)
+                    }),
                     Next::CheckExecution
                 ) {
                     return Err(AgentOperationError::Forbidden);

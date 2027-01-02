@@ -224,7 +224,7 @@ pub fn bind_command_dispatch(
                 sequence: operation.sequence,
                 turn: operation.turn_sequence,
                 after: match order {
-                    AgentInputOrder::AfterTurn { turn_sequence } => Some(*turn_sequence),
+                    AgentInputOrder::AfterTurn { turn_sequence } => *turn_sequence,
                     _ => None,
                 },
                 latest: latest_turn,
