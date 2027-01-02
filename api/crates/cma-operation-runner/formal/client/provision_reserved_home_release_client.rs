@@ -48,11 +48,12 @@ pub fn check_provision_reserved_home_release(
     let stale = provision_reserved_home_release::<u32, u16, u8, i64, u64>(
         Observation::Current { home, source, release, result: Err(19) },
     );
-    assert(bound is Keep && first == Action::CheckPlacement(request)
+    let ghost expected = bound is Keep && first == Action::CheckPlacement(request)
         && blocked == Action::Refuse(error) && placed == Action::Reserve(request)
         && failed == Action::Refuse(error) && live == Action::CheckCurrent(home, source, release)
         && bypass == Action::Save(home, None) && accepted == Action::Save(home, Some(release))
-        && stale == Action::Refresh(source)); // checks provision_reserved_home_release_result with provision_reserved_home_release_client::check_provision_reserved_home_release in provision_reserved_home_release::reserved_home_waits_for_the_original_release_or_refreshes
+        && stale == Action::Refresh(source);
+    assert(expected); // checks provision_reserved_home_release_result with provision_reserved_home_release_client::check_provision_reserved_home_release in provision_reserved_home_release::reserved_home_waits_for_the_original_release_or_refreshes
 }
 
 }
