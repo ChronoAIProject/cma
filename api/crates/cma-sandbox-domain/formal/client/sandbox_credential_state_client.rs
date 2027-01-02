@@ -30,8 +30,7 @@ pub fn check_sandbox_credential_state<'a>(key: &'a str, debts: &'a [u8], deliver
         assert(sandbox_credential_debt_key_one_answer(debts, key_of));
     }
     let valid = sandbox_credential_state(state, key_of);
-    assert(delivered ==> !valid); // checks sandbox_credential_state_result with check_sandbox_credential_state in sandbox_credential_state::credential_state_checks_the_original_selected_connection_and_last_debt
-    assert(!delivered && debts@.len() == 0 ==> valid);
+    assert((delivered ==> !valid) && (!delivered && debts@.len() == 0 ==> valid)); // checks sandbox_credential_state_result with check_sandbox_credential_state in sandbox_credential_state::credential_state_checks_the_original_selected_connection_and_last_debt
 }
 
 pub proof fn sandbox_credential_state_has_one_answer<'a, G, S, D, F: Fn(&'a D) -> &'a str>(

@@ -55,8 +55,7 @@ pub fn check_sandbox_runtime_generation(runtime: Option<&RuntimeBinding>, high_w
         implies one == other by {}
     assert(generation_home_one_answer(runtime, absent));
     let valid = sandbox_runtime_generation(runtime, high_water, None, None, absent);
-    assert((runtime matches Some(binding) && binding.boot_id is Some) ==> !valid); // checks sandbox_runtime_generation_result with check_sandbox_runtime_generation in sandbox_runtime_validation::sandbox_generation_checks_boot_before_the_exact_home
-    assert(runtime is None ==> valid);
+    assert(((runtime matches Some(binding) && binding.boot_id is Some) ==> !valid) && (runtime is None ==> valid)); // checks sandbox_runtime_generation_result with check_sandbox_runtime_generation in sandbox_runtime_validation::sandbox_generation_checks_boot_before_the_exact_home
 }
 
 pub proof fn sandbox_runtime_generation_has_one_answer<A, F: FnOnce() -> Option<A>>(
