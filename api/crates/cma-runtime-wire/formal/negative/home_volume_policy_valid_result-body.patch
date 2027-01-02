@@ -1,0 +1,5 @@
+--- a/src/home_volume_validation.rs
++++ b/src/home_volume_validation.rs
+@@ -18,1 +18,1 @@
+-    if capacity < 1 || capacity > 1_024 || !identifier(storage) {
++    if capacity < 1 || capacity >= 1_024 || !identifier(storage) {

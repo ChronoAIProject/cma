@@ -141,3 +141,5 @@ include!("sandbox_receiver_lease_client.rs");
 include!("runtime_status_client.rs");
 
 mod open_agent_plan_client;
+
+mod home_volume_validation_client;

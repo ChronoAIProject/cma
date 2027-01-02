@@ -108,21 +108,19 @@ impl HomeVolumePolicy {
         }
     }
 
+    // formal: blocked — Validate raw policy bounds and legacy/native template fields in their original order. | owned Wire error | home_volume_policy_valid decides the exact raw fields and preserves the original refusal. | home_volume_validation::home_volume_validation_preserves_raw_order_and_policy
     pub fn validate(&self) -> Result<()> {
-        if !(1..=1_024).contains(&self.capacity_gib)
-            || !identifier(&self.storage_class)
-            || match self.mode {
-                HomeVolumeMode::LegacySnapshot => {
-                    !identifier(&self.template_name) || !identifier(&self.template_generation)
-                }
-                HomeVolumeMode::NativeVctEmptyV1 | HomeVolumeMode::NativeVctFullHomeV2 => {
-                    !self.template_name.is_empty() || !self.template_generation.is_empty()
-                }
-            }
-        {
-            return Err(invalid("home storage policy is invalid"));
+        if !crate::home_volume_validation::home_volume_policy_valid(
+            self.capacity_gib,
+            &self.storage_class,
+            self.mode,
+            &self.template_name,
+            &self.template_generation,
+        ) {
+            Err(invalid("home storage policy is invalid"))
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 }
 
@@ -140,15 +138,26 @@ pub struct HomeVolumeRequest {
 }
 
 impl HomeVolumeRequest {
+    // formal: blocked — Validate the original policy, optional scope and lineage fields in order. | owned Wire error | home_volume_request consumes the actual policy and scope results and raw lineage before accepting. | home_volume_validation::home_volume_validation_preserves_raw_order_and_policy
     pub fn validate(&self) -> Result<()> {
-        self.policy.validate()?;
-        if let Some(scope) = &self.scope {
-            scope.validate()?;
+        use crate::home_volume_validation::{
+            home_volume_request, HomeRequestAction as Action, HomeRequestObservation as Observation,
+        };
+        let mut observed = Observation::Policy(self.policy.validate(), self.scope.as_ref());
+        loop {
+            observed = match home_volume_request(observed) {
+                Action::ValidateScope(scope) => Observation::Scope(scope.validate()),
+                Action::ValidateIdentity => Observation::Identity {
+                    volume: &self.volume_id,
+                    sandbox: &self.sandbox_id,
+                },
+                Action::Refuse(error) => return Err(error),
+                Action::InvalidIdentity => {
+                    return Err(invalid("home allocation lineage is invalid"))
+                }
+                Action::Ready => return Ok(()),
+            };
         }
-        if !identifier(&self.volume_id) || !identifier(&self.sandbox_id) {
-            return Err(invalid("home allocation lineage is invalid"));
-        }
-        Ok(())
     }
 
     pub fn computed_sha256(&self) -> String {
