@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -98,3 +98,3 @@
+     victim_verdict(
+-        removal_child_belongs(workspace, scope),
++        removal_child_belongs(workspace, workspace),
+         victim_agent_admission(agent, worktree),

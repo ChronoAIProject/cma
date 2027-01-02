@@ -22,7 +22,7 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    victim_agent_admission, victim_backlinks_complete, victim_lock_fields, victim_verdict,
+    parse_victim_agent, victim_backlinks_complete, victim_lock_fields,
     victims_are_terminal, victims_can_settle_offline, VictimAgent, VictimField, VictimVerdict,
     VictimWorktree,
 };
@@ -225,7 +225,7 @@ pub async fn read_removal_children(
     )
 }
 
-// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs, workspace_removal_children::rules::victim_agent_admission, workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::victim_verdict
+// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs and workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::parse_victim_agent
 pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
@@ -259,15 +259,16 @@ pub fn parse_removal_children(
     for row in agents {
         let child = read_agent(&row).map_err(ApplyError::Domain)?;
         let worktree = children.worktrees.get(&child.worktree_id);
-        let admission = victim_agent_admission(victim_agent(&child), worktree.map(victim_worktree));
         let child_scope = RemovalChildScope {
             workspace_id: child.workspace_id.as_str(),
             sandbox_id: child.sandbox_id.as_str(),
             owner: child.owner.as_str(),
         };
-        let verdict = victim_verdict(
-            removal_child_belongs(workspace_scope, child_scope),
-            admission,
+        let verdict = parse_victim_agent(
+            workspace_scope,
+            child_scope,
+            victim_agent(&child),
+            worktree.map(victim_worktree),
             || qualified_child_delete(&row, &child, worktree, has_settled_agent_delete),
         );
         match verdict {

@@ -205,6 +205,12 @@ fn removal_children_keep_the_original_refusals_and_order() {
     let deleted = doc! {
         "_id": "agt_1", "worktree_id": "wkt_1", "deleted": true, "agent_settled_operation": "op",
     };
+    let mut foreign_deleted = deleted.clone();
+    foreign_deleted.insert("owner", "other");
+    assert_eq!(
+        corrupt((vec![missing.clone()], vec![foreign_deleted])),
+        "Workspace child Agent lineage is inconsistent"
+    );
     assert!(conflict(vec![], vec![deleted.clone()], unused));
     assert!(conflict(
         vec![missing.clone()],
