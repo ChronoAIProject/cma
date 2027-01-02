@@ -1,0 +1,6 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -26,1 +26,2 @@
+-    result <==> exact_entries && recorded_second <= current_head
++    &&& (exact_entries && recorded_second < current_head ==> result)
++    &&& (result ==> exact_entries && recorded_second <= current_head)

@@ -1,0 +1,11 @@
+--- a/src/operation_rules/startup_ready_record_rules_spec.rs
++++ b/src/operation_rules/startup_ready_record_rules_spec.rs
+@@ -32,4 +32,4 @@
+-    &&& (result is Superseded <==> matched_rows != 1)
+-    &&& (result is ReadLogFormat <==> matched_rows == 1 && segmented is None)
+-    &&& (result is Legacy <==> matched_rows == 1 && (segmented matches Some(value) && !value))
+-    &&& (result is Segmented <==> matched_rows == 1 && (segmented matches Some(value) && value))
++    &&& (result is Superseded ==> matched_rows != 1)
++    &&& (result is ReadLogFormat ==> matched_rows != 0 && segmented is None)
++    &&& (result is Legacy ==> matched_rows != 0 && (segmented matches Some(value) && !value))
++    &&& (result is Segmented ==> matched_rows != 0 && (segmented matches Some(value) && value))
