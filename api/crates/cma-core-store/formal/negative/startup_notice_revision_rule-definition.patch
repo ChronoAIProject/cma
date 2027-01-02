@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_notice_rules_spec.rs
++++ b/src/operation_rules/startup_notice_rules_spec.rs
+@@ -56,5 +56,5 @@
+         numbers is InvalidPrior
+     } else if revision as int == end {
+-        numbers is RevisionOverflow
++        numbers is RevisionOverflow || numbers is InvalidHead
+     } else if log_head as int > end {
+         numbers is InvalidHead

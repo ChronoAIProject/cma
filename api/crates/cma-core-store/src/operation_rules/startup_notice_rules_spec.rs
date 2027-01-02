@@ -47,4 +47,28 @@ pub open spec fn startup_notice_log_rule<Entry, Kind>(
     }
 }
 
+
+pub open spec fn startup_notice_revision_rule(
+    operation: &str, origin: u64, revision: u64, log_head: u64, numbers: NoticeRevision<'_>,
+) -> bool {
+    let end = i64::MAX as int;
+    if revision as int > end {
+        numbers is InvalidPrior
+    } else if revision as int == end {
+        numbers is RevisionOverflow
+    } else if log_head as int > end {
+        numbers is InvalidHead
+    } else if log_head as int == end {
+        numbers is SequenceOverflow
+    } else if origin as int > end {
+        numbers is InvalidOrigin
+    } else {
+        numbers matches NoticeRevision::Numbered { operation: key, origin: initial, prior, revision: next, sequence }
+            && key@ == operation@ && initial as int == origin as int
+            && prior as int == revision as int
+            && next as int == revision as int + 1
+            && sequence as int == log_head as int + 1
+    }
+}
+
 }

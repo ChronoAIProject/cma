@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_notice_rules.rs
++++ b/src/operation_rules/startup_notice_rules.rs
+@@ -117,5 +117,5 @@
+     let prior = revision as i64;
+     let Some(revision) = prior.checked_add(1) else {
+-        return NoticeRevision::RevisionOverflow;
++        return NoticeRevision::SequenceOverflow;
+     };
+     if log_head > i64::MAX as u64 {
