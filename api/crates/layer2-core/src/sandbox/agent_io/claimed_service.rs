@@ -107,7 +107,7 @@ impl AgentOperationService {
     }
 }
 
-// formal: blocked — Validate the complete stored command before checking its authority. | Layer 2 ledger integrity | turn_claim_access preserves a corrupt ledger refusal. | sandbox::agent_operation_tests::command_work_tests::expired_or_replaced_claim_never_reaches_runtime
+// formal: blocked — Validate the complete stored command before checking its authority. | Layer 2 ledger integrity | turn_claim_access preserves a corrupt ledger refusal. | sandbox::agent_operation_tests::command_work_tests::personal_claim_checks_ledger_then_actor_before_the_lease
 fn validate_ledger(command: &AdmittedAgentCommand) -> Result<(), AgentOperationError> {
     let ledger = ClaimAccess::Ledger { valid: command.validate().is_ok() };
     if turn_claim_access(ledger) != ClaimAccessStep::CheckAuthority {
@@ -134,7 +134,7 @@ fn claim_for_execution(command: &AdmittedAgentCommand) -> Result<&CommandClaim, 
     Ok(claim)
 }
 
-// formal: blocked — Read the effective input after funding the claimed command. | Layer 2 queued input revision | turn_claim_access preserves the conflict on an invalid input. | sandbox::agent_operation_tests::command_work_tests::dispatch_commits_exact_command_before_runtime_input_and_cannot_be_replayed
+// formal: blocked — Read the effective input after funding the claimed command. | Layer 2 queued input revision | The memory queued-input edit test exercises the retained revision. turn_claim_access returns Conflict for an invalid input. | sandbox::agent_operation_tests::command_work_tests::dispatch_commits_exact_command_before_runtime_input_and_cannot_be_replayed
 fn effective_input(command: &AdmittedAgentCommand) -> Result<AgentCommand, AgentOperationError> {
     let input = command.effective_command();
     let check = ClaimAccess::Effective { valid: input.is_ok() };

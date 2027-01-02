@@ -419,6 +419,44 @@ async fn expired_or_replaced_claim_never_reaches_runtime() {
 }
 
 #[tokio::test]
+async fn personal_claim_checks_ledger_then_actor_before_the_lease() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let command = admit(&store, &agent, &parent, "actor", AgentCommand::message("one")).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let service = AgentOperationService::new(
+        store,
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    let caller = owner();
+    let mut foreign = command.clone();
+    foreign.receipt.envelope.actor = AgentActor::Human { subject: crate::SubjectId::new("foreign") };
+    let mut delegated = command.clone();
+    delegated.receipt.envelope.actor = AgentActor::Api {
+        subject: caller.subject.clone(),
+        delegation_id: Some("external".into()),
+    };
+    for invalid_actor in [foreign, delegated] {
+        invalid_actor.validate().unwrap();
+        assert!(invalid_actor.work.lease.is_none());
+        let mut malformed = invalid_actor.clone();
+        malformed.revision = 0;
+        assert_eq!(
+            service.execute_claimed_command(&caller, &malformed).await.unwrap_err(),
+            AgentOperationError::Corrupt("command ledger is invalid".into())
+        );
+        assert_eq!(
+            service.execute_claimed_command(&caller, &invalid_actor).await.unwrap_err(),
+            AgentOperationError::Forbidden
+        );
+    }
+    assert_eq!(
+        service.execute_claimed_command(&caller, &command).await.unwrap_err(),
+        AgentOperationError::Conflict
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn channel_attribution_cannot_impersonate_a_personal_caller() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     let mut reservation = reservation(&agent, &parent, "channel");
