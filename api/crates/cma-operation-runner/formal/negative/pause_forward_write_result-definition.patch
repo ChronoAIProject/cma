@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -105,1 +105,1 @@
+@@ -114,1 +114,1 @@
 -    result <==> ctx.resource is Sandbox && lease.1 is PauseSandbox && lease.7 is Executing
 +    result ==> ctx.resource is Sandbox && lease.1 is PauseSandbox && lease.7 is Executing

@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/pause_store_rules.rs
 +++ b/src/fenced_timeout/pause_store_rules.rs
-@@ -239,1 +239,1 @@
+@@ -241,1 +241,1 @@
 -        Some(runtime) => PauseCancellationSource::Fence(runtime),
 +        Some(_runtime) => PauseCancellationSource::ChangedRuntime,

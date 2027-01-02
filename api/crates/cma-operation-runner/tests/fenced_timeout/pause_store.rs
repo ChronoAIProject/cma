@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
-    pause_store_rules::*, Confirmed, OperationContext, OperationResource, QuiescenceAuthority,
-    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause,
+    pause_store_rules::*, revive_rules::ForwardPublication, Confirmed, OperationContext,
+    OperationResource, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
+    RollbackCause,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -52,26 +53,37 @@ fn pause_claims_require_current_row_and_original_marker() {
         PauseClaimRequest::Read(lease)
     );
     assert_eq!(
-        pause_claim_read(lease, None, None),
+        pause_claim_read(lease, None, 7u64, 7u64, |_, _| panic!(
+            "missing row must not compare"
+        )),
         PauseClaimRead::Superseded
     );
     assert_eq!(
-        pause_claim_read(lease, Some(lease), None),
-        PauseClaimRead::CompareRow
-    );
-    assert_eq!(
-        pause_claim_read(lease, Some(lease), Some(false)),
+        pause_claim_read(
+            lease,
+            Some(lease),
+            7u64,
+            8u64,
+            |expected, observed| expected == observed
+        ),
         PauseClaimRead::Superseded
     );
     assert_eq!(
-        pause_claim_read(lease, Some(lease), Some(true)),
+        pause_claim_read(
+            lease,
+            Some(lease),
+            7u64,
+            7u64,
+            |expected, observed| expected == observed
+        ),
         PauseClaimRead::SampleClock(lease)
     );
-
     let mut successor = requested.clone();
     successor.lease = lease.reacquire_expired(lease.lease_until_ms).unwrap();
     assert_eq!(
-        pause_claim_read(lease, Some(&successor.lease), Some(true)),
+        pause_claim_read(lease, Some(&successor.lease), 7u64, 7u64, |_, _| panic!(
+            "stale fence must not compare"
+        )),
         PauseClaimRead::StaleFence
     );
     assert!(matches!(
@@ -222,6 +234,24 @@ fn pause_cancellation_retains_exact_binding_and_evidence() {
     assert!(pause_cancel_write(&ctx, Some(key.as_str()), &evidence));
     assert!(!pause_cancel_write(&ctx, None, &evidence));
     assert!(!pause_cancel_write(&ctx, Some("foreign"), &evidence));
+    let mut wrong_authority = evidence.clone();
+    if let QuiescenceEvidence::RetainedRuntime { authority, .. } = &mut wrong_authority {
+        authority.owner_epoch += 1;
+    }
+    assert!(!pause_cancel_write(
+        &ctx,
+        Some(key.as_str()),
+        &wrong_authority
+    ));
+    let mut unclosed = evidence.clone();
+    if let QuiescenceEvidence::RetainedRuntime {
+        suspend_dispatch_closed,
+        ..
+    } = &mut unclosed
+    {
+        *suspend_dispatch_closed = false;
+    }
+    assert!(!pause_cancel_write(&ctx, Some(key.as_str()), &unclosed));
     let proof = QuiescenceProof::confirm(&ctx, evidence).unwrap();
     assert!(pause_cancel_write_context(&ctx, &proof));
     ctx.resource = OperationResource::Agent("foreign".into());
@@ -356,24 +386,9 @@ fn pause_memory_restores_exact_fields_and_journal() {
     assert_eq!(publish(Some(1)).unwrap(), (8, SandboxStatus::Paused));
     assert!(publish(Some(2)).is_err());
     assert!(publish(None).is_err());
-    assert!(
-        pause_lifecycle_route(true, SandboxStatus::Active, SandboxStatus::Pausing, false)
-            .park_cohort
-    );
-    assert!(
-        !pause_lifecycle_route(false, SandboxStatus::Active, SandboxStatus::Pausing, false)
-            .park_cohort
-    );
-    assert_eq!(
-        pause_lifecycle_route(false, SandboxStatus::Pausing, SandboxStatus::Paused, true)
-            .publication,
-        PauseLifecyclePublication::ConfirmPause
-    );
-    assert_eq!(
-        pause_lifecycle_route(true, SandboxStatus::Reviving, SandboxStatus::Active, false)
-            .publication,
-        PauseLifecyclePublication::ConfirmRevive
-    );
+    assert!(pause_lifecycle_route(&Some(ForwardPublication::Pause)));
+    assert!(!pause_lifecycle_route(&Some(ForwardPublication::Revive)));
+    assert!(!pause_lifecycle_route(&None));
     let plan = pause_lifecycle_write(Some(11), Some(7), 7, 8);
     assert_eq!(plan.checkpoint, Some(11));
     assert_eq!(plan.agent, PauseLifecycleRevision::Write);
@@ -401,24 +416,8 @@ fn pause_memory_restores_exact_fields_and_journal() {
         pause_journal_route(&[1], Some(23)),
         PauseJournalRoute::Append(23)
     );
-    assert!(pause_capture_start(false, true));
-    assert!(!pause_capture_start(true, true));
     assert_eq!(pause_observed_pair(Some(1), Some(2)), Some((1, 2)));
     assert_eq!(pause_observed_pair::<u64, u64>(None, Some(2)), None);
-    assert!(pause_refusal_guard(
-        false,
-        "parent",
-        Some(("parent", 8)),
-        8,
-        true
-    ));
-    assert!(!pause_refusal_guard(
-        true,
-        "parent",
-        Some(("parent", 8)),
-        8,
-        true
-    ));
 }
 
 #[test]

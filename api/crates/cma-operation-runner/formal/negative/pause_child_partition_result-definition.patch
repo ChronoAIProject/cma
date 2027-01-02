@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -228,1 +228,4 @@
+@@ -224,1 +224,4 @@
 -    pause_partition_prefix(formats, formats.len() as int, segmented, legacy)
 +    &&& forall |i: usize| (i as int) < formats.len() ==> (#[trigger] segmented.contains(i) <==> formats[i as int])
 +    &&& forall |i: usize| (i as int) < formats.len() ==> (#[trigger] legacy.contains(i) <==> !formats[i as int])

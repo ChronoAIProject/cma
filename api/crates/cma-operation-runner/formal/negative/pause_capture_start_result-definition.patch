@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/pause_store_rules_spec.rs
-+++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -200,1 +200,1 @@
--    result <==> !before && after
-+    result ==> !before && after

@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/pause_store_rules.rs
 +++ b/src/fenced_timeout/pause_store_rules.rs
-@@ -115,1 +115,1 @@
+@@ -117,1 +117,1 @@
 -        return PauseMarkerRead::StaleFence;
 +        return PauseMarkerRead::Superseded;

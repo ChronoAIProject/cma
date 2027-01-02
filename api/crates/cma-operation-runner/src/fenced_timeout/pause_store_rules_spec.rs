@@ -16,15 +16,24 @@ pub open spec fn pause_lease_equal(left: &ActiveOpLease, right: &ActiveOpLease) 
     lease_facts(left) == lease_facts(right)
 }
 
-pub open spec fn pause_claim_read_result(expected: &ActiveOpLease, stored: Option<&ActiveOpLease>, row_equal: Option<bool>, result: PauseClaimRead<'_>) -> bool {
-    let fence = lease_facts(expected).2;
-    let matches_fence = stored matches Some(lease) && lease_facts(lease).2 == fence;
-    let exact = stored matches Some(lease) && pause_lease_equal(lease, expected);
-    let same_row = row_equal matches Some(equal) && equal;
-    &&& (result is StaleFence <==> stored is Some && !matches_fence)
-    &&& (result is CompareRow <==> matches_fence && row_equal is None)
-    &&& (result is SampleClock <==> matches_fence && same_row && exact)
-    &&& (result is Superseded <==> stored is None || (matches_fence && row_equal is Some && (!same_row || !exact)))
+#[verifier::prophetic]
+pub open spec fn pause_claim_comparison_bound<T,F: FnOnce(T,T) -> bool>(expected: &ActiveOpLease, stored: Option<&ActiveOpLease>, expected_row: T, observed_row: T, same: F) -> bool {
+    if stored matches Some(lease) && lease_facts(lease).2 == lease_facts(expected).2 {
+        let pair = (expected_row, observed_row);
+        &&& same.requires(pair)
+        &&& forall |first: bool, second: bool| #[trigger] same.ensures(pair,first) && #[trigger] same.ensures(pair,second) ==> first == second
+    } else {
+        stored is None || (stored matches Some(lease) && lease_facts(lease).2 != lease_facts(expected).2)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn pause_claim_read_result<T,F: FnOnce(T,T) -> bool>(expected: &ActiveOpLease, stored: Option<&ActiveOpLease>, expected_row: T, observed_row: T, same: F, result: PauseClaimRead<'_>) -> bool {
+    let same_fence = stored matches Some(lease) && lease_facts(lease).2 == lease_facts(expected).2;
+    let equal = exists |answer: bool| #[trigger] same.ensures((expected_row, observed_row), answer) && answer;
+    &&& (result is StaleFence <==> stored is Some && !same_fence)
+    &&& (result is SampleClock <==> same_fence && equal)
+    &&& (result is Superseded <==> stored is None || (same_fence && !equal))
     &&& (result matches PauseClaimRead::SampleClock(lease) ==> stored == Some(lease))
 }
 
@@ -171,13 +180,8 @@ pub open spec fn pause_suspend_transition_result(status: SandboxStatus, runtime_
     &&& (result matches Ok((next, next_status)) ==> next as int == revision as int + 1 && next_status is Paused)
 }
 
-pub open spec fn pause_lifecycle_route_result(numbered: bool, prior: SandboxStatus, proposed: SandboxStatus, admitted_pause: bool, result: PauseLifecycleRoute) -> bool {
-    let pause = prior is Pausing && proposed is Paused;
-    let revive = prior is Reviving && proposed is Active;
-    &&& (result.park_cohort <==> numbered && prior is Active && proposed is Pausing)
-    &&& (result.publication is ConfirmPause <==> pause && (numbered || admitted_pause))
-    &&& (result.publication is ConfirmRevive <==> revive && numbered)
-    &&& (result.publication is Ordinary <==> !(pause && (numbered || admitted_pause) || revive && numbered))
+pub open spec fn pause_lifecycle_route_result(publication: &Option<ForwardPublication>, result: bool) -> bool {
+    result <==> *publication == Some(ForwardPublication::Pause)
 }
 
 pub open spec fn pause_lifecycle_write_result<C>(checkpoint: Option<C>, stored: Option<u64>, expected: u64, proposed: u64, result: PauseLifecycleWrite<C>) -> bool {
@@ -196,17 +200,9 @@ pub open spec fn pause_journal_route_result<E>(events: &[E], length: Option<usiz
     &&& (result matches PauseJournalRoute::Append(tail) ==> tail as int == length->Some_0 as int)
 }
 
-pub open spec fn pause_capture_start_result(before: bool, after: bool, result: bool) -> bool {
-    result <==> !before && after
-}
-
 pub open spec fn pause_observed_pair_result<C, A>(checkpoint: Option<C>, agent: Option<A>, result: Option<(C, A)>) -> bool {
     &&& (result is Some <==> checkpoint is Some && agent is Some)
     &&& (result matches Some((check, row)) ==> checkpoint == Some(check) && agent == Some(row))
-}
-
-pub open spec fn pause_refusal_guard_result(owner_present: bool, parent: &str, agent: Option<(&str, u64)>, expected_revision: u64, checkpoint_matches: bool, result: bool) -> bool {
-    result <==> !owner_present && (agent matches Some((agent_parent, revision)) && agent_parent@ == parent@ && revision == expected_revision) && checkpoint_matches
 }
 
 pub enum PauseJournalFormat { Segmented, Legacy }

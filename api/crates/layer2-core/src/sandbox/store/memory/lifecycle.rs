@@ -172,19 +172,16 @@ impl InMemorySandboxStore {
         let Some(current) = state.sandboxes.get_mut(&expected.id) else {
             return Ok(NumberedPauseClaim::Superseded);
         };
-        let stored = current.operation_lease();
-        let row_equal = match pause_claim_read(expected_lease, stored, None) {
-            PauseClaimRead::CompareRow => Some(&*current == expected),
-            PauseClaimRead::Superseded => return Ok(NumberedPauseClaim::Superseded),
-            PauseClaimRead::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
-            PauseClaimRead::SampleClock(_) => None,
-        };
-        let incumbent = match pause_claim_read(expected_lease, stored, row_equal) {
+        let incumbent = match pause_claim_read(
+            expected_lease,
+            current.operation_lease(),
+            expected,
+            &*current,
+            pause_locked_sandbox_equals,
+        ) {
             PauseClaimRead::SampleClock(lease) => lease,
             PauseClaimRead::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
-            PauseClaimRead::Superseded | PauseClaimRead::CompareRow => {
-                return Ok(NumberedPauseClaim::Superseded)
-            }
+            PauseClaimRead::Superseded => return Ok(NumberedPauseClaim::Superseded),
         };
 
         let now_ms = super::transactions::store_clock_ms()?;
@@ -200,6 +197,11 @@ impl InMemorySandboxStore {
         current.lifecycle.op_lease = Some(successor.clone());
         Ok(NumberedPauseClaim::Applied(successor))
     }
+}
+
+// formal: blocked — Compare the complete actual locked Sandbox to its original expected aggregate. | Aggregate equality across actual stored values | sandbox::store::memory::lifecycle_command_tests::expired_pause_refuses_a_changed_same_fence_row_before_claiming
+fn pause_locked_sandbox_equals(expected: &Sandbox, observed: &Sandbox) -> bool {
+    expected == observed
 }
 
 #[async_trait]

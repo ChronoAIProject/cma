@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -185,1 +184,0 @@
+@@ -189,1 +188,0 @@
 -    &&& result.checkpoint == checkpoint

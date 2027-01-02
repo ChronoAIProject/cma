@@ -5,7 +5,7 @@ use super::driver_rules::{quiescence_match_key, quiescence_proof_matches, Quiesc
 use super::pause_rules::{
     pause_action, pause_cancellation_binding, pause_cancellation_runtime_ready, PauseAction,
 };
-use super::revive_rules::{forward_publication, ForwardPublication};
+use super::revive_rules::ForwardPublication;
 use super::QuiescenceProof;
 use super::{Confirmed, OperationContext, OperationResource, QuiescenceEvidence, RollbackCause};
 use crate::receiver::{receiver_claim_context_matches, receiver_operation_renews, ReceiverClaim};
@@ -55,16 +55,20 @@ pub fn pause_claim_request<'a>(
 pub enum PauseClaimRead<'a> {
     Superseded,
     StaleFence,
-    CompareRow,
     SampleClock(&'a ActiveOpLease),
 }
 
-/// Rule — A missing stored lease is superseded and a different fence wins before the full locked-row comparison; exact row identity permits a clock read.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_claim_read_result(expected, stored, row_equal, result)))]
-pub fn pause_claim_read<'a>(
+/// Rule — A missing stored lease is superseded and a different fence wins before comparing the exact locked and expected rows; equality permits a clock read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires pause_claim_comparison_bound(expected, stored, expected_row, observed_row, same),
+    ensures pause_claim_read_result(expected, stored, expected_row, observed_row, same, result),
+))]
+pub fn pause_claim_read<'a, T>(
     expected: &ActiveOpLease,
     stored: Option<&'a ActiveOpLease>,
-    row_equal: Option<bool>,
+    expected_row: T,
+    observed_row: T,
+    same: impl FnOnce(T, T) -> bool,
 ) -> PauseClaimRead<'a> {
     let Some(stored) = stored else {
         return PauseClaimRead::Superseded;
@@ -72,12 +76,10 @@ pub fn pause_claim_read<'a>(
     if stored.observe().fence != expected.observe().fence {
         return PauseClaimRead::StaleFence;
     }
-    match row_equal {
-        None => PauseClaimRead::CompareRow,
-        Some(true) if stored.renews(expected) && expected.renews(stored) => {
-            PauseClaimRead::SampleClock(stored)
-        }
-        Some(_) => PauseClaimRead::Superseded,
+    if same(expected_row, observed_row) {
+        PauseClaimRead::SampleClock(stored)
+    } else {
+        PauseClaimRead::Superseded
     }
 }
 
@@ -480,42 +482,10 @@ pub fn pause_suspend_transition(
     }
 }
 
-/// The memory lifecycle write's two independent effects selected together from the same admitted row.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PauseLifecycleRoute {
-    pub park_cohort: bool,
-    pub publication: PauseLifecyclePublication,
-}
-
-/// Rule — Only a numbered Active-to-Pausing change records a new cohort. A numbered completion publishes Pause or Revive, and an ordinary Pause completion keeps an already admitted cohort's custody requirement.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_lifecycle_route_result(numbered, prior, proposed, admitted_pause, result)))]
-pub fn pause_lifecycle_route(
-    numbered: bool,
-    prior: SandboxStatus,
-    proposed: SandboxStatus,
-    admitted_pause: bool,
-) -> PauseLifecycleRoute {
-    let park_cohort = numbered
-        && matches!(prior, SandboxStatus::Active)
-        && matches!(proposed, SandboxStatus::Pausing);
-    let publication = forward_publication(prior, proposed);
-    let publication = if numbered {
-        publication
-    } else {
-        match publication {
-            Some(ForwardPublication::Pause) if admitted_pause => Some(ForwardPublication::Pause),
-            _ => None,
-        }
-    };
-    PauseLifecycleRoute {
-        park_cohort,
-        publication: match publication {
-            None => PauseLifecyclePublication::Ordinary,
-            Some(ForwardPublication::Pause) => PauseLifecyclePublication::ConfirmPause,
-            Some(ForwardPublication::Revive) => PauseLifecyclePublication::ConfirmRevive,
-        },
-    }
+/// Rule — Select the postclaim Pause writer only for the existing guarded Pause publication disposition; admission, Revive and ordinary writes remain on their original paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_lifecycle_route_result(publication, result)))]
+pub fn pause_lifecycle_route(publication: &Option<ForwardPublication>) -> bool {
+    matches!(publication, Some(ForwardPublication::Pause))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -576,39 +546,10 @@ pub fn pause_journal_route<E>(events: &[E], length: Option<usize>) -> PauseJourn
     }
 }
 
-/// Rule — The memory publication transaction removes a retained Pause's authority after the candidate write but requires current custody for either selected completion.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PauseLifecyclePublication {
-    Ordinary,
-    ConfirmPause,
-    ConfirmRevive,
-}
-
-/// Rule — A lifecycle write begins capture work only when the stored row had no capture and the proposed row has one.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_capture_start_result(before, after, result)))]
-pub fn pause_capture_start(before: bool, after: bool) -> bool {
-    !before && after
-}
-
 /// Rule — Both observations must be present; the exact row and authority or checkpoint and Agent are carried to the next checked step.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_observed_pair_result(checkpoint, agent, result)))]
 pub fn pause_observed_pair<C, A>(checkpoint: Option<C>, agent: Option<A>) -> Option<(C, A)> {
     Some((checkpoint?, agent?))
-}
-
-/// Rule — A refusal mutation can proceed only with its unchanged Agent lineage, expected revision and checkpoint; an explicit owner on this legacy path refuses.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_refusal_guard_result(owner_present, parent, agent, expected_revision, checkpoint_matches, result)))]
-pub fn pause_refusal_guard(
-    owner_present: bool,
-    parent: &str,
-    agent: Option<(&str, u64)>,
-    expected_revision: u64,
-    checkpoint_matches: bool,
-) -> bool {
-    !owner_present
-        && matches!(agent, Some((agent_parent, revision)) if agent_parent == parent && revision == expected_revision)
-        && checkpoint_matches
 }
 
 /// The ordered positions of every segmented and legacy child record.

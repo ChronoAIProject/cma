@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
-    pause_store_rules::*, Confirmed, OperationContext, QuiescenceEvidence, RollbackCause,
+    pause_store_rules::*, revive_rules::ForwardPublication, Confirmed, OperationContext, QuiescenceEvidence, QuiescenceTarget, RollbackCause,
 };
-use cma_operation_runner::receiver::ReceiverClaim;
+use cma_operation_runner::receiver::{ReceiverClaim, receiver_resource_frame, receiver_quiescence_frame};
 use cma_sandbox_domain::{lease::{lease_facts, ActiveOpLease}, runtime_binding::RuntimeBinding, status::{AgentStatus, SandboxStatus}};
 use vstd::prelude::*;
 
@@ -18,15 +18,13 @@ pub fn check_pause_claim_request(member: &str, status: SandboxStatus, stored: Op
     assert(exact); // checks pause_claim_request_result with pause_store_client::check_pause_claim_request in fenced_timeout::pause_store::pause_claims_require_current_row_and_original_marker
 }
 
-pub fn check_pause_claim_read(expected: &ActiveOpLease, stored: Option<&ActiveOpLease>, row_equal: Option<bool>) {
-    let checked = pause_claim_read(expected, stored, row_equal);
+pub fn check_pause_claim_read(expected: &ActiveOpLease, stored: Option<&ActiveOpLease>, expected_row: u64, observed_row: u64) {
+    let checked = pause_claim_read(expected, stored, expected_row, observed_row, |expected: u64, observed: u64| -> (equal: bool) ensures equal == (expected == observed), { expected == observed });
     let ghost result = checked;
-    let ghost fence = lease_facts(expected).2;
-    let ghost same = stored matches Some(lease) && lease_facts(lease) == lease_facts(expected);
-    let ghost same_fence = stored matches Some(lease) && lease_facts(lease).2 == fence;
+    let ghost same_fence = stored matches Some(lease) && lease_facts(lease).2 == lease_facts(expected).2;
     let ghost exact = (result is StaleFence <==> stored is Some && !same_fence)
-        && (result is CompareRow <==> same_fence && row_equal is None)
-        && (result is SampleClock <==> same && row_equal == Some(true))
+        && (result is SampleClock <==> same_fence && expected_row == observed_row)
+        && (result is Superseded <==> stored is None || (same_fence && expected_row != observed_row))
         && (result matches PauseClaimRead::SampleClock(lease) ==> stored == Some(lease));
     assert(exact); // checks pause_claim_read_result with pause_store_client::check_pause_claim_read in fenced_timeout::pause_store::pause_claims_require_current_row_and_original_marker
 }
@@ -39,7 +37,12 @@ pub fn check_pause_marker_read(requested: ReceiverClaim<'_>, stored: Option<&Act
     let ghost exact = (result is StaleFence <==> stale)
         && !(no_authority is SampleClock)
         && (result matches PauseMarkerRead::SampleClock { lease, stored_cause } ==> authority matches Some(authority)
-            && authority.admitted.epoch == requested.epoch && lease == authority.lease && stored_cause == authority.cause);
+            && authority.admitted.epoch == requested.epoch && authority.admitted.generation == requested.generation
+            && authority.admitted.attempt == requested.attempt && authority.admitted.sandbox@ == requested.sandbox@
+            && receiver_resource_frame(authority.admitted.resource) == receiver_resource_frame(requested.resource)
+            && receiver_quiescence_frame(authority.admitted.target) == receiver_quiescence_frame(requested.target)
+            && lease == authority.lease && stored_cause == authority.cause
+            && (stored matches Some(row) && lease_facts(row) == lease_facts(lease)));
     assert(exact); // checks pause_marker_read_result with pause_store_client::check_pause_marker_read in fenced_timeout::pause_store::pause_claims_require_current_row_and_original_marker
 }
 
@@ -60,7 +63,10 @@ pub fn check_pause_cancel_replay(recorded: Option<(ReceiverClaim<'_>, RollbackCa
     let replay = pause_cancel_replay(Some((request, cause)), request, cause);
     let absent = pause_cancel_replay(None, request, cause);
     let ghost exact = replay == Confirmed::Replayed(()) && absent == Confirmed::Superseded
-        && (result is Replayed ==> recorded matches Some((claim, reason)) && reason == cause && claim.epoch == request.epoch);
+        && (result is Replayed ==> recorded matches Some((claim, reason)) && reason == cause && claim.epoch == request.epoch
+            && claim.generation == request.generation && claim.attempt == request.attempt && claim.sandbox@ == request.sandbox@
+            && receiver_resource_frame(claim.resource) == receiver_resource_frame(request.resource)
+            && receiver_quiescence_frame(claim.target) == receiver_quiescence_frame(request.target));
     assert(exact); // checks pause_cancel_replay_result with pause_store_client::check_pause_cancel_replay in fenced_timeout::pause_store::pause_claims_require_current_row_and_original_marker
 }
 
@@ -111,16 +117,38 @@ pub fn check_pause_cancel_key(ctx: &OperationContext) {
     let ghost lease = lease_facts(&ctx.lease);
     let ghost origin = if lease.3 is Some { lease.3->Some_0 } else { lease.2 };
     let ghost exact = (result is Some <==> ctx.resource is Sandbox && lease.1 is PauseSandbox && lease.7 is FencingRollback)
-        && (result matches Some(fields) ==> fields.resource@ == ctx.sandbox_id.0@ && fields.operation@ == lease.0 && fields.originating_fence == origin);
+        && (result matches Some(fields) ==> fields.resource@ == ctx.sandbox_id.0@ && fields.operation@ == lease.0 && fields.originating_fence == origin
+            && (ctx.quiescence_target is Allocation ==> fields.action == "rollback.fence_allocation")
+            && (ctx.quiescence_target is AgentSlot ==> fields.action == "rollback.fence_agent_slot")
+            && (ctx.quiescence_target is RetainedRuntime ==> fields.action == "rollback.fence_runtime_transition"));
     assert(exact); // checks pause_cancel_key_result with pause_store_client::check_pause_cancel_key in fenced_timeout::pause_store::pause_cancellation_retains_exact_binding_and_evidence
 }
 
 pub fn check_pause_cancel_write(ctx: &OperationContext, key: Option<&str>, evidence: &QuiescenceEvidence) {
-    let checked = pause_cancel_write(ctx, key, evidence);
-    let ghost result = checked;
+    let result = pause_cancel_write(ctx, key, evidence);
     let absent = pause_cancel_write(ctx, None, evidence);
     let ghost lease = lease_facts(&ctx.lease);
-    assert(!absent && (result ==> ctx.resource is Sandbox && lease.1 is PauseSandbox && lease.7 is FencingRollback && key is Some)); // checks pause_cancel_write_result with pause_store_client::check_pause_cancel_write in fenced_timeout::pause_store::pause_cancellation_retains_exact_binding_and_evidence
+    let ghost authority = match evidence {
+        QuiescenceEvidence::Allocation { authority, .. }
+        | QuiescenceEvidence::AgentSlot { authority, .. }
+        | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
+    };
+    let ghost eligible = ctx.resource is Sandbox && lease.1 is PauseSandbox && lease.7 is FencingRollback;
+    let ghost exact_authority = (key matches Some(key) && authority.action_key@ == key@)
+        && authority.owner_member@ == lease.4 && authority.owner_epoch == ctx.owner_epoch
+        && authority.runtime_generation == ctx.runtime_generation;
+    let ghost retained = match (&ctx.quiescence_target, evidence) {
+        (QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity },
+         QuiescenceEvidence::RetainedRuntime { runtime_id: observed_runtime, boot_id: observed_boot, home_identity: observed_home, suspend_dispatch_closed, original_runtime_ready, .. }) =>
+            Some(runtime_id@ == observed_runtime@ && boot_id@ == observed_boot@ && home_identity@ == observed_home@
+                && observed_runtime@.len() > 0 && observed_boot@.len() > 0 && observed_home@.len() > 0
+                && *suspend_dispatch_closed && *original_runtime_ready),
+        _ => None,
+    };
+    let ghost exact = !absent && (result ==> eligible && exact_authority)
+        && (retained matches Some(finality) ==> (result <==> eligible && exact_authority && finality))
+        && (ctx.quiescence_target is RetainedRuntime && !(evidence is RetainedRuntime) ==> !result);
+    assert(exact); // checks pause_cancel_write_result with pause_store_client::check_pause_cancel_write in fenced_timeout::pause_store::pause_cancellation_retains_exact_binding_and_evidence
 }
 
 pub fn check_pause_terminal_replay(found: bool) {
@@ -190,13 +218,12 @@ pub fn check_pause_suspend_transition(status: SandboxStatus, runtime: bool, home
     assert(exact); // checks pause_suspend_transition_result with pause_store_client::check_pause_suspend_transition in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
-pub fn check_pause_lifecycle_route(numbered: bool, before: SandboxStatus, after: SandboxStatus, parked: bool) {
-    let checked = pause_lifecycle_route(numbered, before, after, parked);
-    let ghost result = checked;
-    let ghost exact = (result.park_cohort <==> numbered && before is Active && after is Pausing)
-        && (result.publication is ConfirmPause <==> before is Pausing && after is Paused && (numbered || parked))
-        && (result.publication is ConfirmRevive <==> before is Reviving && after is Active && numbered);
-    assert(exact); // checks pause_lifecycle_route_result with pause_store_client::check_pause_lifecycle_route in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
+pub fn check_pause_lifecycle_route(publication: &Option<ForwardPublication>) {
+    let result = pause_lifecycle_route(publication);
+    let pause = pause_lifecycle_route(&Some(ForwardPublication::Pause));
+    let revive = pause_lifecycle_route(&Some(ForwardPublication::Revive));
+    let ordinary = pause_lifecycle_route(&None);
+    assert(pause && !revive && !ordinary && (result <==> *publication == Some(ForwardPublication::Pause))); // checks pause_lifecycle_route_result with pause_store_client::check_pause_lifecycle_route in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
 pub fn check_pause_lifecycle_write<C>(checkpoint: Option<C>, stored: Option<u64>, expected: u64, proposed: u64) {
@@ -216,12 +243,6 @@ pub fn check_pause_journal_route<E>(events: &[E], length: Option<usize>) {
     assert(exact); // checks pause_journal_route_result with pause_store_client::check_pause_journal_route in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
-pub fn check_pause_capture_start(before: bool, after: bool) {
-    let checked = pause_capture_start(before,after);
-    let ghost result = checked;
-    assert(result <==> !before && after); // checks pause_capture_start_result with pause_store_client::check_pause_capture_start in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
-}
-
 pub fn check_pause_observed_pair<C,A>(checkpoint: Option<C>, agent: Option<A>) {
     let ghost expected_checkpoint = checkpoint;
     let ghost expected_agent = agent;
@@ -230,12 +251,6 @@ pub fn check_pause_observed_pair<C,A>(checkpoint: Option<C>, agent: Option<A>) {
     let ghost exact = (result is Some <==> expected_checkpoint is Some && expected_agent is Some)
         && (result matches Some((check, row)) ==> expected_checkpoint == Some(check) && expected_agent == Some(row));
     assert(exact); // checks pause_observed_pair_result with pause_store_client::check_pause_observed_pair in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
-}
-
-pub fn check_pause_refusal_guard(owner_present: bool, parent: &str, agent: Option<(&str,u64)>, revision: u64, checkpoint: bool) {
-    let checked = pause_refusal_guard(owner_present,parent,agent,revision,checkpoint);
-    let ghost result = checked;
-    assert(result <==> !owner_present && (agent matches Some((id, expected)) && id@ == parent@ && expected == revision) && checkpoint); // checks pause_refusal_guard_result with pause_store_client::check_pause_refusal_guard in fenced_timeout::pause_store::pause_memory_restores_exact_fields_and_journal
 }
 
 pub fn check_pause_child_partition(formats: &[bool]) {

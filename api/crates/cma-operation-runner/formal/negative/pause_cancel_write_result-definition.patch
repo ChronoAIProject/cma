@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -117,1 +116,0 @@
+@@ -126,1 +125,0 @@
 -    &&& (eligible ==> quiescence_proof_result(ctx, key, evidence, result))

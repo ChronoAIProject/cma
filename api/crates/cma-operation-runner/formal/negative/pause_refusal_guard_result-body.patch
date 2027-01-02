@@ -1,5 +1,0 @@
---- a/src/fenced_timeout/pause_store_rules.rs
-+++ b/src/fenced_timeout/pause_store_rules.rs
-@@ -609,1 +609,1 @@
--    !owner_present
-+    owner_present

@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -111,1 +110,0 @@
+@@ -120,1 +119,0 @@
 -    &&& (result matches Some(fields) ==> quiescence_key_fields_result(ctx, fields))

@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/pause_store_rules.rs
 +++ b/src/fenced_timeout/pause_store_rules.rs
-@@ -177,1 +177,1 @@
+@@ -179,1 +179,1 @@
 -            if reason as u8 == cause as u8 && receiver_operation_renews(recorded, claim) =>
 +            if reason as u8 != cause as u8 && receiver_operation_renews(recorded, claim) =>

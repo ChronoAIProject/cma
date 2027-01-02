@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -94,1 +93,0 @@
+@@ -103,1 +102,0 @@
 -    &&& (result matches PauseCancellationSource::Fence(binding) ==> runtime == Some(binding))

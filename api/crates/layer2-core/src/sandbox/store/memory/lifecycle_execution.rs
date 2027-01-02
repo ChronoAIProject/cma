@@ -10,10 +10,10 @@ use cma_operation_runner::{
         pause_cancellation_authorized,
         pause_rules::{pause_restore_plan, ParkedAgent, ParkedAgentRecord, PauseRestoreStep},
         pause_store_rules::{
-            pause_capture_start, pause_journal_route, pause_lifecycle_route, pause_lifecycle_write,
-            pause_observed_pair, pause_refusal_guard, PauseJournalRoute, PauseLifecyclePublication,
-            PauseLifecycleRevision,
+            pause_journal_route, pause_lifecycle_route, pause_lifecycle_write, pause_observed_pair,
+            PauseJournalRoute, PauseLifecycleRevision,
         },
+        revive_rules::{forward_publication, ForwardPublication},
         Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     },
     receiver::receiver_operation_expiry,
@@ -255,7 +255,7 @@ impl InMemorySandboxStore {
                 PauseRestoreStep::Restore(row) => row,
             };
             let restored = restore_parked_agent(&state, parked, at)?;
-            write_lifecycle_agent(&mut candidate, restored, at)?;
+            write_pause_lifecycle_agent(&mut candidate, restored, at)?;
             append_sandbox_event(
                 &mut candidate,
                 &current.id,
@@ -280,7 +280,7 @@ impl InMemorySandboxStore {
     }
 
     /// Stage a numbered Pause cohort or publish a numbered Pause or Revive under live custody.
-    // formal: blocked — Forward the exact mutation through the numbered lifecycle path with the checked route and current-custody publication. | Store lock and aggregate write | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
+    // formal: core — Use the numbered path for the exact mutation under the current lease. | sandbox::store::pause_fences::pause_cohort_starts
     pub fn commit_numbered_sandbox_lifecycle(
         &self,
         mutation: SandboxLifecycleMutation,
@@ -288,7 +288,7 @@ impl InMemorySandboxStore {
         self.commit_lifecycle(mutation, None, MemoryLifecycleWriteMode::Numbered)
     }
 
-    // formal: blocked — Apply the checked refusal, transition route, checkpoint and journal plans to one candidate under the store lock. | Aggregate validation and lock | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
+    // formal: blocked — The original admission/cohort and ordinary mutation paths remain; postclaim Pause uses the proved pause_lifecycle_route and checked Agent write plan, then the original guarded current-custody publication. | Store lock and aggregate validation | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
     fn commit_lifecycle(
         &self,
         mutation: SandboxLifecycleMutation,
@@ -301,27 +301,22 @@ impl InMemorySandboxStore {
             .get(&mutation.guard.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
         if let Some(refusal) = refusal {
-            let agent = state
-                .agents
-                .get(&refusal.agent_id)
-                .map(|agent| (agent.sandbox_id.as_str(), agent.revision));
-            if !pause_refusal_guard(
-                refusal.owner.is_some(),
-                current.id.as_str(),
-                agent,
-                refusal.agent_revision,
-                state.agent_message_checkpoints.get(&refusal.agent_id)
-                    == refusal.checkpoint.as_deref(),
-            ) {
+            let agent_matches = state.agents.get(&refusal.agent_id).is_some_and(|agent| {
+                agent.sandbox_id == current.id && agent.revision == refusal.agent_revision
+            });
+            if refusal.owner.is_some()
+                || !agent_matches
+                || state.agent_message_checkpoints.get(&refusal.agent_id)
+                    != refusal.checkpoint.as_deref()
+            {
                 return Err(SandboxStoreError::Conflict);
             }
         }
         let agents = sandbox_agent_log_rows(&state, &current.id);
         validate_lifecycle_mutation(current, &agents, &mutation)?;
-        if pause_capture_start(
-            current.lifecycle.checkpoint_capture.is_some(),
-            mutation.sandbox.lifecycle.checkpoint_capture.is_some(),
-        ) {
+        if current.lifecycle.checkpoint_capture.is_none()
+            && mutation.sandbox.lifecycle.checkpoint_capture.is_some()
+        {
             let rows = agents
                 .iter()
                 .map(|(agent, _)| agent.clone())
@@ -348,14 +343,18 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
-        use super::super::pause_fences::{pause_cohort_agent, PauseCohortAgent};
-        let route = pause_lifecycle_route(
-            matches!(mode, MemoryLifecycleWriteMode::Numbered),
-            current.status,
-            mutation.sandbox.status,
+        use super::super::pause_fences::{
+            memory_lifecycle_publication, pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
+        };
+
+        let mut parking =
+            pause_cohort_starts(mode, current.status, mutation.sandbox.status).then(Vec::new);
+        let publication = memory_lifecycle_publication(
+            mode,
             state.pause_parking.contains_key(&current.id),
+            forward_publication(current.status, mutation.sandbox.status),
         );
-        let mut parking = route.park_cohort.then(Vec::new);
+        let publish_pause = pause_lifecycle_route(&publication);
         let mut candidate = state.clone();
         save_record!(
             candidate,
@@ -381,7 +380,11 @@ impl InMemorySandboxStore {
                     }
                 }
             }
-            write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            if publish_pause {
+                write_pause_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            } else {
+                write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            }
         }
         for event in mutation.events {
             append_sandbox_event(
@@ -396,22 +399,18 @@ impl InMemorySandboxStore {
             agents.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             super::transactions::pause_parking::record_admission(&mut candidate, &id, agents)?;
         }
-        match route.publication {
-            PauseLifecyclePublication::Ordinary => {}
-            publication @ (PauseLifecyclePublication::ConfirmPause
-            | PauseLifecyclePublication::ConfirmRevive) => {
-                if publication == PauseLifecyclePublication::ConfirmPause {
-                    candidate.pause_parking.remove(&id);
-                    candidate.pause_authority.remove(&id);
-                }
-                let lease = current
-                    .in_flight_operation()
-                    .ok_or(SandboxStoreError::Conflict)?;
-                // The event time can predate publication. Sample custody while
-                // the mutex still protects the candidate swap.
-                if !lifecycle_lease_is_current(lease.observe())? {
-                    return Err(SandboxStoreError::Conflict);
-                }
+        if let Some(publication) = publication {
+            if let ForwardPublication::Pause = publication {
+                candidate.pause_parking.remove(&id);
+                candidate.pause_authority.remove(&id);
+            }
+            let lease = current
+                .in_flight_operation()
+                .ok_or(SandboxStoreError::Conflict)?;
+            // The event time can predate publication. Sample custody while
+            // the mutex still protects the candidate swap.
+            if !lifecycle_lease_is_current(lease.observe())? {
+                return Err(SandboxStoreError::Conflict);
             }
         }
         *state = candidate;
@@ -478,8 +477,42 @@ fn restore_parked_agent(
     })
 }
 
-// formal: blocked — Apply the checked checkpoint-and-revision plan and exact journal append on the same candidate. | HashMap and candidate State writes | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+// formal: core — Apply the checked Agent revision and append the submitted journal entries on the same staged candidate. | HashMap and candidate State writes | Advance the checkpoint through AgentMessageCheckpoint::advance using the same predecessor and proposed Agent, then require the checked revision before append. | sandbox::store::lifecycle_write::lifecycle_agent_revision
 fn write_lifecycle_agent(
+    candidate: &mut State,
+    change: SandboxLifecycleAgentMutation,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    use super::super::lifecycle_write::{lifecycle_agent_revision, LifecycleWriteRefusal};
+
+    let id = change.agent.id.clone();
+    let current = candidate.agents.get(&id);
+    if let Some(checkpoint) = candidate
+        .agent_message_checkpoints
+        .get(&id)
+        .and_then(|checkpoint| {
+            current.and_then(|current| checkpoint.advance(current, &change.agent))
+        })
+    {
+        candidate
+            .agent_message_checkpoints
+            .insert(id.clone(), checkpoint);
+    }
+    lifecycle_agent_revision(
+        current.map(|row| row.revision),
+        change.expected_revision,
+        change.agent.revision,
+    )
+    .map_err(|refusal| match refusal {
+        LifecycleWriteRefusal::Missing => SandboxStoreError::NotFound,
+        LifecycleWriteRefusal::Conflict => SandboxStoreError::Conflict,
+    })?;
+    candidate.agents.insert(id.clone(), change.agent);
+    append_lifecycle_agent_logs(candidate, &id, at, &change.logs)
+}
+
+// formal: blocked — Apply the checked checkpoint-and-revision plan and exact journal append on the same candidate. | HashMap and candidate State writes | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+fn write_pause_lifecycle_agent(
     candidate: &mut State,
     change: SandboxLifecycleAgentMutation,
     at: &str,
@@ -505,7 +538,7 @@ fn write_lifecycle_agent(
         PauseLifecycleRevision::Write => {}
     }
     candidate.agents.insert(id.clone(), change.agent);
-    append_lifecycle_agent_logs(candidate, &id, at, &change.logs)
+    append_pause_lifecycle_agent_logs(candidate, &id, at, &change.logs)
 }
 
 fn sandbox_agent_rows(state: &State, sandbox_id: &SandboxId) -> Vec<Agent> {
@@ -531,8 +564,33 @@ fn sandbox_agent_log_rows(state: &State, sandbox_id: &SandboxId) -> Vec<(Agent, 
         .collect()
 }
 
-// formal: blocked — Select the exact nonempty journal route and append plan without creating an empty map entry. | HashMap and append effects | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+// formal: core — Append the numbered plan for the supplied events starting at the actual journal length. | sandbox::store::pause_logs::pause_log_append
 fn append_lifecycle_agent_logs(
+    state: &mut State,
+    agent_id: &AgentId,
+    appended_at: &str,
+    events: &[AgentLogKind],
+) -> Result<(), SandboxStoreError> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let log = state.agent_logs.entry(agent_id.clone()).or_default();
+    let tail = u64::try_from(log.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
+    let plan = super::super::pause_logs::pause_log_append(tail, events)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+    for entry in plan.entries {
+        log.push(AgentLogEntry {
+            agent_id: agent_id.clone(),
+            seq: entry.sequence,
+            appended_at: appended_at.to_owned(),
+            kind: entry.event.clone(),
+        });
+    }
+    Ok(())
+}
+
+// formal: blocked — Select the exact nonempty journal route and append plan without creating an empty map entry. | HashMap and append effects | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+fn append_pause_lifecycle_agent_logs(
     state: &mut State,
     agent_id: &AgentId,
     appended_at: &str,

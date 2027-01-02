@@ -1,4 +1,4 @@
 --- a/src/fenced_timeout/pause_store_rules_spec.rs
 +++ b/src/fenced_timeout/pause_store_rules_spec.rs
-@@ -60,1 +59,0 @@
+@@ -69,1 +68,0 @@
 -    &&& (result matches PauseMarkerRead::SampleClock { lease, stored_cause } ==> authority matches Some(authority) && lease == authority.lease && stored_cause == authority.cause)
