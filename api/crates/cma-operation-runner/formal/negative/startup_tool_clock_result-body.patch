@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_enrollment.rs
++++ b/src/fenced_timeout/start_agent_enrollment.rs
+@@ -46,3 +46,3 @@
+     match time {
+-        Ok(seconds) => Some(seconds),
++        Ok(_) => Some(0),
+         Err(_) => None,

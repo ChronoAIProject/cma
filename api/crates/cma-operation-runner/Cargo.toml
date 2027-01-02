@@ -10757,3 +10757,29 @@ items = [
     "fenced_timeout::start_agent_registry::registry_replacement",
     "fenced_timeout::start_agent_registry::registry_watermark_admits",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the signed integrated operation rules."
+items = [
+    "fenced_timeout::start_agent_enrollment",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep::Accept",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep::CheckFence",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep::CheckFence::0",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep::ReadIdentity",
+    "fenced_timeout::start_agent_enrollment::StartupRetainedToolStep::Refuse",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::CheckLineage",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::CheckLineage::0",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::CheckLineage::1",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::ReadCreation",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::ReadCreation::0",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::ReadCredential",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::ReadCredential::0",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::ReadCredential::1",
+    "fenced_timeout::start_agent_enrollment::StartupToolScopeStep::Refuse",
+    "fenced_timeout::start_agent_enrollment::startup_retained_tool_step",
+    "fenced_timeout::start_agent_enrollment::startup_tool_clock",
+    "fenced_timeout::start_agent_enrollment::startup_tool_scope_step",
+]

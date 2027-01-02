@@ -487,3 +487,4 @@ pub mod start_agent_memory;
 pub mod start_agent_registry;
 
 pub mod start_agent_publication;
+pub mod start_agent_enrollment;

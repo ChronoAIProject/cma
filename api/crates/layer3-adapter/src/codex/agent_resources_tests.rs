@@ -180,6 +180,12 @@ fn open_agent_plan_renders_the_admitted_home_and_worktree() {
         render_open_agent_plan(&request, wrong_worktree, base.clone(), &config),
         Err(AdapterError::Rejected(_))
     ));
+    let mut wrong_operation = request.clone();
+    wrong_operation.operation_id = "B".repeat(64);
+    assert!(matches!(
+        render_open_agent_plan(&wrong_operation, worktree.clone(), base.clone(), &config),
+        Err(AdapterError::Rejected(_))
+    ));
     let mut changed_request = request;
     changed_request.system_prompt.push('!');
     assert!(matches!(

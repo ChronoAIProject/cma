@@ -38,25 +38,40 @@ use crate::{
 };
 
 /// Render the admitted Agent home and bridge startup in one v4 open payload.
+// formal: blocked — Render the admitted home and launch. | SHA-256 and provider rendering | cma_runtime_wire::open_agent_plan::open_agent_plan_admission checks the actual key, digest and Worktree path before either render. | codex::tests::agent_resources::open_agent_plan_renders_the_admitted_home_and_worktree
 pub fn render_open_agent_plan(
     request: &AgentHomeRequest,
     worktree: v4::WorktreeTarget,
     base: String,
     config: &CodexConfig,
 ) -> crate::Result<v4::OpenAgentCompletePayload> {
+    use cma_runtime_wire::open_agent_plan::{open_agent_plan_admission, OpenAgentPlanAdmission};
+
     let expected_worktree = format!(
         "{}/{}/.worktrees/{}",
         crate::DEFAULT_HOME_DIRECTORY,
         worktree.workspace,
         worktree.name,
     );
-    if !crate::provider_finality::digest(&request.operation_id)
-        || !request.has_valid_sha256()
-        || request.options.working_directory != expected_worktree
-    {
-        return Err(crate::AdapterError::Rejected(
-            "Agent open plan does not match the admitted worktree and home request".into(),
-        ));
+    let mut computed = None;
+    loop {
+        let digests = computed
+            .as_deref()
+            .map(|computed| (request.request_sha256.as_str(), computed));
+        match open_agent_plan_admission(
+            &request.operation_id,
+            digests,
+            &request.options.working_directory,
+            &expected_worktree,
+        ) {
+            OpenAgentPlanAdmission::ReadDigest => computed = Some(request.computed_sha256()),
+            OpenAgentPlanAdmission::Render => break,
+            OpenAgentPlanAdmission::Refuse => {
+                return Err(crate::AdapterError::Rejected(
+                    "Agent open plan does not match the admitted worktree and home request".into(),
+                ));
+            }
+        }
     }
 
     let home = render_agent_home(request, config)?;

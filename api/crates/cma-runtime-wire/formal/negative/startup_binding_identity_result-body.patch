@@ -1,0 +1,7 @@
+--- a/src/open_agent_plan.rs
++++ b/src/open_agent_plan.rs
+@@ -120,3 +120,3 @@
+         && expected.request_sha256 == observed.request_sha256
+-        && expected.authority_fence == observed.authority_fence
++        && expected.authority_fence <= observed.authority_fence
+ }

@@ -376,3 +376,4 @@ mod start_agent_registry;
 mod start_agent_staged;
 
 mod start_agent_publication;
+mod start_agent_enrollment;

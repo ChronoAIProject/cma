@@ -145,3 +145,8 @@ include!("runtime_status_client.rs");
 mod home_request_equality_client;
 
 mod home_volume_validation_client;
+mod home_request_equality;
+
+mod open_agent_plan_client;
+
+mod startup_enrollment_request_client;

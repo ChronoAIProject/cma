@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_enrollment.rs
++++ b/src/fenced_timeout/start_agent_enrollment.rs
+@@ -75,3 +75,3 @@
+             (None, _) => Refuse,
+-            (Some(agent), None) => CheckFence(agent),
++            (Some(_), None) => Refuse,
+             (Some(_), Some(true)) => Accept,

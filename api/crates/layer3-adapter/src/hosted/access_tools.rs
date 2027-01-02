@@ -3,6 +3,9 @@
 
 use super::HostedAdapter;
 use crate::{AdapterError, AgentOpenRequest, RuntimeCredential, RuntimeHandle};
+use cma_runtime_wire::open_agent_plan::{
+    startup_binding_conversation, startup_binding_identity, StartupBindingIdentity,
+};
 
 /// The exact v4 effect and the caller's durable attachment request.
 pub struct NumberedAccessToolOpen<'a> {
@@ -151,11 +154,20 @@ impl HostedAccessToolBinding {
         request: &AgentOpenRequest,
         authority_fence: u64,
     ) -> crate::Result<()> {
-        if &self.runtime != runtime
-            || self.agent != request.options.slot
-            || self.request_sha256 != request.request_sha256
-            || self.authority_fence != authority_fence
-        {
+        if !startup_binding_identity(
+            StartupBindingIdentity {
+                runtime: runtime.as_str(),
+                slot: request.options.slot.as_str(),
+                request_sha256: &request.request_sha256,
+                authority_fence,
+            },
+            StartupBindingIdentity {
+                runtime: self.runtime.as_str(),
+                slot: self.agent.as_str(),
+                request_sha256: &self.request_sha256,
+                authority_fence: self.authority_fence,
+            },
+        ) {
             return Err(invalid());
         }
         Ok(())
@@ -381,24 +393,55 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     request: &'a crate::wire::FencedRequest<T>,
     (effect, slot, conversation): (&str, &crate::AgentSlot, Option<&str>),
 ) -> crate::Result<Option<StartupAccess<'a, T>>> {
-    let invalid = || AdapterError::Rejected("invalid numbered access tool authority".into());
-    if request.startup_access_tool.is_some() {
-        return Err(invalid());
-    }
-    let (Some(source), Some(attachment)) = (
-        adapter.access_tools.as_deref(),
-        numbered_access_tool_request(),
-    ) else {
-        return Ok(None);
+    use cma_runtime_wire::open_agent_plan::{
+        startup_enrollment_request, NumberedOpenIdentity, StartupEnrollmentRequest,
     };
-    if attachment.operation_id != effect
-        || !crate::provider_finality::digest(effect)
-        || &attachment.options.slot != slot
-        || attachment.resume_conversation.as_deref() != conversation
-        || !attachment.has_valid_sha256()
-    {
-        return Err(invalid());
+
+    let invalid = || AdapterError::Rejected("invalid numbered access tool authority".into());
+    let mut source = None;
+    let mut attachment = None;
+    if request.startup_access_tool.is_none() {
+        source = adapter.access_tools.as_deref();
+        attachment = numbered_access_tool_request();
     }
+    let expected = NumberedOpenIdentity {
+        operation: effect,
+        slot: slot.as_str(),
+        previous_conversation: conversation,
+    };
+    let mut computed = None;
+    loop {
+        let offered = attachment.as_ref().map(|attachment| {
+            (
+                NumberedOpenIdentity {
+                    operation: &attachment.operation_id,
+                    slot: attachment.options.slot.as_str(),
+                    previous_conversation: attachment.resume_conversation.as_deref(),
+                },
+                attachment,
+            )
+        });
+        let digests = computed
+            .as_deref()
+            .zip(attachment.as_ref())
+            .map(|(computed, attachment)| (attachment.request_sha256.as_str(), computed));
+        match startup_enrollment_request(
+            request.startup_access_tool.as_ref(),
+            source,
+            expected,
+            offered,
+            digests,
+        ) {
+            StartupEnrollmentRequest::Bypass => return Ok(None),
+            StartupEnrollmentRequest::Refuse => return Err(invalid()),
+            StartupEnrollmentRequest::ReadDigest(request) => {
+                computed = Some(request.computed_sha256())
+            }
+            StartupEnrollmentRequest::ValidateOptions(_) => break,
+        }
+    }
+    let source = source.expect("admitted enrollment has a source");
+    let attachment = attachment.expect("admitted enrollment has its original request");
     adapter
         .validate_options(handle, &attachment.options)
         .await?;
@@ -423,9 +466,11 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
         return Ok(None);
     };
     binding.require_request(handle, &attachment, request.authority_fence)?;
-    if conversation.is_some_and(|conversation| {
-        !binding.retained_for(conversation) && !binding.reopened_for(conversation)
-    }) {
+    if !startup_binding_conversation(
+        conversation,
+        binding.retained_conversation.as_deref(),
+        binding.reopened_conversation.as_deref(),
+    ) {
         return Err(invalid());
     }
     let mut transport = request.clone();

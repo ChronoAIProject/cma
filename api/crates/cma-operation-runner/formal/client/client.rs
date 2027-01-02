@@ -1051,3 +1051,5 @@ mod start_agent_staged_client;
 
 #[path = "start_agent_publication_client.rs"]
 mod start_agent_publication_client;
+#[path = "start_agent_enrollment_client.rs"]
+mod start_agent_enrollment_client;

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_enrollment_spec.rs
++++ b/src/fenced_timeout/start_agent_enrollment_spec.rs
+@@ -22,3 +22,2 @@
+     &&& (seconds is None <==> time is Err)
+-    &&& (seconds matches Some(seconds) ==> time == Ok(seconds))
+ }

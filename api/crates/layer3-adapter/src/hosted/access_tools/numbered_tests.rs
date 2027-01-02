@@ -1,10 +1,11 @@
 use super::*;
 use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
 use crate::{RuntimeOptions, SandboxAdapter};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Source(Mutex<Vec<(String, String, Option<String>)>>);
+struct Source(Mutex<Vec<(String, String, Option<String>)>>, AtomicBool);
 
 #[async_trait::async_trait]
 impl HostedAccessToolSource for Source {
@@ -31,12 +32,17 @@ impl HostedAccessToolSource for Source {
             open.payload_sha256.to_owned(),
             None,
         ));
+        let fence = if self.1.load(Ordering::Relaxed) {
+            open.authority_fence.saturating_add(1)
+        } else {
+            open.authority_fence
+        };
         HostedAccessToolBinding::new(
             "https://control.example.test",
             format!("cma_at_{}", "0".repeat(64)).into(),
             runtime.clone(),
             open.attachment,
-            open.authority_fence,
+            fence,
             None,
         )
         .map(Some)
@@ -85,6 +91,21 @@ async fn numbered_open_confirms_only_the_exact_runtime_receipt() {
     assert!(backend.open_agent_complete_observations().is_empty());
 
     let original = AgentOpenRequest::new(effect.clone(), options, None);
+    source.1.store(true, Ordering::Relaxed);
+    let refused = with_numbered_access_tool_request(
+        original.clone(),
+        adapter.open_agent_complete(&handle, &request),
+    )
+    .await;
+    assert!(matches!(refused, Err(AdapterError::Rejected(_))));
+    assert!(backend.open_agent_complete_observations().is_empty());
+    assert_eq!(
+        *source.0.lock().unwrap(),
+        vec![(effect.clone(), digest.clone(), None)]
+    );
+    source.0.lock().unwrap().clear();
+    source.1.store(false, Ordering::Relaxed);
+
     let response =
         with_numbered_access_tool_request(original, adapter.open_agent_complete(&handle, &request))
             .await

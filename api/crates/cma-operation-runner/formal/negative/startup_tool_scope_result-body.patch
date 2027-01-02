@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_enrollment.rs
++++ b/src/fenced_timeout/start_agent_enrollment.rs
+@@ -34,3 +34,3 @@
+             None => CheckLineage(parents, *creation),
+-            Some(true) => ReadCredential(parents, *creation),
++            Some(true) => CheckLineage(parents, *creation),
+             Some(false) => Refuse,

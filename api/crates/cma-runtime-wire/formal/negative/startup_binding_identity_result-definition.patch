@@ -1,0 +1,7 @@
+--- a/src/open_agent_plan_spec.rs
++++ b/src/open_agent_plan_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    matches <==> (expected.runtime@, expected.slot@, expected.request_sha256@, expected.authority_fence)
++    (expected.authority_fence == observed.authority_fence && matches) <==> (expected.runtime@, expected.slot@, expected.request_sha256@, expected.authority_fence)
+         == (observed.runtime@, observed.slot@, observed.request_sha256@, observed.authority_fence)

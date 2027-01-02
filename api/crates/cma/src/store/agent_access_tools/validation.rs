@@ -9,6 +9,10 @@ use cma_access::startup_credential::{
     startup_credential_access, StartupCredentialAccess, StartupCredentialKey,
 };
 use cma_core_store::agent_tool_attachment_admission::tool_retained_attachment;
+use cma_operation_runner::fenced_timeout::start_agent_enrollment::{
+    startup_retained_tool_step, startup_tool_clock, startup_tool_scope_step,
+    StartupRetainedToolStep, StartupToolScopeStep,
+};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{Agent, SandboxCredentialAuthority};
 
@@ -23,47 +27,61 @@ pub(super) fn open_scope(
     numbered_fence: Option<u64>,
 ) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
-    let agent = lineage.agent.as_ref().ok_or(Error::Refused)?;
-    let tree = lineage.worktree.as_ref().ok_or(Error::Refused)?;
-    let workspace = lineage.workspace.as_ref().ok_or(Error::Refused)?;
     let sandbox = &lineage.sandbox;
-    let process = sandbox.runtime.as_ref().ok_or(Error::Refused)?;
-    let creation = snapshot
-        .creation_provenance(&agent.id)
-        .map_err(|_| Error::Refused)?;
-    let worktree = agent_tool_worktree_access(tree.status);
-    let fence = if matches!(worktree, AgentToolWorktree::NeedsLiveStartFence) {
-        live_start_fence(agent)
-    } else {
-        None
+    let parents = lineage
+        .agent
+        .as_ref()
+        .zip(lineage.worktree.as_ref())
+        .zip(lineage.workspace.as_ref())
+        .zip(sandbox.runtime.as_ref());
+    let mut creation = None;
+    let mut matches = None;
+    let (agent, process, creation) = loop {
+        let creation_ref = creation.as_ref().map(std::result::Result::as_ref);
+        match startup_tool_scope_step(parents, creation_ref.as_ref(), matches) {
+            StartupToolScopeStep::ReadCreation((((agent, _), _), _)) => {
+                creation = Some(snapshot.creation_provenance(&agent.id));
+            }
+            StartupToolScopeStep::CheckLineage((((agent, tree), workspace), process), _) => {
+                let worktree = agent_tool_worktree_access(tree.status);
+                let fence = if matches!(worktree, AgentToolWorktree::NeedsLiveStartFence) {
+                    live_start_fence(agent)
+                } else {
+                    None
+                };
+                matches = Some(tool_scope_admitted(
+                    sandbox.credential.source.is_managed(),
+                    AgentToolLineage {
+                        agent: &agent.id,
+                        attached_agent: tree.agent_id.as_ref(),
+                        agent_status: agent.status,
+                        stopped_at: agent.stopped_at.as_deref(),
+                        deleted_at: agent.deleted_at.as_deref(),
+                        stop_requested: agent.requested_stop_reason.is_some(),
+                        sandbox_status: sandbox.status,
+                        workspace_status: workspace.status,
+                        worktree,
+                        live_start_fence: fence,
+                    },
+                    &process.runtime_id,
+                    &runtime.0,
+                    process.provision_generation,
+                ));
+            }
+            StartupToolScopeStep::ReadCredential((((agent, _), _), process), creation) => {
+                break (agent, process, creation.clone());
+            }
+            StartupToolScopeStep::Refuse => return Err(Error::Refused),
+        }
     };
-    if !tool_scope_admitted(
-        sandbox.credential.source.is_managed(),
-        AgentToolLineage {
-            agent: &agent.id,
-            attached_agent: tree.agent_id.as_ref(),
-            agent_status: agent.status,
-            stopped_at: agent.stopped_at.as_deref(),
-            deleted_at: agent.deleted_at.as_deref(),
-            stop_requested: agent.requested_stop_reason.is_some(),
-            sandbox_status: sandbox.status,
-            workspace_status: workspace.status,
-            worktree,
-            live_start_fence: fence,
-        },
-        &process.runtime_id,
-        &runtime.0,
-        process.provision_generation,
-    ) {
-        return Err(Error::Refused);
-    }
     let credential = &sandbox.credential;
     let current = credential.current.as_ref().map(credential_key);
     let pending = credential.pending.as_ref().map(credential_key);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|elapsed| elapsed.as_secs());
+    let now = startup_tool_clock(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs()),
+    );
     let live_fence = if agent.ready_at.is_none() && agent.conversation.conversation_id.is_none() {
         live_start_fence(agent)
     } else {
@@ -123,27 +141,34 @@ pub(super) fn retained_request(
     request: &AgentOpenRequest,
     fence: u64,
 ) -> Result<()> {
-    request_identity(snapshot, request)?;
-    let agent = snapshot
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .ok_or(Error::Refused)?;
-    if !tool_retained_attachment(
-        fence,
-        |requested| valid_fence(agent, request, requested),
-        || {
-            (
-                agent.status,
-                agent.operation_lease().is_some(),
-                agent.operation_fence(),
-            )
-        },
-    ) {
-        return Err(Error::Refused);
+    let agent = snapshot.resource.lineage.agent.as_ref();
+    let mut identity = None;
+    let mut fence_matches = None;
+    loop {
+        match startup_retained_tool_step(identity, agent, fence_matches) {
+            StartupRetainedToolStep::ReadIdentity => {
+                identity = Some(crate::store::agent_tool_open::matches(
+                    &snapshot.resource.lineage,
+                    request,
+                ));
+            }
+            StartupRetainedToolStep::CheckFence(agent) => {
+                fence_matches = Some(tool_retained_attachment(
+                    fence,
+                    |requested| valid_fence(agent, request, requested),
+                    || {
+                        (
+                            agent.status,
+                            agent.operation_lease().is_some(),
+                            agent.operation_fence(),
+                        )
+                    },
+                ));
+            }
+            StartupRetainedToolStep::Accept => return Ok(()),
+            StartupRetainedToolStep::Refuse => return Err(Error::Refused),
+        }
     }
-    Ok(())
 }
 
 fn request_identity(snapshot: &AgentProvenanceSnapshot, request: &AgentOpenRequest) -> Result<()> {

@@ -189,3 +189,8 @@ mod home_request_equality;
 
 #[path = "boundary/home_volume_validation.rs"]
 mod home_volume_validation;
+#[path = "boundary/open_agent_plan.rs"]
+mod open_agent_plan;
+
+#[path = "boundary/startup_enrollment_request.rs"]
+mod startup_enrollment_request;
