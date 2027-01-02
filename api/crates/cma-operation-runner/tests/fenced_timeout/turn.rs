@@ -1577,3 +1577,34 @@ fn lineage_preserves_parent_identity_and_allows_revision_advances() {
         assert!(!turn_lineage(Some(row), Some(changed), true));
     }
 }
+
+#[test]
+fn preparation_stops_at_the_deadline_and_preserves_rejections() {
+    use PreparationStep::*;
+    let row = |queued, dispatched, lease_until, now, deadline| {
+        turn_preparation::<u64>(PreparationCheck::Row {
+            queued, dispatched, lease_until, now, deadline,
+        })
+    };
+    assert_eq!(row(true, false, Some(11), Some(10), Some(20)), Stop);
+    assert_eq!(row(true, false, Some(10), Some(10), Some(20)), CheckAuthority);
+    assert_eq!(row(true, false, None, Some(20), Some(20)), Stop);
+    assert_eq!(row(true, false, None, None, Some(20)), CheckAuthority);
+    assert_eq!(row(false, false, None, Some(10), Some(20)), Stop);
+    assert_eq!(row(true, true, None, Some(10), Some(20)), Stop);
+    let authority = |supplied, exact_revival| {
+        turn_preparation::<u64>(PreparationCheck::Authority { supplied, exact_revival })
+    };
+    assert_eq!(authority(false, false), PrepareQueued);
+    assert_eq!(authority(true, true), PrepareRevival);
+    assert_eq!(authority(true, false), Corrupt);
+    assert_eq!(turn_preparation(PreparationCheck::Outcome { rejection: Some(17) }), Reject(17));
+    assert_eq!(turn_preparation::<u64>(PreparationCheck::Outcome { rejection: None }), Recheck);
+    let delay = |channel_actor, channel_source, priority| {
+        turn_preparation::<u64>(PreparationCheck::Delay { channel_actor, channel_source, priority })
+    };
+    assert_eq!(delay(true, true, 1), Fast);
+    assert_eq!(delay(false, false, 0), Fast);
+    assert_eq!(delay(true, false, 1), ReadAge);
+    assert_eq!(delay(false, true, 1), ReadAge);
+}

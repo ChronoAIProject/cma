@@ -994,4 +994,38 @@ pub fn check_turn_lineage(original: Option<TurnLineage<'_>>, observed: Option<Tu
         && !parent && !parent_birth && !tree && !path && !branch && !base && !assignment && !reassigned;
     assert(exact); // checks turn_lineage_result with turn_client::check_turn_lineage in fenced_timeout::turn::lineage_preserves_parent_identity_and_allows_revision_advances
 }
+
+pub fn check_turn_preparation(check: PreparationCheck<u64>) {
+    let step = turn_preparation(check);
+    let live = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: Some(11), now: Some(10), deadline: Some(20),
+    });
+    let available = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: Some(10), now: Some(10), deadline: Some(20),
+    });
+    let expired = turn_preparation::<u64>(PreparationCheck::Row {
+        queued: true, dispatched: false, lease_until: None, now: Some(20), deadline: Some(20),
+    });
+    let plain = turn_preparation::<u64>(PreparationCheck::Authority { supplied: false, exact_revival: false });
+    let revival = turn_preparation::<u64>(PreparationCheck::Authority { supplied: true, exact_revival: true });
+    let other = turn_preparation::<u64>(PreparationCheck::Authority { supplied: true, exact_revival: false });
+    let retry = turn_preparation::<u64>(PreparationCheck::Outcome { rejection: None });
+    let refusal = turn_preparation(PreparationCheck::Outcome { rejection: Some(17u64) });
+    let channel = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: true, channel_source: true, priority: 1,
+    });
+    let urgent = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: false, channel_source: false, priority: 0,
+    });
+    let ordinary = turn_preparation::<u64>(PreparationCheck::Delay {
+        channel_actor: true, channel_source: false, priority: 1,
+    });
+    let ghost exact = (step matches PreparationStep::Reject(code) ==>
+        (check matches PreparationCheck::Outcome { rejection } && rejection == Some(code)))
+        && live is Stop && available is CheckAuthority && expired is Stop
+        && plain is PrepareQueued && revival is PrepareRevival && other is Corrupt
+        && retry is Recheck && refusal == PreparationStep::Reject(17)
+        && channel is Fast && urgent is Fast && ordinary is ReadAge;
+    assert(exact); // checks turn_preparation_result with turn_client::check_turn_preparation in fenced_timeout::turn::preparation_stops_at_the_deadline_and_preserves_rejections
+}
 }

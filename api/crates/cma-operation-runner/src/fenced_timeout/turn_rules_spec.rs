@@ -733,4 +733,28 @@ pub open spec fn turn_lineage_result(
         && left.branch@ == right.branch@ && left.base@ == right.base@ && turn_optional_text(left.assigned, right.assigned)
         && left.worktree_revision <= right.worktree_revision)
 }
+
+pub open spec fn turn_preparation_result<C>(
+    check: PreparationCheck<C>, step: PreparationStep<C>,
+) -> bool {
+    match check {
+        PreparationCheck::Row { queued, dispatched, lease_until, now, deadline } => {
+            let available = queued && !dispatched
+                && !(now matches Some(at) && lease_until matches Some(end) && at < end)
+                && !(now matches Some(at) && deadline matches Some(limit) && at >= limit);
+            (step is CheckAuthority && available) || (step is Stop && !available)
+        }
+        PreparationCheck::Authority { supplied, exact_revival } =>
+            (step is PrepareQueued && !supplied)
+                || (step is PrepareRevival && supplied && exact_revival)
+                || (step is Corrupt && supplied && !exact_revival),
+        PreparationCheck::Outcome { rejection } =>
+            (step is Recheck && rejection is None)
+                || (step matches PreparationStep::Reject(code) && rejection == Some(code)),
+        PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+            let fast = priority == 0 || (channel_actor && channel_source);
+            (step is Fast && fast) || (step is ReadAge && !fast)
+        }
+    }
+}
 }

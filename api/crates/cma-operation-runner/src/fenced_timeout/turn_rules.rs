@@ -2287,3 +2287,79 @@ pub fn turn_lineage(
             })
         && right.worktree_revision >= left.worktree_revision
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PreparationCheck<C> {
+    Row {
+        queued: bool,
+        dispatched: bool,
+        lease_until: Option<u64>,
+        now: Option<u64>,
+        deadline: Option<u64>,
+    },
+    Authority {
+        supplied: bool,
+        exact_revival: bool,
+    },
+    Outcome {
+        rejection: Option<C>,
+    },
+    Delay {
+        channel_actor: bool,
+        channel_source: bool,
+        priority: u8,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationStep<C> {
+    Stop,
+    CheckAuthority,
+    PrepareQueued,
+    PrepareRevival,
+    Corrupt,
+    Reject(C),
+    Recheck,
+    Fast,
+    ReadAge,
+}
+
+// Rule — Prepare only eligible work and preserve the original refusal and polling order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_preparation_result(check, step),
+))]
+pub fn turn_preparation<C: Copy>(check: PreparationCheck<C>) -> PreparationStep<C> {
+    match check {
+        PreparationCheck::Row { queued, dispatched, lease_until, now, deadline } => {
+            let busy = matches!((now, lease_until), (Some(at), Some(end)) if at < end);
+            let expired = matches!((now, deadline), (Some(at), Some(end)) if at >= end);
+            if !queued || dispatched || busy || expired {
+                PreparationStep::Stop
+            } else {
+                PreparationStep::CheckAuthority
+            }
+        }
+        PreparationCheck::Authority { supplied, exact_revival } => {
+            if !supplied {
+                PreparationStep::PrepareQueued
+            } else if exact_revival {
+                PreparationStep::PrepareRevival
+            } else {
+                PreparationStep::Corrupt
+            }
+        }
+        PreparationCheck::Outcome { rejection } => match rejection {
+            Some(code) => PreparationStep::Reject(code),
+            None => PreparationStep::Recheck,
+        },
+        PreparationCheck::Delay { channel_actor, channel_source, priority } => {
+            if (channel_actor && channel_source) || priority == 0 {
+                PreparationStep::Fast
+            } else {
+                PreparationStep::ReadAge
+            }
+        }
+    }
+}
