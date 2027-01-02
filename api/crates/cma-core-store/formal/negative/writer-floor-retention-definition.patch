@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules_spec.rs
++++ b/src/work_schema/writer_floor/rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn writer_floor_retention_rule(floor: WriterFloor, read: bool) -> bool {
+-    read <==> (floor is Ordinary || floor is RuntimeImageOrigin || floor is ManagedMachineOrigin)
++    read ==> (floor is Ordinary || floor is RuntimeImageOrigin || floor is ManagedMachineOrigin)
+ }

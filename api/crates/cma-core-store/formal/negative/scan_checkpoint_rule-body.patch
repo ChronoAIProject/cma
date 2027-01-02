@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -40,3 +40,3 @@
+         CheckpointStep::Skip
+-    } else if counted < CLOCK_STRIDE - 1 {
++    } else if counted < CLOCK_STRIDE {
+         CheckpointStep::Count(counted + 1)

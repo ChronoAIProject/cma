@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts_spec.rs
++++ b/src/owner_pause/episode_receipts_spec.rs
+@@ -26,3 +26,3 @@
+         CreditEpisodeEvidence::Cutoff(proof) => cutoff == Some(proof),
+-        CreditEpisodeEvidence::TerminalSource => cutoff.is_none() && terminal,
++        CreditEpisodeEvidence::TerminalSource => cutoff.is_none(),
+         CreditEpisodeEvidence::Pending => cutoff.is_none() && !terminal,

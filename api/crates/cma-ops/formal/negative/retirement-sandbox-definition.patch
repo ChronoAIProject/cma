@@ -1,0 +1,9 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -13,5 +13,5 @@
+ pub open spec fn retirement_sandbox_rule(sandbox: &str, allowed: bool) -> bool {
+     let bytes = vstd::utf8::encode_utf8(sandbox@).len();
+-    allowed <==> 1 <= bytes <= 256
++    allowed <==> bytes <= 256
+         && !(exists|index: int| 0 <= index < sandbox@.len() && scan_control_char(#[trigger] sandbox@[index]))
+ }

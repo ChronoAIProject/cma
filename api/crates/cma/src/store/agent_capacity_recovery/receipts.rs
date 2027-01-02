@@ -62,7 +62,7 @@ pub(super) async fn read(
         Some(revision) => publication(store, current, &step_key(&key, revision), scope).await?,
     };
     verify_binding(current, &stored, &admitted, &latest)?;
-    let captured = capture::capture_transaction(store, current, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), current, scope).await?;
     if captured.format() != CapturedFormat::Segmented {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -73,7 +73,7 @@ pub(super) async fn read(
     let logs =
         match recovery_receipt_event(result_phase(stored.work.phase), stored.result.through_seq) {
             Some(sequence) => {
-                capture::points_transaction(store, &captured, &[sequence], scope).await?
+                capture::points_transaction(store.logs(), &captured, &[sequence], scope).await?
             }
             None => Vec::new(),
         };
@@ -123,8 +123,8 @@ pub(super) async fn require_current_result(
         CurrentResultAction::ReadCurrentPublication => {}
         CurrentResultAction::Refuse => return Err(SandboxStoreError::Conflict.into()),
     }
-    let proof = current_publication::capture(store, current, scope).await?;
-    let latest = proof.require_current(store, current, scope)?;
+    let proof = current_publication::capture(store.logs(), current, scope).await?;
+    let latest = proof.require_current(store.logs(), current, scope)?;
     if !current_result_publication_matches(position, latest.result_revision, latest.last_seq) {
         return Err(SandboxStoreError::Conflict.into());
     }

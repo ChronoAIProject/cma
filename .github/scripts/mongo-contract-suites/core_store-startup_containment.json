@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "startup_containment::legacy_warm_live_states_hold_only_the_requested_sandbox"
+}

@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -189,3 +189,3 @@
+     } else if stored.version == MANAGED_MACHINE_ORIGIN_VERSION {
+-        matches!(stored.origin, StoredOrigin::Machine) && !stored.migration
++        matches!(stored.origin, StoredOrigin::Machine)
+     } else {

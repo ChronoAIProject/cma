@@ -129,7 +129,7 @@ async fn find(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Document>, SandboxStoreError> {
-    crate::store::stale_turns::find_with_proof_budget(collection, filter, session, snapshot)
+    cma_core_store::session_point::find_in_session(collection, filter, session, snapshot)
         .await
         .map_err(unavailable)
 }

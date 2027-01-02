@@ -40,6 +40,9 @@ mod checkpoint_authority_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
+pub(super) use cma_core_store::agent_log_segments::conversation::{
+    conversation_logs, ConversationReceipt,
+};
 use cma_core_store::cleanup_admission;
 use cma_core_store::conversation_interrupt_timing::{classify_write_admission, Stage, Timing};
 mod implementation;
@@ -93,14 +96,6 @@ fn publish_work(store: &MongoSandboxStore, logs: &[AgentLogEntry], confirmation:
     }) {
         let _ = store.agent_turn_terminal.send(terminal.agent_id.clone());
     }
-}
-
-#[cfg_attr(test, derive(Clone))]
-pub(super) struct ConversationReceipt {
-    pub(super) segmented: Option<super::agent_log_segments::writer_commit::Recorded>,
-    pub(super) command_dispatch: Option<layer2_core::sandbox::agent_io::CommandDispatch>,
-    pub(super) agent: Agent,
-    pub(super) logs: Vec<AgentLogEntry>,
 }
 
 #[derive(Debug)]
@@ -347,25 +342,6 @@ async fn commit_conversation_inner(
     Err(contention::exhausted(last_transient))
 }
 
-pub(super) fn conversation_logs(
-    mutation: &AgentConversationMutation,
-) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    let mut seq = mutation.expected_last_seq;
-    let mut entries = Vec::with_capacity(mutation.agent_logs.len());
-    for kind in &mutation.agent_logs {
-        seq = seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        entries.push(AgentLogEntry {
-            agent_id: mutation.agent.id.clone(),
-            seq,
-            appended_at: mutation.appended_at.clone(),
-            kind: kind.clone(),
-        });
-    }
-    Ok(entries)
-}
-
 async fn replace_agent(
     store: &MongoSandboxStore,
     source: (&Agent, &mongodb::bson::Document),
@@ -476,7 +452,7 @@ async fn pending_approvals(
     id: &AgentId,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let mut session = snapshot_session(store, None).await?;
-    pending_approvals_snapshot(store, id, &mut session).await
+    pending_approvals_snapshot(store, id, &mut session, true).await
 }
 
 pub(super) mod reads;

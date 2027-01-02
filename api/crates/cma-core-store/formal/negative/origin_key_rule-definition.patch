@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn origin_key_rule(key: Seq<char>, admitted: bool) -> bool {
+-    admitted == {
++    admitted ==> {
+         &&& (exists |i: int| 0 <= i < key.len() && !(#[trigger] key[i]).is_whitespace())

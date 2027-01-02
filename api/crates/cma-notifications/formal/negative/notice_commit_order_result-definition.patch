@@ -1,0 +1,6 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -148,3 +148,2 @@
+             && result->Some_0.seconds == cluster_time->Some_0.0
+-            && result->Some_0.increment == cluster_time->Some_0.1
+     } else {

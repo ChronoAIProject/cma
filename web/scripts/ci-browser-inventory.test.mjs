@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { browserShardCases, browserShards } from './ci-browser-inventory.mjs';
 import suites from './ci-browser-inventory.json' with { type: 'json' };
-import { verifyBrowserReport } from './ui-contracts/browser-report.mjs';
+import { verifyAttempt, verifyBrowserReport } from './ui-contracts/browser-report.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -102,4 +102,25 @@ test('shard evidence rejects narrowed, extra, duplicate and incomplete results',
     report.suites[0].specs[0].tests[0].results = status ? [{ status }] : [];
     assert.throws(() => verify(report), /Contract failed|Expected a single attempt/);
   }
+});
+
+test('browser failure reports the failing step and location', () => {
+  const error = { message: 'The retiring row was still visible' };
+  const attempt = {
+    status: 'failed',
+    error,
+    errorLocation: { file: 'e2e/resource-query-identity.check.ts', line: 52, column: 5 },
+    steps: [
+      { title: 'Initial read' },
+      { title: 'Revalidate access', steps: [{ title: 'Withdraw old rows', error }] },
+    ],
+  };
+  assert.throws(
+    () => verifyAttempt({ results: [attempt] }, 'resource inventory'),
+    /Contract failed resource inventory\nFailed step: Revalidate access > Withdraw old rows\nLocation: e2e\/resource-query-identity\.check\.ts:52:5\nThe retiring row was still visible/,
+  );
+  assert.throws(
+    () => verifyAttempt({ results: [{ ...attempt, steps: undefined }] }, 'resource inventory'),
+    /Contract failed resource inventory\nLocation: e2e\/resource-query-identity\.check\.ts:52:5\nThe retiring row was still visible/,
+  );
 });

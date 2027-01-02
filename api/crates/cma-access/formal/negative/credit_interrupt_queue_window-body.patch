@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt.rs
++++ b/src/credit_interrupt.rs
+@@ -50,3 +50,3 @@
+ pub fn credit_interrupt_queue_open(now: Option<u64>, deadline: Option<u64>) -> bool {
+-    matches!((now, deadline), (Some(now), Some(deadline)) if now < deadline)
++    matches!((now, deadline), (Some(now), Some(deadline)) if now <= deadline)
+ }

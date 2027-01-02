@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -39,3 +39,3 @@
+         && matches!(cause, Some(value) if value == "credit_stop")
+-        && matches!(operation, Some((MajorOpKind::PauseSandbox, id)) if id == expected)
++        && matches!(operation, Some((_, id)) if id == expected)
+ }

@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -95,3 +95,3 @@
+     match (total.checked_add(1), collection.checked_add(1)) {
+-        (Some(total), Some(collection)) if total <= limit => Ok((total, collection)),
++        (Some(total), Some(collection)) if total < limit => Ok((total, collection)),
+         _ => Err("catalog_export_limit_exhausted"),

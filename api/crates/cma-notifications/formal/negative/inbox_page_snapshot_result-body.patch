@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -184,3 +184,3 @@
+         {
+-            Some(snapshot.positions)
++            Some(committed)
+         }

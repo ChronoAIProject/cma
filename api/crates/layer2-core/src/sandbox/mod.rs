@@ -51,6 +51,7 @@ mod agent_settings;
 pub mod desktop_creation;
 pub mod prompt_start_rules;
 mod retained_operation_recovery;
+pub mod retirement_debt_rules;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
@@ -73,7 +74,9 @@ mod agent_operation_service;
 mod agent_operation_settlement;
 mod agent_read_types;
 mod agent_reply_preview;
-pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
+pub use agent_failure_projection::{
+    public_agent_turn_failure, sanitize_agent_transcript, INSUFFICIENT_CREDIT_DETAIL,
+};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
 pub mod agent_event_read_diagnostics;
 mod agent_reads;
@@ -110,6 +113,7 @@ pub mod channel_usage;
 mod checkpoint;
 mod checkpoint_capture;
 pub mod colors;
+pub mod completed_turn_rules;
 pub mod control;
 mod conversation;
 mod conversation_fold;
@@ -216,6 +220,7 @@ pub use retained_suspended_reopen::{
 };
 mod revive;
 mod rotate;
+pub mod runtime_credit;
 mod runtime_generation;
 mod runtime_health;
 mod runtime_recovery;

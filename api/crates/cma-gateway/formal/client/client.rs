@@ -650,6 +650,20 @@ pub fn check_key_list_candidate(bot: &str, generation: u64, name: &str) {
     assert(!inactive && !missing_name && complete); // checks key_list_candidate_rule with check_key_list_candidate in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
 }
 
+pub fn check_key_candidate_positions(bot: &str, generation: u64, owned: &str)
+    requires provider_keys::key_list_candidate_rule(true, bot, generation, owned, true),
+{
+    use provider_keys::{key_candidate_positions, key_candidate_positions_prefix};
+    let yes = (true, owned);
+    let no = (false, owned);
+    let empty = key_candidate_positions(&[], bot, generation);
+    let one = key_candidate_positions(&[yes], bot, generation);
+    let late = key_candidate_positions(&[no, yes], bot, generation);
+    let separated = key_candidate_positions(&[yes, no, yes, no], bot, generation);
+    proof { reveal_with_fuel(key_candidate_positions_prefix, 5); }
+    assert(empty@ =~= seq![] && one@ =~= seq![0usize] && late@ =~= seq![1usize] && separated@ =~= seq![0usize, 2usize]); // checks key_candidate_positions_rule with check_key_candidate_positions in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+}
+
 pub fn check_route_readback(route: &provider_observation::Route, bot: &str, keys: &[String])
     requires route.id@ == "."@,
 {
@@ -702,17 +716,35 @@ pub fn check_connection_setup_prefix(value: &[u8], prefix: &[u8]) {
     assert(confined && literal && !foreign && !bare); // checks connection_setup_prefix_rule with check_connection_setup_prefix in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
 }
 
-pub fn check_connection_setup_url(value: &str) {
+pub fn check_connection_setup_url(value: &str, valid: String)
+    requires connection_receipts::setup_prefix_at(value.spec_bytes(), valid),
+{
+    let prefixes = [valid];
     let good = connection_receipts::connection_setup_url(connection_receipts::SetupUrl {
-        original: value, canonical: value, allowed_base: true, username: "",
+        original: value, canonical: value, prefixes: &prefixes, username: "",
         has_password: false, has_query: false, has_fragment: false,
     });
     let query = connection_receipts::connection_setup_url(connection_receipts::SetupUrl {
-        original: value, canonical: value, allowed_base: true, username: "",
+        original: value, canonical: value, prefixes: &prefixes, username: "",
         has_password: false, has_query: true, has_fragment: false,
     });
     proof { reveal_strlit(""); }
     assert(good && !query); // checks connection_setup_url_rule with check_connection_setup_url in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
+}
+
+pub fn check_connection_setup_prefix_list(value: &str, valid: String, invalid: String)
+    requires
+        connection_receipts::setup_prefix_at(value.spec_bytes(), valid),
+        !connection_receipts::setup_prefix_at(value.spec_bytes(), invalid),
+{
+    use connection_receipts::connection_setup_prefixes;
+    let bytes = value.as_bytes();
+    let empty = connection_setup_prefixes(bytes, &[]);
+    let single = connection_setup_prefixes(bytes, &[valid.clone()]);
+    let tail = connection_setup_prefixes(bytes, &[invalid.clone(), invalid.clone(), valid.clone()]);
+    let head = connection_setup_prefixes(bytes, &[valid, invalid.clone(), invalid.clone()]);
+    let foreign = connection_setup_prefixes(bytes, &[invalid]);
+    assert(!empty && single && tail && head && !foreign); // checks setup_prefix_membership with check_connection_setup_prefix_list in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
 }
 
 pub fn check_connection_target_url() {
@@ -735,6 +767,18 @@ pub fn check_callback_url() {
     let missing = connection_receipts::connection_callback_allowed(None, "callback");
     proof { reveal_strlit("callback"); reveal_strlit("different"); }
     assert(exact && !wrong && !missing); // checks connection_callback_rule with check_callback_url in observed_binding::reconfiguration_requires_new_version_and_exact_readback
+}
+
+pub fn check_callback_url_list(received: &str, exact: String, other: String)
+    requires exact@ == received@, other@ != received@,
+{
+    use connection_receipts::connection_callback_in;
+    let empty = connection_callback_in(&[], received);
+    let one = connection_callback_in(&[Some(exact.clone())], received);
+    let tail = connection_callback_in(&[Some(other.clone()), None, Some(exact.clone())], received);
+    let head = connection_callback_in(&[Some(exact), None, Some(other.clone())], received);
+    let wrong = connection_callback_in(&[None, Some(other)], received);
+    assert(!empty && one && tail && head && !wrong); // checks callback_url_membership with check_callback_url_list in observed_binding::reconfiguration_requires_new_version_and_exact_readback
 }
 
 pub fn check_connection_ready(status: &str) {

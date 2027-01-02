@@ -1,11 +1,17 @@
 //! Persisted Agent log segment formats and collection handles.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod active_proof;
 pub mod adoption_pressure;
+pub mod answer;
+pub mod audit;
 pub mod audit_command;
-pub mod capture_budget;
+pub mod capture;
 pub mod capture_legacy;
+pub mod capture_point_context;
 pub mod capture_point_rules;
 pub mod capture_points;
 pub mod capture_tail;
@@ -14,26 +20,45 @@ mod codec;
 pub mod codec_rules;
 #[cfg(test)]
 mod codec_tests;
+pub mod collection_lookup;
 mod collections;
+pub mod command_evidence;
+pub mod conversation;
+pub mod current_publication;
 pub mod digest;
 mod envelope;
+#[doc(hidden)]
+pub mod event_views;
 pub mod evidence;
 pub mod evidence_rules;
+pub mod keyed;
+pub mod log_store;
+pub mod ordinary;
 pub mod preview_budget;
 pub mod projection;
 pub mod projection_output;
 pub mod publication;
 pub mod read_observation;
 pub mod reads;
+pub mod retention;
+pub mod schema;
 pub mod snapshot;
 pub mod source_keys;
 pub mod startup_failure_rules;
+pub mod telemetry;
+pub mod terminal;
+pub mod transaction_scope;
 pub mod transcript_materialize;
 pub mod writer_admission;
+pub mod writer_bootstrap;
+pub mod writer_commit;
+pub mod writer_control;
 pub mod writer_gate;
 pub mod writer_plan;
 pub mod writer_projection;
+pub mod writer_readback;
 pub mod writer_reconcile;
+pub mod writer_transactions;
 
 pub use codec::{Head, Seal};
 pub use collections::SegmentCollections;
@@ -42,10 +67,27 @@ pub use envelope::{read_format, require_agent_version, validate_identity};
 
 pub use crate::agent_log_storage::retention_plan::{HEADS, PROJECTIONS};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SEGMENTS: &str = "agent_log_segments";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PUBLICATIONS: &str = "agent_log_publications";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const EVIDENCE: &str = "agent_log_evidence";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AUDITS: &str = "agent_log_audits";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECOVERY_WORK: &str = "agent_capacity_recovery_work";
+pub const COLLECTIONS: &[&str] = &[
+    HEADS,
+    SEGMENTS,
+    PUBLICATIONS,
+    PROJECTIONS,
+    EVIDENCE,
+    AUDITS,
+    writer_gate::COLLECTION,
+    writer_admission::COLLECTION,
+    RECOVERY_WORK,
+];
 pub const FORMAT: &str = crate::rules::SEGMENTED_FORMAT;
 pub const READER: &str = crate::rules::SEGMENT_READER;
 pub const MIGRATION: &str = crate::rules::SEGMENT_MIGRATION;

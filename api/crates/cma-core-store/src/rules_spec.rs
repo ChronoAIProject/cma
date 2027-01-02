@@ -105,8 +105,9 @@ verus! {
     }
 
     pub open spec fn archive_request_roots_rule(
-        roles: ArchiveRoots, has_parent_path: bool, result: Result<(), ()>,
+        roles: ArchiveRoots, parent_components: Seq<bool>, result: Result<(), ()>,
     ) -> bool {
+        let has_parent_path = exists |i: int| 0 <= i < parent_components.len() && #[trigger] parent_components[i];
         result == checked((roles.home, roles.state, roles.transfer, has_parent_path)
             == (true, true, true, false))
     }
@@ -127,6 +128,42 @@ verus! {
             },
             None => true,
         }
+    }
+
+    pub open spec fn archive_registered_role(
+        current: Option<ArchiveRoots>, row: (&str, bool, u64),
+    ) -> Option<ArchiveRoots> {
+        match current {
+            None => None,
+            Some(before) => {
+                let role = row.0;
+                let after = Some(ArchiveRoots {
+                    home: before.home || role@ == "home"@,
+                    state: before.state || role@ == "state"@,
+                    transfer: before.transfer || role@ == "transfer"@,
+                    attachments: before.attachments || role@ == "attachments"@,
+                });
+                if archive_root_registration(before, role, row.1, row.2, after) { after } else { None }
+            },
+        }
+    }
+
+    pub open spec fn archive_role_prefix(
+        roots: Seq<(&str, bool, u64)>, count: nat,
+    ) -> Option<ArchiveRoots>
+        decreases count,
+    {
+        if count == 0 {
+            Some(EMPTY_ARCHIVE_ROOTS)
+        } else {
+            archive_registered_role(archive_role_prefix(roots, (count - 1) as nat), roots[count - 1])
+        }
+    }
+
+    pub open spec fn archive_role_list_rule(
+        roots: Seq<(&str, bool, u64)>, result: Option<ArchiveRoots>,
+    ) -> bool {
+        result == archive_role_prefix(roots, roots.len())
     }
 
     pub open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
@@ -375,7 +412,8 @@ verus! {
         &&& expected.custody@ == observed.custody@
     }
 
-    pub open spec fn archive_without_gate_rule(has_markers: bool, pending: Option<bool>) -> bool {
+    pub open spec fn archive_without_gate_rule(markers: Seq<bool>, pending: Option<bool>) -> bool {
+        let has_markers = exists |i: int| 0 <= i < markers.len() && #[trigger] markers[i];
         &&& pending.is_none() == has_markers
         &&& pending != Some(true)
     }
@@ -441,6 +479,11 @@ verus! {
         result == (!introduces_work && (logs_owner_message ==> active_control))
     }
 
+    pub open spec fn cleanup_log_presence(logs: Seq<CleanupLog>, out: (bool, bool)) -> bool {
+        &&& out.0 == (exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is TurnStarted)
+        &&& out.1 == (exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is OwnerMessage)
+    }
+
     pub open spec fn legacy_cleanup_result_rule(
         mutation: LegacyCleanupMutation<'_>, result: Result<(), ()>,
     ) -> bool {
@@ -455,9 +498,12 @@ verus! {
         };
         let already_queued = forall |i: int| 0 <= i < mutation.next_queue@.len()
             ==> queued_sequence(mutation.previous_queue@, mutation.next_queue@[i]);
+        let logs = mutation.logs@;
+        let turn_started = exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is TurnStarted;
+        let owner_message = exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is OwnerMessage;
         result == checked(already_queued && !new_input
             && (mutation.next_first_message ==> mutation.prior_first_message)
-            && !mutation.logs_turn_start && (mutation.logs_owner_message ==> control_for_current_turn))
+            && !turn_started && (owner_message ==> control_for_current_turn))
     }
 
     pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {
@@ -484,5 +530,84 @@ verus! {
                 && (compatible == (no_objects && canonical)))
     }
 
+    /// The comparison has one answer for this pair.
+    #[verifier::prophetic]
+    pub open spec fn single_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(equal: F, pair: (&'a T, &'a T)) -> bool {
+        forall |one: bool, other: bool| #[trigger] equal.ensures(pair, one) && #[trigger] equal.ensures(pair, other)
+            ==> one == other
+    }
 
+    pub open spec fn same_cleanup_obligation(left: (u8, &str, &str), right: (u8, &str, &str)) -> bool {
+        left.0 == right.0 && left.1@ == right.1@ && left.2@ == right.2@
+    }
+
+    pub open spec fn retained_cleanup_obligation(previous: Seq<(u8, &str, &str)>, debt: (u8, &str, &str)) -> bool {
+        exists |i: int| 0 <= i < previous.len() && same_cleanup_obligation(#[trigger] previous[i], debt)
+    }
+
+    pub open spec fn cleanup_obligation_added(previous: Seq<(u8, &str, &str)>, next: Seq<(u8, &str, &str)>, added: bool) -> bool {
+        added == (exists |i: int| 0 <= i < next.len() && !retained_cleanup_obligation(previous, #[trigger] next[i]))
+    }
+
+    pub open spec fn empty_effect_journal_evidence(markers: Seq<bool>, arrays: Seq<Option<usize>>, empty: bool) -> bool {
+        empty == ((forall |i: int| 0 <= i < markers.len() ==> !#[trigger] markers[i])
+            && (forall |i: int| 0 <= i < arrays.len() ==> #[trigger] arrays[i] == Some(0usize)))
+    }
+
+    pub open spec fn manual_startup_delete_rule(
+        evidence: &ManualStartupEvidence<'_>,
+        stored: Option<&ActiveOpLease>,
+        expected: Option<&ActiveOpLease>,
+        allowed: bool,
+    ) -> bool {
+        let exact_lease = match (stored, expected) {
+            (Some(stored), Some(expected)) => {
+                let stored_until_ms = cma_sandbox_domain::lease::lease_facts(stored).5;
+                &&& stored_until_ms > 0
+                &&& stored_until_ms == cma_sandbox_domain::lease::lease_facts(expected).5
+                &&& cma_sandbox_domain::lease::lease_renews_rule(expected, stored, true)
+            },
+            _ => false,
+        };
+        allowed == {
+            &&& evidence.origin is Manual
+            &&& evidence.agent_status is Starting
+            &&& evidence.workspace_status is Removing
+            &&& evidence.worktree_status is Creating
+            &&& (evidence.worktree_agent matches Some(link) && link@ == evidence.agent@)
+            &&& exact_lease
+            &&& evidence.receipt_count == 0 && evidence.cleanup_debt_count == 0
+            &&& !evidence.resolved_skills && !evidence.warm_conversation && evidence.live_skill_count == 0
+            &&& !evidence.conversation && !evidence.runtime_generation && !evidence.active_turn && !evidence.operation
+            &&& evidence.queued_messages == 0 && !evidence.ready
+            &&& empty_effect_journal_evidence(evidence.startup_markers@, Seq::empty(), true)
+            &&& empty_effect_journal_evidence(evidence.retained_markers@, evidence.work_arrays@, true)
+        }
+    }
+}
+
+verus! {
+    /// A call may be made and has one complete result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result<T, F: FnOnce() -> T>(call: F) -> bool {
+        &&& call.requires(())
+        &&& forall |one: T, other: T| #[trigger] call.ensures((), one) && #[trigger] call.ensures((), other)
+            ==> one == other
+    }
+
+    /// A call with this value may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_to<A, T, F: FnOnce(A) -> T>(call: F, value: A) -> bool {
+        &&& call.requires((value,))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((value,), one) && #[trigger] call.ensures((value,), other)
+            ==> one == other
+    }
+
+    /// A call with these two values may be made and has one complete result.
+    #[verifier::prophetic]
+    pub open spec fn answers_one_result_for<A, B, T, F: FnOnce(A, B) -> T>(call: F, left: A, right: B) -> bool {
+        &&& call.requires((left, right))
+        &&& forall |one: T, other: T| #[trigger] call.ensures((left, right), one) && #[trigger] call.ensures((left, right), other)
+            ==> one == other
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -65,3 +65,3 @@
+         ReceiverWrite::Matched(1) => ReceiverRenewal::Applied,
+-        ReceiverWrite::Failed(RenewalFailure::Other) => ReceiverRenewal::ReadBack,
++        ReceiverWrite::Failed(RenewalFailure::CommandError) => ReceiverRenewal::ReadBack,
+         ReceiverWrite::Matched(_) | ReceiverWrite::Failed(_) => ReceiverRenewal::Lost,

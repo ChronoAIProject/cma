@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -70,3 +70,3 @@
+ pub fn retirement_tail_row(header: bool, entry: Option<bool>) -> bool {
+-    header && matches!(entry, Some(true))
++    header || matches!(entry, Some(true))
+ }

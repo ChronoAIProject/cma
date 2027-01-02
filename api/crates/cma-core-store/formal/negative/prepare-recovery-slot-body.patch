@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules.rs
++++ b/src/workspace_prepare_recovery/rules.rs
+@@ -62,3 +62,3 @@
+     match reserved {
+-        Some(reserved) => reserved < maximum,
++        Some(reserved) => reserved <= maximum,
+         None => true,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -193,3 +193,3 @@
+         ::vstd::prelude::proof! { assert(sizes@.take(rows as int + 1).drop_last() =~= sizes@.take(rows as int)); }
+-        if sizes[rows] > remaining {
++        if sizes[rows] >= remaining {
+             return AuditPage::Rows(rows);

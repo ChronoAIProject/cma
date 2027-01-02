@@ -1,3 +1,4 @@
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
@@ -13,9 +14,12 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{
-    load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
-    TransactionEventError, TransactionLogError,
+    ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError, TransactionEventError,
+    TransactionLogError,
 };
+use crate::store::sandbox_credit_admission_rules::{maintenance_image_target, MaintenanceImage};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
@@ -29,6 +33,7 @@ pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
     RetainedTransition {
         request: Box<RetainedRuntimeTransitionRequest>,
         requested_at: String,
+        credit: Option<CreditPreflight>,
     },
     RetainedTransitionAbort {
         receipt: Box<RetainedRuntimeTransition>,
@@ -60,13 +65,24 @@ impl MaintenanceRequest {
         }
     }
 
+    // formal: core — Select the image from the projected maintenance request. | store::sandbox_credit_admission_rules::maintenance_image_target
     pub(super) fn image_update_target(&self) -> Option<&str> {
+        maintenance_image_target(self.maintenance_image())
+    }
+
+    // formal: blocked — Preserve all six request tags and borrow the original image target. | layer2-core SandboxInactivityPauseRequest, SandboxImageRotationRequest, RuntimeMigrationAdmissionBasis, SandboxCustomRuntimeMigrationAdmission, RetainedRuntimeTransitionRequest and RetainedRuntimeTransition | Match the original MaintenanceRequest exhaustively and borrow its expected_runtime_version or migration.target_image before calling maintenance_image_target. | maintenance_image_projection_preserves_each_request_variant_and_target
+    fn maintenance_image(&self) -> MaintenanceImage<'_> {
         match self {
-            Self::Rotation(request) | Self::FleetRotation(request, _) => {
-                Some(&request.expected_runtime_version)
+            Self::Inactivity(_) => MaintenanceImage::Inactivity,
+            Self::Rotation(request) => {
+                MaintenanceImage::Rotation(&request.expected_runtime_version)
             }
-            Self::Custom(admission) => Some(&admission.migration.target_image),
-            _ => None,
+            Self::FleetRotation(request, _) => {
+                MaintenanceImage::FleetRotation(&request.expected_runtime_version)
+            }
+            Self::Custom(admission) => MaintenanceImage::Custom(&admission.migration.target_image),
+            Self::RetainedTransition { .. } => MaintenanceImage::RetainedTransition,
+            Self::RetainedTransitionAbort { .. } => MaintenanceImage::RetainedTransitionAbort,
         }
     }
 
@@ -130,7 +146,9 @@ impl MongoSandboxStore {
         use crate::store::settings_barrier;
         let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
         let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
+        let agents = self
+            .core()
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
             .await
             .map_err(ApplyError::from)
             .map_err(maintenance_error)?;
@@ -355,6 +373,10 @@ pub(super) async fn publish_retained_abort(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "request_credit_tests.rs"]
+mod request_credit_tests;
 
 #[cfg(test)]
 mod tests {

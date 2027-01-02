@@ -9,7 +9,7 @@ impl AuthState {
         &self.nyxid_public_url
     }
 
-    pub(super) fn model_credits_management_url(&self) -> Option<reqwest::Url> {
+    pub fn model_credits_management_url(&self) -> Option<reqwest::Url> {
         let origin = reqwest::Url::parse(&self.nyxid_public_url).ok()?;
         if origin.scheme() != "https"
             || origin.path() != "/"

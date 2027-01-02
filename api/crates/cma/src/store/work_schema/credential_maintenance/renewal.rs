@@ -4,6 +4,10 @@ use cma_auth::auth::owner_renewal_rules::{
     renewal_wake_is_current,
 };
 
+pub(in crate::store) use cma_core_store::work_schema::active_receiver::renewal_due;
+#[cfg(test)]
+use cma_core_store::work_schema::active_receiver::renewal_due_at;
+
 mod wake_revision_rules;
 use wake_revision_rules::{stored_wake_revision, WakeRevisionField};
 
@@ -94,24 +98,6 @@ pub(in crate::store) fn renewal_has_hold(
     sandbox: &Sandbox,
 ) -> Result<bool, SandboxStoreError> {
     Ok(Retry::for_sandbox(row, sandbox)?.is_some())
-}
-
-pub(in crate::store) fn renewal_due() -> Document {
-    renewal_due_at(mongodb::bson::Bson::Document(doc! { "$toLong": "$$NOW" }))
-}
-
-fn renewal_due_at(now: mongodb::bson::Bson) -> Document {
-    doc! { "$or": [
-        { "$lte": [{ "$ifNull": ["$credential_renewal.retry_at_ms", 0_i64] }, now] },
-        { "$ne": ["$credential_renewal.key_generation", "$record.credential.key_generation"] },
-        { "$ne": [
-            "$credential_renewal.scope_floor",
-            { "$ifNull": [
-                "$record.credential.service_scope.credential_generation_floor",
-                { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] },
-            ] },
-        ] },
-    ] }
 }
 
 impl MongoSandboxStore {

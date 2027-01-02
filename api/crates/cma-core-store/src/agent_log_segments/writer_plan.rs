@@ -2,11 +2,13 @@
 //! proof and persists this plan with its existing aggregate/lease transaction.
 use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE, NORMAL_AGENT_LOG_ENTRIES},
-    AgentLogEntry, AgentLogKind,
+    AgentLogEntry,
 };
 use mongodb::bson::{self, Binary, RawDocumentBuf};
 
-use super::{corrupt, digest, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE};
+use super::{
+    corrupt, digest, reads::creation_location, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE,
+};
 #[cfg(test)]
 use crate::agent_log_codec::log_document;
 use crate::agent_log_codec::turn_log_document;
@@ -113,7 +115,7 @@ impl EncodedBatch {
                 batch::SourceRow {
                     agent: entry.agent_id.as_str(),
                     sequence: entry.seq,
-                    created: matches!(entry.kind, AgentLogKind::Created { .. }),
+                    created: creation_location(&entry.kind).is_some(),
                 },
                 || {
                     let document = turn_log_document(entry, &mut active_turn)?;

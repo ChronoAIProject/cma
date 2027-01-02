@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -39,3 +39,3 @@
+         JoinedField::Found(found) => value == Some(found),
+-        JoinedField::Missing => value is None,
++        JoinedField::Missing => true,
+         JoinedField::OtherType => value is None,

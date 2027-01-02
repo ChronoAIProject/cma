@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -59,3 +59,3 @@
+ pub fn archive_command_enabled(command: &ArchiveCommand, enabled: bool) -> bool {
+-    enabled || matches!(command, ArchiveCommand::Inspect | ArchiveCommand::DryRun)
++    enabled || matches!(command, ArchiveCommand::Inspect | ArchiveCommand::DryRun | ArchiveCommand::Complete)
+ }

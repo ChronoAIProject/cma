@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_cutover/rules.rs
++++ b/src/sandbox_storage/runtime_cutover/rules.rs
+@@ -49,3 +49,3 @@
+         Some(true) => CutoverStep::Walk,
+-        Some(false) => CutoverStep::Record,
++        Some(false) => CutoverStep::Walk,
+     }

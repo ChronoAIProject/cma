@@ -1,0 +1,7 @@
+--- a/src/attachment_spec.rs
++++ b/src/attachment_spec.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    allowed == (owns_home || exists |i: int| 0 <= i < shares.len()
++    allowed == (owns_home || exists |i: int| 0 <= i < shares.len() && i + 1 == shares.len()
+         && snapshot_attachment_candidate(&(#[trigger] shares[i]), selected, subject))

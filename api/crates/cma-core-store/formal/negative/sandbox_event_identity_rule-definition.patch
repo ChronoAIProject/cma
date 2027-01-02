@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/event_rules_spec.rs
 +++ b/src/sandbox_storage/event_rules_spec.rs
-@@ -8,3 +8,2 @@
+@@ -41,3 +41,2 @@
              (row.0 matches Some(id) && id@ == event.0@)
 -                && (row.1 matches Some(sandbox) && sandbox@ == event.1@)
                  && row.2 == Some(event.2)

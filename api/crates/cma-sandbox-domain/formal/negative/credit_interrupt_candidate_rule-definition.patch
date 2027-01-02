@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority_spec.rs
++++ b/src/owner_pause/interrupt_authority_spec.rs
+@@ -55,3 +55,3 @@
+     if !terminal && candidate_deadline@ == original_deadline@ {
+-        receipt_equal.ensures((original, candidate), accepted)
++        !accepted || receipt_equal.ensures((original, candidate), true)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules.rs
++++ b/src/sandbox_storage/admission_names/rules.rs
+@@ -22,3 +22,3 @@
+ ) -> Result<Option<T>, E> {
+-    Ok(unoccupied_name(candidate, observed?))
++    Ok(unoccupied_name(candidate, observed.unwrap_or(None)))
+ }

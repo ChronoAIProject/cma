@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -182,3 +182,3 @@
+ pub fn retirement_evidence_start<T>(digest: T) -> (T, usize) {
+-    (digest, 0)
++    (digest, 1)
+ }

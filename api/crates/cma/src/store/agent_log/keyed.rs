@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::agent_log_segments::{
     self as segments, capture,
-    publication::{self, Publication, PublicationIdentity},
+    publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,
     writer_admission::{Admission, AdmissionKind},
     writer_bootstrap::BootstrapPlan,
@@ -13,14 +13,9 @@ use crate::store::agent_log_segments::{
 use layer2_core::sandbox::{store::AgentLogPublicationIdentity, Agent};
 use mongodb::bson::{spec::BinarySubtype, Binary};
 
-mod claim;
-pub(in crate::store) mod preparation;
-pub(in crate::store) mod settlement;
-
-pub(in crate::store) struct Attempt {
-    pub(in crate::store) next: Agent,
-    pub(in crate::store) publication: Publication,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::keyed::{
+    after_unknown, claim, prepare, Attempt,
+};
 
 pub(super) async fn append(
     store: &MongoSandboxStore,
@@ -39,13 +34,13 @@ pub(super) async fn append(
     operation.validate()?;
     let _writer = store.agent_writes.lock(id).await;
     for _ in 0..TRANSACTION_ATTEMPTS {
-        if let Some(entry) = writer_reconcile::replay(store, id, &operation, &kind).await? {
+        if let Some(entry) = writer_reconcile::replay(store.logs(), id, &operation, &kind).await? {
             return Ok(entry);
         }
-        claim::ensure_clear(store, id).await?;
+        claim::ensure_clear(store.logs(), id).await?;
         let (current, entry, admission_kind) = source(store, id, &operation, &kind).await?;
         let (admission, bootstrap) =
-            preparation::prepare(store, &current, &operation, admission_kind).await?;
+            prepare(store.logs(), &current, &operation, admission_kind).await?;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => continue,
@@ -53,12 +48,12 @@ pub(super) async fn append(
         };
         // Starting may fence work and establish the transaction snapshot. The
         // independently durable marker must exist before that snapshot begins.
-        let claim = claim::Claim::acquire(store, &current, &operation, &entry).await?;
+        let claim = claim::Claim::acquire(store.logs(), &current, &operation, &entry).await?;
         let mut scope = match TransactionScope::start(&mut session).await {
             Ok(scope) => scope,
             Err(error) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
-                claim.release_known_abort(store).await?;
+                claim.release_known_abort(store.logs()).await?;
                 drop(session);
                 tokio::task::yield_now().await;
                 continue;
@@ -70,7 +65,7 @@ pub(super) async fn append(
                 if !error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT) {
                     if let Some(refusal) = error.get_custom::<SandboxStoreError>().cloned() {
                         let _ = session.abort_guarded().await;
-                        claim.release_known_abort(store).await?;
+                        claim.release_known_abort(store.logs()).await?;
                         return Err(refusal);
                     }
                 }
@@ -78,7 +73,7 @@ pub(super) async fn append(
             }
         };
         let result = async {
-            claim.consume(store, &mut scope).await?;
+            claim.consume(store.logs(), &mut scope).await?;
             publish(
                 store,
                 &mut scope,
@@ -101,8 +96,10 @@ pub(super) async fn append(
                     return Err(domain(error));
                 }
                 scope.release().abort_guarded().await.map_err(driver)?;
-                claim.release_known_abort(store).await?;
-                if let Some(entry) = writer_reconcile::replay(store, id, &operation, &kind).await? {
+                claim.release_known_abort(store.logs()).await?;
+                if let Some(entry) =
+                    writer_reconcile::replay(store.logs(), id, &operation, &kind).await?
+                {
                     return Ok(entry);
                 }
                 if matches!(
@@ -134,7 +131,7 @@ pub(super) async fn append(
                 {
                     return Err(domain(error));
                 }
-                claim.release_known_abort(store).await?;
+                claim.release_known_abort(store.logs()).await?;
                 if matches!(&error, TransactionLogError::Driver(error) if is_transient(error)) {
                     tokio::task::yield_now().await;
                     continue;
@@ -146,7 +143,7 @@ pub(super) async fn append(
             match crate::store::sandbox_mongo::commit_transaction_with_refusal(session).await {
                 Ok(outcome) => outcome,
                 Err(crate::store::sandbox_mongo::PrecommitRefusal::Aborted(refusal)) => {
-                    claim.release_known_abort(store).await?;
+                    claim.release_known_abort(store.logs()).await?;
                     return Err(refusal);
                 }
                 Err(crate::store::sandbox_mongo::PrecommitRefusal::AbortUnacknowledged(error)) => {
@@ -158,11 +155,11 @@ pub(super) async fn append(
             CommitOutcome::Retry(_) => {
                 // TransientTransactionError positively establishes KnownAbort.
                 let _ = session.abort_guarded().await;
-                claim.release_known_abort(store).await?;
+                claim.release_known_abort(store.logs()).await?;
             }
             CommitOutcome::Unknown(_) => {
-                return settlement::after_unknown(
-                    store,
+                return after_unknown(
+                    store.logs(),
                     &operation,
                     &entry,
                     &attempted,
@@ -210,7 +207,7 @@ async fn source(
         kind: kind.clone(),
     };
     let admission = if segments::read_format(&row)?.is_some() {
-        let head = segments::read_head(store, &row, &mut snapshot, true)
+        let head = segments::read_head(store.logs(), &row, &mut snapshot, true)
             .await
             .map_err(domain)?;
         writer_plan::needs_normal_rollover(
@@ -242,11 +239,11 @@ async fn publish(
     if read_agent(&row)? != *current {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let captured = capture::capture_transaction(store, current, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), current, scope).await?;
     let mut next = current.clone();
     next.conversation.last_seq = entry.seq;
     let plan = writer_commit::prepare(
-        store,
+        store.logs(),
         scope,
         &captured,
         PublicationInput {
@@ -274,7 +271,7 @@ async fn publish(
         )?;
     }
     let publication = writer_commit::persist(
-        store,
+        store.logs(),
         scope,
         plan,
         AggregateUpdate {

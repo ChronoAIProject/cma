@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -144,3 +144,3 @@
+ pub fn ledger_select_row<Row>(first: Option<Row>, conflict: Option<Row>) -> Option<Row> {
+-    if conflict.is_none() {
++    if conflict.is_some() {
+         first

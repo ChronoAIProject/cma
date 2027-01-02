@@ -327,6 +327,8 @@ pub enum AgentLifecycleProvisioningError {
     AdmissionPaused,
     #[error("retained home capacity is temporarily unavailable")]
     HomeCapacity,
+    #[error("{}", layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL)]
+    CreditRestricted,
     #[error("desktop is unavailable: {0}")]
     DesktopUnsupported(String),
     #[error("the Agent Manager lifecycle implementation is unavailable")]

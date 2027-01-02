@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -271,3 +271,2 @@
+         None => PointRetention::OverBudget,
+-        Some(_) if previous.is_some() => PointRetention::Duplicate,
+         Some(total) => PointRetention::Keep(total),

@@ -109,7 +109,7 @@ pub(super) async fn read(
         && dispatch.operation_sequence <= agent.conversation.last_seq
         && (published
             || trusted_summary(
-                store,
+                store.logs(),
                 agent,
                 agent_row,
                 ScanCaller::CommandReconciliation,
@@ -134,7 +134,7 @@ pub(super) async fn read(
             .find(doc! { "agent_id": agent_id.as_str(),
             "seq": { "$gte": dispatch.operation_sequence as i64 } })
             .sort(doc! { "seq": 1 })
-            .batch_size(crate::store::agent_log_integrity::COMMAND_SCAN_BATCH_SIZE)
+            .batch_size(cma_core_store::agent_log_storage::scan_options::COMPLETE_SCAN_BATCH)
             .session(&mut *session)
             .await?;
         let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;

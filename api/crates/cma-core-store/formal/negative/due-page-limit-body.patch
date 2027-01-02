@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/due_page/rules.rs
++++ b/src/workspace_worker_store/due_page/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn due_page_limit(requested: u16, maximum: u16) -> Option<u16> {
+-    if requested == 0 || requested > maximum {
++    if requested == 0 || requested >= maximum {
+         None

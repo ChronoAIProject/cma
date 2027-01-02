@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -51,3 +51,3 @@
+     let kind = match audience {
+-        Audience::Direct(_) => "direct",
++        Audience::Direct(_) => "broadcast",
+         Audience::Broadcast(_) => "broadcast",

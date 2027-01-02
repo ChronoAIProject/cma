@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules.rs
++++ b/src/catalog_snapshot_wire_rules.rs
+@@ -21,3 +21,3 @@
+         (
+-            "source_revision_claim",
++            "changed_source_revision_claim",
+             CatalogJsonField::Observed(source_revision_claim),

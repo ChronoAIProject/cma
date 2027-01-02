@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn victims_name_each_other(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>) -> bool {
+-    agent.worktree == worktree.id && matches!(worktree.agent, Some(id) if id == agent.id)
++    agent.worktree == worktree.id && worktree.agent.is_some()
+ }

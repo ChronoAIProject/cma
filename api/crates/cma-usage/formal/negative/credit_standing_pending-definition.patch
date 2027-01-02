@@ -1,0 +1,7 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -9,2 +9,2 @@
+-    result <==> (standing.highest_revision > 0
+-        && (standing.last is None || standing.last.unwrap().revision < standing.highest_revision))
++    (result ==> standing.highest_revision > 0)
++        && ((standing.highest_revision > 0 && (standing.last is None || standing.last.unwrap().revision < standing.highest_revision)) ==> result)

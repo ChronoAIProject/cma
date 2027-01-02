@@ -1,4 +1,6 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use std::collections::BTreeMap;
 
 use layer2_core::sandbox::store::{
@@ -18,7 +20,6 @@ use super::super::agent_log::scan_complete_log_with_session;
 use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
 use super::super::agent_log_segments::capture::CapturedLog;
 use super::super::agents::{agent_replacement_fields, revive_child_lease};
-use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
 use super::transaction::ApplyError;
@@ -186,7 +187,13 @@ pub(super) async fn load_agents(
     id: &SandboxId,
     session: &mut ClientSession,
 ) -> Result<Vec<(Agent, Source)>, ApplyError> {
-    let agents = measure("agent_rows", load_sandbox_agents(store, id, session)).await?;
+    let agents = measure(
+        "agent_rows",
+        store
+            .core()
+            .load_sandbox_agents(id, session, Read::find, read_agent),
+    )
+    .await?;
     telemetry::agent_counts(&agents);
     validate_agents(store, agents, session).await
 }
@@ -227,7 +234,10 @@ pub(super) async fn validate_agents(
             )
             .await?;
             let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-                store, &agent, &entries, session,
+                store.logs(),
+                &agent,
+                &entries,
+                session,
             )
             .await?;
             Ok::<_, ApplyError>(complete.with_semantic(semantic))
@@ -461,7 +471,8 @@ async fn bounded_source(
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<Source>, ApplyError> {
-    use crate::store::agent_log_integrity::{exact_recovery_head, trusted_summary};
+    use crate::store::agent_log_integrity::trusted_summary;
+    use cma_core_store::agent_log_storage::recovery::exact_recovery_head;
     measure("log_bounded", async {
         let row = store
             .agents
@@ -472,7 +483,7 @@ async fn bounded_source(
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
         let result = if agent.status.is_live() {
             trusted_summary(
-                store,
+                store.logs(),
                 agent,
                 &row,
                 ScanCaller::RuntimeReconciliation,
@@ -482,9 +493,10 @@ async fn bounded_source(
             .await?
             .map(|summary| Source::Legacy(Box::new(summary)))
         } else {
-            exact_recovery_head(store, agent, &row, session)
+            let head = agent.conversation.last_seq;
+            exact_recovery_head(store.logs(), &agent.id, head, &row, session)
                 .await?
-                .then_some(Source::Head(agent.conversation.last_seq))
+                .then_some(Source::Head(head))
         };
         Ok(result)
     })

@@ -69,6 +69,8 @@ pub enum WorkspaceServiceError {
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("workspace data is not usable: {0}")]
     Corrupt(String),
     #[error("workspace dependency is unavailable: {0}")]
@@ -81,6 +83,7 @@ impl WorkspaceServiceError {
             Self::Connection(error) => error.code(),
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
+            Self::CreditRestricted => "insufficient_credits",
             Self::Forbidden => "forbidden",
             Self::ProfileNotFound => "workspace_profile_not_found",
             Self::NotFound => "workspace_not_found",

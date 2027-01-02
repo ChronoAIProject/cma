@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules_spec.rs
++++ b/src/transaction_terminal/publication_rules_spec.rs
+@@ -6,5 +6,5 @@
+ 
+ pub open spec fn barrier_cleanup_rule(selection_failed: bool, cleanup: BarrierCleanup) -> bool {
+-    (cleanup is NothingSent) == selection_failed
++    selection_failed ==> (cleanup is NothingSent)
+ }
+ 

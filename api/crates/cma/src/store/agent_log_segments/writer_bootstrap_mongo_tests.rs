@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_log_segments::{
-    projection, publication, writer_admission as admission, writer_bootstrap,
+    projection, publication,
+    writer_admission::{self as admission, Admission},
+    writer_bootstrap,
     writer_gate::{self as gate, slots},
 };
 use crate::store::sandbox_mongo::start_transaction;
@@ -159,7 +161,7 @@ async fn bootstrap_stages_multiple_fenced_batches_without_exposing_or_rewriting_
     let original = raw_source(&f).await;
     let (operation, admission, permit) = admitted(&f).await;
     let _plan = succeeded(
-        writer_bootstrap::stage(&f.store, &f.agent, &operation, &admission, permit).await,
+        writer_bootstrap::stage(f.store.logs(), &f.agent, &operation, &admission, permit).await,
     );
     assert_eq!(raw_source(&f).await, original);
     let row = f
@@ -251,7 +253,7 @@ async fn bootstrap_rejects_replaced_permit_and_changed_original_request() {
         CommitOutcome::Committed
     ));
     assert!(
-        writer_bootstrap::stage(&f.store, &f.agent, &operation, &admission, original)
+        writer_bootstrap::stage(f.store.logs(), &f.agent, &operation, &admission, original)
             .await
             .is_err()
     );
@@ -264,11 +266,15 @@ async fn bootstrap_rejects_replaced_permit_and_changed_original_request() {
     );
     let mut different = operation.clone();
     different.appended_at = "2026-11-11T01:00:00Z".into();
-    assert!(
-        writer_bootstrap::stage(&f.store, &f.agent, &different, &admission, replacement)
-            .await
-            .is_err()
-    );
+    assert!(writer_bootstrap::stage(
+        f.store.logs(),
+        &f.agent,
+        &different,
+        &admission,
+        replacement
+    )
+    .await
+    .is_err());
     assert_eq!(
         collection(&f.store, EVIDENCE)
             .count_documents(doc! {})
@@ -287,7 +293,7 @@ async fn staged_bootstrap_is_published_only_against_the_same_recaptured_source()
         let mut f = legacy_fixture().await;
         let (operation, admission, permit) = admitted(&f).await;
         let bootstrap = succeeded(
-            writer_bootstrap::stage(&f.store, &f.agent, &operation, &admission, permit).await,
+            writer_bootstrap::stage(f.store.logs(), &f.agent, &operation, &admission, permit).await,
         );
         if changed_source {
             f.agent.revision += 1;
@@ -312,9 +318,9 @@ async fn staged_bootstrap_is_published_only_against_the_same_recaptured_source()
         let mut session = transaction(&f).await;
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let captured =
-            succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+            succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
         let prepared = writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             &captured,
             PublicationInput {
@@ -344,7 +350,7 @@ async fn staged_bootstrap_is_published_only_against_the_same_recaptured_source()
         } else {
             let receipt = succeeded(
                 writer_commit::persist(
-                    &f.store,
+                    f.store.logs(),
                     &mut scope,
                     succeeded(prepared),
                     AggregateUpdate {

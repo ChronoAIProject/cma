@@ -3,6 +3,7 @@
 use cma_core_store::agent_capacity_recovery::admission_source::{
     recovery_admission_source_ready, recovery_checkpoint_digest_matches,
 };
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryRequest, RecoveryWork},
@@ -17,7 +18,7 @@ use crate::store::{
     agent_log_segments::{
         capture,
         publication::{Publication, PublicationIdentity},
-        transaction_scope::TransactionScope,
+        transaction_scope::{CreditScope, TransactionScope},
         writer_admission::{Admission, AdmissionKind},
         writer_bootstrap::BootstrapPlan,
         writer_commit::{self, AggregateUpdate, PublicationInput},
@@ -33,6 +34,7 @@ pub(in crate::store) struct AdmissionRequest<'a> {
     pub bootstrap: Option<&'a BootstrapPlan>,
     pub checkpoint_digest: Option<[u8; 32]>,
     pub now: &'a str,
+    pub credit: Option<&'a CreditPreflight>,
 }
 
 pub(in crate::store) struct AdmittedRecovery {
@@ -52,7 +54,7 @@ pub(in crate::store) async fn persist_admission(
     let current =
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let context = current.context()?;
-    let captured = capture::capture_transaction(store, context.agent, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), context.agent, scope).await?;
     if !recovery_admission_source_ready(
         source::source_format(captured.format()),
         input.bootstrap.is_some(),
@@ -92,8 +94,12 @@ pub(in crate::store) async fn persist_admission(
     input
         .admission
         .permits(context.agent, &operation, AdmissionKind::CapacityRecovery)?;
+    scope
+        .check_parent_credit(store, context.sandbox, input.credit)
+        .await
+        .map_err(TransactionLogError::Driver)??;
     let prepared = writer_commit::prepare(
-        store,
+        store.logs(),
         scope,
         &captured,
         PublicationInput {
@@ -124,7 +130,7 @@ pub(in crate::store) async fn persist_admission(
         })?;
     authority::require(input.authorized)?;
     let publication = writer_commit::persist(
-        store,
+        store.logs(),
         scope,
         prepared,
         AggregateUpdate {

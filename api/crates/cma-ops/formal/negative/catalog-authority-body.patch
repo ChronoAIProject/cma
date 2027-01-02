@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -89,3 +89,3 @@
+         validation: "strict_codec_v1",
+-        lease_present,
++        lease_present: !lease_present,
+     }

@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn catalog_command_effects_rule(result: CatalogCommandEffects) -> bool {
+-    result.timeout_seconds == 75 && result.selection_seconds == 5 && result.connect_seconds == 5
++    result.timeout_seconds == 74 && result.selection_seconds == 5 && result.connect_seconds == 5
+         && !result.retry_reads && !result.retry_writes && result.app_name@ == "cma-home-backup-catalog-export"@

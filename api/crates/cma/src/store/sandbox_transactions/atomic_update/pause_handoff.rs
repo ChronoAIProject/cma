@@ -179,7 +179,13 @@ impl ImageUpdateReopenCompanions<'_> {
             )
             .await?;
         store
-            .append_image_update_status(session, self.before, self.after, self.rollback)
+            .append_image_update_status(
+                session,
+                self.before,
+                self.after,
+                operation_id,
+                self.rollback,
+            )
             .await
     }
 }

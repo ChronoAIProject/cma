@@ -1,3 +1,6 @@
+mod rules_answers_client;
+mod current_publication_client;
+mod segment_readback_client;
 mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;
@@ -21,13 +24,13 @@ mod agent_log_projection_identity_client;
 mod agent_log_projection_point_client;
 mod agent_log_creation_metadata_client;
 mod agent_log_seal_metadata_client;
+mod agent_log_metadata_client;
 mod agent_log_metadata_point_client;
 mod agent_log_head_metadata_client;
 mod agent_log_segment_source_client;
 mod agent_log_segment_range_client;
 mod agent_log_segment_scan_client;
 mod agent_log_segment_routing_client;
-mod agent_log_capture_budget_client;
 mod agent_log_capture_points_client;
 mod agent_log_capture_tail_client;
 mod agent_log_capture_legacy_client;
@@ -49,6 +52,10 @@ mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
 mod create_rollback_client;
 mod creation_evidence_client;
+mod creation_expiry_client;
+mod creation_settlement_client;
+mod creation_startup_client;
+mod retirement_log_tail_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
@@ -353,6 +360,32 @@ verus! {
         assert(reordered && !introduced); // checks queued_input_already_admitted as cleanup-queue-membership with retained_input_identity_uses_the_existing_queue in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
     }
 
+    pub fn check_cleanup_obligation_added() {
+        proof { reveal_strlit("operation"); reveal_strlit("other"); reveal_strlit("digest"); reveal_strlit("changed"); }
+        let retained = (0u8, "operation", "digest");
+        let wrong_effect = (1u8, "operation", "digest");
+        let wrong_operation = (0u8, "other", "digest");
+        let wrong_digest = (0u8, "operation", "changed");
+        let no_work = adds_cleanup_obligation(&[], &[]);
+        let initial = adds_cleanup_obligation(&[], &[retained]);
+        let same = adds_cleanup_obligation(&[wrong_effect, retained], &[retained, retained]);
+        let effect = adds_cleanup_obligation(&[retained], &[retained, wrong_effect]);
+        let operation = adds_cleanup_obligation(&[retained], &[retained, wrong_operation]);
+        let digest = adds_cleanup_obligation(&[retained], &[wrong_digest, retained]);
+        assert(!no_work && initial && !same && effect && operation && digest); // checks cleanup_obligation_added with check_cleanup_obligation_added in retained_decisions::cleanup_obligation_requires_an_exact_previous_match
+    }
+
+    pub fn check_empty_effect_journal_evidence() {
+        let absent = effect_journal_is_empty(&[], &[]);
+        let one = effect_journal_is_empty(&[false], &[Some(0)]);
+        let all = effect_journal_is_empty(&[false, false, false], &[Some(0), Some(0)]);
+        let last_marker = effect_journal_is_empty(&[false, false, true], &[Some(0), Some(0)]);
+        let first_marker = effect_journal_is_empty(&[true, false], &[]);
+        let last_array = effect_journal_is_empty(&[false], &[Some(0), Some(1)]);
+        let first_array = effect_journal_is_empty(&[false], &[None, Some(0)]);
+        assert(absent && one && all && !last_marker && !first_marker && !last_array && !first_array); // checks empty_effect_journal_evidence with check_empty_effect_journal_evidence in retained_decisions::empty_effect_journal_needs_every_absence_and_empty_array
+    }
+
     pub fn closed_legacy_admission_retains_only_existing_work() {
         let input = NewOperation { sends_message: true, turn_sequence: 7 };
         let control = NewOperation { sends_message: false, turn_sequence: 7 };
@@ -370,8 +403,7 @@ verus! {
             next_queue: &[7],
             prior_first_message: false,
             next_first_message: false,
-            logs_turn_start: false,
-            logs_owner_message: false,
+            logs: &[],
         };
         let accepted = legacy_cleanup_result(existing);
         assert(accepted == Ok(()));
@@ -379,12 +411,39 @@ verus! {
         assert(first == Err(())); // checks legacy_cleanup_result_rule as cleanup-legacy-result with closed_legacy_admission_retains_only_existing_work in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
         let new_control = Some(ObservedOperation { sequence: 3, operation: control });
         let same_turn = legacy_cleanup_result(LegacyCleanupMutation {
-            next_operation: new_control, logs_owner_message: true, ..existing
+            next_operation: new_control, logs: &[CleanupLog::Other, CleanupLog::OwnerMessage], ..existing
         });
         let foreign_turn = legacy_cleanup_result(LegacyCleanupMutation {
-            next_operation: new_control, active_turn: Some(6), logs_owner_message: true, ..existing
+            next_operation: new_control, active_turn: Some(6), logs: &[CleanupLog::OwnerMessage, CleanupLog::Other], ..existing
         });
         assert(same_turn == Ok(()) && foreign_turn == Err(()));
+        use CleanupLog::TurnStarted;
+        let logs: &[CleanupLog] = &[CleanupLog::OwnerMessage, CleanupLog::Other, TurnStarted];
+        let mutation = LegacyCleanupMutation { next_operation: new_control, logs, ..existing };
+        let turns = legacy_cleanup_result(mutation);
+        assert(legacy_cleanup_result_rule(mutation, turns));
+        assert(exists |i: int| 0 <= i < mutation.logs@.len()
+            && #[trigger] mutation.logs@[i] is TurnStarted) by {
+            assert(0 <= 2int < mutation.logs@.len());
+            assert(mutation.logs@[2] is TurnStarted);
+        }
+        assert(turns == Err(())) by {
+            reveal(legacy_cleanup_result_rule);
+        }
+    }
+
+    pub fn cleanup_visits_each_retained_log() {
+        use CleanupLog::*;
+        let empty = classify_cleanup_logs(&[]);
+        assert(empty == (false, false));
+        let other = classify_cleanup_logs(&[Other]);
+        assert(other == (false, false));
+        let turn = classify_cleanup_logs(&[TurnStarted]);
+        assert(turn == (true, false));
+        let mixed = classify_cleanup_logs(&[TurnStarted, Other, OwnerMessage]);
+        assert(mixed == (true, true)); // checks cleanup_log_presence with cleanup_visits_each_retained_log in retained_decisions::cleanup_admits_retained_work_and_refuses_new_input
+        let reverse = classify_cleanup_logs(&[OwnerMessage, Other, TurnStarted]);
+        assert(reverse == (true, true));
     }
 
     pub fn a_single_channel_marker_protects_retained_storage() {
@@ -444,6 +503,44 @@ verus! {
         assert(live == Err(()));
     }
 
+    pub fn check_manual_startup_journals(
+        evidence: &ManualStartupEvidence<'_>,
+        stored: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+        expected: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    ) {
+        let allowed = manual_startup_delete_allowed(evidence, stored, expected);
+        let ghost startup = evidence.startup_markers@;
+        let ghost journal = evidence.retained_markers@;
+        let ghost arrays = evidence.work_arrays@;
+        let ghost dirty = (exists |i: int| 0 <= i < startup.len() && #[trigger] startup[i])
+            || (exists |i: int| 0 <= i < journal.len() && #[trigger] journal[i])
+            || (exists |i: int| 0 <= i < arrays.len() && #[trigger] arrays[i] != Some(0usize));
+        assert(allowed ==> !dirty); // checks manual_startup_delete_rule with check_manual_startup_journals in retained_decisions::manual_startup_delete_requires_both_clear_journals
+        assert(allowed ==> stored is Some && expected is Some);
+    }
+
+    pub fn check_archive_root_list() {
+        let absent = register_archive_roots(&[]);
+        let one = register_archive_roots(&[("home", true, 1)]);
+        let pinned = register_archive_roots(&[("home", true, 1), ("state", true, 2), ("transfer", true, 3)]);
+        let duplicate_tail = register_archive_roots(&[
+            ("home", true, 1), ("state", true, 2), ("transfer", true, 3), ("home", true, 4),
+        ]);
+        let invalid_first = register_archive_roots(&[
+            ("home", false, 1), ("state", true, 2), ("transfer", true, 3),
+        ]);
+        proof {
+            reveal_with_fuel(archive_role_prefix, 6);
+            reveal_strlit("home");
+            reveal_strlit("state");
+            reveal_strlit("transfer");
+            reveal_strlit("attachments");
+        }
+        let ghost valid_prefixes = absent == Some(EMPTY_ARCHIVE_ROOTS) && one is Some && one->Some_0.home
+            && pinned is Some && pinned->Some_0.home && pinned->Some_0.state && pinned->Some_0.transfer;
+        assert(valid_prefixes && duplicate_tail is None && invalid_first is None); // checks archive_role_list_rule with check_archive_root_list in archive_request_requires_unique_pinned_primary_roots
+    }
+
     pub fn archive_request_rejects_identity_controls_and_root_overflow() {
         let full_identity: &[u8] = &[b'x'; 512];
         let c1_control: &[u8] = &[b'x', 194, 159];
@@ -476,10 +573,15 @@ verus! {
         let too_many_roots = archive_request(ArchiveRequestFacts { roots: 17, ..facts });
         assert(too_many_roots == Err(())); // checks archive_request_rule as archive-request with archive_request_rejects_identity_controls_and_root_overflow in archive_request_binds_its_operation_and_exclusion_authority
         let roles = ArchiveRoots { home: true, state: true, transfer: true, attachments: false };
-        let pinned = archive_request_roots(roles, false);
+        let pinned = archive_request_roots(roles, &[]);
         assert(pinned == Ok(()));
-        let traversing = archive_request_roots(roles, true);
-        assert(traversing == Err(())); // checks archive_request_roots_rule as archive-request-roots with archive_request_rejects_identity_controls_and_root_overflow in archive_request_requires_unique_pinned_primary_roots
+        let one = archive_request_roots(roles, &[false]);
+        assert(one == Ok(()));
+        let several = archive_request_roots(roles, &[false, false, false]);
+        assert(several == Ok(()));
+        let last = archive_request_roots(roles, &[false, false, true]);
+        let first = archive_request_roots(roles, &[true, false, false]);
+        assert(last == Err(()) && first == Err(())); // checks archive_request_roots_rule as archive-request-roots with archive_request_rejects_identity_controls_and_root_overflow in archive_request_requires_unique_pinned_primary_roots
     }
 
     pub fn retained_page_and_binding_keep_their_exact_refusals() {
@@ -591,10 +693,15 @@ verus! {
     }
 
     pub fn no_unconfirmed_archive_release() {
-        let no_authority = archive_without_gate(true);
-        assert(no_authority == None); // checks archive_without_gate_rule as archive-marker-needs-reconciliation with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
-        let unmarked = archive_without_gate(false);
-        assert(unmarked == Some(false));
+        let first_marker = archive_without_gate(&[true, false, false]);
+        let last_marker = archive_without_gate(&[false, false, true]);
+        assert(first_marker == None && last_marker == None); // checks archive_without_gate_rule as archive-marker-needs-reconciliation with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
+        let single = archive_without_gate(&[true]);
+        assert(single == None);
+        let empty = archive_without_gate(&[]);
+        assert(empty == Some(false));
+        let ordinary = archive_without_gate(&[false, false, false]);
+        assert(ordinary == Some(false));
         let observed_19 = complete_census(3, 2, 2, true);
         assert(!observed_19); // checks complete_census_rule as archive-census-duplicate with no_unconfirmed_archive_release in archive_hold_and_commit_observations_refuse_unproved_release
         let observed_20 = complete_census(2, 2, 2, false);
@@ -708,6 +815,14 @@ mod stop_settlement_client;
 mod writer_link_client;
 mod writer_projection_custody_client;
 
+mod legacy_log_budget_client;
+mod inactivity_certification_client;
+mod inactivity_activity_client;
+mod inactivity_precheck_client;
+mod maintenance_reconciliation_client;
+mod reopen_history_client;
+mod reopen_receipt_client;
+mod retirement_child_fence_client;
 mod retirement_receipt_client;
 mod record_rules_client;
 mod id_list_client;
@@ -870,6 +985,41 @@ mod legacy_history_client;
 mod work_lease_renewal_client;
 
 mod workspace_removal_child_finality_client;
+mod workspace_admission_retry_client;
+mod sealed_retirement_discovery_client;
+mod snapshot_agent_projection_client;
+mod work_lease_parent_client;
+mod work_lease_update_client;
+mod sandbox_summary_projection_client;
+mod snapshot_batched_children_client;
+mod snapshot_sandbox_read_client;
+mod work_claim_authority_client;
+mod snapshot_batch_page_client;
+mod workspace_orphan_deferral_client;
+mod writer_floor_client;
+mod active_receiver_renewal_client;
+mod workspace_numbered_renewal_client;
+mod workspace_publication_save_client;
+mod workspace_removal_admission_client;
+mod workspace_effect_target_client;
+mod workspace_directory_tombstones_client;
+mod workspace_removal_children_client;
+mod workspace_removal_cascade_client;
+mod work_envelope_client;
+mod workspaces_client;
+mod stale_turn_evidence_client;
+mod stale_turn_settlement_client;
+mod child_writer_claims_client;
+mod owner_hierarchy_client;
+mod work_publication_client;
+mod workspace_revival_client;
+mod snapshot_hierarchy_client;
+mod workspace_prepare_recovery_client;
+mod workspace_removal_preparation_client;
+mod workspace_due_page_client;
+mod workspace_operation_custody_client;
+mod workspace_admission_client;
+mod active_receiver_client;
 
 mod image_update_ingress_client;
 
@@ -907,6 +1057,69 @@ mod folded_claim_client;
 mod writer_evidence_acceptance_client;
 
 mod writer_evidence_output_row_client;
+mod retirement_parent_custody_client;
+mod admission_replay_client;
+mod admission_names_client;
+mod control_records_client;
+mod failed_admission_client;
+mod control_preparation_client;
+mod runtime_route_client;
+mod agent_operation_client;
+mod event_append_client;
+mod exclusive_sessions_client;
+mod legacy_sessions_client;
+mod agent_records_client;
+mod sandbox_records_client;
+mod unpublished_recovery_admission_client;
+mod startup_containment_client;
+mod event_reads_client;
+mod retirement_credential_marker_client;
+mod runtime_selection_client;
+mod runtime_cutover_client;
+
+mod transaction_terminal_client;
+
+mod transaction_publication_client;
+mod transaction_scope_client;
+mod segment_collection_lookup_client;
+mod writer_bootstrap_client;
+mod writer_commit_client;
+mod writer_fields_client;
+mod writer_output_client;
+mod writer_transactions_client;
+mod append_readback_client;
+mod gate_command_client;
+mod keyed_append_client;
+mod ordinary_client;
+mod scan_telemetry_client;
+mod log_terminal_client;
+mod log_retirement_client;
+mod log_conversation_client;
+mod active_certificate_stored_client;
+mod agent_log_active_prepare_client;
+mod agent_log_answer_client;
+mod agent_log_audit_progress_client;
+mod agent_log_audit_unit_client;
+mod agent_log_batch_client;
+mod agent_log_capture_client;
+mod agent_log_complete_scan_client;
+mod agent_log_recovery_client;
+mod agent_log_scan_options_client;
+mod agent_log_segment_client;
+mod agent_log_semantic_audit_client;
+mod agent_log_transcript_client;
+mod agent_log_window_client;
+mod command_evidence_client;
+mod legacy_append_client;
+mod legacy_log_audit_client;
+mod segment_schema_client;
+mod segment_work_client;
+mod log_adoption_client;
+mod log_checkpoint_client;
+mod compared_client;
+mod ledger_collection_progress_client;
+mod agent_worktree_recovery_client;
+mod lifecycle_agent_list_client;
 
 mod command_ledger_client;
 
@@ -933,3 +1146,5 @@ mod checkpoint_publication_replay_client;
 
 #[path = "agent_tool_attachment_admission_client.rs"]
 mod agent_tool_attachment_admission_client;
+
+mod inherited_answers_client;

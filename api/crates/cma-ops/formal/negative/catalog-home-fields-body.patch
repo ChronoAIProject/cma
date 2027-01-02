@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -61,3 +61,3 @@
+ pub fn catalog_home_fields<T>(released: T, receipt: T) -> [(&'static str, T); 2] {
+-    [("released", released), ("receipt", receipt)]
++    [("released", receipt), ("receipt", released)]
+ }

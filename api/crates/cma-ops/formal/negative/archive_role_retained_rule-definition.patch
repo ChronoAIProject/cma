@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn archive_role_retained_rule(roles: Seq<&str>, role: &str, valid: bool) -> bool {
+-    valid == (exists|i: int| 0 <= i < roles.len() && #[trigger] roles[i]@ == role@)
++    valid || !(exists|i: int| 0 <= i < roles.len() && #[trigger] roles[i]@ == role@)
+ }

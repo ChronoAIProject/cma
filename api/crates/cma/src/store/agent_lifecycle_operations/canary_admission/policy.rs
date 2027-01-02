@@ -27,6 +27,8 @@ pub(crate) enum CanaryWriteError {
     Unresolved,
     #[error("the current account is unavailable for canary admission")]
     OwnerUnavailable,
+    #[error("insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("runtime canary persistence failed")]

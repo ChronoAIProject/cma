@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -35,3 +35,3 @@
+ pub fn unpinned_pause(revision: Option<u64>) -> bool {
+-    revision.is_none()
++    revision.is_some()
+ }

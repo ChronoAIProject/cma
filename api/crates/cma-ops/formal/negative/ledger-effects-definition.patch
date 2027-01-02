@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -255,3 +255,3 @@
+ pub open spec fn ledger_effects_rule(result: LedgerEffects) -> bool {
+-    &&& result.output_mode == 0o600
++    &&& (result.output_mode == 0o600 || result.output_mode == 0o644)
+     &&& result.observation_timeout_secs == 10

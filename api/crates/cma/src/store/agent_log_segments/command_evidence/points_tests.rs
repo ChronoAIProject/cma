@@ -1,9 +1,9 @@
-use super::*;
-use crate::store::agent_log_segments::{self as segments, mongo_tests::fixtures};
+use crate::store::agent_log_segments::{self as segments, mongo_tests::fixtures, read_head, Head};
 use crate::store::mongo_read_telemetry as telemetry;
-use crate::store::sandbox_mongo::start_transaction;
-use layer2_core::sandbox::AgentLogEntry;
-use mongodb::Client;
+use crate::store::sandbox_mongo::{start_transaction, MongoSandboxStore};
+use cma_core_store::agent_log_segments::command_evidence::points;
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
+use mongodb::{bson::doc, Client};
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
@@ -17,17 +17,25 @@ async fn audit_tail_keeps_only_selected_active_rows() {
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    let head = read_head(&store, &row, &mut session, false).await.unwrap();
-    let mut tail = points::AuditTail::new([9, 13].into_iter());
-    let first = points::read_with_tail(&store, &head, [Some(2), Some(9)], &mut tail, &mut session)
+    let head = read_head(store.logs(), &row, &mut session, false)
         .await
         .unwrap();
+    let mut tail = points::AuditTail::new([9, 13].into_iter());
+    let first = points::read_with_tail(
+        store.logs(),
+        &head,
+        [Some(2), Some(9)],
+        &mut tail,
+        &mut session,
+    )
+    .await
+    .unwrap();
     assert_eq!(first.keys().copied().collect::<Vec<_>>(), [2, 9]);
     let points::AuditTail::Verified(retained) = &tail else {
         panic!("the complete tail proof should be reusable");
     };
     assert_eq!(retained.keys().copied().collect::<Vec<_>>(), [9, 13]);
-    let last = points::read_with_tail(&store, &head, [Some(13)], &mut tail, &mut session)
+    let last = points::read_with_tail(store.logs(), &head, [Some(13)], &mut tail, &mut session)
         .await
         .unwrap();
     assert_eq!(last.keys().copied().collect::<Vec<_>>(), [13]);
@@ -79,7 +87,9 @@ async fn command_points_read_one_active_tail_beyond_both_history_limits_without_
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    let head = read_head(&store, &row, &mut session, false).await.unwrap();
+    let head = read_head(store.logs(), &row, &mut session, false)
+        .await
+        .unwrap();
     assert!(head.last_seq > 10_128 && head.lifetime_bytes > 4 * 1024 * 1024);
     let selected = [
         Some(3),
@@ -91,7 +101,7 @@ async fn command_points_read_one_active_tail_beyond_both_history_limits_without_
         Some(12200),
     ];
     let rows = telemetry::isolated_test(async {
-        let rows = points::read(&store, &head, selected, &mut session)
+        let rows = points::read(store.logs(), &head, selected, &mut session)
             .await
             .unwrap();
         let [operations, failures, documents, bytes] = telemetry::snapshot("agent_log");
@@ -159,9 +169,11 @@ async fn command_points_refuse_touched_seal_corruption_and_unselected_active_gap
             .unwrap();
         let mut session = client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
-        let head = read_head(&store, &row, &mut session, false).await.unwrap();
+        let head = read_head(store.logs(), &row, &mut session, false)
+            .await
+            .unwrap();
         assert!(points::read(
-            &store,
+            store.logs(),
             &head,
             [Some(2), Some(9), Some(13), None, None, None, None],
             &mut session

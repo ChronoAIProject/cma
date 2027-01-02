@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/inactivity_certification/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_certification/rules_spec.rs
+@@ -11,4 +11,3 @@
+     &&& action matches CertificationAction::Defer(next) ==> {
+-        (next is Preparing <==> evidence is Preparing || seen is Preparing)
+-            && (next is Missing <==> evidence is Missing && !(seen is Preparing))
++        next is Preparing || next is Missing
+     }

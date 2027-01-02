@@ -1,5 +1,6 @@
 use super::retry_history::{legacy_history, retry_logs};
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError, INTEGRITY_FIELD},
     agent_log_segments::{
@@ -205,7 +206,7 @@ impl MongoSandboxStore {
                         return Err(database_error(error));
                     };
                     let publication_matches = match recorded {
-                        Some(recorded) => recorded.matches(self, &mut read).await?,
+                        Some(recorded) => recorded.matches(self.logs(), &mut read).await?,
                         None => {
                             legacy_publication_matches(
                                 self,
@@ -329,7 +330,7 @@ impl MongoSandboxStore {
             signed(next.revision, "Agent retry revision").map_err(SandboxStoreError::Corrupt)?;
         let (session, recorded, audited_at, retry, published_seq) =
             if crate::store::agent_log_segments::read_format(&row)?.is_some() {
-                let captured = capture_transaction(self, agent, &mut scope)
+                let captured = capture_transaction(self.logs(), agent, &mut scope)
                     .await
                     .map_err(attempt_log)?;
                 if captured.latest_entry() != observed_tail {
@@ -367,7 +368,7 @@ impl MongoSandboxStore {
                     result_digest: publication::result_digest(&retry)?,
                 };
                 let recorded = publish_captured(
-                    self,
+                    self.logs(),
                     &mut scope,
                     &captured,
                     input,

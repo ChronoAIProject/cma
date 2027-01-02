@@ -10,19 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{encode_tail_filter, INTEGRITY_HASH_BYTES, QUARANTINE_FIELD};
 
+pub mod audit;
+mod projection;
 #[doc(hidden)]
 pub mod rules;
+mod tip;
+pub use projection::{row_bytes, sequence};
 use rules::ProgressRead;
+pub use tip::{require_tip, validate as validate_tip};
 
 pub const PROGRESS_FIELD: &str = "inactivity_log_proof_v1";
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Preparation {
-    Pending,
-    Certified,
-    ByteLimit,
-}
+pub use audit::rules::AuditState as Preparation;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

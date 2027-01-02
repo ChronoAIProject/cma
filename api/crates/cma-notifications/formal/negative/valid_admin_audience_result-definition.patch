@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn valid_admin_audience_result(audience: &AdminAudience, result: bool) -> bool {
+-    result == admin_audience_allowed(audience)
++    audience is Direct ==> result == admin_audience_allowed(audience)
+ }

@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules_spec.rs
++++ b/src/archive_readback_rules_spec.rs
+@@ -35,3 +35,3 @@
+     valid == (actual@ == expected@ && match contents {
+-        ArchiveFileContents::Regular { length } => bytes == *length,
++        ArchiveFileContents::Regular { length } => bytes <= *length,
+         ArchiveFileContents::NonFile => true,

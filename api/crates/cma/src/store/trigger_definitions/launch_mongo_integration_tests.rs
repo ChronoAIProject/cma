@@ -24,6 +24,7 @@ const NOW: &str = "2026-09-05T04:00:00Z";
 const LATER: &str = "2026-09-05T04:01:00Z";
 const LATEST: &str = "2026-09-05T04:02:00Z";
 
+mod credit_standing;
 #[path = "launch_mongo_integration_tests/home_capacity_tests.rs"]
 mod home_capacity;
 mod initiation;

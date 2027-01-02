@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -97,3 +97,3 @@
+         && result.fields[2].0@ == "run_sha256"@ && result.fields[2].1 == run
+-        && result.fields[3].0@ == "source_revision_claim"@ && result.fields[3].1 == revision
++        && result.fields[3].0@ == "source_revision_claim"@ && result.fields[3].1 == artifact
+         && result.fields[4].0@ == "executable_sha256"@ && result.fields[4].1 == executable

@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -336,3 +336,3 @@
+     match reason {
+-        HoldReason::CanonicalResult => "canonical_result",
++        HoldReason::CanonicalResult => "output_uncommitted",
+         HoldReason::DeliveryUncertain => "delivery_uncertain",

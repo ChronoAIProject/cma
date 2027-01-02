@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -53,3 +53,3 @@
+         configuration_file: arguments[2].as_str(),
+-        max_file_bytes: 1024 * 1024,
++        max_file_bytes: 1024 * 1023,
+     })

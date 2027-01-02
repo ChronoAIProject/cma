@@ -7,6 +7,7 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
 use crate::store::agents::read_agent;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
@@ -136,7 +137,13 @@ impl MongoSandboxStore {
             })?;
             let outcome = phases.publish_terminal_in_session(&write, &mut session).await?;
             if outcome == Confirmed::Applied(()) {
-                self.append_image_update_status(&mut session, &current, &next, true)
+                self.append_image_update_status(
+                    &mut session,
+                    &current,
+                    &next,
+                    &ctx.lease.op_id,
+                    true,
+                )
                     .await?;
             }
             Ok((outcome, Some(write)))

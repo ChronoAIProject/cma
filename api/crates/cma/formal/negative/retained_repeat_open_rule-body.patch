@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -214,3 +214,3 @@
+         {
+-            Some(RETAINED_REPEAT_INTERVAL_MS - elapsed_ms as u64)
++            Some(RETAINED_REPEAT_INTERVAL_MS)
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -56,3 +56,3 @@
+         AuditStep::Start => stored is None,
+-        AuditStep::Resume(progress) => stored == Some((progress, AuditState::Pending)),
++        AuditStep::Resume(progress) => stored is Some,
+         AuditStep::Finished(progress) => stored matches Some((found, state)) && found == progress && !(state is Pending),

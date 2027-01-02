@@ -23,6 +23,123 @@ use layer2_core::{
         SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxWorkState,
     },
 };
+
+#[test]
+fn cleanup_obligation_requires_an_exact_previous_match() {
+    use layer2_core::sandbox::{AgentCleanupDebt, AgentEffect};
+
+    let debt = (0, "operation", "digest");
+    let other = (1, "different", "other");
+    assert!(!rules::adds_cleanup_obligation(&[], &[]));
+    assert!(rules::adds_cleanup_obligation(&[], &[debt]));
+    assert!(!rules::adds_cleanup_obligation(
+        &[other, debt],
+        &[debt, other, debt]
+    ));
+    for changed in [
+        (1, "operation", "digest"),
+        (0, "different", "digest"),
+        (0, "operation", "other"),
+    ] {
+        assert!(rules::adds_cleanup_obligation(&[debt], &[debt, changed]));
+        assert!(rules::adds_cleanup_obligation(&[debt], &[changed, debt]));
+    }
+    let retained = AgentCleanupDebt {
+        effect: AgentEffect::OpenConversation,
+        operation_id: "operation".into(),
+        request_sha256: "digest".into(),
+    };
+    let mut before = agent();
+    before.work.cleanup_debt = vec![retained.clone()];
+    let mut after = before.clone();
+    assert!(!cleanup_admission::adds_obligation(&before, &after));
+    after.work.cleanup_debt.push(AgentCleanupDebt {
+        effect: AgentEffect::CloseProcess,
+        ..retained
+    });
+    assert!(cleanup_admission::adds_obligation(&before, &after));
+}
+
+#[test]
+fn manual_startup_delete_requires_both_clear_journals() {
+    use cma_sandbox_domain::{
+        lease::{ActiveOpLease, MajorOpKind},
+        status::{WorkspaceStatus, WorktreeStatus},
+    };
+    use rules::{manual_startup_delete_allowed, ManualStartupEvidence, StartupOrigin};
+
+    let mut lease =
+        ActiveOpLease::successor(None, "startup".into(), MajorOpKind::StartAgent, "unclaimed".into(), 1)
+            .unwrap();
+    lease.lease_until_ms = 1;
+    let eligible = ManualStartupEvidence {
+        origin: StartupOrigin::Manual,
+        agent_status: AgentStatus::Starting,
+        workspace_status: WorkspaceStatus::Removing,
+        worktree_status: WorktreeStatus::Creating,
+        agent: "agent",
+        worktree_agent: Some("agent"),
+        receipt_count: 0,
+        cleanup_debt_count: 0,
+        resolved_skills: false,
+        warm_conversation: false,
+        live_skill_count: 0,
+        conversation: false,
+        runtime_generation: false,
+        active_turn: false,
+        operation: false,
+        queued_messages: 0,
+        ready: false,
+        startup_markers: [false; 3],
+        retained_markers: [false; 10],
+        work_arrays: [Some(0), Some(0)],
+    };
+    let accepted = |evidence: &ManualStartupEvidence<'_>| {
+        manual_startup_delete_allowed(evidence, Some(&lease), Some(&lease))
+    };
+    assert!(accepted(&eligible));
+    for position in 0..eligible.startup_markers.len() {
+        let mut changed = eligible;
+        changed.startup_markers[position] = true;
+        assert!(!accepted(&changed));
+    }
+    for position in 0..eligible.retained_markers.len() {
+        let mut changed = eligible;
+        changed.retained_markers[position] = true;
+        assert!(!accepted(&changed));
+    }
+    for position in 0..eligible.work_arrays.len() {
+        let mut changed = eligible;
+        changed.work_arrays[position] = Some(1);
+        assert!(!accepted(&changed));
+        changed.work_arrays[position] = None;
+        assert!(!accepted(&changed));
+    }
+
+    let mut claimed = lease.clone();
+    claimed.op_fence += 1;
+    assert!(!manual_startup_delete_allowed(&eligible, Some(&claimed), Some(&lease)));
+    assert!(!manual_startup_delete_allowed(&eligible, Some(&lease), None));
+}
+
+#[test]
+fn empty_effect_journal_needs_every_absence_and_empty_array() {
+    let empty = [Some(0), Some(0)];
+    assert!(rules::effect_journal_is_empty(&[], &[]));
+    assert!(rules::effect_journal_is_empty(&[false], &[Some(0)]));
+    assert!(rules::effect_journal_is_empty(
+        &[false, false, false],
+        &empty
+    ));
+    assert!(!rules::effect_journal_is_empty(&[true, false], &empty));
+    assert!(!rules::effect_journal_is_empty(
+        &[false, false, true],
+        &empty
+    ));
+    assert!(!rules::effect_journal_is_empty(&[], &[Some(0), Some(1)]));
+    assert!(!rules::effect_journal_is_empty(&[], &[None, Some(0)]));
+    assert!(!rules::effect_journal_is_empty(&[], &[Some(0), None]));
+}
 use mongodb::bson::{doc, Bson, Document};
 use serde_json::json;
 use std::{cell::RefCell, task::Poll};
@@ -295,11 +412,20 @@ fn cleanup_admits_retained_work_and_refuses_new_input() {
     mutation.agent.conversation.operation = None;
     current.conversation.operation = None;
     mutation.agent_logs.clear();
+    mutation.agent_logs.push(AgentLogKind::AgentMessage {
+        content: "retained reply".into(),
+    });
+    assert!(cleanup_admission::require(&closed, &current, &mutation).is_ok());
     mutation.agent_logs.push(AgentLogKind::TurnStarted {
         turn_sequence: 2,
         model: None,
         origin_key: None,
     });
+    assert!(matches!(
+        cleanup_admission::require(&closed, &current, &mutation),
+        Err(SandboxStoreError::Conflict)
+    ));
+    mutation.agent_logs.reverse();
     assert!(matches!(
         cleanup_admission::require(&closed, &current, &mutation),
         Err(SandboxStoreError::Conflict)

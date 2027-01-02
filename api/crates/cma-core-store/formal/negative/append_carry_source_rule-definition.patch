@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules_spec.rs
++++ b/src/agent_log_storage/legacy_append/rules_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    if head == next_head { parse.ensures((), candidate) } else { candidate == Ok::<Option<P>, E>(None) }
++    if head == next_head { parse.ensures((), candidate) } else { true }
+ }

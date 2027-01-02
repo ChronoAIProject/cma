@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules.rs
++++ b/src/workspace_operation_custody/rules.rs
+@@ -43,3 +43,3 @@
+         && lease.origin > 0
+-        && lease.origin <= lease.fence
++        && lease.fence > 0
+ }

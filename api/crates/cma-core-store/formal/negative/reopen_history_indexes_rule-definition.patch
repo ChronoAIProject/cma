@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -6,3 +6,2 @@
+     &&& plan@[1].name@ == "sandbox_reopen_revision_v1"@
+-    &&& (plan@[1].keys@[1].0@, plan@[1].keys@[1].1) == ("retained_reopen_receipt.accepted.revision"@, -1i32)
+     &&& forall |i: int| 0 <= i < 2 ==> {

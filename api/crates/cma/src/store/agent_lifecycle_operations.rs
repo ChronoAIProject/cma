@@ -5,7 +5,10 @@
 //! operation without replaying the HTTP request or losing the user-visible
 //! progress history.
 
-use std::time::{Duration, SystemTime};
+use std::{
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime},
+};
 
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
@@ -15,18 +18,20 @@ use layer1_public::rest::{
 use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
+    error::Error,
     options::{IndexOptions, ReturnDocument},
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
 pub(crate) mod canary_admission;
 pub(crate) use cma_pools::canary_key;
 mod custody;
+mod sign_in;
 mod startup;
 mod winner;
 pub(crate) use canary_admission::CanaryProfiles;
@@ -243,9 +248,19 @@ pub(crate) struct MongoAgentLifecycleStore {
     admission_settings: Collection<mongodb::bson::Document>,
     pub(crate) global_sandbox_limit: u16,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
+    credit_store: Arc<OnceLock<Arc<super::MongoSandboxStore>>>,
 }
 
 impl MongoAgentLifecycleStore {
+    pub(crate) fn install_credit_store(
+        &self,
+        store: Arc<super::MongoSandboxStore>,
+    ) -> Result<(), &'static str> {
+        self.credit_store
+            .set(store)
+            .map_err(|_| "Agent lifecycle credit store was already installed")
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
         Self::prepare_schema(database).await?;
@@ -262,6 +277,7 @@ impl MongoAgentLifecycleStore {
             admission_settings: majority_collection(database, super::settings::SETTINGS),
             global_sandbox_limit: 0,
             released_lanes: None,
+            credit_store: Arc::new(OnceLock::new()),
         }
     }
 
@@ -386,13 +402,6 @@ impl LifecycleRecord {
 fn driver(error: Error) -> StoreError {
     crate::startup::observe_mongo_request_error(&error);
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
-    )
 }
 
 // Expression type checks require a scalar date. Query $type/null predicates

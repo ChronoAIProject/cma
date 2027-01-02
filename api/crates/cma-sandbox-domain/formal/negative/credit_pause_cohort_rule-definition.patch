@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -124,4 +124,2 @@
+     &&& ((result is WrongLineage) <==> !lineage)
+-    &&& ((result is Pending) <==> (lineage && !(ready && complete)))
+-    &&& ((result is Ready) <==> (lineage && ready && complete))
+ }

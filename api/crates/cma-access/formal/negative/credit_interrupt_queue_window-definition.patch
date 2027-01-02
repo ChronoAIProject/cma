@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt_spec.rs
++++ b/src/credit_interrupt_spec.rs
+@@ -24,3 +24,3 @@
+     match (now, deadline) {
+-        (Some(observed), Some(original)) => live <==> observed < original,
++        (Some(observed), Some(original)) => live <==> observed <= original,
+         _ => !live,

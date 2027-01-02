@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -62,3 +62,3 @@
+         };
+-    &&& (result is Some) == eligible
++    &&& (eligible ==> result is Some)
+     &&& (result is Some ==> same_audience(result->Some_0, preview.count.audience))

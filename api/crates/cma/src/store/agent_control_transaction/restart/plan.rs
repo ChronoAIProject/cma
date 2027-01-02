@@ -149,6 +149,15 @@ impl MongoSandboxStore {
                             return Err(SandboxStoreError::Conflict.into());
                         }
                         let existing = row.get(PINNED_RESTART_DISPATCH);
+                        if existing.is_none() && store.credit_standing().is_some() {
+                            let parent_row = store.sandboxes.find_one(doc! {"_id": agent.sandbox_id.as_str()})
+                                .session(&mut *tx).await?.ok_or(SandboxStoreError::NotFound)?;
+                            let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
+                            if parent.owner != agent.owner {
+                                return Err(SandboxStoreError::Conflict.into());
+                            }
+                            store.check_cached_credit(tx, &parent).await??;
+                        }
                         let mut pinned = match existing {
                             Some(value) => mongodb::bson::deserialize_from_bson::<
                                 PinnedRestartDispatch,
@@ -350,12 +359,13 @@ async fn qualify_interrupted_first_message(
         .checked_sub(1)
         .filter(|seq| *seq > turn)
         .ok_or_else(unsettled)?;
-    let captured = capture::capture_transaction(store, agent, scope)
+    let captured = capture::capture_transaction(store.logs(), agent, scope)
         .await
         .map_err(log_error)?;
-    let entries = capture::points_transaction(store, &captured, &[turn, interrupted, head], scope)
-        .await
-        .map_err(log_error)?;
+    let entries =
+        capture::points_transaction(store.logs(), &captured, &[turn, interrupted, head], scope)
+            .await
+            .map_err(log_error)?;
     let [started, ended, stopped] = entries.as_slice() else {
         return Err(unsettled());
     };

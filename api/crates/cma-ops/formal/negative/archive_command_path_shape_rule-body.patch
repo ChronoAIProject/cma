@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn archive_command_path_shape(absolute: bool, has_parent: bool) -> bool {
+-    absolute && !has_parent
++    absolute || !has_parent
+ }

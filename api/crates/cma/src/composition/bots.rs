@@ -236,6 +236,7 @@ fn image_error(error: AgentLifecycleProvisioningError) -> BotError {
         Template(error) => BotError::Invalid(error.to_string()),
         Forbidden | ImageAccessDenied => BotError::Forbidden,
         SignInRequired => BotError::Invalid("sign in again to authorize the selected image".into()),
+        CreditRestricted => BotError::Invalid(layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL.into()),
         ImageSelectionUnsupported => BotError::ImageSelectionUnsupported,
         Invalid(error) | DesktopUnsupported(error) | Conflict(error) => BotError::Invalid(error),
         ParentReadinessTimedOut { .. } => BotError::Invalid(error.to_string()),

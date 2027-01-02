@@ -1,0 +1,7 @@
+--- a/src/segment_operator_execution_rules_spec.rs
++++ b/src/segment_operator_execution_rules_spec.rs
+@@ -32,3 +32,3 @@
+         OperatorPreflight::Connect { selection_seconds, connect_seconds, effect } => {
+-            selection_seconds == 5 && connect_seconds == 5 && match effect {
++            selection_seconds <= 5 && connect_seconds == 5 && match effect {
+                 OperatorEffect::LegacyAnswer { agent, sequence, label } => {

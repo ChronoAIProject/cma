@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn automatic_notice_result(trigger: AutomaticTrigger<'_>, result: Option<AutomaticNotice<'_>>) -> bool {
+-    result == planned_notice(trigger)
++    planned_notice(trigger) is Some ==> result == planned_notice(trigger)
+ }

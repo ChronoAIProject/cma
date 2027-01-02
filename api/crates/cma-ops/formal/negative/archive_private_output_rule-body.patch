@@ -1,0 +1,7 @@
+--- a/src/archive_readback_rules.rs
++++ b/src/archive_readback_rules.rs
+@@ -155,3 +155,3 @@
+ pub fn archive_private_output() -> u32 {
+-    0o600
++    0o640
+ }

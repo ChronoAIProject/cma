@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentCommand, CommandLedgerError,
@@ -24,6 +25,8 @@ pub(super) async fn apply(
     mode: Mode,
     replacement: Option<&CommandReservation>,
     queued: Option<&QueuedInterruptBinding>,
+    credit: Option<&CreditPreflight>,
+    stop: Option<super::credit_stop::StopFence<'_>>,
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
     let (agent, agent_row, parent, output_floor, has_presentation, commands) =
@@ -105,7 +108,7 @@ pub(super) async fn apply(
     }
     if let AgentCommand::AnswerApproval { approval_id, .. } = &request.command.envelope.command {
         let projected = crate::store::agent_log_segments::ordinary::approval(
-            store,
+            store.logs(),
             &agent,
             approval_id,
             session,
@@ -168,7 +171,7 @@ pub(super) async fn apply(
         message
     });
     let binding = request.binding_for(&command.envelope.command_id, &response)?;
-    let cancel = if let Some(deadline) = cancel_deadline {
+    let mut cancel = if let Some(deadline) = cancel_deadline {
         let dispatch = response
             .work
             .dispatch
@@ -188,6 +191,15 @@ pub(super) async fn apply(
     } else {
         None
     };
+    if let Some(stop) = stop {
+        if !stop.fence(store, &parent, session).await? {
+            return Ok((TargetedControlInspection::NotAdmitted, None));
+        }
+        cancel
+            .as_mut()
+            .ok_or(CommandLedgerError::Corrupt)?
+            .insert("credit_stop", stop.retained(&request.command.policy)?);
+    }
     let guard = reserve::ReservationGuard::Control {
         response_fence: &response_fence,
         binding: &binding,
@@ -196,7 +208,7 @@ pub(super) async fn apply(
         queued,
     };
     let (CommandReservationResult::Created(record), message) =
-        reserve::apply_guarded(store, &command, guard, session)
+        reserve::apply_guarded(store, &command, guard, credit, session)
             .await
             .map_err(|error| trace_rejection(request, "command_reservation", error))?
     else {
