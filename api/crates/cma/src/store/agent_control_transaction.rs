@@ -483,3 +483,39 @@ pub(in crate::store) fn insert_renewed_lease_filter(
     let (comparison, expiry_field, minimum) = fields.minimum;
     Ok(doc! {(comparison): [expiry_field, minimum]})
 }
+
+#[cfg(test)]
+mod claimed_control_tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    #[test]
+    fn same_agent_accepts_only_compatible_renewal_and_identical_remaining_state() {
+        let sandbox = crate::store::agent_access_fixtures::sandbox("renewal");
+        let workspace = crate::store::agent_access_fixtures::workspace(&sandbox, "renewal");
+        let mut expected = crate::store::agent_access_fixtures::admission(&workspace, "renewal")
+            .materialize(&workspace)
+            .unwrap()
+            .agent;
+        let lease = ActiveOpLease::successor(
+            None,
+            "stop".into(),
+            MajorOpKind::StopAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        expected.hydrate_operation_lease(Some(lease.clone()));
+        let mut current = expected.clone();
+        let mut renewed = lease.clone();
+        renewed.lease_until_ms += 1;
+        current.hydrate_operation_lease(Some(renewed.clone()));
+        assert!(same_agent_with_renewed_lease(&current, &expected, &lease));
+        assert!(!same_agent_with_renewed_lease(
+            &expected, &current, &renewed
+        ));
+        assert!(!same_agent_with_renewed_lease(&expected, &current, &lease));
+        current.revision += 1;
+        assert!(!same_agent_with_renewed_lease(&current, &expected, &lease));
+    }
+}

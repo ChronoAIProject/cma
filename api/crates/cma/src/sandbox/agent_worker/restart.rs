@@ -607,6 +607,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn untracked_control_keeps_the_exact_original_lease() {
+        let (worker, agent) =
+            crate::sandbox::agent_worker_tests::context_overlap_fixture::unbound_worker().await;
+        let lease = ActiveOpLease::successor(
+            None,
+            "stop".into(),
+            MajorOpKind::StopAgent,
+            "worker".into(),
+            0,
+        )
+        .unwrap();
+        let tracked = worker.track_control_lease(&agent, &lease).unwrap();
+        assert!(tracked.is_none());
+        assert_eq!(
+            confirmed_control_lease(tracked.as_deref(), &lease).unwrap(),
+            lease
+        );
+    }
+
+    #[tokio::test]
     async fn restart_custody_wait_expires_when_untracked() {
         let mut lease = ActiveOpLease::successor(
             None,

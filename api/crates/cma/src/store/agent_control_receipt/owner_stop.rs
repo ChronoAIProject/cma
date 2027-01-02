@@ -376,6 +376,85 @@ mod tests {
     use layer3_adapter::AgentSlot;
     use mongodb::bson::serialize_to_bson;
 
+    #[test]
+    fn owner_stop_receipt_preserves_original_nonblank_conversation() {
+        let sandbox = sandbox("receipt");
+        let workspace = workspace(&sandbox, "receipt");
+        let mut agent = admission(&workspace, "receipt")
+            .materialize(&workspace)
+            .unwrap()
+            .agent;
+        let lease = ActiveOpLease::successor(
+            None,
+            "stop".into(),
+            MajorOpKind::StopAgent,
+            "owner".into(),
+            0,
+        )
+        .unwrap();
+        let action = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("stop_agent");
+        let receipt = DurableAgentControlReceipt::Stop {
+            provenance: MutationProvenance {
+                originating_fence: lease.originating_fence(),
+                runtime: RuntimeIdentity {
+                    sandbox_id: agent.sandbox_id.to_string(),
+                    generation: 7,
+                    boot_id: "retained-boot".into(),
+                    home_identity: "retained-home".into(),
+                },
+                workspace_id: Some(agent.workspace_id.to_string()),
+            },
+            response: FencedReceipt::new(
+                lease.op_fence,
+                StopAgentReceipt {
+                    rt_op_id: action.to_string(),
+                    slot: AgentSlot::new(agent.id.as_str()),
+                    live_processes: 0,
+                },
+            ),
+        };
+        let completed = "2026-09-05T00:00:45Z";
+        for invalid in [None, Some(""), Some("  ")] {
+            agent.conversation.conversation_id = invalid.map(str::to_owned);
+            assert!(matches!(
+                OwnerStopAcknowledgement::from_effect(&agent, &lease, &receipt, completed.into()),
+                Err(SandboxStoreError::Conflict)
+            ));
+        }
+        agent.conversation.conversation_id = Some(" original ".into());
+        let recorded =
+            OwnerStopAcknowledgement::from_effect(&agent, &lease, &receipt, completed.into())
+                .map_err(|error| error.to_string())
+                .unwrap();
+        assert_eq!(recorded.conversation_id, " original ");
+        assert_eq!(recorded.stop.operation_id, lease.op_id);
+        assert_eq!(recorded.stop.completed_at, completed);
+        let DurableAgentControlReceipt::Stop { provenance, .. } = receipt else {
+            unreachable!();
+        };
+        let restart = DurableAgentControlReceipt::Restart {
+            provenance,
+            response: FencedReceipt::new(
+                lease.op_fence,
+                layer3_adapter::wire::v4::RestartAgentReceipt {
+                    rt_op_id: action.to_string(),
+                    reopened: layer3_adapter::wire::v4::Reopened {
+                        agent_id: AgentSlot::new(agent.id.as_str()),
+                        conversation_id: layer3_adapter::ConversationId::new(
+                            " original ".to_owned(),
+                        ),
+                    },
+                },
+            ),
+        };
+        assert!(matches!(
+            OwnerStopAcknowledgement::from_effect(&agent, &lease, &restart, completed.into()),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
     async fn persisted_restart_rollback_qualifies_a_subsequent_restart() {
