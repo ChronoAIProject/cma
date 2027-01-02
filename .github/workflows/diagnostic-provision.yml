@@ -1,0 +1,118 @@
+name: "Check the Provision Sandbox operation"
+on:
+  push:
+    branches: ["proof-diagnostic/engine-provision-r053-396fedc548b8"]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: "Check the locked application targets"
+    runs-on: "ubuntu-latest"
+    # A cold build of every workspace test binary took 32 and 38 minutes in the
+    # two runs that finished on 10 Dec 2026; seven others reached a 45-minute
+    # limit, so no test of those runs started.
+    timeout-minutes: 150
+    env:
+      BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    defaults:
+      run:
+        working-directory: "api"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      -
+        name: "Verify the exact product tree"
+        working-directory: "."
+        run: |
+          test "$(git rev-parse HEAD^)" = 396fedc548b81fe62060008d7cc078da1f8e4af9
+          test "$(git rev-parse HEAD^^{tree})" = b814a58afe3b492f2b9874b9762199a98e2e64d3
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/diagnostic-provision.yml
+          test "$(git rev-parse HEAD:api)" = f4ea434abe484686e93d714feb73ff5e6e7f5784
+      -
+        name: "Prepare Backend capacity"
+        working-directory: "."
+        run: "sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS python3 .github/scripts/backend-capacity.py || echo \"::warning::Backend capacity preparation unavailable\""
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        working-directory: "."
+        run: "python3 -c 'import os,tomllib; v=tomllib.load(open(\"api/rust-toolchain.toml\",\"rb\"))[\"toolchain\"][\"channel\"]; open(os.environ[\"GITHUB_OUTPUT\"],\"a\").write(\"channel=\"+v+\"\\n\")'"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+          components: "rustfmt, clippy"
+      -
+        uses: "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+        with:
+          workspaces: "api"
+          # Any completed develop run seeds the cache. Push runs alone never did:
+          # a later push or the job limit cancelled them before the save step.
+          save-if: "${{ github.ref == 'refs/heads/develop' }}"
+      -
+        name: "Check application and adapter targets"
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p cma -p layer3-adapter --all-targets --keep-going --locked 2>&1 | tee "$RUNNER_TEMP/workspace-check.log"
+      -
+        name: "Upload the complete check log"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: provision-check-396fedc548b8
+          path: ${{ runner.temp }}/workspace-check.log
+          retention-days: 7
+          if-no-files-found: warn
+      -
+        name: "Install pinned nextest"
+        uses: "taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f"
+        with:
+          tool: "cargo-nextest@0.9.151"
+          fallback: "none"
+      -
+        name: "Run exact Provision and receiver replica contracts"
+        shell: bash
+        env:
+          PROVISION_CASES: >-
+            package(=cma) & ( test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::supplied_key_bootstrap_replays_without_issuer_or_mint_guard) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::binding_key_create_uses_original_workspace_and_never_mints) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::bootstrap::cold_native_receiver_requires_the_original_recorded_allocation) | test(=sandbox::worker::home::runtime_binding::tests::post_pod_status_refusals_skip_progress_and_stale_save_drops_the_binding) | test(=sandbox::worker::scheduling::receiver_authority::tests::prepared_scope_binds_before_read_and_arms_only_the_exact_confirmation) | test(=sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody) | test(=sandbox::worker_tests::home_tests::preflight_takeover::cold_engine_uncertain_mint_settles_rollback_without_bootstrap) | test(=sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover) | test(=sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post) | test(=sandbox::worker_tests::home_tests::preflight_takeover::detached::detached_home_rollback_recovers_an_absent_member_after_takeover) | test(=sandbox::worker_tests::home_tests::preflight_takeover::lost_dispatch::failed_create_keeps_one_home_debt_across_a_lost_dispatch) | test(=sandbox::worker_tests::home_tests::preflight_takeover::unresolved::journaled_create_retains_the_original_home_reply_after_failed_publication) | test(=sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::expired_cold_create_uses_exact_local_rollback_authority) | test(=sandbox::worker_tests::work_authority_tests::b1_mongo_contracts::successor_reconciles_cold_allocation_on_either_side_of_provider_application) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::phase_c_identity::write_conflict::cold_phase_c_write_conflict_retries_while_renewed_custody_is_live) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_home_reply_loss_recovers_the_original_scoped_allocation) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::b2_failed_create_releases_slot_and_activates_debts_in_one_commit) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::undispatched_home_reservation_releases_without_creating_storage) | test(=sandbox::worker_tests::home_tests::preflight_takeover::legacy_home_dispatch_decodes_its_ack_before_refusing_it) | test(=store::sandbox_admission::atomic_create::terminal::replay::tests::uncertain_create_rollback_readback_requires_typed_owner_custody) | test(=sandbox::worker_tests::execution_tests::b2_mongo_contracts::phase_c_identity::write_conflict::cold_phase_c_workspace_write_conflict_retries_at_the_same_fence) | test(=sandbox::worker_tests::home_tests::preflight_takeover::native_home_recheck_rejects_changed_home_before_setting_the_timer) | test(=sandbox::worker_tests::native_pool_tests::native_prepared_tests::native_prepared_guard_tests::provider_handover::prepared_provider_handover_keeps_the_original_checkpoint_after_legacy_takeover) )
+          RECEIVER_CASES: >-
+            (package(=cma) & (test(=sandbox::worker::scheduling::receiver_authority::tests::missing_receiver_scope_leaves_the_send_unpolled) | test(=sandbox::worker::scheduling::receiver_authority::tests::refused_receiver_send_emits_no_dispatch_witness) | test(=sandbox::worker::scheduling::receiver_authority::tests::in_flight_renewal_keeps_receiver_effect_alive_past_single_lease))) | (package(=layer3-adapter) & test(=hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod)) | (package(=cma) & (test(=store::native_prepared::adoption::publication::publication_session::tests::transaction_snapshot_requires_the_original_reservation_document) | test(=store::sandbox_admission::atomic_create::progress::save::tests::retries_write_conflict_on_start_apply_and_commit_retry) | test(=store::sandbox_admission::atomic_create::progress::save::tests::never_retries_unknown_commit_stale_fence_or_domain_errors) | test(=store::sandbox_admission::atomic_create::progress::save::tests::bounded_retry_exhaustion_returns_unavailable) | test(=store::sandbox_admission::atomic_create::home_dispatch::marker_tests::cold_home_marker_projection_agrees_with_bson_equality) | test(=store::sandbox_admission::atomic_create::terminal::parent_tests::rollback_parent_keeps_owner_origin_revision_runtime_and_home) | test(=store::sandbox_admission::atomic_create::terminal::replay::tests::accepted_rollback_home_uses_the_original_receipts))) | package(=cma) & ( test(=sandbox::funding::tests::reserve_is_durable_idempotent_and_renews_only_at_boundary) | test(=sandbox::funding::tests::successful_fund_with_future_coverage_never_sets_the_runtime_deadline) | test(=sandbox::funding::tests::generation_change_waits_for_coverage_and_evidence_then_requotes) | test(=sandbox::funding::tests::absent_receipt_replays_exact_request_and_transport_failure_does_not) | test(=sandbox::funding::tests::lost_reservation_recovers_after_restart_without_another_charge) | test(=sandbox::funding::tests::evidence::malformed_evidence_and_receipts_are_rejected_without_send) | test(=sandbox::funding::tests::missing_tests::failed_adoption_does_not_replace_the_callers_saved_state) | test(=sandbox::funding::tests::live_funding_conflict_does_not_write_retry_or_pause) | test(=sandbox::funding::tests::no_receipt_no_deadline_and_retry_after_is_durable) | test(=sandbox::funding::tests::runtime_controls::funded_cutoff_requires_exact_receipt_owner_sandbox_and_generation) | test(=sandbox::funding::model::tests::funding_state_keeps_originating_operation_and_home_capacity) | test(=sandbox::funding::model::tests::reservation_slot_is_stable_after_reload_and_preserves_legacy_operation) | test(=sandbox::funding::tests::missing_tests::missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup) | test(=sandbox::funding::tests::missing_http_tests::missing_sandbox_http_404_outage_and_rate_limit_never_replay_reservation) | test(=sandbox::funding::tests::missing_http_tests::missing_sandbox_evidence_rate_limit_preserves_frozen_payload_and_retry_after) | test(=sandbox::funding::tests::missing_tests::old_frozen_evidence_progresses_during_lookup_outage_and_successor_recovers_later) )
+        run: |
+          set -euo pipefail
+          mongo_name="cma-provision-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mongo_image='mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c'
+          bash ../.github/scripts/pull-pinned-image.sh "$mongo_image"
+          docker run --detach --name "$mongo_name" --publish 127.0.0.1::27017 --memory 2g --cpus 2 "$mongo_image" --replSet cma_ci --bind_ip_all --wiredTigerCacheSizeGB 0.25 --oplogSize 64 --setParameter enableTestCommands=1 >/dev/null
+          trap 'docker rm -f "$mongo_name" >/dev/null 2>&1 || true' EXIT
+          ready=$((SECONDS + 60))
+          until docker exec "$mongo_name" mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; do
+            (( SECONDS < ready )) || exit 1
+            sleep 1
+          done
+          docker exec "$mongo_name" mongosh --quiet --eval 'rs.initiate({_id:"cma_ci",members:[{_id:0,host:"localhost:27017"}]})' >/dev/null
+          ready=$((SECONDS + 60))
+          until docker exec "$mongo_name" mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' >/dev/null 2>&1; do
+            (( SECONDS < ready )) || exit 1
+            sleep 1
+          done
+          endpoint=$(docker port "$mongo_name" 27017/tcp)
+          [[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          export CHRONO_TEST_MONGODB_URI="mongodb://${endpoint}/?directConnection=true&replicaSet=cma_ci"
+          export CHRONO_TEST_MONGODB_FAILPOINT_URI="$CHRONO_TEST_MONGODB_URI"
+          cargo nextest run --locked -p cma -p layer3-adapter --run-ignored all --no-tests fail --test-threads 1 --no-fail-fast --status-level pass --final-status-level all -E "($PROVISION_CASES) | ($RECEIVER_CASES)" 2>&1 | tee "$RUNNER_TEMP/provision-replica.log"
+      -
+        name: "Upload the replica result"
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: provision-replica-396fedc548b8
+          path: ${{ runner.temp }}/provision-replica.log
+          retention-days: 7
+          if-no-files-found: warn
