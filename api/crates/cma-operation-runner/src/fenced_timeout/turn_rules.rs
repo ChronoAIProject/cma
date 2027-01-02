@@ -1559,3 +1559,44 @@ pub fn turn_lease_matches(lane: Option<TurnLease<'_>>, command: Option<TurnLease
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindLog<'a> {
+    Fence {
+        sequence: u64,
+        expected: u64,
+        kind: &'a str,
+        expected_kind: &'a str,
+        fenced: bool,
+    },
+    Start {
+        turn: u64,
+        expected: u64,
+        model: Option<&'a str>,
+        expected_model: &'a str,
+        origin: Option<&'a str>,
+        expected_origin: &'a str,
+    },
+    Answer {
+        approval: &'a str,
+        expected: &'a str,
+        decision: &'a str,
+        expected_decision: &'a str,
+    },
+}
+
+// Rule — Verify the exact operation, turn origin or approval recorded in the proposed log.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_log_result(log, equal),
+))]
+pub fn turn_log_matches(log: BindLog<'_>) -> bool {
+    match log {
+        BindLog::Fence { sequence, expected, kind, expected_kind, fenced } =>
+            sequence == expected && kind == expected_kind && fenced,
+        BindLog::Start { turn, expected, model, expected_model, origin, expected_origin } =>
+            turn == expected && model == Some(expected_model) && origin == Some(expected_origin),
+        BindLog::Answer { approval, expected, decision, expected_decision } =>
+            approval == expected && decision == expected_decision,
+    }
+}

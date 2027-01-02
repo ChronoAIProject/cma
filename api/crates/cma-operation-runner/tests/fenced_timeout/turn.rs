@@ -1285,3 +1285,39 @@ fn lease_comparison_includes_all_identity_and_deadline_bytes() {
     let changed = TurnLease { expires_at: "later", ..held };
     assert!(!turn_lease_matches(Some(held), Some(changed)));
 }
+
+#[test]
+fn log_binding_requires_the_exact_fence_origin_and_approval() {
+    let fence = |sequence, kind, fenced| BindLog::Fence {
+        sequence,
+        expected: 7,
+        kind,
+        expected_kind: "interrupt",
+        fenced,
+    };
+    assert!(turn_log_matches(fence(7, "interrupt", true)));
+    assert!(!turn_log_matches(fence(8, "interrupt", true)));
+    assert!(!turn_log_matches(fence(7, "steer", true)));
+    assert!(!turn_log_matches(fence(7, "interrupt", false)));
+    let start = |model, origin| BindLog::Start {
+        turn: 8,
+        expected: 8,
+        model,
+        expected_model: "model",
+        origin,
+        expected_origin: "command:i",
+    };
+    assert!(turn_log_matches(start(Some("model"), Some("command:i"))));
+    assert!(!turn_log_matches(start(Some("model"), None)));
+    assert!(!turn_log_matches(start(Some("model"), Some("command:j"))));
+    assert!(!turn_log_matches(start(None, Some("command:i"))));
+    let answer = |approval, decision| BindLog::Answer {
+        approval,
+        expected: "approval",
+        decision,
+        expected_decision: "allow",
+    };
+    assert!(turn_log_matches(answer("approval", "allow")));
+    assert!(!turn_log_matches(answer("other", "allow")));
+    assert!(!turn_log_matches(answer("approval", "deny")));
+}

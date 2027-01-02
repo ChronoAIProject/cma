@@ -534,4 +534,28 @@ pub fn check_turn_lease(lane: Option<TurnLease<'_>>, command: Option<TurnLease<'
         && !changed && !missing && original;
     assert(exact); // checks turn_lease_result with turn_client::check_turn_lease in fenced_timeout::turn::lease_comparison_includes_all_identity_and_deadline_bytes
 }
+
+pub fn check_turn_log(log: BindLog<'_>) {
+    let equal = turn_log_matches(log);
+    let stamp = turn_log_matches(BindLog::Fence {
+        sequence: 7, expected: 7, kind: "interrupt", expected_kind: "interrupt", fenced: false,
+    });
+    let missing = turn_log_matches(BindLog::Start {
+        turn: 8, expected: 8, model: Some("model"), expected_model: "model",
+        origin: None, expected_origin: "command:i",
+    });
+    let answer = turn_log_matches(BindLog::Answer {
+        approval: "approval", expected: "approval", decision: "allow", expected_decision: "allow",
+    });
+    let ghost exact = (equal ==> match log {
+        BindLog::Fence { sequence, expected, kind, expected_kind, fenced } =>
+            fenced && sequence == expected && kind@ == expected_kind@,
+        BindLog::Start { turn, expected, model, expected_model, origin, expected_origin } =>
+            turn == expected && model is Some && model.unwrap()@ == expected_model@
+                && origin is Some && origin.unwrap()@ == expected_origin@,
+        BindLog::Answer { approval, expected, decision, expected_decision } =>
+            approval@ == expected@ && decision@ == expected_decision@,
+    }) && !stamp && !missing && answer;
+    assert(exact); // checks turn_log_result with turn_client::check_turn_log in fenced_timeout::turn::log_binding_requires_the_exact_fence_origin_and_approval
+}
 }

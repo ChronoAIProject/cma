@@ -523,4 +523,17 @@ pub open spec fn turn_lease_result(
             && left.claim.holder@ == right.claim.holder@ && left.claim.fence == right.claim.fence
             && left.expires_at@ == right.expires_at@)
 }
+
+pub open spec fn turn_log_result(log: BindLog<'_>, equal: bool) -> bool {
+    match log {
+        BindLog::Fence { sequence, expected, kind, expected_kind, fenced } =>
+            equal <==> fenced && expected == sequence && expected_kind@ == kind@,
+        BindLog::Start { turn, expected, model, expected_model, origin, expected_origin } =>
+            equal <==> expected == turn
+                && (model matches Some(value) && value@ == expected_model@)
+                && (origin matches Some(value) && value@ == expected_origin@),
+        BindLog::Answer { approval, expected, decision, expected_decision } =>
+            equal <==> expected@ == approval@ && expected_decision@ == decision@,
+    }
+}
 }
