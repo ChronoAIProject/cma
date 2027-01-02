@@ -440,3 +440,5 @@ pub mod revive_replay_rules;
 pub mod control_helper_rules;
 
 pub mod restart_predecessor_rules;
+
+pub mod provision_reserved_home_release;

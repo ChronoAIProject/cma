@@ -344,3 +344,6 @@ mod create_workspace_memory_creation;
 
 #[path = "boundary/restart_store.rs"]
 mod restart_store;
+
+#[path = "boundary/provision_reserved_home_release.rs"]
+mod provision_reserved_home_release;

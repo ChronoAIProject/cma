@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_reserved_home_release_spec.rs
++++ b/src/fenced_timeout/provision_reserved_home_release_spec.rs
+@@ -25,3 +25,3 @@
+         Observation::Current { home, source, release, result } => {
+-            &&& (result is Ok ==> action == Action::Save(home, Some(release)))
++            &&& (result is Ok ==> action is Save)
+             &&& (result is Err ==> action == Action::Refresh(source))

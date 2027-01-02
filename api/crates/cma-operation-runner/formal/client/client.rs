@@ -949,3 +949,6 @@ mod control_helper_client;
 
 #[path = "restart_predecessor_client.rs"]
 mod restart_predecessor_client;
+
+#[path = "provision_reserved_home_release_client.rs"]
+mod provision_reserved_home_release_client;
