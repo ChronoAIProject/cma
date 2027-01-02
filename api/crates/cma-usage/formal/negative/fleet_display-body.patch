@@ -1,0 +1,5 @@
+--- a/src/fleet_display.rs
++++ b/src/fleet_display.rs
+@@ -41,1 +41,1 @@
+-    if evidence.latest_present && evidence.timestamp_fresh && !evidence.missing_latest_timestamp {
++    if evidence.latest_present && evidence.timestamp_fresh {

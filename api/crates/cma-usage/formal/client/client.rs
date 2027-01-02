@@ -1041,3 +1041,4 @@ mod request_budget_charge_client;
 mod request_budget_outcome_client;
 mod request_budget_wait_client;
 mod source_metric_wire_client;
+mod fleet_display_client;

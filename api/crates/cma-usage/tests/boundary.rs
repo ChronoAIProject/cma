@@ -1308,3 +1308,4 @@ mod operator_ceilings;
 mod shared_child_capacity;
 mod request_budget;
 mod source_metric_wire;
+mod fleet_summary;

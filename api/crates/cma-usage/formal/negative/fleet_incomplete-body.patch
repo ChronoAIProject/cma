@@ -1,0 +1,5 @@
+--- a/src/fleet_display.rs
++++ b/src/fleet_display.rs
+@@ -71,1 +71,1 @@
+-        FleetSampleStatus::Unmounted => disk && allocated_disk,
++        FleetSampleStatus::Unmounted => disk || allocated_disk,

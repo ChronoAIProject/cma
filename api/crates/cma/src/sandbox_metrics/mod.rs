@@ -9,6 +9,7 @@ mod report;
 #[cfg(test)]
 mod report_trace_tests;
 mod source;
+#[path = "summary_ports.rs"]
 mod summary;
 #[path = "warmer_ports.rs"]
 mod warmer;

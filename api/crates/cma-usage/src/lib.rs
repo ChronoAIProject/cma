@@ -464,3 +464,6 @@ pub mod request_budget_wait;
 pub mod request_budget_store;
 
 pub mod source_metric_wire;
+
+pub mod fleet_display;
+pub mod fleet_summary;

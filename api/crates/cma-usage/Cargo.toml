@@ -7435,3 +7435,40 @@ items = [
     "source_metric_wire::decode_source_metric",
     "source_metric_wire::encode_source_metric",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Fold retained fleet metrics and select evidence to report from each Sandbox."
+items = [
+    "fleet_display",
+    "fleet_display::FleetDisplay",
+    "fleet_display::FleetDisplay::LatestComplete",
+    "fleet_display::FleetDisplay::LatestPartial",
+    "fleet_display::FleetDisplay::NotRunning",
+    "fleet_display::FleetDisplay::Stale",
+    "fleet_display::FleetDisplay::Unavailable",
+    "fleet_display::FleetDisplay::Unmounted",
+    "fleet_display::FleetEvidence",
+    "fleet_display::FleetEvidence::coverage_incomplete",
+    "fleet_display::FleetEvidence::disk",
+    "fleet_display::FleetEvidence::incomplete_latest",
+    "fleet_display::FleetEvidence::last_timestamp_present",
+    "fleet_display::FleetEvidence::last_value_present",
+    "fleet_display::FleetEvidence::latest_present",
+    "fleet_display::FleetEvidence::missing_latest_timestamp",
+    "fleet_display::FleetEvidence::running",
+    "fleet_display::FleetEvidence::timestamp_fresh",
+    "fleet_display::FleetEvidence::unknown_mapping",
+    "fleet_display::FleetSampleStatus",
+    "fleet_display::FleetSampleStatus::Complete",
+    "fleet_display::FleetSampleStatus::Incomplete",
+    "fleet_display::FleetSampleStatus::NotRunning",
+    "fleet_display::FleetSampleStatus::Unmounted",
+    "fleet_display::fleet_display",
+    "fleet_display::fleet_incomplete",
+    "fleet_summary",
+    "fleet_summary::Fleet",
+    "fleet_summary::Fleet::add",
+    "fleet_summary::Fleet::measured",
+    "fleet_summary::Fleet::totals",
+]
