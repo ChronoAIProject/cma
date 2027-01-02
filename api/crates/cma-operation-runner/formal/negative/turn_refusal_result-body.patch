@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1322,3 +1322,3 @@
+         RefusalFacts::Record { timeout, expired, revision, precise, legacy_differs } => {
+-            if timeout && !expired {
++            if timeout && expired {
+                 return RefusalStep::Invalid;

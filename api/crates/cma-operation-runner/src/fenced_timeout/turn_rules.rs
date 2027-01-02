@@ -516,3 +516,1373 @@ pub fn turn_inline(
         InlineObservation::Claimed => InlineStep::Execute,
     }
 }
+
+/// Readiness of the issuing snapshot. A fresh approval is still required for every write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FollowupTarget {
+    pub active_parent: bool,
+    pub ready_agent: bool,
+    pub blocking_interrupt: bool,
+}
+
+/// The reason recorded for a ready append after a missed claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AppendWait {
+    pub operation: bool,
+    pub timeout: bool,
+    pub message: bool,
+}
+
+/// Observations collected in order after a successful reread.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MissedClaim {
+    pub unchanged: bool,
+    pub followup: Option<FollowupTarget>,
+    pub recovery: Option<bool>,
+    pub ready_append: Option<AppendWait>,
+    pub interrupt: bool,
+    pub next_check: Option<TurnClock>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissedStep {
+    Changed,
+    ReadRecovery,
+    Retired,
+    PreviousOperation,
+    TurnTimeout,
+    PreviousMessage,
+    LaneUnclaimed,
+    ReadClock,
+    RecheckControl,
+    Prepare,
+}
+
+// Rule — Recovery precedes readiness, and a missed Interrupt samples its next check only if still eligible.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_missed_result(read, step),
+))]
+pub fn turn_missed_claim(read: MissedClaim) -> MissedStep {
+    if !read.unchanged {
+        return MissedStep::Changed;
+    }
+    if let Some(target) = read.followup {
+        if target.active_parent && target.ready_agent && target.blocking_interrupt {
+            match read.recovery {
+                None => return MissedStep::ReadRecovery,
+                Some(true) => return MissedStep::Retired,
+                Some(false) => {}
+            }
+        }
+    }
+    if let Some(wait) = read.ready_append {
+        if wait.operation {
+            return MissedStep::PreviousOperation;
+        }
+        if wait.timeout {
+            return MissedStep::TurnTimeout;
+        }
+        if wait.message {
+            return MissedStep::PreviousMessage;
+        }
+        return MissedStep::LaneUnclaimed;
+    }
+    if read.interrupt {
+        let Some(check) = read.next_check else {
+            return MissedStep::ReadClock;
+        };
+        if matches!((check.now, check.deadline), (Some(next), Some(end)) if next >= end) {
+            return MissedStep::RecheckControl;
+        }
+    }
+    MissedStep::Prepare
+}
+
+/// A memory row is inspected only after validation. A startup hold always
+/// blocks the message queue, even when the held row cannot itself run.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryScan {
+    Skip,
+    SkipWithHold,
+    Hold,
+    Readiness,
+    Select,
+}
+
+// Rule — Hold later messages without suppressing an eligible control. Stop at the first eligible row.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_scan_result(held, startup, holds_messages, message, ready, step),
+))]
+pub fn turn_memory_scan(
+    held: bool,
+    startup: bool,
+    holds_messages: bool,
+    message: bool,
+    ready: Option<bool>,
+) -> MemoryScan {
+    if startup || (message && (held || holds_messages)) {
+        return MemoryScan::Hold;
+    }
+    match ready {
+        None => MemoryScan::Readiness,
+        Some(true) => MemoryScan::Select,
+        Some(false) if held || holds_messages => MemoryScan::SkipWithHold,
+        Some(false) => MemoryScan::Skip,
+    }
+}
+
+/// A fresh answer is charged only for its own dispatch. The pending list
+/// carries no clock, and the first matching request owns the answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalAnswer {
+    Missing,
+    KeepWaiting(usize),
+    Resume(usize),
+}
+
+// Rule — Select the earliest exact approval, resuming work only for the last outstanding request.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_answer_result(pending, requested, step),
+))]
+pub fn turn_answer(pending: &[Option<&str>], requested: &str) -> ApprovalAnswer {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= pending.len(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] turn_approval_at(pending@, requested, i),
+        decreases pending.len() - index,
+    ))]
+    while index < pending.len() {
+        if pending[index] == Some(requested) {
+            return if pending.len() == 1 {
+                ApprovalAnswer::Resume(index)
+            } else {
+                ApprovalAnswer::KeepWaiting(index)
+            };
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(!turn_approval_at(pending@, requested, index as int)); }
+        index += 1;
+    }
+    ApprovalAnswer::Missing
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalRollback {
+    None,
+    RestoreStatus,
+    RestoreRequest,
+    RestoreRequestAndStatus,
+}
+
+// Rule — A failed prewrite restores only the original active turn and only its own pending evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_approval_rollback_result(answer, working, waiting, active, turn, step),
+))]
+pub fn turn_approval_rollback(
+    answer: bool,
+    working: bool,
+    waiting: bool,
+    active: Option<u64>,
+    turn: u64,
+) -> ApprovalRollback {
+    if active != Some(turn) {
+        return ApprovalRollback::None;
+    }
+    if working {
+        if answer {
+            ApprovalRollback::RestoreRequestAndStatus
+        } else {
+            ApprovalRollback::RestoreStatus
+        }
+    } else if answer && waiting {
+        ApprovalRollback::RestoreRequest
+    } else {
+        ApprovalRollback::None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewReply {
+    Confirmed,
+    TimedOut,
+    Unavailable,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewStep {
+    Attempt(u128),
+    Stop,
+    ReadConfirmation,
+    ReadFailureTime,
+    ClaimLost,
+}
+
+// Rule — A lease can renew only before its confirmed cutoff. Only uncertain replies permit a retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_step_result(remaining, maximum, reply, step),
+))]
+pub fn turn_renew_step(remaining: u128, maximum: u128, reply: Option<RenewReply>) -> RenewStep {
+    match reply {
+        None if remaining == 0 => RenewStep::Stop,
+        None if remaining < maximum => RenewStep::Attempt(remaining),
+        None => RenewStep::Attempt(maximum),
+        Some(RenewReply::Confirmed) => RenewStep::ReadConfirmation,
+        Some(RenewReply::TimedOut | RenewReply::Unavailable) => RenewStep::ReadFailureTime,
+        Some(RenewReply::Refused) => RenewStep::ClaimLost,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewRetry {
+    Stop(u32),
+    Wait { failures: u32, nanos: u128 },
+}
+
+// Rule — Failed renewals do not move the cutoff. Count the failure and wait at most to that cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renew_retry_result(remaining, interval, failures, step),
+))]
+pub fn turn_renew_retry(remaining: u128, interval: u128, failures: u32) -> RenewRetry {
+    let failures = failures.saturating_add(1);
+    if remaining == 0 {
+        return RenewRetry::Stop(failures);
+    }
+    let nanos = if remaining < interval {
+        remaining
+    } else {
+        interval
+    };
+    RenewRetry::Wait { failures, nanos }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindRetry {
+    ReturnError,
+    ReadClock,
+    Refresh,
+}
+
+// Rule — Use the issuing snapshot only for the requested Agent and its still active turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(use_issued =>
+    ensures turn_issued_result(requested, observed, stopping, target, active, use_issued),
+))]
+pub fn turn_issued_target(
+    requested: &str,
+    observed: &str,
+    stopping: bool,
+    target: Option<u64>,
+    active: Option<u64>,
+) -> bool {
+    requested == observed && !stopping && target.is_some() && target == active
+}
+
+// Rule — Refresh only after a bind conflict. An admitted command spends its original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_retry_result(conflict, admitted, clock, step),
+))]
+pub fn turn_bind_retry(conflict: bool, admitted: bool, clock: Option<TurnClock>) -> BindRetry {
+    if !conflict {
+        return BindRetry::ReturnError;
+    }
+    if admitted {
+        let Some(sample) = clock else {
+            return BindRetry::ReadClock;
+        };
+        if let (Some(now), Some(deadline)) = (sample.now, sample.deadline) {
+            if now >= deadline {
+                return BindRetry::ReturnError;
+            }
+        }
+    }
+    BindRetry::Refresh
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReadinessProbe {
+    Interrupt { interrupt: bool },
+    Envelope { continuation: bool, guarded: bool },
+    Target { interactive: bool, interrupt: bool },
+    Pin { target: bool, unique: bool },
+    Append { ordinary: bool, startup: bool },
+    ReadyAppend { ready: bool, active: bool },
+}
+
+// Rule — Gate each observation before borrowing an issued target or pinning its Interrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures turn_readiness_result(probe, allowed),
+))]
+pub fn turn_readiness(probe: ReadinessProbe) -> bool {
+    match probe {
+        ReadinessProbe::Interrupt { interrupt } => interrupt,
+        ReadinessProbe::Envelope { continuation, guarded } => !continuation && !guarded,
+        ReadinessProbe::Target { interactive, interrupt } => interactive || interrupt,
+        ReadinessProbe::Pin { target, unique } => target && unique,
+        ReadinessProbe::Append { ordinary, startup } => ordinary && !startup,
+        ReadinessProbe::ReadyAppend { ready, active } => ready && active,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InputObservation {
+    Failure { continuation: bool, unavailable: bool },
+    Snapshot(Option<bool>),
+    Fence(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputStep {
+    Refuse,
+    Unavailable,
+    CheckFence,
+    Send,
+}
+
+// Rule — A matching snapshot permits one last authority check before the guarded input.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_input_result(observed, step),
+))]
+pub fn turn_input_guard(observed: InputObservation) -> InputStep {
+    match observed {
+        InputObservation::Failure { continuation, unavailable } => {
+            if continuation && unavailable {
+                return InputStep::Unavailable;
+            }
+        }
+        InputObservation::Snapshot(Some(true)) => return InputStep::CheckFence,
+        InputObservation::Snapshot(Some(false)) | InputObservation::Snapshot(None) => {}
+        InputObservation::Fence(current) => {
+            if current {
+                return InputStep::Send;
+            }
+        }
+    }
+    InputStep::Refuse
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindGate<'a> {
+    Claim {
+        needs_execution: bool,
+        execution: bool,
+        claimed: bool,
+    },
+    Lane {
+        same_lease: bool,
+        order: u64,
+        last_order: u64,
+        execution: bool,
+        trigger: bool,
+    },
+    Personal {
+        first: bool,
+        channel_actor: bool,
+        channel_source: bool,
+        owner: TurnOwner<'a>,
+        subject: &'a str,
+    },
+    Queue {
+        guarded: bool,
+        before_restart: bool,
+        restarting: bool,
+        queued: bool,
+        dispatched: bool,
+        expired: bool,
+        agent: &'a str,
+        proposed: &'a str,
+        command: &'a str,
+        stopping: bool,
+        blocked: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindGateStep {
+    Authorization,
+    Invalid,
+    ValidateClaim,
+    Corrupt,
+    Execution,
+    Trigger,
+    Personal,
+    Conflict,
+    Expired,
+    InspectOperation,
+}
+
+// Rule — Check custody before routing the fence and preserve the first binding refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_gate_result(gate, step),
+))]
+pub fn turn_bind_gate(gate: BindGate<'_>) -> BindGateStep {
+    match gate {
+        BindGate::Claim { needs_execution, execution, claimed } => {
+            if needs_execution && !execution {
+                return BindGateStep::Authorization;
+            }
+            if !claimed {
+                return BindGateStep::Invalid;
+            }
+            BindGateStep::ValidateClaim
+        }
+        BindGate::Lane { same_lease, order, last_order, execution, trigger } => {
+            if !same_lease || order > last_order {
+                return BindGateStep::Corrupt;
+            }
+            if execution {
+                return BindGateStep::Execution;
+            }
+            if trigger {
+                return BindGateStep::Trigger;
+            }
+            BindGateStep::Personal
+        }
+        BindGate::Personal { first, channel_actor, channel_source, owner, subject } => {
+            if first || channel_actor || channel_source {
+                return BindGateStep::Conflict;
+            }
+            match owner {
+                TurnOwner::Person(person) if person == subject => BindGateStep::Personal,
+                _ => BindGateStep::Conflict,
+            }
+        }
+        BindGate::Queue {
+            guarded, before_restart, restarting, queued, dispatched, expired,
+            agent, proposed, command, stopping, blocked,
+        } => {
+            if !guarded || before_restart || restarting || !queued || dispatched {
+                return BindGateStep::Conflict;
+            }
+            if expired {
+                return BindGateStep::Expired;
+            }
+            if proposed != agent || command != agent || stopping || blocked {
+                return BindGateStep::Conflict;
+            }
+            BindGateStep::InspectOperation
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindEvidence<'a> {
+    Header {
+        last: u64,
+        generation: u64,
+        operation: ObservedOperation,
+        fenced_at: &'a str,
+        appended_at: &'a str,
+        active: Option<u64>,
+        first_log: bool,
+    },
+    Task { matches: bool },
+    Payload {
+        intent: bool,
+        text: bool,
+        metadata: bool,
+        revision: u64,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindWrite {
+    Corrupt,
+    Conflict,
+    WrongGeneration,
+    CheckTask,
+    CheckTarget,
+    Write(u64),
+}
+
+// Rule — Check the fence log before the target and the entire payload before advancing revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_write_result(evidence, step),
+))]
+pub fn turn_bind_write(evidence: BindEvidence<'_>) -> BindWrite {
+    match evidence {
+        BindEvidence::Header {
+            last, generation, operation, fenced_at, appended_at, active, first_log,
+        } => {
+            let Some(next) = last.checked_add(1) else {
+                return BindWrite::Corrupt;
+            };
+            if operation.sequence != next {
+                return BindWrite::Conflict;
+            }
+            if operation.generation != generation {
+                return BindWrite::WrongGeneration;
+            }
+            if !operation.dispatch_fenced || fenced_at != appended_at
+                || active != Some(operation.turn) || !first_log
+            {
+                return BindWrite::Conflict;
+            }
+            BindWrite::CheckTask
+        }
+        BindEvidence::Task { matches } => {
+            if matches {
+                BindWrite::CheckTarget
+            } else {
+                BindWrite::Conflict
+            }
+        }
+        BindEvidence::Payload { intent, text, metadata, revision } => {
+            if !intent || !text || !metadata {
+                return BindWrite::Conflict;
+            }
+            match revision.checked_add(1) {
+                Some(next) => BindWrite::Write(next),
+                None => BindWrite::Corrupt,
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DriveObservation<A> {
+    Start { remaining: u128 },
+    Poll { renewal_ended: bool, completed: Option<A> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriveStep<A> {
+    Abort,
+    Execute,
+    Retry,
+    Settle(A),
+}
+
+// Rule — An exhausted lease prevents execution. A finished renewal wins even against a ready attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_drive_result(observed, step),
+))]
+pub fn turn_drive<A: Copy>(observed: DriveObservation<A>) -> DriveStep<A> {
+    match observed {
+        DriveObservation::Start { remaining } => {
+            if remaining == 0 {
+                DriveStep::Abort
+            } else {
+                DriveStep::Execute
+            }
+        }
+        DriveObservation::Poll { renewal_ended, completed } => {
+            if renewal_ended {
+                return DriveStep::Retry;
+            }
+            match completed {
+                Some(attempt) => DriveStep::Settle(attempt),
+                None => DriveStep::Retry,
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindInput {
+    Message {
+        ready: bool,
+        has_turn: bool,
+        undelivered: bool,
+        first_permits: Option<bool>,
+        targeted: bool,
+        sequence: u64,
+        turn: u64,
+        after: Option<u64>,
+        latest: Option<u64>,
+        second_log: Option<bool>,
+        metadata: bool,
+    },
+    Answer { resolved: bool },
+    Text { converted: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindInputStep {
+    Conflict,
+    Corrupt,
+    NotAdmissible,
+    Message,
+    MessageWithMetadata,
+    CheckFirst,
+    CheckSecond,
+    Answer,
+    Text,
+}
+
+// Rule — A new message must start the next turn. An answer needs its own resolution log.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_input_result(input, step),
+))]
+pub fn turn_bind_input(input: BindInput) -> BindInputStep {
+    match input {
+        BindInput::Message {
+            ready, has_turn, undelivered, first_permits, targeted, sequence, turn,
+            after, latest, second_log, metadata,
+        } => {
+            if !ready || has_turn || undelivered {
+                return BindInputStep::Conflict;
+            }
+            let Some(first) = first_permits else {
+                return BindInputStep::CheckFirst;
+            };
+            if !first || targeted {
+                return BindInputStep::Conflict;
+            }
+            let Some(next) = sequence.checked_add(1) else {
+                return BindInputStep::Corrupt;
+            };
+            if next != turn || (after.is_some() && after != latest) {
+                return BindInputStep::Conflict;
+            }
+            let Some(log) = second_log else {
+                return BindInputStep::CheckSecond;
+            };
+            if !log {
+                return BindInputStep::Conflict;
+            }
+            if metadata {
+                BindInputStep::MessageWithMetadata
+            } else {
+                BindInputStep::Message
+            }
+        }
+        BindInput::Answer { resolved } => {
+            if resolved {
+                BindInputStep::Answer
+            } else {
+                BindInputStep::Conflict
+            }
+        }
+        BindInput::Text { converted } => {
+            if converted {
+                BindInputStep::Text
+            } else {
+                BindInputStep::NotAdmissible
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryWork {
+    Lane { live: Option<bool> },
+    Mutation { same_lease: bool },
+    Release { revision: u64 },
+    Refuse { startup: bool },
+    Readback { dispatched: bool, terminal: bool },
+    RetryAuthority { deferred: bool },
+    Evidence { changed: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryWorkStep {
+    Skip,
+    Scan,
+    Corrupt,
+    Update,
+    Release(u64),
+    Stale,
+    Refuse,
+    Return,
+    Fold,
+    VerifyRetry,
+    Apply,
+    Publish,
+}
+
+// Rule — Fold only bound nonterminal work. Publish changes only under the observed custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_memory_work_result(work, step),
+))]
+pub fn turn_memory_work(work: MemoryWork) -> MemoryWorkStep {
+    match work {
+        MemoryWork::Lane { live } => {
+            if live == Some(false) {
+                MemoryWorkStep::Scan
+            } else {
+                MemoryWorkStep::Skip
+            }
+        }
+        MemoryWork::Mutation { same_lease } => {
+            if same_lease {
+                MemoryWorkStep::Update
+            } else {
+                MemoryWorkStep::Corrupt
+            }
+        }
+        MemoryWork::Release { revision } => match revision.checked_add(1) {
+            Some(next) => MemoryWorkStep::Release(next),
+            None => MemoryWorkStep::Corrupt,
+        },
+        MemoryWork::Refuse { startup } => {
+            if startup {
+                MemoryWorkStep::Stale
+            } else {
+                MemoryWorkStep::Refuse
+            }
+        }
+        MemoryWork::Readback { dispatched, terminal } => {
+            if !dispatched || terminal {
+                MemoryWorkStep::Return
+            } else {
+                MemoryWorkStep::Fold
+            }
+        }
+        MemoryWork::RetryAuthority { deferred } => {
+            if deferred {
+                MemoryWorkStep::VerifyRetry
+            } else {
+                MemoryWorkStep::Apply
+            }
+        }
+        MemoryWork::Evidence { changed } => {
+            if changed {
+                MemoryWorkStep::Publish
+            } else {
+                MemoryWorkStep::Return
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RefusalFacts {
+    Claimed { queued: bool, dispatched: bool },
+    Unclaimed {
+        valid_clock: bool,
+        expected: u64,
+        revision: u64,
+        queued: bool,
+        dispatched: bool,
+        live: bool,
+    },
+    Record {
+        timeout: bool,
+        expired: bool,
+        revision: u64,
+        precise: bool,
+        legacy_differs: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalStep {
+    Conflict,
+    Invalid,
+    Stale,
+    Corrupt,
+    Record,
+    Write { revision: u64, precise: bool, warn: bool },
+}
+
+// Rule — Refuse only unbound work, preserving revision, expiry and the durable failure code.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_refusal_result(facts, step),
+))]
+pub fn turn_refusal(facts: RefusalFacts) -> RefusalStep {
+    match facts {
+        RefusalFacts::Claimed { queued, dispatched } => {
+            if dispatched || !queued {
+                return RefusalStep::Conflict;
+            }
+        }
+        RefusalFacts::Unclaimed {
+            valid_clock, expected, revision, queued, dispatched, live,
+        } => {
+            if !valid_clock {
+                return RefusalStep::Invalid;
+            }
+            if expected != revision || !queued || dispatched || live {
+                return RefusalStep::Stale;
+            }
+        }
+        RefusalFacts::Record { timeout, expired, revision, precise, legacy_differs } => {
+            if timeout && !expired {
+                return RefusalStep::Invalid;
+            }
+            let Some(next) = revision.checked_add(1) else {
+                return RefusalStep::Corrupt;
+            };
+            return RefusalStep::Write { revision: next, precise, warn: legacy_differs };
+        }
+    }
+    RefusalStep::Record
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FoldEvidence<'a> {
+    Snapshot {
+        agent: &'a str,
+        claimed_agent: &'a str,
+        last: u64,
+        cursor: u64,
+        fence_seen: bool,
+        turn_seen: bool,
+        same_dispatch: bool,
+        previous: Option<u64>,
+        closed_approval: bool,
+        live: bool,
+        generation: Option<u64>,
+        dispatched_generation: u64,
+        terminal: bool,
+        message: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Approval {
+        bound: bool,
+        command: &'a str,
+        dispatched_command: &'a str,
+        operation: u64,
+        dispatched_operation: u64,
+        waiting: bool,
+    },
+    Release { terminal: bool, delivered: bool, same_claim: bool },
+    Publish { unchanged: bool, revision: u64 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoldStep {
+    Corrupt,
+    RuntimeLost,
+    CheckApproval,
+    Waiting,
+    Continue,
+    Retain,
+    ClearCommand,
+    ClearBoth,
+    Unchanged,
+    Write(u64),
+}
+
+// Rule — Fold only exact dispatch evidence and clear the lane only for its own claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_evidence_result(facts, step),
+))]
+pub fn turn_evidence(facts: FoldEvidence<'_>) -> FoldStep {
+    match facts {
+        FoldEvidence::Snapshot {
+            agent, claimed_agent, last, cursor, fence_seen, turn_seen, same_dispatch, previous,
+            closed_approval, live, generation, dispatched_generation, terminal, message, active, turn,
+        } => {
+            if agent != claimed_agent || last != cursor || !fence_seen || !turn_seen || !same_dispatch {
+                return FoldStep::Corrupt;
+            }
+            if let Some(prior) = previous {
+                if prior > cursor {
+                    return FoldStep::Corrupt;
+                }
+            }
+            let lost = !live || generation != Some(dispatched_generation);
+            if closed_approval && !lost {
+                return FoldStep::Corrupt;
+            }
+            if !terminal && lost {
+                return FoldStep::RuntimeLost;
+            }
+            if !terminal && message {
+                if active != Some(turn) {
+                    return FoldStep::Corrupt;
+                }
+                return FoldStep::CheckApproval;
+            }
+            FoldStep::Continue
+        }
+        FoldEvidence::Approval {
+            bound, command, dispatched_command, operation, dispatched_operation, waiting,
+        } => {
+            if bound && command == dispatched_command && operation == dispatched_operation && waiting {
+                FoldStep::Waiting
+            } else {
+                FoldStep::Continue
+            }
+        }
+        FoldEvidence::Release { terminal, delivered, same_claim } => {
+            if !terminal && !delivered {
+                return FoldStep::Retain;
+            }
+            if same_claim {
+                FoldStep::ClearBoth
+            } else {
+                FoldStep::ClearCommand
+            }
+        }
+        FoldEvidence::Publish { unchanged, revision } => {
+            if unchanged {
+                return FoldStep::Unchanged;
+            }
+            match revision.checked_add(1) {
+                Some(next) => FoldStep::Write(next),
+                None => FoldStep::Corrupt,
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LedgerDelivery {
+    DispatchFenced,
+    WriteConfirmed,
+    ExecutionObserved,
+    PreWriteFailed,
+    RecoveryRequired,
+    RuntimeLost,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryStep {
+    Corrupt,
+    Complete,
+    Wait,
+    Resume,
+    PreWriteFailure,
+    RuntimeLost,
+    Keep,
+}
+
+// Rule — Keep the delivery transition and its effect on the command outcome together.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_delivery_result(previous, next, message, trigger, terminal, pending, step),
+))]
+pub fn turn_delivery(
+    previous: LedgerDelivery,
+    next: LedgerDelivery,
+    message: bool,
+    trigger: bool,
+    terminal: bool,
+    pending: bool,
+) -> DeliveryStep {
+    use LedgerDelivery::*;
+    if previous != next && !matches!(
+        (previous, next),
+        (DispatchFenced, WriteConfirmed | ExecutionObserved | PreWriteFailed | RecoveryRequired | RuntimeLost)
+            | (RecoveryRequired, WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost)
+            | (WriteConfirmed, ExecutionObserved)
+    ) {
+        return DeliveryStep::Corrupt;
+    }
+    match next {
+        WriteConfirmed | ExecutionObserved if !message => DeliveryStep::Complete,
+        RecoveryRequired if trigger && !terminal => DeliveryStep::Wait,
+        WriteConfirmed | ExecutionObserved if trigger && !terminal && !pending => DeliveryStep::Resume,
+        PreWriteFailed => DeliveryStep::PreWriteFailure,
+        RuntimeLost => DeliveryStep::RuntimeLost,
+        _ => DeliveryStep::Keep,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishStep {
+    Keep,
+    Corrupt,
+    RetainFailure,
+    Apply,
+}
+
+// Rule — Runtime loss takes precedence over interruption in either observation order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_finish_result(terminal, same, retained_loss_then_cancel, cancelled_then_loss, has_failure, step),
+))]
+pub fn turn_finish(
+    terminal: bool,
+    same: bool,
+    retained_loss_then_cancel: bool,
+    cancelled_then_loss: bool,
+    has_failure: bool,
+) -> FinishStep {
+    if retained_loss_then_cancel {
+        return FinishStep::Keep;
+    }
+    if terminal && !same && !cancelled_then_loss {
+        return FinishStep::Corrupt;
+    }
+    if has_failure {
+        FinishStep::RetainFailure
+    } else {
+        FinishStep::Apply
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnLease<'a> {
+    pub claim: TurnClaim<'a>,
+    pub expires_at: &'a str,
+}
+
+// Rule — A lane and its command must carry the same claim and the same retained deadline bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_lease_result(lane, command, equal),
+))]
+pub fn turn_lease_matches(lane: Option<TurnLease<'_>>, command: Option<TurnLease<'_>>) -> bool {
+    match (lane, command) {
+        (None, None) => true,
+        (Some(lane), Some(command)) => {
+            lane.claim.agent == command.claim.agent
+                && lane.claim.command == command.claim.command
+                && lane.claim.holder == command.claim.holder
+                && lane.claim.fence == command.claim.fence
+                && lane.expires_at == command.expires_at
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindLog<'a> {
+    Fence {
+        sequence: u64,
+        expected: u64,
+        kind: &'a str,
+        expected_kind: &'a str,
+        fenced: bool,
+    },
+    Start {
+        turn: u64,
+        expected: u64,
+        model: Option<&'a str>,
+        expected_model: &'a str,
+        origin: Option<&'a str>,
+        expected_origin: &'a str,
+    },
+    Answer {
+        approval: &'a str,
+        expected: &'a str,
+        decision: &'a str,
+        expected_decision: &'a str,
+    },
+}
+
+// Rule — Verify the exact operation, turn origin or approval recorded in the proposed log.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_log_result(log, equal),
+))]
+pub fn turn_log_matches(log: BindLog<'_>) -> bool {
+    match log {
+        BindLog::Fence { sequence, expected, kind, expected_kind, fenced } =>
+            sequence == expected && kind == expected_kind && fenced,
+        BindLog::Start { turn, expected, model, expected_model, origin, expected_origin } =>
+            turn == expected && model == Some(expected_model) && origin == Some(expected_origin),
+        BindLog::Answer { approval, expected, decision, expected_decision } =>
+            approval == expected && decision == expected_decision,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IntentFields<'a> {
+    pub kind: &'a str,
+    pub value: Option<&'a str>,
+    pub decision: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MetadataFields<'a> {
+    pub turn: u64,
+    pub items: &'a [(&'a str, &'a str)],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindPayload<'a> {
+    Intent { expected: IntentFields<'a>, observed: IntentFields<'a> },
+    Text { expected: Option<&'a str>, observed: &'a [&'a str] },
+    Metadata { expected: Option<MetadataFields<'a>>, observed: &'a [MetadataFields<'a>] },
+}
+
+// Rule — Compare the exact command intent, ordered text and metadata at the recorded turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_payload_result(payload, equal),
+))]
+pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
+    match payload {
+        BindPayload::Intent { expected, observed } => {
+            expected.kind == observed.kind && expected.value == observed.value
+                && expected.decision == observed.decision
+        }
+        BindPayload::Text { expected, observed } => match expected {
+            None => observed.is_empty(),
+            Some(text) => observed.len() == 1 && observed[0] == text,
+        },
+        BindPayload::Metadata { expected, observed } => {
+            let Some(wanted) = expected else {
+                return observed.is_empty();
+            };
+            if observed.len() != 1 {
+                return false;
+            }
+            let actual = observed[0];
+            if wanted.turn != actual.turn || wanted.items.len() != actual.items.len() {
+                return false;
+            }
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    index <= wanted.items.len(),
+                    wanted.turn == actual.turn,
+                    wanted.items.len() == actual.items.len(),
+                    forall |i: int| 0 <= i < index ==> #[trigger] turn_metadata_at(wanted, actual, i),
+                decreases wanted.items.len() - index,
+            ))]
+            while index < wanted.items.len() {
+                let left = wanted.items[index];
+                let right = actual.items[index];
+                if left.0 != right.0 || left.1 != right.1 {
+                    return false;
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(turn_metadata_at(wanted, actual, index as int)); }
+                index += 1;
+            }
+            true
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DispatchStamp<'a> {
+    pub sequence: u64,
+    pub turn: u64,
+    pub generation: u64,
+    pub fenced_at: &'a str,
+    pub delivery: LedgerDelivery,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct EvidenceKey<'a> {
+    pub claim: TurnClaim<'a>,
+    pub dispatch: Option<DispatchStamp<'a>>,
+}
+
+// Rule — Match the entire retained claim and, when published, the exact dispatch evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    ensures turn_evidence_key_result(expected, observed, equal),
+))]
+pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey<'_>>) -> bool {
+    let Some(current) = observed else {
+        return false;
+    };
+    if current.claim.agent != expected.claim.agent
+        || current.claim.command != expected.claim.command
+        || current.claim.holder != expected.claim.holder
+        || current.claim.fence != expected.claim.fence
+    {
+        return false;
+    }
+    match (expected.dispatch, current.dispatch) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.sequence == right.sequence && left.turn == right.turn
+            && left.generation == right.generation && left.fenced_at == right.fenced_at
+            && left.delivery == right.delivery,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum LogObservation<'a> {
+    Entry {
+        sealed: bool,
+        agent: &'a str,
+        expected: &'a str,
+        cursor: u64,
+        sequence: u64,
+        valid_clock: bool,
+    },
+    Start {
+        sequence: u64,
+        turn: u64,
+        expected: u64,
+        message: bool,
+        origin: Option<&'a str>,
+        expected_origin: &'a str,
+    },
+    Fence {
+        sequence: u64,
+        expected: u64,
+        at: &'a str,
+        fenced_at: &'a str,
+        exact_log: bool,
+        message: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Delivery {
+        sequence: u64,
+        expected: u64,
+        kind: &'a str,
+        expected_kind: &'a str,
+        state: LedgerDelivery,
+    },
+    End {
+        turn: u64,
+        expected: u64,
+        active: Option<u64>,
+        message: bool,
+        interrupt: bool,
+        interrupted: bool,
+        failed: bool,
+        delivery: LedgerDelivery,
+    },
+    Approval {
+        message: bool,
+        terminal: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Deferred {
+        source: bool,
+        prewrite: bool,
+        prior: Option<(u64, &'a str)>,
+        sequence: u64,
+        at: &'a str,
+        expected: Option<&'a str>,
+        detail: &'a str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogStep {
+    Corrupt,
+    BadOrigin,
+    Ignore,
+    Advance,
+    Start,
+    StartExpected,
+    Fence,
+    ApplyDelivery,
+    KeepAmbiguity,
+    PreWrite,
+    Complete,
+    Cancel,
+    Fail,
+    Missed,
+    Approval,
+    Deferred,
+}
+
+// Rule — Admit only ordered evidence and preserve the exact terminal and ambiguous write paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_log_observation_result(event, step),
+))]
+pub fn turn_log_observation(event: LogObservation<'_>) -> LogStep {
+    match event {
+        LogObservation::Entry { sealed, agent, expected, cursor, sequence, valid_clock } => {
+            if sealed || agent != expected || cursor.checked_add(1) != Some(sequence) || !valid_clock {
+                return LogStep::Corrupt;
+            }
+            LogStep::Advance
+        }
+        LogObservation::Start { sequence, turn, expected, message, origin, expected_origin } => {
+            if turn != sequence {
+                return LogStep::Corrupt;
+            }
+            if turn != expected {
+                return LogStep::Start;
+            }
+            if message && origin != Some(expected_origin) {
+                return LogStep::BadOrigin;
+            }
+            LogStep::StartExpected
+        }
+        LogObservation::Fence { sequence, expected, at, fenced_at, exact_log, message, active, turn } => {
+            if sequence != expected {
+                return LogStep::Ignore;
+            }
+            if at != fenced_at || !exact_log || (!message && active != Some(turn)) {
+                return LogStep::Corrupt;
+            }
+            LogStep::Fence
+        }
+        LogObservation::Delivery { sequence, expected, kind, expected_kind, state } => {
+            if sequence != expected {
+                return LogStep::Ignore;
+            }
+            if kind != expected_kind {
+                return LogStep::Corrupt;
+            }
+            match state {
+                LedgerDelivery::RecoveryRequired => LogStep::KeepAmbiguity,
+                LedgerDelivery::PreWriteFailed => LogStep::PreWrite,
+                _ => LogStep::ApplyDelivery,
+            }
+        }
+        LogObservation::End {
+            turn, expected, active, message, interrupt, interrupted, failed, delivery,
+        } => {
+            if turn != expected {
+                return LogStep::Ignore;
+            }
+            if message {
+                if interrupted {
+                    return LogStep::Cancel;
+                }
+                if failed {
+                    return LogStep::Fail;
+                }
+                return LogStep::Complete;
+            }
+            if !interrupted && interrupt && active == Some(turn)
+                && matches!(delivery, LedgerDelivery::WriteConfirmed
+                    | LedgerDelivery::DispatchFenced | LedgerDelivery::RecoveryRequired)
+            {
+                return LogStep::Missed;
+            }
+            LogStep::Ignore
+        }
+        LogObservation::Approval { message, terminal, active, turn } => {
+            if message && !terminal && active == Some(turn) {
+                LogStep::Approval
+            } else {
+                LogStep::Ignore
+            }
+        }
+        LogObservation::Deferred { source, prewrite, prior, sequence, at, expected, detail } => {
+            if source && prewrite && expected == Some(detail) {
+                if let Some((last, recorded)) = prior {
+                    if last.checked_add(1) == Some(sequence) && recorded == at {
+                        return LogStep::Deferred;
+                    }
+                }
+            }
+            LogStep::Ignore
+        }
+    }
+}

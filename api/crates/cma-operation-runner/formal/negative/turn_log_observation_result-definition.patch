@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -582,3 +582,3 @@
+             let valid = !sealed && valid_clock && agent@ == expected@ && sequence as int == cursor as int + 1;
+-            (step is Advance && valid) || (step is Corrupt && !valid)
++            step is Advance || (step is Corrupt && !valid)
+         }

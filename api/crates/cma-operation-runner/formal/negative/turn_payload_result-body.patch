@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -1634,3 +1634,3 @@
+             expected.kind == observed.kind && expected.value == observed.value
+-                && expected.decision == observed.decision
++                && expected.decision != observed.decision
+         }
