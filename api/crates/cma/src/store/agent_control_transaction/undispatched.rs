@@ -98,7 +98,7 @@ pub(super) fn journal_observations(
     (markers, arrays)
 }
 
-pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
+pub(in crate::store) fn qualifies(snapshot: &ControlSnapshot) -> bool {
     use cma_operation_runner::fenced_timeout::stop_local_rules::{local_stop, LocalStop};
 
     let agent = &snapshot.agent;

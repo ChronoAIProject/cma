@@ -3,7 +3,6 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, QuiescenceProof, RollbackConfirmation,
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use cma_operation_runner::fenced_timeout::RollbackObservation;
 use cma_core_store::startup_open;
 pub(crate) use cma_core_store::startup_open::{
     record_skills, startup_command_operation, startup_open_provenance, StartupSkillFailure,
