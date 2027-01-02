@@ -4531,3 +4531,57 @@ items = [
     "fenced_timeout::delete_agent_rules::delete_receiver_action",
     "fenced_timeout::delete_agent_rules::delete_receiver_budget_ms",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained Revive Home and compose the two original runtime requests in order."
+items = [
+    "fenced_timeout::revive_home_requests",
+    "fenced_timeout::revive_home_requests::ReviveHomeRequests",
+    "fenced_timeout::revive_home_requests::ReviveHomeRequests::binding",
+    "fenced_timeout::revive_home_requests::ReviveHomeRequests::home",
+    "fenced_timeout::revive_home_requests::ReviveHomeRequests::previous",
+    "fenced_timeout::revive_home_requests::ReviveHomeRequests::successor",
+    "fenced_timeout::revive_home_requests::prepare_revive_home_requests",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve the exact retained Revive credential material and require funding before the Home observation."
+items = [
+    "fenced_timeout::revive_execution_credentials",
+    "fenced_timeout::revive_execution_credentials::RevivePreparationFailure",
+    "fenced_timeout::revive_execution_credentials::RevivePreparationFailure::Retry",
+    "fenced_timeout::revive_execution_credentials::RevivePreparationFailure::Fatal",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Issued",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Issued::generation",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Issued::material",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Retained",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Retained::authority",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Retained::material",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialRead::Refused",
+    "fenced_timeout::revive_execution_credentials::ReviveExecutionCredential",
+    "fenced_timeout::revive_execution_credentials::ReviveExecutionCredential::material",
+    "fenced_timeout::revive_execution_credentials::ReviveExecutionCredential::renewed",
+    "fenced_timeout::revive_execution_credentials::qualify_revive_execution_credentials",
+    "fenced_timeout::revive_execution_credentials::revive_funded_home",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialCustody",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialCustody::sandbox",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialCustody::owner",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialCustody::source",
+    "fenced_timeout::revive_execution_credentials::ReviveMaterialCustody::authority",
+    "fenced_timeout::revive_execution_credentials::revive_material_custody",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compose the complete Active Revive parent, Agents and ordered publication events."
+items = [
+    "fenced_timeout::revive_active_plan",
+    "fenced_timeout::revive_active_plan::ReviveActivePlan",
+    "fenced_timeout::revive_active_plan::ReviveActivePlan::parent",
+    "fenced_timeout::revive_active_plan::ReviveActivePlan::agents",
+    "fenced_timeout::revive_active_plan::ReviveActivePlan::events",
+    "fenced_timeout::revive_active_plan::prepare_revive_active_plan",
+]

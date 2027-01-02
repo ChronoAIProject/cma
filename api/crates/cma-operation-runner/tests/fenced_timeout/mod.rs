@@ -455,3 +455,7 @@ mod restart_rollback;
 mod retained_revive;
 
 mod restart_credit;
+
+mod revive_home_requests;
+mod revive_execution_credentials;
+mod revive_active_plan;

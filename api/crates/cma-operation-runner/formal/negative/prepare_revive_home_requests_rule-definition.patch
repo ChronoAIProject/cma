@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_home_requests_spec.rs
++++ b/src/fenced_timeout/revive_home_requests_spec.rs
+@@ -63,4 +63,3 @@
+                             && plan.binding == *binding && plan.home == *home
+-                            && plan.previous == previous
+-                            && advance.ensures(((previous, generation),), (plan.previous, plan.successor)),
++                            && plan.previous == previous,
+                     },

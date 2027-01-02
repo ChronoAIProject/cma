@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_home_requests.rs
++++ b/src/fenced_timeout/revive_home_requests.rs
+@@ -31,3 +31,3 @@
+     let (previous, successor) = advance((previous, generation));
+-    Ok(ReviveHomeRequests { binding, home, previous, successor })
++    Ok(ReviveHomeRequests { binding, home, previous: successor, successor: previous })
+ }

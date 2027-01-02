@@ -817,3 +817,7 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+mod revive_home_client;
+mod revive_execution_credentials_client;
+mod revive_active_plan_client;

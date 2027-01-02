@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_execution_credentials.rs
++++ b/src/fenced_timeout/revive_execution_credentials.rs
+@@ -103,3 +103,3 @@
+         && connection_valid(())
+-        && authority_eq((actual.authority, expected.authority))
++        && !authority_eq((actual.authority, expected.authority))
+ }
