@@ -1,6 +1,6 @@
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     claim_guard_matches, initial_home_read, next_recovery_admission_generation,
-    recover_guarded_pool, recovery_agent_generations, select_home_record,
+    readable_home_record, recover_guarded_pool, recovery_agent_generations, select_home_record,
     ClaimGuardIdentity, HomeRecord, RecoveryAgentConflict, RecoveryOperation, RecoveryPhase,
 };
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
@@ -108,6 +108,16 @@ verus! {
             && (&guard_only matches HomeRecord::Guard(row) && **row == 29)
             && (empty is Missing);
         assert(literal); // checks home_record_rule with executing_home_recovery_client::linked_home_record in executing_home_recovery::retained_detached_record_wins_before_any_pool_decode
+    }
+
+    pub fn linked_readable_home_record() {
+        let both = readable_home_record(StoredValue::Present(&17u64), StoredValue::Malformed);
+        let guard = readable_home_record(StoredValue::Absent, StoredValue::Present(&29u64));
+        let missing = readable_home_record::<u64>(StoredValue::Absent, StoredValue::Absent);
+        let detached = readable_home_record(StoredValue::Malformed, StoredValue::Present(&29u64));
+        let unread = readable_home_record::<u64>(StoredValue::Absent, StoredValue::Malformed);
+        let ghost found = (&both matches Ok(HomeRecord::Detached(row)) && **row == 17) && (&guard matches Ok(HomeRecord::Guard(row)) && **row == 29);
+        assert(found && (&missing matches Ok(HomeRecord::Missing)) && detached is Err && unread is Err); // checks readable_home_record_rule with executing_home_recovery_client::linked_readable_home_record in executing_home_recovery::a_home_record_that_cannot_be_read_is_corrupt
     }
 
     pub fn linked_guarded_pool(qualified: bool, pool: u64) {

@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
-@@ -20,3 +20,3 @@
+@@ -19,5 +19,5 @@
+         required: bool, generation: Option<u64>, opened: u64, retired: u64, published: bool,
      ) -> bool {
 -        published <==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))
 +        published ==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))
      }
+ 

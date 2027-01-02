@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -68,3 +68,3 @@
+@@ -83,5 +83,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guarded_pool_rule(qualified, pool, result)))]
  pub fn recover_guarded_pool<T>(qualified: bool, pool: T) -> Option<T> {
 -    if qualified {
 +    if !qualified {
          Some(pool)
+     } else {

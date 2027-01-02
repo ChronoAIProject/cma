@@ -76,7 +76,7 @@ pub struct InspectionMarker<'a> {
     pub parked_operation: Option<&'a str>,
     pub fence: Option<i64>,
     pub parked_fence: Option<i64>,
-    pub confirmed: bool,
+    pub confirmed: Option<bool>,
 }
 
 // Rule — An unconfirmed inspection holds the exact numbered operation that it was parked for.
@@ -90,7 +90,7 @@ pub fn inspection_is_held(marker: InspectionMarker<'_>) -> bool {
         (Some(fence), Some(parked)) => fence == parked,
         _ => false,
     };
-    same_operation && same_fence && !marker.confirmed
+    same_operation && same_fence && !matches!(marker.confirmed, Some(true))
 }
 
 /// How the attempts of a claim ended, and the Agent that they were for.

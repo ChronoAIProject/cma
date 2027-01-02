@@ -1,7 +1,9 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -13,3 +13,3 @@
+@@ -12,5 +12,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures claim_revision_rule(observed, claimed, next)))]
  pub fn claim_is_next(observed: u64, claimed: u64) -> bool {
 -    observed < u64::MAX && claimed == observed + 1
 +    observed < u64::MAX && claimed > observed
  }
+ 

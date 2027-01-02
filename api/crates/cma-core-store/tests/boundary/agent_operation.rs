@@ -1,9 +1,15 @@
-use cma_core_store::sandbox_storage::agent_operation::rules::{
-    agent_work_pending, child_admission, fence_only_envelope, first_child_fence,
-    revive_admission_time, settled_child_lease, stored_operation_fence, ChildAdmission,
-    ObservedLease,
+use cma_core_store::sandbox_storage::agent_operation::{
+    hydrate,
+    rules::{
+        agent_work_pending, child_admission, fence_only_envelope, first_child_fence, known_fence,
+        revive_admission_time, settled_child_lease, stored_operation_fence, ChildAdmission,
+        ObservedLease,
+    },
 };
+use cma_core_store::stored_value::StoredValue;
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::bson::{doc, Bson, Document};
 
 const REVIVE: ObservedLease<'static> = ObservedLease {
     operation: "revive",
@@ -129,5 +135,52 @@ fn changing_agents_and_skills_with_an_origin_have_work() {
         AgentStatus::Deleted,
     ] {
         assert!(!agent_work_pending(status, true));
+    }
+}
+
+#[test]
+fn a_settled_operation_that_cannot_be_read_restores_nothing() {
+    for (stored, fence) in [
+        (StoredValue::Present(4), StoredValue::Present(4)),
+        (StoredValue::Present(0), StoredValue::Malformed),
+        (StoredValue::Present(-3), StoredValue::Malformed),
+        (StoredValue::Absent, StoredValue::Absent),
+        (StoredValue::Malformed, StoredValue::Malformed),
+    ] {
+        assert_eq!(known_fence(stored), fence);
+    }
+    let lease = || {
+        doc! {
+            "op_id": "start-1", "op_kind": "start_agent", "op_fence": 5_i64,
+            "owner_member": "member-a", "lease_until_ms": 100_i64, "deadline_at_ms": 200_i64,
+            "phase": "executing",
+        }
+    };
+    let restored = |row: &Document| {
+        let mut agent = super::retained_decisions::agent();
+        hydrate(row, &mut agent).map(|()| agent.operation_lease().is_some())
+    };
+    let settled =
+        |settled: Bson| restored(&doc! {"op_lease": lease(), "agent_settled_operation": settled});
+    assert_eq!(restored(&doc! {"op_lease": lease()}), Ok(true));
+    for (stored, live) in [
+        (doc! {"operation_id": "start-1", "op_fence": 5_i64}, false),
+        (doc! {"operation_id": "start-1", "op_fence": 5_i32}, false),
+        (doc! {"operation_id": "start-1", "op_fence": 4_i64}, true),
+        (doc! {"operation_id": "start-0", "op_fence": 5_i64}, true),
+        (doc! {"operation_id": "start-1"}, true),
+        (doc! {"op_fence": 5_i64}, true),
+    ] {
+        assert_eq!(settled(stored.clone().into()), Ok(live), "{stored}");
+    }
+    let corrupt = || SandboxStoreError::Corrupt("invalid settled Agent operation".into());
+    for stored in [
+        Bson::Null,
+        "start-1".into(),
+        doc! {"operation_id": 7_i64, "op_fence": 5_i64}.into(),
+        doc! {"operation_id": "start-1", "op_fence": "5"}.into(),
+        doc! {"operation_id": "start-1", "op_fence": 0_i64}.into(),
+    ] {
+        assert_eq!(settled(stored.clone()), Err(corrupt()), "{stored}");
     }
 }

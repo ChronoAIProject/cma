@@ -3,11 +3,12 @@ use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson::{Bson, Document};
 
+use crate::stored_value::{document, integer, readable, text, StoredNull, StoredValue};
+
 pub mod rules;
 use rules::{
-    agent_work_pending, child_admission, fence_only_envelope, first_child_fence,
-    revive_admission_time, settled_child_lease, stored_operation_fence, ChildAdmission,
-    ObservedLease,
+    agent_work_pending, child_admission, fence_only_envelope, first_child_fence, known_fence,
+    revive_admission_time, settled_child_lease, ChildAdmission, ObservedLease,
 };
 
 // formal: no decision — Borrow the four stored fields that identify one lease.
@@ -59,7 +60,7 @@ pub fn revive_child_lease(
     Ok(child)
 }
 
-// formal: core — Restore the fence of the row, and its lease unless that operation has settled. | sandbox_storage::agent_operation::rules::settled_child_lease
+// formal: core — Restore the fence of the row, and its lease unless that operation has settled. | BSON Document | A missing field is absent, a field that cannot be read is corrupt. Also decided by stored_value::rules::readable. | sandbox_storage::agent_operation::rules::settled_child_lease
 pub fn hydrate(row: &Document, agent: &mut Agent) -> Result<(), SandboxStoreError> {
     let Some(value) = row.get("op_lease").filter(|value| **value != Bson::Null) else {
         return Ok(());
@@ -67,8 +68,8 @@ pub fn hydrate(row: &Document, agent: &mut Agent) -> Result<(), SandboxStoreErro
     let envelope = value
         .as_document()
         .ok_or_else(|| SandboxStoreError::Corrupt("invalid Agent operation lease".into()))?;
-    let fence = operation_fence(envelope)
-        .ok_or_else(|| SandboxStoreError::Corrupt("invalid Agent operation fence".into()))?;
+    let invalid = || SandboxStoreError::Corrupt("invalid Agent operation fence".into());
+    let fence = readable(operation_fence(Some(envelope)), invalid())?.ok_or_else(invalid)?;
     agent.hydrate_operation_fence(fence);
     // Settled writers retain the last allocated fence in the envelope.
     if fence_only_envelope(envelope.len()) {
@@ -76,29 +77,23 @@ pub fn hydrate(row: &Document, agent: &mut Agent) -> Result<(), SandboxStoreErro
     }
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(envelope.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let settled = row
-        .get_document("agent_settled_operation")
-        .is_ok_and(|settled| {
-            settled_child_lease(
-                settled.get_str("operation_id").ok(),
-                operation_fence(settled),
-                &lease.op_id,
-                fence,
-            )
-        });
-    if !settled {
+    // A settled operation that cannot be read must not bring its lease back.
+    let invalid = || SandboxStoreError::Corrupt("invalid settled Agent operation".into());
+    let settled = row.get("agent_settled_operation");
+    let settled = readable(document(settled, StoredNull::IsMalformed), invalid())?;
+    let operation = settled.and_then(|settled| settled.get("operation_id"));
+    let operation = readable(text(operation, StoredNull::IsMalformed), invalid())?;
+    let settled_fence = readable(operation_fence(settled), invalid())?;
+    if !settled_child_lease(operation, settled_fence, &lease.op_id, fence) {
         agent.hydrate_operation_lease(Some(lease));
     }
     Ok(())
 }
 
-// formal: core — Read a positive fence from either stored integer width. | sandbox_storage::agent_operation::rules::stored_operation_fence
-fn operation_fence(document: &Document) -> Option<u64> {
-    let value = document
-        .get_i64("op_fence")
-        .or_else(|_| document.get_i32("op_fence").map(i64::from))
-        .ok();
-    stored_operation_fence(value)
+// formal: core — Read a positive fence from either stored integer width. | sandbox_storage::agent_operation::rules::known_fence
+fn operation_fence(operation: Option<&Document>) -> StoredValue<u64> {
+    let stored = operation.and_then(|operation| operation.get("op_fence"));
+    known_fence(integer(stored, StoredNull::IsMalformed))
 }
 
 // formal: core — Keep the Agent on the work index while its status or its Skill has work. | sandbox_storage::agent_operation::rules::agent_work_pending

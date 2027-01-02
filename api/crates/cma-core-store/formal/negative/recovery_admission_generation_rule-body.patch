@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -78,3 +78,3 @@
+@@ -93,5 +93,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures recovery_admission_generation_rule(high_water, next)))]
  pub fn next_recovery_admission_generation(high_water: u64) -> Option<u64> {
 -    high_water.checked_add(1)
 +    high_water.checked_add(2)
  }
+ 

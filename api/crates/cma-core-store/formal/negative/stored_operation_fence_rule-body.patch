@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/agent_operation/rules.rs
 +++ b/src/sandbox_storage/agent_operation/rules.rs
-@@ -88,3 +88,3 @@
+@@ -88,5 +88,5 @@
+ pub fn stored_operation_fence(stored: Option<i64>) -> Option<u64> {
      match stored {
 -        Some(value) if value > 0 => Some(value as u64),
 +        Some(value) if value >= 0 => Some(value as u64),
          _ => None,
+     }

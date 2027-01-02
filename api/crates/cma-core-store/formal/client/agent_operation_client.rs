@@ -1,4 +1,5 @@
 use cma_core_store::sandbox_storage::agent_operation::rules::*;
+use cma_core_store::stored_value::rules::StoredValue;
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus, OpExecPhase};
 use vstd::prelude::*;
 
@@ -43,6 +44,14 @@ pub fn check_stored_operation_fence() {
     let negative = stored_operation_fence(Some(-3));
     let missing = stored_operation_fence(None);
     assert(valid == Some(4u64) && zero is None && negative is None && missing is None); // checks stored_operation_fence_rule with agent_operation_client::check_stored_operation_fence in agent_operation::only_a_positive_stored_fence_counts
+}
+
+pub fn check_known_fence() {
+    let known = known_fence(StoredValue::Present(4));
+    let zero = known_fence(StoredValue::Present(0));
+    let missing = known_fence(StoredValue::Absent);
+    let unread = known_fence(StoredValue::Malformed);
+    assert(known == StoredValue::Present(4u64) && zero is Malformed && missing is Absent && unread is Malformed); // checks known_fence_rule with agent_operation_client::check_known_fence in agent_operation::a_settled_operation_that_cannot_be_read_restores_nothing
 }
 
 pub fn check_fence_only_envelope() {

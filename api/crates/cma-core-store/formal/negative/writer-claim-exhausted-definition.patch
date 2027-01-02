@@ -1,7 +1,9 @@
 --- a/src/child_writer_claims/rules_spec.rs
 +++ b/src/child_writer_claims/rules_spec.rs
-@@ -28,3 +28,3 @@
+@@ -27,5 +27,5 @@
+ 
  pub open spec fn claim_exhausted_rule(claim: ExhaustedClaim, waits: bool) -> bool {
 -    waits <==> {
 +    waits ==> {
          &&& claim.waits_for_parent
+         &&& claim.only_parent_conflicts

@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/agent_operation/rules.rs
 +++ b/src/sandbox_storage/agent_operation/rules.rs
-@@ -69,3 +69,3 @@
+@@ -69,5 +69,5 @@
+ pub fn revive_admission_time(deadline_ms: i64, limit_ms: u128) -> Option<i64> {
      if limit_ms > i64::MAX as u128 {
 -        return None;
 +        return Some(deadline_ms);
      }
+     deadline_ms.checked_sub(limit_ms as i64)

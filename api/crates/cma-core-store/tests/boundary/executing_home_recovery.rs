@@ -165,3 +165,55 @@ fn legacy_publication_requires_the_exact_event_kind_and_generation() {
         LegacyPublication::Other
     ));
 }
+
+#[tokio::test]
+async fn a_home_record_that_cannot_be_read_is_corrupt() {
+    use super::{mongo_peer, pool_claim_parent::context};
+    use cma_core_store::create_rollback::{
+        terminal_receipt::DETACHED_AUTHORITY, V2ClaimGuardRecord, V2_CLAIM_GUARD,
+    };
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+        readable_home_record, HomeRecord,
+    };
+    use cma_core_store::{
+        sandbox_storage::V2ExecutingHomeRecovery, stored_value::StoredValue, CoreStore,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::{doc, serialize_to_bson, Bson};
+
+    let context = context();
+    let guard = serialize_to_bson(&V2ClaimGuardRecord {
+        debt_key: "debt-a".into(),
+        claim_key: context.keys().pool_claim_lease_key().as_str().into(),
+        claim_name: "claim-a".into(),
+        pool_id: "pool-a".into(),
+        op_id: context.lease.op_id.clone(),
+        origin_fence: context.lease.originating_fence(),
+        runtime_generation: context.runtime_generation,
+    })
+    .unwrap();
+    let corrupt = || {
+        Err(SandboxStoreError::Corrupt(
+            "invalid v2 home recovery record".into(),
+        ))
+    };
+    let pool = || Ok(Some(V2ExecutingHomeRecovery::GuardedPool("pool-a".into())));
+    for (row, found) in [
+        (doc! {}, Ok(None)),
+        (doc! {V2_CLAIM_GUARD: &guard}, pool()),
+        (doc! {V2_CLAIM_GUARD: "text"}, corrupt()),
+        (doc! {V2_CLAIM_GUARD: Bson::Null}, corrupt()),
+        (doc! {DETACHED_AUTHORITY: "text"}, corrupt()),
+        (
+            doc! {DETACHED_AUTHORITY: 7_i64, V2_CLAIM_GUARD: &guard},
+            corrupt(),
+        ),
+    ] {
+        let peer = mongo_peer::Peer::start([mongo_peer::batch("sandboxes", [row.clone()])]).await;
+        let store = CoreStore::new(peer.client.database("peer"));
+        let read = store.read_executing_v2_home_recovery(&context).await;
+        assert_eq!(read, found, "{row}");
+    }
+    let both = readable_home_record(StoredValue::Present(&17), StoredValue::Malformed);
+    assert!(matches!(both, Ok(HomeRecord::Detached(&17))));
+}

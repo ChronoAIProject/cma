@@ -21,7 +21,7 @@ pub open spec fn claim_inspection_rule(marker: InspectionMarker<'_>, held: bool)
         &&& marker.operation is Some && marker.parked_operation is Some
         &&& marker.operation->0@ == marker.parked_operation->0@
         &&& marker.fence is Some && marker.fence == marker.parked_fence
-        &&& !marker.confirmed
+        &&& !(marker.confirmed matches Some(confirmed) && confirmed)
     }
 }
 

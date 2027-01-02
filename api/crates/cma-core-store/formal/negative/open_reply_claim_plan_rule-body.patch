@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/open_reply_loss/rules.rs
 +++ b/src/sandbox_storage/open_reply_loss/rules.rs
-@@ -20,3 +20,3 @@
+@@ -19,5 +19,5 @@
+ pub fn open_reply_claim_plan(sandbox: &str) -> ClaimPlan<'_> {
      ClaimPlan {
 -        sandbox: ("_id", sandbox),
 +        sandbox: ("_id", ""),
          status: ("status", "active"),
+         absent: (CLAIMED_FIELD, "$exists", false),

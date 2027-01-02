@@ -41,7 +41,7 @@ pub struct RecoveryEncoding {
     /// Accept every supported envelope in a Sandbox filter.
     pub query: fn(Document) -> Document,
     /// Turn replacement fields into the update that keeps a renewed lease.
-    pub replacement: fn(Document) -> Vec<Document>,
+    pub replacement: fn(Document) -> Result<Vec<Document>, SandboxStoreError>,
     /// Encode the image update target.
     pub target: fn(RecoveryTarget<'_>) -> Result<Document, bson::error::Error>,
 }
@@ -114,7 +114,7 @@ impl CoreStore {
             "controller": Bson::Null,
         },
     });
-        let mut update = (encoding.replacement)(fields);
+        let mut update = (encoding.replacement)(fields).map_err(ApplyError::Domain)?;
         update.push(
             doc! { "$unset": ["op_retry_at_ms", "op_rollback_cause", "op_committed_phase",
             "op_terminal_result", "op_image_update_rollback", "op_image_update_target_dispatch",

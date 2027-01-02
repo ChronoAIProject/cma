@@ -18,6 +18,7 @@ use crate::sandbox_storage::{
     agent_records::agent_replacement_fields, retirement_receipt::TRANSACTION_ATTEMPTS, signed,
 };
 use crate::stale_turns::settlement::parent_fence_filter;
+use crate::stored_value::{boolean, document, integer, readable, text, StoredNull};
 use crate::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
 };
@@ -408,7 +409,7 @@ async fn apply<C: Sync>(
     // The numbered claim advances the lease and consumes the inspection
     // marker together. This writer cannot establish that successor.
     if let Some(field) = holds.inspection_field {
-        if has_numbered_inspection_hold(&current_row, field) {
+        if has_numbered_inspection_hold(&current_row, field).map_err(ClaimError::domain)? {
             return Ok(false);
         }
     }
@@ -506,17 +507,31 @@ pub fn child_claim_filter(
     Ok(filter)
 }
 
-// formal: core — Compare the operation of the row with the one that its marker was parked for. | BSON Document | A missing or wrongly typed field counts as absent. | child_writer_claims::rules::inspection_is_held
-pub fn has_numbered_inspection_hold(row: &Document, field: &str) -> bool {
-    let (Ok(lease), Ok(marker)) = (row.get_document("op_lease"), row.get_document(field)) else {
-        return false;
-    };
-    inspection_is_held(InspectionMarker {
-        operation: lease.get_str("op_id").ok(),
-        parked_operation: marker.get_str("operation").ok(),
-        fence: lease.get_i64("op_fence").ok(),
-        parked_fence: marker.get_i64("fence").ok(),
-        confirmed: marker.get_bool("inspection_confirmed").unwrap_or(false),
+/// A claim goes on only when the parked inspection can be read.
+// formal: core — Compare the operation of the row with the one that its marker was parked for. | BSON Document | A missing field is absent, a field that cannot be read is corrupt and ends the claim. Also decided by stored_value::rules::readable. | child_writer_claims::rules::inspection_is_held
+pub fn has_numbered_inspection_hold(
+    row: &Document,
+    field: &str,
+) -> Result<bool, SandboxStoreError> {
+    inspection_marker(row, field)
+        .map(inspection_is_held)
+        .map_err(|()| SandboxStoreError::Corrupt("invalid parked Agent inspection".into()))
+}
+
+/// An ended operation leaves Null in place of its lease. Both stored widths hold a fence.
+// formal: core — Read both identities of a parked inspection. | BSON Document | Every unreadable field is refused alike. | stored_value::rules::readable
+fn inspection_marker<'a>(row: &'a Document, field: &str) -> Result<InspectionMarker<'a>, ()> {
+    const NULL: StoredNull = StoredNull::IsMalformed;
+    let lease = readable(document(row.get("op_lease"), StoredNull::IsAbsent), ())?;
+    let marker = readable(document(row.get(field), NULL), ())?;
+    let held = |name: &str| lease.and_then(|lease| lease.get(name));
+    let parked = |name: &str| marker.and_then(|marker| marker.get(name));
+    Ok(InspectionMarker {
+        operation: readable(text(held("op_id"), NULL), ())?,
+        parked_operation: readable(text(parked("operation"), NULL), ())?,
+        fence: readable(integer(held("op_fence"), NULL), ())?,
+        parked_fence: readable(integer(parked("fence"), NULL), ())?,
+        confirmed: readable(boolean(parked("inspection_confirmed"), NULL), ())?,
     })
 }
 

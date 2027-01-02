@@ -6,7 +6,7 @@ use std::time::Duration;
 
 pub mod rules;
 
-use rules::{open_reply_claim_ack, open_reply_claim_plan, ClaimAcknowledgement};
+use rules::{open_reply_claim_answer, open_reply_claim_plan, ClaimAcknowledgement, ClaimResponse};
 
 // formal: core — Render the exact Sandbox claim predicate, marker and timeout. | sandbox_storage::open_reply_loss::rules::open_reply_claim_plan
 pub fn claim_documents(sandbox: &str) -> (Document, Document, Duration) {
@@ -38,21 +38,22 @@ impl CoreStore {
 }
 
 impl OpenReplyLossClaim {
-    // formal: core — Report exactly one confirmed modification and preserve the warning for unconfirmed claims. | sandbox_storage::open_reply_loss::rules::open_reply_claim_ack
+    // formal: core — Report exactly one confirmed modification and preserve the warning for unconfirmed claims. | MongoDB driver and tokio clock | A failed and a late answer each keep their own name. | sandbox_storage::open_reply_loss::rules::open_reply_claim_answer
     async fn claim_once(&self) -> bool {
         // The Sandbox document keeps the one-shot marker across worker takeovers.
         let (filter, marker, timeout) = claim_documents(&self.sandbox_id);
         let update = self.sandboxes.update_one(filter, marker);
-        let response = tokio::time::timeout(timeout, update).await;
-        let modified = response
-            .ok()
-            .and_then(Result::ok)
-            .map(|result| result.modified_count);
-        match open_reply_claim_ack(modified) {
+        let response = match tokio::time::timeout(timeout, update).await {
+            Ok(Ok(result)) => ClaimResponse::Modified(result.modified_count),
+            Ok(Err(_)) => ClaimResponse::Failed,
+            Err(_) => ClaimResponse::TimedOut,
+        };
+        match open_reply_claim_answer(response) {
             ClaimAcknowledgement::Claimed => true,
             ClaimAcknowledgement::Unchanged => false,
             ClaimAcknowledgement::Unconfirmed => {
                 tracing::warn!(
+                    ?response,
                     "staging ACP open reply retained because its one-shot claim was unconfirmed"
                 );
                 false
@@ -63,7 +64,7 @@ impl OpenReplyLossClaim {
 
 #[async_trait::async_trait]
 impl HostedOpenReplyLoss for OpenReplyLossClaim {
-    // formal: blocked — Forward to the single claim of this Sandbox. | async trait | No choice here. Decided by sandbox_storage::open_reply_loss::rules::open_reply_claim_ack. | open_reply_loss::the_adapter_port_reports_one_confirmed_claim
+    // formal: blocked — Forward to the single claim of this Sandbox. | async trait | No choice here. Decided by sandbox_storage::open_reply_loss::rules::open_reply_claim_answer. | open_reply_loss::the_adapter_port_reports_one_confirmed_claim
     async fn claim(&self) -> bool {
         self.claim_once().await
     }

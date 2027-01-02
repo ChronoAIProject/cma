@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -101,5 +101,5 @@
+         StoredValue::Present(value) => match stored_operation_fence(Some(value)) {
+             Some(fence) => StoredValue::Present(fence),
+-            None => StoredValue::Malformed,
++            None => StoredValue::Absent,
+         },
+     }

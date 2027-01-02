@@ -1,7 +1,9 @@
 --- a/src/child_writer_claims/rules_spec.rs
 +++ b/src/child_writer_claims/rules_spec.rs
-@@ -11,3 +11,3 @@
+@@ -10,5 +10,5 @@
+     let same_owner = parent.owner@ == parent.agent_owner@;
      &&& (answer is NotFound <==> !same_owner)
 -    &&& (answer is Hold <==> same_owner && held)
 +    &&& (answer is Hold ==> same_owner && held)
  }
+ 

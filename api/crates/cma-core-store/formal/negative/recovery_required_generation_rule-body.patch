@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -117,3 +117,3 @@
+@@ -132,5 +132,5 @@
+     generation: Option<u64>,
  ) -> Result<Option<u64>, MissingRecoveryGeneration> {
 -    if required && generation.is_none() {
 +    if !required && generation.is_none() {
          Err(MissingRecoveryGeneration)
+     } else {

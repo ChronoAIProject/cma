@@ -4224,6 +4224,7 @@ items = [
     "sandbox_storage::agent_operation::rules::revive_admission_time",
     "sandbox_storage::agent_operation::rules::first_child_fence",
     "sandbox_storage::agent_operation::rules::stored_operation_fence",
+    "sandbox_storage::agent_operation::rules::known_fence",
     "sandbox_storage::agent_operation::rules::fence_only_envelope",
     "sandbox_storage::agent_operation::rules::settled_child_lease",
     "sandbox_storage::agent_operation::rules::agent_work_pending",
@@ -8995,6 +8996,66 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules",
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read one stored field and keep a missing value apart from an unreadable one."
+items = [
+    "stored_value",
+    "stored_value::StoredNull",
+    "stored_value::StoredNull::IsAbsent",
+    "stored_value::StoredNull::IsMalformed",
+    "stored_value::StoredValue",
+    "stored_value::StoredValue::Absent",
+    "stored_value::StoredValue::Malformed",
+    "stored_value::StoredValue::Present",
+    "stored_value::StoredValue::Present::0",
+    "stored_value::boolean",
+    "stored_value::datetime",
+    "stored_value::document",
+    "stored_value::double",
+    "stored_value::int64",
+    "stored_value::integer",
+    "stored_value::readable",
+    "stored_value::stored_value",
+    "stored_value::text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "What one stored field says about its value."
+items = [
+    "stored_value::rules",
+    "stored_value::rules::StoredNull",
+    "stored_value::rules::StoredNull::IsAbsent",
+    "stored_value::rules::StoredNull::IsMalformed",
+    "stored_value::rules::StoredValue",
+    "stored_value::rules::StoredValue::Absent",
+    "stored_value::rules::StoredValue::Malformed",
+    "stored_value::rules::StoredValue::Present",
+    "stored_value::rules::StoredValue::Present::0",
+    "stored_value::rules::readable",
+    "stored_value::rules::stored_value",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Refuse a retained Home record that cannot be read."
+items = [
+    "sandbox_storage::executing_home_recovery::rules::readable_home_record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep a failed and a late claim of an open reply apart from an unchanged row."
+items = [
+    "sandbox_storage::open_reply_loss::rules::ClaimResponse",
+    "sandbox_storage::open_reply_loss::rules::ClaimResponse::Failed",
+    "sandbox_storage::open_reply_loss::rules::ClaimResponse::Modified",
+    "sandbox_storage::open_reply_loss::rules::ClaimResponse::Modified::0",
+    "sandbox_storage::open_reply_loss::rules::ClaimResponse::TimedOut",
+    "sandbox_storage::open_reply_loss::rules::open_reply_claim_answer",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -59,3 +59,3 @@
+@@ -60,5 +60,5 @@
+ ) -> HomeRecord<'a, T> {
      match (detached, guard) {
 -        (Some(row), _) => HomeRecord::Detached(row),
 +        (Some(row), _) => HomeRecord::Guard(row),
          (None, Some(row)) => HomeRecord::Guard(row),
+         (None, None) => HomeRecord::Missing,

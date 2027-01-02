@@ -6,6 +6,7 @@ use crate::{
         terminal_receipt::DETACHED_AUTHORITY, DetachedHomeAuthority, V2ClaimGuardRecord,
         V2_CLAIM_GUARD,
     },
+    stored_value::{document, StoredNull},
     CoreStore,
 };
 use cma_operation_runner::fenced_timeout::OperationContext;
@@ -21,7 +22,7 @@ use mongodb::{
 pub mod rules;
 
 use rules::{
-    claim_guard_matches, initial_home_read, recover_guarded_pool, select_home_record,
+    claim_guard_matches, initial_home_read, readable_home_record, recover_guarded_pool,
     ClaimGuardIdentity, HomeRecord, RecoveryOperation, RecoveryPhase,
 };
 
@@ -64,15 +65,16 @@ impl CoreStore {
     }
 }
 
-// formal: core — Prefer the retained Detached authority over the claim guard and report absence. | BSON decoding | guarded_pool judges the claim guard. | sandbox_storage::executing_home_recovery::rules::select_home_record
+// formal: core — Prefer the retained Detached authority over the claim guard and report absence. | BSON decoding | A record that cannot be read is corrupt. guarded_pool judges the claim guard. | sandbox_storage::executing_home_recovery::rules::readable_home_record
 fn retained_home(
     row: &Document,
     ctx: &OperationContext,
 ) -> Result<Option<V2ExecutingHomeRecovery>, SandboxStoreError> {
-    match select_home_record(
-        row.get_document(DETACHED_AUTHORITY).ok(),
-        row.get_document(V2_CLAIM_GUARD).ok(),
-    ) {
+    let detached = document(row.get(DETACHED_AUTHORITY), StoredNull::IsMalformed);
+    let guard = document(row.get(V2_CLAIM_GUARD), StoredNull::IsMalformed);
+    let record = readable_home_record(detached, guard)
+        .map_err(|()| SandboxStoreError::Corrupt("invalid v2 home recovery record".into()))?;
+    match record {
         HomeRecord::Detached(raw) => {
             let authority = bson::deserialize_from_document(raw.clone()).map_err(|_| {
                 SandboxStoreError::Corrupt("invalid v2 detached home authority".into())

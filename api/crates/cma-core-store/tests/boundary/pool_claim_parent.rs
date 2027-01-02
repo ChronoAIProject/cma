@@ -17,7 +17,7 @@ use mongodb::{
     Client, ClientSession, Collection,
 };
 
-fn context() -> OperationContext {
+pub(super) fn context() -> OperationContext {
     OperationContext {
         sandbox_id: SandboxId("sbx-parent".into()),
         resource: OperationResource::Sandbox,

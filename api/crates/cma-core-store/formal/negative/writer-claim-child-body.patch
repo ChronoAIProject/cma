@@ -1,7 +1,9 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -67,3 +67,3 @@
+@@ -66,5 +66,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(current => ensures claim_child_rule(head, current)))]
  pub fn child_is_current(head: ClaimedHead) -> bool {
 -    head.revision == head.observed_revision && head.sequence == head.claimed_sequence
 +    head.revision == head.observed_revision
  }
+ 

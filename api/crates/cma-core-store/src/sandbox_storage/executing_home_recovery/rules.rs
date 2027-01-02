@@ -1,5 +1,7 @@
 //! Match the persisted pool claim guard to its original Create operation.
 
+use crate::stored_value::rules::StoredValue;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -60,6 +62,20 @@ pub fn select_home_record<'a, T>(
         (Some(row), _) => HomeRecord::Detached(row),
         (None, Some(row)) => HomeRecord::Guard(row),
         (None, None) => HomeRecord::Missing,
+    }
+}
+
+/// Rule — A record that decides and cannot be read is no missing Home. Beside a Detached authority the guard decides nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures readable_home_record_rule(detached, guard, record)))]
+pub fn readable_home_record<'a, T>(
+    detached: StoredValue<&'a T>,
+    guard: StoredValue<&'a T>,
+) -> Result<HomeRecord<'a, T>, ()> {
+    match (detached, guard) {
+        (StoredValue::Present(row), _) => Ok(select_home_record(Some(row), None)),
+        (StoredValue::Absent, StoredValue::Present(row)) => Ok(select_home_record(None, Some(row))),
+        (StoredValue::Absent, StoredValue::Absent) => Ok(select_home_record(None, None)),
+        _ => Err(()),
     }
 }
 

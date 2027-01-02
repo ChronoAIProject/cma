@@ -70,6 +70,17 @@ verus! {
         }
     }
 
+    pub open spec fn readable_home_record_rule<T>(
+        detached: StoredValue<&T>, guard: StoredValue<&T>, record: Result<HomeRecord<T>, ()>,
+    ) -> bool {
+        match record {
+            Ok(HomeRecord::Detached(row)) => detached == StoredValue::Present(row),
+            Ok(HomeRecord::Guard(row)) => detached is Absent && guard == StoredValue::Present(row),
+            Ok(HomeRecord::Missing) => detached is Absent && guard is Absent,
+            Err(_) => detached is Malformed || (detached is Absent && guard is Malformed),
+        }
+    }
+
     pub open spec fn guarded_pool_rule<T>(qualified: bool, pool: T, result: Option<T>) -> bool {
         result == if qualified { Some(pool) } else { None }
     }

@@ -515,7 +515,7 @@ impl CoreStore {
                 replacement(
                     workspace_replacement_fields(workspace)?,
                     OWN_RUNTIME_VERSIONS,
-                ),
+                )?,
             )
             .await
             .map_err(|error| {

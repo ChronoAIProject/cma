@@ -1,7 +1,9 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -143,3 +143,3 @@
+@@ -142,5 +142,5 @@
+     match marker {
          Some(marker) => AdoptionCondition::Same(marker),
 -        None => AdoptionCondition::Absent,
 +        None => AdoptionCondition::Free,
      }
+ }

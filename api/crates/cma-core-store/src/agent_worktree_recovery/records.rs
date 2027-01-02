@@ -313,7 +313,7 @@ pub async fn replace<C: Sync>(
         .update_one(
             &store.workspace_rows(),
             workspace,
-            replacement(fields, OWN_RUNTIME_VERSIONS),
+            replacement(fields, OWN_RUNTIME_VERSIONS)?,
         )
         .await?;
     if !cas_matched_one(result.matched_count) {

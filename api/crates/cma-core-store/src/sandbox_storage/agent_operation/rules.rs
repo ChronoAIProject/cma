@@ -1,5 +1,6 @@
 //! When an Agent takes, keeps or drops the operation lease of its Sandbox.
 
+use crate::stored_value::rules::StoredValue;
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
@@ -88,6 +89,19 @@ pub fn stored_operation_fence(stored: Option<i64>) -> Option<u64> {
     match stored {
         Some(value) if value > 0 => Some(value as u64),
         _ => None,
+    }
+}
+
+/// Rule — A stored fence that is not positive is malformed, a missing one stays missing.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures known_fence_rule(stored, fence)))]
+pub fn known_fence(stored: StoredValue<i64>) -> StoredValue<u64> {
+    match stored {
+        StoredValue::Absent => StoredValue::Absent,
+        StoredValue::Malformed => StoredValue::Malformed,
+        StoredValue::Present(value) => match stored_operation_fence(Some(value)) {
+            Some(fence) => StoredValue::Present(fence),
+            None => StoredValue::Malformed,
+        },
     }
 }
 

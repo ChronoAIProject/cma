@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
-@@ -44,3 +44,3 @@
+@@ -43,5 +43,5 @@
+     pub open spec fn recovery_admission_generation_rule(high_water: u64, next: Option<u64>) -> bool {
          &&& ((next is None) <==> high_water == u64::MAX)
 -        &&& (next matches Some(generation) ==> generation as int == high_water as int + 1)
 +        &&& true
      }
+ 

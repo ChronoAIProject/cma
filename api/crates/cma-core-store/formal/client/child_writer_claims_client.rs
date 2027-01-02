@@ -40,14 +40,15 @@ verus! {
     pub fn a_marker_of_an_older_operation_holds_nothing(own: &str, other: &str, fence: i64)
         requires own@ != other@, fence < i64::MAX,
     {
-        let marker = InspectionMarker { operation: Some(own), parked_operation: Some(own), fence: Some(fence), parked_fence: Some(fence), confirmed: false };
+        let marker = InspectionMarker { operation: Some(own), parked_operation: Some(own), fence: Some(fence), parked_fence: Some(fence), confirmed: None };
         let held = inspection_is_held(marker);
-        let confirmed = inspection_is_held(InspectionMarker { confirmed: true, ..marker });
+        let confirmed = inspection_is_held(InspectionMarker { confirmed: Some(true), ..marker });
+        let unconfirmed = inspection_is_held(InspectionMarker { confirmed: Some(false), ..marker });
         let older = inspection_is_held(InspectionMarker { parked_operation: Some(other), ..marker });
         let refenced = inspection_is_held(InspectionMarker { fence: Some((fence + 1) as i64), ..marker });
         let unnamed = inspection_is_held(InspectionMarker { operation: None, parked_operation: None, ..marker });
         let unfenced = inspection_is_held(InspectionMarker { fence: None, parked_fence: None, ..marker });
-        assert(held && !confirmed && !older && !refenced && !unnamed && !unfenced); // checks claim_inspection_rule as writer-claim-inspection with child_writer_claims_client::a_marker_of_an_older_operation_holds_nothing in child_writer_claims::a_parked_inspection_holds_its_own_operation
+        assert(held && unconfirmed && !confirmed && !older && !refenced && !unnamed && !unfenced); // checks claim_inspection_rule as writer-claim-inspection with child_writer_claims_client::a_marker_of_an_older_operation_holds_nothing in child_writer_claims::a_parked_inspection_holds_its_own_operation
     }
 
     pub fn only_an_untouched_start_waits() {

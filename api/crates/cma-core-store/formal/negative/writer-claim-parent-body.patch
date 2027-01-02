@@ -1,6 +1,8 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -45,3 +45,2 @@
+@@ -44,5 +44,4 @@
+         ParentAnswer::NotFound
      } else if parent.archive_pending
 -        || parent.captured
          || matches!(parent.status, SandboxStatus::Rotating)
+     {

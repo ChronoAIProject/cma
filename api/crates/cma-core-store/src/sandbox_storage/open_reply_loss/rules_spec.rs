@@ -19,4 +19,11 @@ pub open spec fn open_reply_claim_ack_rule(modified: Option<u64>, result: ClaimA
     &&& (result is Unconfirmed) <==> modified is None
 }
 
+pub open spec fn open_reply_claim_answer_rule(response: ClaimResponse, result: ClaimAcknowledgement) -> bool {
+    match response {
+        ClaimResponse::Modified(modified) => result == if modified == 1 { ClaimAcknowledgement::Claimed } else { ClaimAcknowledgement::Unchanged },
+        _ => result is Unconfirmed,
+    }
+}
+
 } // verus!

@@ -42,3 +42,22 @@ pub fn open_reply_claim_ack(modified: Option<u64>) -> ClaimAcknowledgement {
         None => ClaimAcknowledgement::Unconfirmed,
     }
 }
+
+/// How the database answered a claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimResponse {
+    /// The number of rows that the claim changed.
+    Modified(u64),
+    Failed,
+    TimedOut,
+}
+
+/// Rule — A claim that failed or was not answered in time is unconfirmed, never an unchanged row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures open_reply_claim_answer_rule(response, result)))]
+pub fn open_reply_claim_answer(response: ClaimResponse) -> ClaimAcknowledgement {
+    match response {
+        ClaimResponse::Modified(modified) => open_reply_claim_ack(Some(modified)),
+        ClaimResponse::Failed | ClaimResponse::TimedOut => open_reply_claim_ack(None),
+    }
+}

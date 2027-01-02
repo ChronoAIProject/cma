@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules.rs
+@@ -76,4 +76,5 @@
+         (StoredValue::Absent, StoredValue::Present(row)) => Ok(select_home_record(None, Some(row))),
+         (StoredValue::Absent, StoredValue::Absent) => Ok(select_home_record(None, None)),
++        (_, StoredValue::Present(row)) => Ok(select_home_record(None, Some(row))),
+         _ => Err(()),
+     }

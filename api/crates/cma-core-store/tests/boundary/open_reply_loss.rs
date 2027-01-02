@@ -1,6 +1,6 @@
 use cma_core_store::sandbox_storage::open_reply_loss::{
     claim_documents,
-    rules::{open_reply_claim_ack, ClaimAcknowledgement},
+    rules::{open_reply_claim_ack, open_reply_claim_answer, ClaimAcknowledgement, ClaimResponse},
 };
 use mongodb::bson::doc;
 use std::time::Duration;
@@ -46,6 +46,27 @@ fn claim_accepts_only_one_confirmed_modification() {
         open_reply_claim_ack(None),
         ClaimAcknowledgement::Unconfirmed
     );
+}
+
+#[tokio::test]
+async fn a_failed_claim_is_not_an_unchanged_row() {
+    use cma_core_store::CoreStore;
+    use layer3_adapter::hosted::HostedOpenReplyLoss;
+
+    for (response, answer) in [
+        (ClaimResponse::Modified(1), ClaimAcknowledgement::Claimed),
+        (ClaimResponse::Modified(0), ClaimAcknowledgement::Unchanged),
+        (ClaimResponse::Failed, ClaimAcknowledgement::Unconfirmed),
+        (ClaimResponse::TimedOut, ClaimAcknowledgement::Unconfirmed),
+    ] {
+        assert_eq!(open_reply_claim_answer(response), answer);
+    }
+    let refused = doc! {"ok": 0, "code": 8000, "codeName": "AtlasError", "errmsg": "refused"};
+    let peer = super::mongo_peer::Peer::start([refused]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let claim = store.open_reply_loss_claim("sbx-example".into());
+    assert!(!claim.claim().await);
+    assert_eq!(peer.commands().len(), 1);
 }
 
 #[tokio::test]

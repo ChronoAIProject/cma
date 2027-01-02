@@ -40,6 +40,14 @@ pub open spec fn stored_operation_fence_rule(stored: Option<i64>, fence: Option<
     }
 }
 
+pub open spec fn known_fence_rule(stored: StoredValue<i64>, fence: StoredValue<u64>) -> bool {
+    match stored {
+        StoredValue::Present(value) if value > 0 => fence matches StoredValue::Present(known) && known as int == value as int,
+        StoredValue::Absent => fence is Absent,
+        _ => fence is Malformed,
+    }
+}
+
 pub open spec fn fence_only_envelope_rule(fields: usize, alone: bool) -> bool {
     alone == (fields == 1)
 }

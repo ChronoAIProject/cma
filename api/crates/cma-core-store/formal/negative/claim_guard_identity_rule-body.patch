@@ -1,7 +1,9 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -22,3 +22,3 @@
+@@ -23,5 +23,5 @@
+ ) -> bool {
      guard.operation_id == operation.operation_id
 -        && guard.origin_fence == operation.origin_fence
 +        && guard.origin_fence != operation.origin_fence
          && guard.runtime_generation == operation.runtime_generation
+         && guard.claim_key == operation.claim_key

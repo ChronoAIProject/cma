@@ -15,7 +15,7 @@ use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, RuntimeBinding, Sandbox, SandboxStatus,
 };
 use layer2_core::SubjectId;
-use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
+use mongodb::bson::{doc, serialize_to_bson, Bson, Document, Timestamp};
 use mongodb::error::Error;
 use mongodb::Client;
 
@@ -485,7 +485,11 @@ async fn a_parked_inspection_holds_its_own_operation() {
         (unnumbered, false),
         (unparked, false),
     ] {
-        assert_eq!(has_numbered_inspection_hold(&row, PARKED), held, "{row}");
+        assert_eq!(
+            has_numbered_inspection_hold(&row, PARKED),
+            Ok(held),
+            "{row}"
+        );
         for parks in [true, false] {
             let mut fixture = Fixture::new().await;
             fixture.application.parks = parks;
@@ -498,9 +502,61 @@ async fn a_parked_inspection_holds_its_own_operation() {
         parked_operation: None,
         fence: Some(4),
         parked_fence: Some(4),
-        confirmed: false,
+        confirmed: None,
     };
     assert!(!inspection_is_held(unnamed));
+}
+
+#[tokio::test]
+async fn an_inspection_that_cannot_be_read_ends_the_claim() {
+    let corrupt = || SandboxStoreError::Corrupt("invalid parked Agent inspection".into());
+    let stored = || {
+        let mut row = agent_row(&observed());
+        row.insert("op_lease", doc! {"op_id": "start-1", "op_fence": 4_i64});
+        row.insert(PARKED, doc! {"operation": "start-1", "fence": 4_i64});
+        row
+    };
+    let mut unreadable = Vec::new();
+    for (part, field) in [
+        ("op_lease", "op_id"),
+        ("op_lease", "op_fence"),
+        (PARKED, "operation"),
+        (PARKED, "fence"),
+        (PARKED, "inspection_confirmed"),
+    ] {
+        let mut row = stored();
+        let fields = row.get_document_mut(part).unwrap();
+        fields.insert(field, doc! {});
+        unreadable.push(row);
+    }
+    for part in ["op_lease", PARKED] {
+        let mut row = stored();
+        row.insert(part, "text");
+        unreadable.push(row);
+    }
+    for row in unreadable {
+        let hold = has_numbered_inspection_hold(&row, PARKED);
+        assert_eq!(hold, Err(corrupt()), "{row}");
+        for parks in [true, false] {
+            let mut fixture = Fixture::new().await;
+            fixture.application.parks = parks;
+            fixture.attempt(sandbox_row(&sandbox()), row.clone());
+            let claim = fixture.claim(claimed()).await;
+            let expected = if parks {
+                Err((corrupt(), None))
+            } else {
+                Ok(true)
+            };
+            assert_eq!(claim, expected, "{row}");
+        }
+    }
+    // An ended operation leaves Null. A narrow fence is the same fence.
+    let mut ended = stored();
+    ended.insert("op_lease", Bson::Null);
+    assert_eq!(has_numbered_inspection_hold(&ended, PARKED), Ok(false));
+    let mut narrow = stored();
+    narrow.insert("op_lease", doc! {"op_id": "start-1", "op_fence": 4_i32});
+    assert_eq!(has_numbered_inspection_hold(&narrow, PARKED), Ok(true));
 }
 
 #[tokio::test]

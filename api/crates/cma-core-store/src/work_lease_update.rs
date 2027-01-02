@@ -1,7 +1,9 @@
 //! Preserve revision-stable renewal when an older content snapshot is saved.
 
+use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, Document};
 
+use crate::stored_value::{document, readable, text, StoredNull, StoredValue};
 use crate::work_schema::envelope;
 use crate::worktrees::rules::cas_matched_one;
 
@@ -44,7 +46,7 @@ pub async fn with_fence(
     constrain_filter: fn(
         &mongodb::Collection<Document>,
         Document,
-    ) -> Result<Document, layer2_core::sandbox::store::SandboxStoreError>,
+    ) -> Result<Document, SandboxStoreError>,
 ) -> Result<mongodb::results::UpdateResult, mongodb::error::Error> {
     let filter = constrain_filter(rows, filter).map_err(mongodb::error::Error::custom)?;
     let result = rows
@@ -53,9 +55,9 @@ pub async fn with_fence(
         .await?;
     match fields {
         Some(fields) if cas_matched_one(result.matched_count) => {
-            rows.update_one(filter, replacement(fields, versions))
-                .session(session)
-                .await
+            let replacement =
+                replacement(fields, versions).map_err(mongodb::error::Error::custom)?;
+            rows.update_one(filter, replacement).session(session).await
         }
         _ => Ok(result),
     }
@@ -64,17 +66,21 @@ pub async fn with_fence(
 /// Evaluate preservation at the write, including for nontransactional callers.
 /// A different holder/fence or a cleared lease still uses the submitted value;
 /// the caller's acquisition/publication filter remains responsible for authority.
-// formal: core — Render the existing literal replacement and compatibility clauses. | BSON expression builder | Write the proved source of both expiries and the promotion of a version 3 row. Also decided by work_lease_update::rules::promotion_plan, work_lease_update::rules::retain_work_step. | work_lease_update::rules::expiry_source
-pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
+// formal: core — Render the existing literal replacement and compatibility clauses. | BSON expression builder | Write the proved source of both expiries and the promotion of a version 3 row. A record that submits no work or no lease has no clause for it, one that cannot be read is refused. Also decided by stored_value::rules::readable, work_lease_update::rules::promotion_plan, work_lease_update::rules::retain_work_step. | work_lease_update::rules::expiry_source
+pub fn replacement(
+    fields: Document,
+    versions: OwnRuntimeVersions,
+) -> Result<Vec<Document>, SandboxStoreError> {
+    let submitted = submitted_work(&fields)?;
     let mut update = fields
         .iter()
         .map(|(key, value)| (key.clone(), Bson::Document(doc! {"$literal":value.clone()})))
         .collect::<Document>();
-    if let Some(lease) = fields
-        .get_document("record")
-        .ok()
-        .and_then(|record| record.get_document("work").ok())
-        .and_then(|work| work.get_document("lease").ok())
+    if let SubmittedWork {
+        record: Some(record),
+        lease: Some(lease),
+        ..
+    } = submitted
     {
         let source = expiry_source();
         let identity = source.same_claim.map(|field| match field {
@@ -82,7 +88,6 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
             LeaseIdentity::Fence => doc! {"$eq":["$record.work.lease.fence",{"$literal":lease.get("fence").cloned().unwrap_or(Bson::Null)}]},
         });
         let same = doc! {"$and":identity.to_vec()};
-        let record = fields.get_document("record").expect("lease has a record");
         let next_record = |source| match source {
             ValueSource::Submitted => Bson::String("$$nextRecord".into()),
             ValueSource::Stored => Bson::Document(doc! {"$mergeObjects":["$$nextRecord",{"work":{
@@ -110,11 +115,7 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
             doc! {"$cond":[same,next_expiry(source.on_same_claim),next_expiry(source.otherwise)]},
         );
     }
-    if fields
-        .get_document("record")
-        .ok()
-        .is_some_and(|record| record.contains_key("work"))
-    {
+    if submitted.work.is_some() {
         let record = update
             .remove("record")
             .expect("work aggregate has a record update");
@@ -137,20 +138,53 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
             {"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)}]},
         );
     }
-    preserve_historical_sandbox_work_step(&fields, &mut update);
-    vec![doc! {"$set":update}]
+    preserve_historical_sandbox_work_step(submitted, &mut update);
+    Ok(vec![doc! {"$set":update}])
+}
+
+/// The parts of a submitted record that its clauses read.
+#[derive(Clone, Copy)]
+struct SubmittedWork<'a> {
+    record: Option<&'a Document>,
+    work: Option<&'a Document>,
+    lease: Option<&'a Document>,
+}
+
+/// The typed aggregates leave an empty field out, so a Null is no missing one.
+// formal: core — Read the record of a replacement with its work and its lease. | BSON Document | A missing part has no parts below it. Every part that cannot be read is refused alike. | stored_value::rules::readable
+fn submitted_work(fields: &Document) -> Result<SubmittedWork<'_>, SandboxStoreError> {
+    let record = submitted_part(document(fields.get("record"), StoredNull::IsMalformed))?;
+    let work = submitted_part(document(
+        record.and_then(|record| record.get("work")),
+        StoredNull::IsMalformed,
+    ))?;
+    let lease = submitted_part(document(
+        work.and_then(|work| work.get("lease")),
+        StoredNull::IsMalformed,
+    ))?;
+    Ok(SubmittedWork {
+        record,
+        work,
+        lease,
+    })
+}
+
+// formal: core — Refuse a part of a submitted record that cannot be read. | stored_value::rules::readable
+fn submitted_part<T>(part: StoredValue<T>) -> Result<Option<T>, SandboxStoreError> {
+    let invalid = SandboxStoreError::Corrupt("invalid work record in a replacement".into());
+    readable(part, invalid)
 }
 
 /// Unpromoted legacy Sandbox writes cannot represent the retired `work.step`
 /// discriminator in the typed aggregate; retain it server-side until promotion
 /// moves legacy mint evidence into durable issuance custody.
 // formal: core — Preserve a historical Sandbox work step on an unpromoted replacement. | BSON Document | Project lifecycle and work-field presence before emitting the original step expression. | work_lease_update::rules::retain_work_step
-fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Document) {
-    let record = fields.get_document("record").ok();
-    let work = record.and_then(|record| record.get_document("work").ok());
+fn preserve_historical_sandbox_work_step(submitted: SubmittedWork<'_>, update: &mut Document) {
     if !retain_work_step(
-        record.is_some_and(|record| record.contains_key("lifecycle")),
-        work.map(|work| WorkFormatFields {
+        submitted
+            .record
+            .is_some_and(|record| record.contains_key("lifecycle")),
+        submitted.work.map(|work| WorkFormatFields {
             authority_protocol: work.contains_key("authority_protocol"),
             historical_step: work.contains_key("step"),
         }),
@@ -197,15 +231,16 @@ fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Documen
 
 /// Cap a newly acquired short claim using Mongo time, independently of caller
 /// clock skew. Existing long claims keep their original OFF-mode representation.
-// formal: core — Add the server-clock cap only for the submitted renewed lease protocol. | BSON expression builder | Read the exact string and write the proved term. Also decided by work_lease_update::rules::short_term. | work_lease_update::rules::acquisition_is_short
-pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
-    let protocol = fields
-        .get_document("record")
-        .ok()
-        .and_then(|record| record.get_document("work").ok())
-        .and_then(|work| work.get_str("authority_protocol").ok());
+// formal: core — Add the server-clock cap only for the submitted renewed lease protocol. | BSON expression builder | Read the exact string and write the proved term. A protocol that cannot be read is refused. Also decided by stored_value::rules::readable, work_lease_update::rules::short_term. | work_lease_update::rules::acquisition_is_short
+pub fn acquisition(
+    fields: Document,
+    versions: OwnRuntimeVersions,
+) -> Result<Vec<Document>, SandboxStoreError> {
+    let work = submitted_work(&fields)?.work;
+    let protocol = work.and_then(|work| work.get("authority_protocol"));
+    let protocol = submitted_part(text(protocol, StoredNull::IsMalformed))?;
     let short = acquisition_is_short(protocol);
-    let mut update = replacement(fields, versions);
+    let mut update = replacement(fields, versions)?;
     if short {
         let term = short_term();
         let deadline = doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ",
@@ -213,7 +248,7 @@ pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
             {"$dateAdd":{"startDate":"$$NOW","unit":"second","amount":term.seconds}}]},"timezone":"UTC"}};
         update.push(doc! {"$set":{"work_lease_expires_at":deadline.clone(),"record.work.lease.expires_at":deadline}});
     }
-    update
+    Ok(update)
 }
 
 #[cfg(test)]
@@ -229,6 +264,7 @@ mod tests {
                 managed_machine: 7,
             },
         )
+        .unwrap()
     }
 
     #[test]

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
+@@ -76,5 +76,5 @@
+         match record {
+             Ok(HomeRecord::Detached(row)) => detached == StoredValue::Present(row),
+-            Ok(HomeRecord::Guard(row)) => detached is Absent && guard == StoredValue::Present(row),
++            Ok(HomeRecord::Guard(row)) => guard == StoredValue::Present(row),
+             Ok(HomeRecord::Missing) => detached is Absent && guard is Absent,
+             Err(_) => detached is Malformed || (detached is Absent && guard is Malformed),
