@@ -151,7 +151,7 @@ pub fn check_revive_publication(
 }
 
 /// Read the settled rollback evidence used to readmit a lost Revive.
-// formal: no decision — Read with cma_core_store::stored_value::readable and supply the path and ordered decoders to cma_core_store::retained_provider_readback::source_rules::qualify_settled_loss_rollback. | BSON and model projections | Native case retained_provider_readback::settled_loss_rollback_distinguishes_missing_and_malformed_text
+// formal: no decision — Read the ordered BSON fields through cma_core_store::stored_value::rules::readable and pass the path, observations and decoders to cma_core_store::retained_provider_readback::source_rules::qualify_settled_loss_rollback.
 pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, SandboxStoreError> {
     let dispatch = row.get("op_revive_dispatch");
     let permit = row.get("op_runtime_transition_permit");
