@@ -442,8 +442,6 @@ items = [
     "profiles::MarketplaceSummary::published_at",
     "profiles::MarketplaceSummary::uses_count",
     "profiles::ModelAccess",
-    "profiles::ModelAccess::ChronoaiManaged",
-    "profiles::ModelAccess::OwnCredentials",
     "profiles::PermissionLevel",
     "profiles::PermissionLevel::Autonomous",
     "profiles::PermissionLevel::Guarded",

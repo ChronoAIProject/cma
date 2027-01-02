@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -129,3 +129,3 @@
+ ) -> bool {
+-    result <==> lease.origin < lease.fence && reply is Ok
++    (lease.origin < lease.fence && reply is Ok) ==> result
+ }

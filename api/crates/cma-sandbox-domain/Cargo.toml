@@ -26,6 +26,23 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own the retained Ready receipt for opening the original Agent and Worktree."
+items = [
+    "agent_startup_ready",
+    "agent_startup_ready::AgentStartupReady",
+    "agent_startup_ready::AgentStartupReady::agent_id",
+    "agent_startup_ready::AgentStartupReady::effect_key",
+    "agent_startup_ready::AgentStartupReady::open_request_sha256",
+    "agent_startup_ready::AgentStartupReady::authority_fence",
+    "agent_startup_ready::AgentStartupReady::runtime_generation",
+    "agent_startup_ready::AgentStartupReady::conversation_id",
+    "agent_startup_ready::AgentStartupReady::worktree_path",
+    "agent_startup_ready::AgentStartupReady::worktree_branch",
+    "agent_startup_ready::AgentStartupReady::worktree_base_commit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
 items = [
     "key_expiry",
@@ -942,10 +959,17 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Name an immutable profile by its ID and revision."
+text = "Name immutable profiles by ID and revision and retain the Sandbox model access mode."
 items = [
     "profiles",
     "profiles::AgentProfileRef",
+    "profiles::ModelAccess",
+    "profiles::ModelAccess::ChronoaiManaged",
+    "profiles::ModelAccess::OwnCredentials",
+    "profiles::sandbox",
+    "profiles::sandbox::ModelAccess",
+    "profiles::sandbox::ModelAccess::ChronoaiManaged",
+    "profiles::sandbox::ModelAccess::OwnCredentials",
     "profiles::ProfileRef",
     "profiles::ProfileRef::id",
     "profiles::ProfileRef::new",

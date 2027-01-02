@@ -1,5 +1,8 @@
 //! Exact references to immutable profiles.
 
+pub mod sandbox;
+pub use sandbox::ModelAccess;
+
 use cma_types::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
 use serde::{Deserialize, Serialize};
 

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -659,1 +659,1 @@
+-        AgentStartupPublication::Committed => StartupReadyAction::ActivateAndNotify,
++        AgentStartupPublication::Committed => StartupReadyAction::ActivateReplay,

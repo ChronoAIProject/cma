@@ -297,3 +297,5 @@ mod receiver_renewal;
 
 #[path = "boundary/delete_agent.rs"]
 mod delete_agent;
+
+mod start_agent_rules;

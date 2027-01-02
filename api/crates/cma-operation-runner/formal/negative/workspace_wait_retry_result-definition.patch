@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -136,3 +136,3 @@
+     let revision = observed->Ok_0;
+-    let superseded = revision is None || revision->Some_0 > retained_revision;
++    let superseded = revision is None || revision->Some_0 >= retained_revision;
+     &&& (result is Ok <==> observed is Ok)

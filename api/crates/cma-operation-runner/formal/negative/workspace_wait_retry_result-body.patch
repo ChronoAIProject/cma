@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -261,3 +261,3 @@
+         Ok(None) => Ok(true),
+-        Ok(Some(revision)) => Ok(revision > retained_revision),
++        Ok(Some(revision)) => Ok(revision >= retained_revision),
+         Err(error) => Err(error),

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -232,2 +232,2 @@
+     &&& (result is Pending <==> matching && reply.receipt.notice is None)
+-    &&& (result matches StartupNoticeRead::Publish(notice) ==> reply.receipt.notice == Some(*notice))
++    &&& (result is Publish ==> reply.receipt.notice is Some)

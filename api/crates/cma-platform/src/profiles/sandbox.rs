@@ -16,12 +16,7 @@ use super::{PublicValueScanError, PublicValueScanner};
 
 const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelAccess {
-    ChronoaiManaged,
-    OwnCredentials,
-}
+pub use cma_sandbox_domain::profiles::sandbox::ModelAccess;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProfileCapacityBounds {

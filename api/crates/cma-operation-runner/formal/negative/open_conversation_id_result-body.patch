@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -93,3 +93,3 @@
+     };
+-    trimmed && !value.chars().any(
++    trimmed && value.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result ==

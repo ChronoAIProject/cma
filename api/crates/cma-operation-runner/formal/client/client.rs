@@ -34,6 +34,9 @@ mod turn_client;
 
 include!("create_terminal_store_client.rs");
 
+#[path = "start_agent_rules_client.rs"]
+mod start_agent_rules_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -303,5 +303,5 @@
+     first_reply: Reply, hydrated: Result<(), Error>, result: StartupOpenHydration<Reply>,
+ ) -> bool {
+-    &&& (result is Retry <==> hydrated is Ok)
++    &&& (hydrated is Ok ==> result is Retry)
+     &&& (result matches StartupOpenHydration::Retry(reply) ==> reply == first_reply)
+     &&& (result matches StartupOpenHydration::Return(reply) ==> reply == first_reply)

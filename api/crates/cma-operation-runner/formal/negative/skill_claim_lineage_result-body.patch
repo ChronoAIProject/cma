@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -283,3 +283,3 @@
+         && origin.is_some()
+-        && matches!(work_lease, Some((holder, fence)) if holder == member && fence != 0)
++        && matches!(work_lease, Some((holder, _)) if holder == member)
+ }
