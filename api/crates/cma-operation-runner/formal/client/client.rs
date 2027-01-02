@@ -811,3 +811,5 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+#[path = "restart_credit_client.rs"]
+mod restart_credit_client;

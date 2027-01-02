@@ -35,6 +35,16 @@ draft = false
 check = "exports"
 text = "Choose the effect disposition, retry deadline, and rollback proof for a fenced operation."
 items = [
+    "fenced_timeout::restart_credit_rules",
+    "fenced_timeout::restart_credit_rules::DispatchCredit",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::Proceed",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::ReadParent",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::MissingParent",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::OwnerConflict",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::CheckStanding",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::Refused",
+    "fenced_timeout::restart_credit_rules::DispatchCredit::Refused::0",
+    "fenced_timeout::restart_credit_rules::dispatch_credit",
     "fenced_timeout",
     "fenced_timeout::pause",
     "fenced_timeout::pause::PauseObservation",
