@@ -1485,11 +1485,14 @@ pub fn turn_delivery(
     pending: bool,
 ) -> DeliveryStep {
     use LedgerDelivery::*;
-    if previous != next && !matches!(
+    if !matches!(
         (previous, next),
-        (DispatchFenced, WriteConfirmed | ExecutionObserved | PreWriteFailed | RecoveryRequired | RuntimeLost)
-            | (RecoveryRequired, WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost)
-            | (WriteConfirmed, ExecutionObserved)
+        (DispatchFenced, _)
+            | (RecoveryRequired, RecoveryRequired | WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost)
+            | (WriteConfirmed, WriteConfirmed | ExecutionObserved)
+            | (ExecutionObserved, ExecutionObserved)
+            | (PreWriteFailed, PreWriteFailed)
+            | (RuntimeLost, RuntimeLost)
     ) {
         return DeliveryStep::Corrupt;
     }
@@ -1548,12 +1551,18 @@ pub fn turn_finish(
     incoming: Option<FinishFailure>,
 ) -> FinishStep {
     use FinishStatus::*;
-    if previous == Failed && retained == Some(FinishFailure::RuntimeLost) && next == Cancelled {
+    if matches!((previous, retained, next), (Failed, Some(FinishFailure::RuntimeLost), Cancelled)) {
         return FinishStep::Keep;
     }
-    let interrupted_loss = previous == Cancelled && next == Failed
-        && incoming == Some(FinishFailure::RuntimeLost);
-    if matches!(previous, Completed | Failed | Cancelled) && previous != next && !interrupted_loss {
+    let accepted = matches!(
+        (previous, next, incoming),
+        (Queued | InProgress | WaitingAction, _, _)
+            | (Completed, Completed, _)
+            | (Failed, Failed, _)
+            | (Cancelled, Cancelled, _)
+            | (Cancelled, Failed, Some(FinishFailure::RuntimeLost))
+    );
+    if !accepted {
         return FinishStep::Corrupt;
     }
     if retained.is_some() {
@@ -1681,6 +1690,8 @@ pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
                     index <= wanted.items.len(),
+                    observed.len() == 1,
+                    actual == observed[0],
                     wanted.turn == actual.turn,
                     wanted.items.len() == actual.items.len(),
                     forall |i: int| 0 <= i < index ==> #[trigger] turn_metadata_at(wanted, actual, i),
@@ -1690,6 +1701,12 @@ pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
                 let left = wanted.items[index];
                 let right = actual.items[index];
                 if left.0 != right.0 || left.1 != right.1 {
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        assert(!turn_metadata_at(wanted, actual, index as int));
+                        assert(!(forall |i: int| 0 <= i < wanted.items@.len() ==>
+                            #[trigger] turn_metadata_at(wanted, actual, i)));
+                    }
                     return false;
                 }
                 #[cfg(verus_keep_ghost)]
@@ -1737,7 +1754,15 @@ pub fn turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<EvidenceKey
         (None, None) => true,
         (Some(left), Some(right)) => left.sequence == right.sequence && left.turn == right.turn
             && left.generation == right.generation && left.fenced_at == right.fenced_at
-            && left.delivery == right.delivery,
+            && matches!(
+                (left.delivery, right.delivery),
+                (LedgerDelivery::DispatchFenced, LedgerDelivery::DispatchFenced)
+                    | (LedgerDelivery::WriteConfirmed, LedgerDelivery::WriteConfirmed)
+                    | (LedgerDelivery::ExecutionObserved, LedgerDelivery::ExecutionObserved)
+                    | (LedgerDelivery::PreWriteFailed, LedgerDelivery::PreWriteFailed)
+                    | (LedgerDelivery::RecoveryRequired, LedgerDelivery::RecoveryRequired)
+                    | (LedgerDelivery::RuntimeLost, LedgerDelivery::RuntimeLost)
+            ),
         _ => false,
     }
 }

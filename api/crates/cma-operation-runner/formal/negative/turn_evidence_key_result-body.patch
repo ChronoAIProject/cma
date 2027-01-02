@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1710,3 +1710,3 @@
+@@ -1755,3 +1755,3 @@
          (Some(left), Some(right)) => left.sequence == right.sequence && left.turn == right.turn
 -            && left.generation == right.generation && left.fenced_at == right.fenced_at
 +            && left.generation != right.generation && left.fenced_at == right.fenced_at
-             && left.delivery == right.delivery,
+             && matches!(

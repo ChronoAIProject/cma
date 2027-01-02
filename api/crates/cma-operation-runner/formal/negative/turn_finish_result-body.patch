@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -1542,3 +1542,3 @@
+@@ -1553,3 +1553,3 @@
      use FinishStatus::*;
--    if previous == Failed && retained == Some(FinishFailure::RuntimeLost) && next == Cancelled {
-+    if previous == Failed && retained == Some(FinishFailure::Other) && next == Cancelled {
+-    if matches!((previous, retained, next), (Failed, Some(FinishFailure::RuntimeLost), Cancelled)) {
++    if matches!((previous, retained, next), (Failed, Some(FinishFailure::Other), Cancelled)) {
          return FinishStep::Keep;
