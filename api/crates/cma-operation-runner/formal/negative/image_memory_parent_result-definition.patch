@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -977,4 +977,3 @@
+ ) -> bool {
+-    (accepted ==> completed)
+-        && (completed ==> equal.ensures((expected, proposed), accepted))
++    accepted ==> completed
+ }

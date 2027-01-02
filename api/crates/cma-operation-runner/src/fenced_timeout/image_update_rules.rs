@@ -2030,3 +2030,1110 @@ pub fn image_credential(managed: bool, expires: Option<u64>, deadline: i64) -> b
         None => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageMarkerTarget {
+    Skip,
+    Read,
+    Matched,
+    Disagrees,
+}
+
+// Rule — A missing admitted target skips the row read. A decoded target must
+// agree with the original admitted request before a failure can be recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_marker_target_result(admitted, stored, step)))]
+pub fn image_marker_target(admitted: Option<&str>, stored: Option<&str>) -> ImageMarkerTarget {
+    match (admitted, stored) {
+        (None, _) => ImageMarkerTarget::Skip,
+        (Some(_), None) => ImageMarkerTarget::Read,
+        (Some(request), Some(target)) if request == target => ImageMarkerTarget::Matched,
+        (Some(_), Some(_)) => ImageMarkerTarget::Disagrees,
+    }
+}
+
+// Rule — Advance the rollback marker only when the new timestamp sorts
+// strictly after the stored text. This is byte order, including for legacy
+// timestamps with a different precision or offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_marker_clock_result(sample, stored, selected)))]
+pub fn image_marker_clock<'a>(sample: &'a str, stored: &'a str) -> &'a str {
+    use cma_types::content_digest::order::compare;
+    match compare(sample.as_bytes(), stored.as_bytes()) {
+        std::cmp::Ordering::Greater => sample,
+        std::cmp::Ordering::Less | std::cmp::Ordering::Equal => stored,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageAnchorRead {
+    Scope,
+    Original(Option<u64>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageAnchorStep {
+    Conflict,
+    ReadTarget,
+    Corrupt,
+    ReadSandbox,
+}
+
+// Rule — Only the rollback leg reads the stored target. An absent original
+// generation is corruption and precedes decoding the Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_anchor_read_result(leg, read, step)))]
+pub fn image_anchor_read(leg: &Option<ImageLeg>, read: ImageAnchorRead) -> ImageAnchorStep {
+    match (leg, read) {
+        (Some(ImageLeg::Anchor), ImageAnchorRead::Scope) => ImageAnchorStep::ReadTarget,
+        (Some(ImageLeg::Anchor), ImageAnchorRead::Original(Some(_))) => {
+            ImageAnchorStep::ReadSandbox
+        }
+        (Some(ImageLeg::Anchor), ImageAnchorRead::Original(None)) => ImageAnchorStep::Corrupt,
+        _ => ImageAnchorStep::Conflict,
+    }
+}
+
+// Rule — A retry must reproduce the exact stopped source and closed launch.
+// The stored reservation supplies the original successor and deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_anchor_replay_result(stored, proposed, same)))]
+pub fn image_anchor_replay(stored: AnchorReservation<'_>, proposed: AnchorReservation<'_>) -> bool {
+    if stored.target.operation != proposed.target.operation
+        || stored.target.origin != proposed.target.origin
+        || stored.target.runtime != proposed.target.runtime
+        || stored.target.target_generation != proposed.target.target_generation
+        || stored.suspended_generation != proposed.suspended_generation
+    {
+        return false;
+    }
+    closed_target(stored.closed_launch, proposed.closed_launch)
+}
+
+/// One directory obligation in its original order, including the incarnation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageDirectory<'a> {
+    pub home: &'a str,
+    pub incarnation: &'a str,
+    pub path: &'a str,
+}
+
+// Rule — A receipt can clear only the exact ordered directories that were
+// dispatched, even when the batch contains no Agents.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_directories_result(acknowledged, dispatched, same)))]
+pub fn image_directories_match(
+    acknowledged: &[ImageDirectory<'_>],
+    dispatched: &[ImageDirectory<'_>],
+) -> bool {
+    if acknowledged.len() != dispatched.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= acknowledged.len(),
+            acknowledged.len() == dispatched.len(),
+            forall|i: int| 0 <= i < index ==>
+                image_directory_equal(#[trigger] acknowledged[i], #[trigger] dispatched[i]),
+        decreases acknowledged.len() - index,
+    ))]
+    while index < acknowledged.len() {
+        let actual = acknowledged[index];
+        let expected = dispatched[index];
+        if actual.home != expected.home
+            || actual.incarnation != expected.incarnation
+            || actual.path != expected.path
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageDirectorySource<P> {
+    Replay(P),
+    ReadPending,
+}
+
+// Rule — The pinned list is authoritative, including an empty one. A
+// malformed stored dispatch cannot fall through to a fresh directory read.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_directory_source_result(stored, step)))]
+pub fn image_directory_source<P, E>(
+    stored: Result<Option<P>, E>,
+) -> Result<ImageDirectorySource<P>, E> {
+    match stored {
+        Ok(Some(list)) => Ok(ImageDirectorySource::Replay(list)),
+        Ok(None) => Ok(ImageDirectorySource::ReadPending),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageDispatch<'a> {
+    pub runtime: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+    pub boot: &'a str,
+    pub digest: &'a str,
+}
+
+// Rule — Publication or replay must use the complete stored batch dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_dispatch_match_result(stored, used, directories_match, same)))]
+pub fn image_dispatch_match(
+    stored: ImageDispatch<'_>,
+    used: Option<ImageDispatch<'_>>,
+    directories_match: bool,
+) -> bool {
+    let Some(used) = used else {
+        return false;
+    };
+    stored.runtime == used.runtime
+        && stored.sandbox == used.sandbox
+        && stored.generation == used.generation
+        && stored.home == used.home
+        && stored.boot == used.boot
+        && stored.digest == used.digest
+        && directories_match
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ImageReplayLeg {
+    pub phase: &'static str,
+    pub dispatch: &'static str,
+}
+
+// Rule — Choose the original persisted phase and dispatch field together.
+#[cfg_attr(verus_keep_ghost, verus_spec(leg => ensures image_replay_leg_result(rollback, leg)))]
+pub fn image_replay_leg(rollback: bool) -> ImageReplayLeg {
+    if rollback {
+        ImageReplayLeg {
+            phase: "fencing_rollback",
+            dispatch: "op_image_update_anchor_dispatch",
+        }
+    } else {
+        ImageReplayLeg {
+            phase: "executing",
+            dispatch: "op_image_update_target_dispatch",
+        }
+    }
+}
+
+// Rule — Serialize rollback evidence only when it matches this exact context.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_replay_proof_result(observed, selected)))]
+pub fn image_replay_proof<P>(observed: Option<(P, bool)>) -> Result<Option<P>, ()> {
+    match observed {
+        None => Ok(None),
+        Some((held, true)) => Ok(Some(held)),
+        Some((_, false)) => Err(()),
+    }
+}
+
+// Rule — Compare the real reconstructed parent only after publication succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => requires image_memory_parent_one_answer(completed, expected, proposed, equal), ensures image_memory_parent_result(completed, expected, proposed, equal, accepted)))]
+pub fn image_memory_parent<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    completed: bool,
+    expected: &'a T,
+    proposed: &'a T,
+    equal: F,
+) -> bool {
+    completed && equal(expected, proposed)
+}
+
+// Rule — A terminal write needs the exact recorded dispatch. A missing or
+// different batch cannot authorize either forward or rollback publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_required_dispatch_result(stored, selected)))]
+pub fn image_required_dispatch<P>(stored: Option<(P, bool)>) -> Result<P, ()> {
+    match stored {
+        Some((dispatch, true)) => Ok(dispatch),
+        Some((_, false)) | None => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageReplayField<P> {
+    Value(Option<i64>),
+    Pause(Option<P>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageReplayGuard<P> {
+    WholeValue,
+    IntegerAndValue,
+    Successor,
+    ExactPause(P),
+}
+
+// Rule — A BSON Int64 needs the integer type guard as well as literal
+// equality. Bind the complete successor object when the caller has its notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures image_replay_guard_result(field, guard)))]
+pub fn image_replay_guard<P>(field: ImageReplayField<P>) -> ImageReplayGuard<P> {
+    match field {
+        ImageReplayField::Value(Some(_)) => ImageReplayGuard::IntegerAndValue,
+        ImageReplayField::Value(None) => ImageReplayGuard::WholeValue,
+        ImageReplayField::Pause(Some(pause)) => ImageReplayGuard::ExactPause(pause),
+        ImageReplayField::Pause(None) => ImageReplayGuard::Successor,
+    }
+}
+
+/// The original ordered service selection and the authority that granted it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageServiceGrant<'a> {
+    pub services: &'a [&'a str],
+    pub authorized_by: &'a str,
+    pub authorized_at: &'a str,
+    pub floor: u64,
+}
+
+/// The active service revision also pins the startup environment it replaced.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageServiceScope<'a> {
+    pub revision: u64,
+    pub services: &'a [&'a str],
+    pub connection: Option<(&'a str, &'a str)>,
+    pub authorized_by: &'a str,
+    pub authorized_at: &'a str,
+    pub floor: u64,
+    pub runtime: &'a cma_sandbox_domain::runtime_binding::RuntimeBinding,
+    pub runtime_services: &'a [&'a str],
+}
+
+/// Borrow the durable credential metadata. The provider rules compare the
+/// tagged source and the two optional authority records on their own fields.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageCredentialLedger<'a> {
+    pub reaches: &'a [&'a str],
+    pub grants: &'a [ImageServiceGrant<'a>],
+    pub scope: Option<ImageServiceScope<'a>>,
+    pub key_generation: u64,
+    pub delivered: bool,
+    pub revoke_debt: &'a [(&'a str, &'a str)],
+    pub sign_in: u8,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageCredentialIdentity {
+    pub source: bool,
+    pub current: bool,
+    pub pending: bool,
+}
+
+// Rule — Reopen cannot change any credential state, including ordering,
+// scope, the previous startup binding or the outstanding revocation ledger.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_credential_ledger_result(before, after, identity, same)))]
+pub fn image_credential_ledger(
+    before: ImageCredentialLedger<'_>,
+    after: ImageCredentialLedger<'_>,
+    identity: ImageCredentialIdentity,
+) -> bool {
+    use crate::receiver::native_claim_secrets_match;
+    use cma_sandbox_domain::runtime_binding::same_runtime_binding;
+    if !identity.source
+        || !identity.current
+        || !identity.pending
+        || before.key_generation != after.key_generation
+        || before.delivered != after.delivered
+        || before.sign_in != after.sign_in
+        || !native_claim_secrets_match(before.reaches, after.reaches)
+        || before.grants.len() != after.grants.len()
+        || before.revoke_debt.len() != after.revoke_debt.len()
+    {
+        return false;
+    }
+    match (before.scope, after.scope) {
+        (None, None) => (),
+        (Some(left), Some(right)) => {
+            let connection = match (left.connection, right.connection) {
+                (None, None) => true,
+                (Some((service, id)), Some((other, other_id))) => {
+                    service == other && id == other_id
+                }
+                _ => false,
+            };
+            if !connection
+                || left.revision != right.revision
+                || left.authorized_by != right.authorized_by
+                || left.authorized_at != right.authorized_at
+                || left.floor != right.floor
+                || !same_runtime_binding(left.runtime, right.runtime)
+                || !native_claim_secrets_match(left.services, right.services)
+                || !native_claim_secrets_match(left.runtime_services, right.runtime_services)
+            {
+                return false;
+            }
+        }
+        _ => return false,
+    }
+    let mut grant = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            grant <= before.grants.len(),
+            before.grants.len() == after.grants.len(),
+            forall|i: int| 0 <= i < grant ==> image_grant_equal(
+                #[trigger] before.grants[i], #[trigger] after.grants[i]),
+        decreases before.grants.len() - grant,
+    ))]
+    while grant < before.grants.len() {
+        let left = before.grants[grant];
+        let right = after.grants[grant];
+        if left.authorized_by != right.authorized_by
+            || left.authorized_at != right.authorized_at
+            || left.floor != right.floor
+            || !native_claim_secrets_match(left.services, right.services)
+        {
+            return false;
+        }
+        grant += 1;
+    }
+    let mut debt = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            debt <= before.revoke_debt.len(),
+            before.revoke_debt.len() == after.revoke_debt.len(),
+            forall|i: int| 0 <= i < debt ==>
+                (#[trigger] before.revoke_debt[i]).0@ == (#[trigger] after.revoke_debt[i]).0@
+                && before.revoke_debt[i].1@ == after.revoke_debt[i].1@,
+        decreases before.revoke_debt.len() - debt,
+    ))]
+    while debt < before.revoke_debt.len() {
+        let left = before.revoke_debt[debt];
+        let right = after.revoke_debt[debt];
+        if left.0 != right.0 || left.1 != right.1 {
+            return false;
+        }
+        debt += 1;
+    }
+    true
+}
+
+/// Lossless variant tags from the two original error types. Payloads do not
+/// participate in the worker disposition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImageFailureOrigin {
+    AdapterPromptNotWritten,
+    AdapterInputAuthorityUnavailable,
+    AdapterUnavailable,
+    AdapterDesktopStarting,
+    AdapterDesktopFailed,
+    AdapterNativeClaimNotReady,
+    AdapterRejected,
+    AdapterInitializeWorkspaceDiscarded,
+    AdapterAdmittedSandboxSpecDrift,
+    AdapterNativePoolConfigurationDrift,
+    AdapterNativePoolBindingUidMismatch,
+    AdapterNativePoolTargetWatermarkDrift,
+    AdapterNativePoolTargetSuperseded,
+    AdapterNativePoolDrainUnrecordedClaim,
+    AdapterNativePoolDrainAttachedMember,
+    AdapterNativePoolDefinitionAbsent,
+    AdapterAccessRevoked,
+    AdapterStaleFence,
+    AdapterSkillUpgradeRefused,
+    AdapterOperationIdentityConflict,
+    AdapterRuntimeLedgerHold,
+    AdapterRuntimeStartupHold,
+    AdapterAtCapacity,
+    AdapterTransactionCleanupCapacityExhausted,
+    AdapterRuntimeCapacity,
+    AdapterUnsupported,
+    AdapterRuntimeContractMismatch,
+    AdapterRuntimeTargetStartupExited,
+    StoreAccountDeletionInProgress,
+    StoreCreditRestricted,
+    StoreBudget,
+    StoreAdmissionPaused,
+    StoreSessionCapacityUnavailable,
+    StoreTransactionCleanupCapacityExhausted,
+    StoreNotFound,
+    StoreDuplicate,
+    StoreConflict,
+    StoreAuthorityEnded,
+    StoreCheckpointInProgress,
+    StoreLifecycleBusy,
+    StoreSequenceConflict,
+    StoreCaptureAdvanced,
+    StoreCommandOutputMismatch,
+    StoreAgentLogCapacityExceeded,
+    StoreLimitReached,
+    StoreGlobalCapacityReached,
+    StoreSandboxNotReady,
+    StoreRetainedRuntimeUnverified,
+    StoreWorkspaceRemovalSandboxPaused,
+    StoreWorkspaceNameConflict,
+    StoreWorkspaceLimitReached,
+    StoreWorkspaceHasLiveAgents,
+    StoreWorkspaceOriginConflict,
+    StoreWorkspaceRecoveryConflict,
+    StoreSandboxOriginConflict,
+    StoreWorkspaceNotReady,
+    StoreAgentLimitReached,
+    StoreFirstMessageAttributionInvalid,
+    StoreAgentCreationConflict,
+    StoreInvalidPage,
+    StoreInvalidTransaction,
+    StoreUnavailable,
+    StoreAgentMessageUpdateUnpublished,
+    StoreCorrupt,
+}
+
+// Rule — Only the original stale fence, missing parent or conflict lose
+// custody. The unavailable replies remain distinct from a provider refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures image_failure_origin_result(origin, failure)))]
+pub fn image_failure_origin(origin: ImageFailureOrigin) -> ImageEffectFailure {
+    match origin {
+        ImageFailureOrigin::AdapterStaleFence => ImageEffectFailure::StaleFence,
+        ImageFailureOrigin::StoreConflict => ImageEffectFailure::Conflict,
+        ImageFailureOrigin::StoreNotFound => ImageEffectFailure::NotFound,
+        ImageFailureOrigin::AdapterUnavailable | ImageFailureOrigin::StoreUnavailable => {
+            ImageEffectFailure::Unavailable
+        }
+        _ => ImageEffectFailure::Refused,
+    }
+}
+
+// Rule — The rightmost digest separator must leave a bounded image name
+// with alphanumeric endpoints and no repeated slash. The admitted digest
+// is checked by the Store's exact lowercase hexadecimal rule.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_immutable_target_result(parts, valid)))]
+pub fn image_immutable_target(parts: Option<(&[u8], bool)>) -> bool {
+    let Some((name, digest_valid)) = parts else {
+        return false;
+    };
+    if !digest_valid || name.is_empty() || name.len() > 2_048 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            parts == Some((name, digest_valid)), digest_valid, index <= name.len(), 0 < name.len() <= 2_048,
+            forall|i: int| 0 <= i < index ==> image_name_byte(name@, i),
+        decreases name.len() - index,
+    ))]
+    while index < name.len() {
+        let byte = name[index];
+        if !byte.is_ascii_alphanumeric() {
+            if index == 0 || index + 1 == name.len()
+                || !matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
+                || (byte == b'/' && name[index - 1] == b'/')
+            {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!image_name_byte(name@, index as int));
+                    assert(image_immutable_target_result(parts, index == name.len()));
+                }
+                return false;
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRecoveryGuard<'a> {
+    pub sandbox: &'a str,
+    pub fence: u64,
+    pub phase: OpExecPhase,
+    pub status: &'static str,
+    pub comparison: &'static str,
+    pub clock: &'static str,
+    pub deadline: &'static str,
+}
+
+// Rule — A recovery receipt needs the original admission and the writer's
+// current fence. The server must see a strictly unexpired operation deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures image_recovery_guard_result(qualified, sandbox, fence, guard)))]
+pub fn image_recovery_guard(
+    qualified: bool,
+    sandbox: &str,
+    fence: u64,
+) -> Option<ImageRecoveryGuard<'_>> {
+    if !qualified {
+        return None;
+    }
+    Some(ImageRecoveryGuard {
+        sandbox,
+        fence,
+        phase: OpExecPhase::Executing,
+        status: "rotating",
+        comparison: "$lt",
+        clock: "$$NOW",
+        deadline: "$op_lease.deadline_at_ms",
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageTerminalFailure<F> {
+    Retain(F),
+    Record(RollbackCause),
+}
+
+// Rule — An earlier published failure keeps its original cause. Only an
+// absent failure is filled from the terminal rollback cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_terminal_failure_result(existing, cause, selected)))]
+pub fn image_terminal_failure<F>(existing: Option<F>, cause: RollbackCause) -> ImageTerminalFailure<F> {
+    match existing {
+        Some(saved) => ImageTerminalFailure::Retain(saved),
+        None => ImageTerminalFailure::Record(cause),
+    }
+}
+
+// Rule — A malformed rollback image field supplies no authority. The target
+// validator will refuse the same way it does for a missing field.
+#[cfg_attr(verus_keep_ghost, verus_spec(image => ensures image_recorded_rollback_result(field, image)))]
+pub fn image_recorded_rollback<E>(field: Result<&str, E>) -> Option<&str> {
+    match field {
+        Ok(image) => Some(image),
+        Err(_) => None,
+    }
+}
+
+// Rule — Park only the exact admitted update claim. Neither an already
+// recorded rollback failure nor a malformed timestamp can advance it.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_park_failure_result(target, current, expected, recorded, time_valid, allowed)))]
+pub fn image_park_failure(
+    target: Option<&str>,
+    current: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease,
+    recorded: bool,
+    time_valid: bool,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    target.is_some()
+        && current.renews(expected)
+        && expected.renews(current)
+        && !(matches!(expected.observe().phase, OpExecPhase::FencingRollback) && recorded)
+        && time_valid
+}
+
+// Rule — An unclaimed Home is valid only without a pool and without native
+// authority. A native attachment requires the matching retained claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_home_claim_result(expected, authority, pool, matched, accepted)))]
+pub fn image_home_claim(
+    expected: bool,
+    authority: bool,
+    pool: bool,
+    matched: Option<bool>,
+) -> bool {
+    match (expected, authority) {
+        (false, false) => !pool,
+        (true, true) => matches!(matched, Some(true)),
+        _ => false,
+    }
+}
+
+// Rule — A failed attachment identity read cannot supply a receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(home => ensures image_home_identity_result(read, home)))]
+pub fn image_home_identity<H, E>(read: Result<H, E>) -> Option<H> {
+    match read {
+        Ok(identity) => Some(identity),
+        Err(_) => None,
+    }
+}
+
+// Rule — An observed provider allocation outranks the reservation, then the retained source.
+#[cfg_attr(verus_keep_ghost, verus_spec(generation => ensures image_provider_generation_result(observed, reserved, source, generation)))]
+pub fn image_provider_generation(observed: Option<u64>, reserved: Option<u64>, source: u64) -> u64 {
+    match (observed, reserved) {
+        (Some(generation), _) | (None, Some(generation)) => generation,
+        (None, None) => source,
+    }
+}
+
+// Rule — A lost allocation needs an empty, stopped source. Its floor is exact until quiescence.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_recovery_floor_result(generation, source, high_water, quiesced, boot, absent, conversations, allowed)))]
+pub fn image_recovery_floor(
+    generation: u64,
+    source: u64,
+    high_water: u64,
+    quiesced: bool,
+    boot: bool,
+    absent: bool,
+    conversations: usize,
+) -> bool {
+    !boot && absent && conversations == 0
+        && generation > source && generation <= high_water
+        && (quiesced || generation == high_water)
+}
+
+// Rule — The reservation must follow the exact executing Revive at the original fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_recovery_predecessor_result(reserved, predecessor, operation, allowed)))]
+pub fn image_recovery_predecessor(
+    reserved: Option<&str>,
+    predecessor: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+    operation: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+) -> bool {
+    match (reserved, predecessor, operation) {
+        (None, None, _) => true,
+        (Some(id), Some(old), Some(current)) => {
+            let old = old.observe();
+            let current = current.observe();
+            matches!(current.kind, MajorOpKind::UpdateSandboxImage)
+                && matches!(old.kind, MajorOpKind::ReviveSandbox)
+                && matches!(old.phase, OpExecPhase::Executing)
+                && old.id == id && old.id != current.id
+                && old.origin != 0 && old.fence.checked_add(1) == Some(current.origin)
+        }
+        _ => false,
+    }
+}
+
+// Rule — Only a nonempty object is eligible for encoding. Bound the exact serialized bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_plan_size_result(fields, encoded, allowed)))]
+pub fn image_plan_size(fields: Option<usize>, encoded: Option<usize>) -> bool {
+    matches!(fields, Some(count) if count > 0)
+        && match encoded {
+            Some(bytes) => bytes <= 64 * 1024,
+            None => true,
+        }
+}
+
+// Rule — A required native plan must carry the exact digest of its encoded object.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_plan_digest_result(required, expected, digest, allowed)))]
+pub fn image_plan_digest(required: bool, expected: &str, digest: Option<&str>) -> bool {
+    required && matches!(digest, Some(observed) if expected == observed)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRecoveryIdentity<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub profile: &'a str,
+    pub revision: u32,
+    pub digest: &'a str,
+}
+
+// Rule — Keep the exact parent, owner and recorded profile across recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures image_recovery_identity_result(recorded, current, same)))]
+pub fn image_recovery_identity(
+    recorded: ImageRecoveryIdentity<'_>,
+    current: ImageRecoveryIdentity<'_>,
+) -> bool {
+    recorded.sandbox == current.sandbox && recorded.owner == current.owner
+        && recorded.profile == current.profile && recorded.revision == current.revision
+        && recorded.digest == current.digest
+}
+
+// Rule — Compare both sorted identity sets and the original number of submitted rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_history_set_result(expected, observed, submitted, allowed)))]
+pub fn image_history_set(expected: &[(&str, &str)], observed: &[(&str, &str)], submitted: usize) -> bool {
+    observed.len() == submitted && crate::receiver::native_claim_labels_match(expected, observed)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRecoveryPin<'a> {
+    pub operation: &'a str,
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+    pub boot: Option<&'a str>,
+    pub digest: &'a str,
+}
+
+// Rule — The receipt belongs to the same admitted runtime, even when the
+// original boot was absent. A successful read must prove process absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_recovery_receipt_result(admitted, receipt, absent, completed, valid)))]
+pub fn image_recovery_receipt(
+    admitted: ImageRecoveryPin<'_>,
+    receipt: ImageRecoveryPin<'_>,
+    absent: bool,
+    completed: Option<u64>,
+) -> bool {
+    admitted.operation == receipt.operation
+        && admitted.runtime == receipt.runtime
+        && admitted.generation == receipt.generation
+        && admitted.home == receipt.home
+        && match (admitted.boot, receipt.boot) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => true,
+            _ => false,
+        }
+        && admitted.digest == receipt.digest
+        && absent && completed.is_some()
+}
+
+// Rule — An unpublished source with no boot must already be empty and absent.
+// If a suspended binding exists, both boots must agree when both are present.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_unpublished_binding_result(pin, operation, source_generation, home, absent, count, suspended, valid)))]
+pub fn image_unpublished_binding(
+    pin: ImageRecoveryPin<'_>,
+    operation: &str,
+    source_generation: u64,
+    home: &str,
+    absent: bool,
+    count: usize,
+    suspended: Option<PublishedBinding<'_>>,
+) -> bool {
+    if pin.operation != operation || pin.generation != source_generation || pin.home != home
+        || (pin.boot.is_none() && (!absent || count != 0))
+    {
+        return false;
+    }
+    let Some(binding) = suspended else {
+        return true;
+    };
+    if binding.runtime != pin.runtime || binding.generation != Some(pin.generation) {
+        return false;
+    }
+    match (pin.boot, binding.boot) {
+        (Some(boot), Some(held)) => held == boot,
+        _ => true,
+    }
+}
+
+// Rule — Keep an unpublished suspended source until a receipt confirms completion no earlier than admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_recovery_progress_result(admitted, receipt, current, suspended, provision, floor, generation, booted, allowed)))]
+pub fn image_recovery_progress(
+    admitted: u64,
+    receipt: Option<Option<u64>>,
+    current: bool,
+    suspended: bool,
+    provision: bool,
+    floor: u64,
+    generation: u64,
+    booted: bool,
+) -> bool {
+    match receipt {
+        Some(completed) => matches!(completed, Some(at) if at >= admitted),
+        None => !current && suspended && !provision
+            && (floor == generation || (!booted && floor > generation)),
+    }
+}
+
+// Rule — A terminal request is settled. A legacy rollback also needs the original idle restored parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures image_request_settled_result(status, active, legacy, request, settled)))]
+pub fn image_request_settled(
+    status: SandboxStatus,
+    active: bool,
+    legacy: bool,
+    request: Option<(bool, bool, bool, bool)>,
+) -> bool {
+    match request {
+        None => true,
+        Some((terminal, started, failure, transition)) => {
+            terminal || (legacy && matches!(status, SandboxStatus::Active | SandboxStatus::Paused)
+                && !active && started && failure && !transition)
+        }
+    }
+}
+
+// Rule — Only a started open request on the rotating parent and with custody supplies a target.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures image_admitted_target_result(status, active, request, target)))]
+pub fn image_admitted_target(
+    status: SandboxStatus,
+    active: bool,
+    request: Option<(&str, bool)>,
+) -> Option<&str> {
+    match request {
+        Some((target, true)) if active && matches!(status, SandboxStatus::Rotating) => Some(target),
+        _ => None,
+    }
+}
+
+// Rule — Only a suspended predecessor constrains a replacement. Its CRD and
+// selected image persist, while generation and boot advance independently.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_resumed_binding_result(previous, target, next, valid)))]
+pub fn image_resumed_binding(
+    previous: Option<PublishedBinding<'_>>,
+    target: Option<&str>,
+    next: PublishedBinding<'_>,
+) -> bool {
+    let Some(previous) = previous else {
+        return true;
+    };
+    let image = match target {
+        Some(image) => image,
+        None => previous.image,
+    };
+    let newer = match (previous.generation, next.generation) {
+        (None, Some(_)) => true,
+        (Some(old), Some(new)) => new > old,
+        _ => false,
+    };
+    next.runtime == previous.runtime && next.image == image && newer
+        && match (previous.boot, next.boot) {
+            (None, Some(_)) => true,
+            (Some(old), Some(new)) => old != new,
+            _ => false,
+        }
+}
+
+// Rule — A missing request does nothing. A pending request may complete
+// only against the exact installed version.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_publication_target_result(request, installed, step)))]
+pub fn image_publication_target<P>(
+    request: Option<(&str, P)>,
+    installed: Option<&str>,
+) -> Result<Option<P>, ()> {
+    match request {
+        None => Ok(None),
+        Some((target, pending)) if matches!(installed, Some(binding) if binding == target) => {
+            Ok(Some(pending))
+        }
+        Some(_) => Err(()),
+    }
+}
+
+// Rule — An admitted policy transition requires its exact journal, generation and bound boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_publication_policy_result(transition, observed, boot, valid)))]
+pub fn image_publication_policy(
+    transition: Option<(bool, u64)>,
+    observed: Option<(bool, u64, &str)>,
+    boot: Option<&str>,
+) -> bool {
+    match transition {
+        None => true,
+        Some((journal, generation)) => match (observed, boot) {
+            (Some((actual, successor, expected)), Some(bound)) => {
+                journal == actual && generation == successor && bound == expected
+            }
+            _ => false,
+        },
+    }
+}
+
+// Rule — Build the in-memory publication only from a complete admitted source.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_memory_source_result(target, home, binding, source)))]
+pub fn image_memory_source<T, H, B>(
+    target: Option<T>,
+    home: Option<H>,
+    binding: Option<B>,
+) -> Option<(T, H, B)> {
+    match (target, home, binding) {
+        (Some(target), Some(home), Some(binding)) => Some((target, home, binding)),
+        _ => None,
+    }
+}
+
+// Rule — A receipt can be written only under the current numbered operation,
+// within both live clocks and between the last parent update and this write.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_quiescence_write_result(lease, holder, fence, operation, now, updated, completed, running, suspended, provisioning, valid)))]
+pub fn image_quiescence_write(
+    lease: &cma_sandbox_domain::lease::ActiveOpLease,
+    holder: &str,
+    fence: u64,
+    operation: &str,
+    now: u64,
+    updated: Option<u64>,
+    completed: Option<u64>,
+    running: bool,
+    suspended: bool,
+    provisioning: bool,
+) -> bool {
+    if now > (i64::MAX / 1000) as u64 {
+        return false;
+    }
+    let now_ms = (now as i64) * 1000;
+    let lease = lease.observe();
+    matches!(lease.kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(lease.phase, OpExecPhase::Executing)
+        && lease.owner == holder && lease.fence == fence && lease.id == operation
+        && now_ms < lease.until_ms && now_ms < lease.deadline_ms
+        && !running && suspended && !provisioning
+        && matches!(updated, Some(at) if at <= now)
+        && matches!(completed, Some(at) if at <= now)
+}
+
+// Rule — Replaying a quiescence write accepts only the same complete receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_quiescence_replay_result(exact, valid)))]
+pub fn image_quiescence_replay(exact: Option<bool>) -> bool {
+    !matches!(exact, Some(false))
+}
+
+// Rule — Only these provider observations use the transient recovery budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(transient => ensures image_recovery_retryable_result(origin, transient)))]
+pub fn image_recovery_retryable(origin: ImageFailureOrigin) -> bool {
+    matches!(
+        origin,
+        ImageFailureOrigin::AdapterNativeClaimNotReady
+            | ImageFailureOrigin::AdapterRuntimeStartupHold
+            | ImageFailureOrigin::AdapterUnavailable
+            | ImageFailureOrigin::AdapterRuntimeCapacity
+            | ImageFailureOrigin::AdapterTransactionCleanupCapacityExhausted
+            | ImageFailureOrigin::AdapterAtCapacity
+            | ImageFailureOrigin::AdapterInputAuthorityUnavailable
+            | ImageFailureOrigin::AdapterPromptNotWritten
+            | ImageFailureOrigin::AdapterRuntimeLedgerHold
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageRecoverySchedule {
+    CustodyLost,
+    Hold,
+    Retry(u128),
+}
+
+// Rule — A conflict loses custody. A corrupt observation has three attempts,
+// other faults have twelve. Scale the configured delay at most four times,
+// preserving bases above five minutes and subsecond precision.
+#[cfg_attr(verus_keep_ghost, verus_spec(schedule => ensures image_recovery_schedule_result(origin, attempts, base, schedule)))]
+pub fn image_recovery_schedule(
+    origin: ImageFailureOrigin,
+    attempts: u32,
+    base: u128,
+) -> ImageRecoverySchedule {
+    if matches!(origin, ImageFailureOrigin::StoreConflict) {
+        return ImageRecoverySchedule::CustodyLost;
+    }
+    let budget = if matches!(origin, ImageFailureOrigin::StoreCorrupt) { 3 } else { 12 };
+    if attempts >= budget {
+        return ImageRecoverySchedule::Hold;
+    }
+    if base >= 300_000_000_000 {
+        return ImageRecoverySchedule::Retry(base);
+    }
+    let scale = match attempts {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        _ => 16,
+    };
+    let delay = base * scale;
+    ImageRecoverySchedule::Retry(if delay > 300_000_000_000 { 300_000_000_000 } else { delay })
+}
+
+// Rule — Only the admitted Sandbox worker with the exact unchanged lease
+// may start the quiescence read. An advanced expiry alone is a different row.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_quiescence_claim_result(resource, parent, sandbox, expected, current, valid)))]
+pub fn image_quiescence_claim(
+    resource: bool, parent: &str, sandbox: &str,
+    expected: &cma_sandbox_domain::lease::ActiveOpLease,
+    current: Option<&cma_sandbox_domain::lease::ActiveOpLease>,
+) -> bool {
+    let Some(current) = current else {
+        return false;
+    };
+    let claim = expected.observe();
+    resource && parent == sandbox
+        && matches!(claim.kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(claim.phase, OpExecPhase::Executing)
+        && expected.renews(current) && current.renews(expected)
+}
+
+// Rule — The recovery row must belong to the operation before its proof can
+// be inspected. Validation errors stay attached to that exact row.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_quiescence_source_result(operation, observed, selected)))]
+pub fn image_quiescence_source<R>(operation: &str, observed: Option<(&str, R)>) -> Option<R> {
+    match observed {
+        Some((id, saved)) if id == operation => Some(saved),
+        _ => None,
+    }
+}
+
+// Rule — Either recorded outcome ends the request, including a failed rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(terminal => ensures image_request_terminal_result(completed, failed, terminal)))]
+pub fn image_request_terminal(completed: bool, failed: bool) -> bool {
+    completed || failed
+}
+
+// Rule — Before a provider call the actual retained binding must match the
+// requested runtime, Sandbox, generation and original boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_native_source_result(parent, sandbox, binding, requested, valid)))]
+pub fn image_native_source(
+    parent: &str,
+    sandbox: &str,
+    binding: PublishedBinding<'_>,
+    requested: ReopenBinding<'_>,
+) -> bool {
+    binding.runtime == requested.runtime
+        && binding.generation == Some(requested.generation)
+        && matches!(binding.boot, Some(boot) if boot == requested.boot)
+        && parent == sandbox
+}
+
+// Rule — A provider inspection must describe the original running runtime
+// before its status can be validated on the retained Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures image_native_inspection_result(runtime, sandbox, generation, observed, selected)))]
+pub fn image_native_inspection<S>(
+    runtime: &str,
+    sandbox: &str,
+    generation: u64,
+    observed: Option<(&str, &str, u64, bool, Option<S>)>,
+) -> Option<S> {
+    match observed {
+        Some((handle, parent, actual, true, status))
+            if handle == runtime && parent == sandbox && actual == generation => status,
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageNativeStatus {
+    WrongBoot,
+    Restoring,
+    VerifyHome,
+}
+
+// Rule — A changed process wins over restore pending. Only a ready,
+// still-current boot may trigger the second verification of original Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures image_native_status_result(expected, boot, pending, next)))]
+pub fn image_native_status(expected: &str, boot: &str, pending: bool) -> ImageNativeStatus {
+    if expected != boot {
+        ImageNativeStatus::WrongBoot
+    } else if pending {
+        ImageNativeStatus::Restoring
+    } else {
+        ImageNativeStatus::VerifyHome
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageQuiescencePath<T> {
+    Refuse,
+    ReadParent,
+    Nonexecuting,
+    Booted(T),
+}
+
+// Rule — A saved receipt preempts the parent read. A current parent supplies
+// either the original boot or the separate nonexecuting verification.
+#[cfg_attr(verus_keep_ghost, verus_spec(path => ensures image_quiescence_path_result(recorded, current, boot, path)))]
+pub fn image_quiescence_path<T>(
+    recorded: bool,
+    current: Option<bool>,
+    boot: Option<T>,
+) -> ImageQuiescencePath<T> {
+    match (recorded, current, boot) {
+        (true, _, _) | (false, Some(false), _) => ImageQuiescencePath::Refuse,
+        (false, None, _) => ImageQuiescencePath::ReadParent,
+        (false, Some(true), Some(boot)) => ImageQuiescencePath::Booted(boot),
+        (false, Some(true), None) => ImageQuiescencePath::Nonexecuting,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageNonexecutingStep {
+    Refuse,
+    ReadAgents,
+    ReadParent,
+    Verify,
+}
+
+// Rule — An empty, stopped proof permits the original Agent read. Only an
+// empty page permits the parent recheck, which must still match.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_nonexecuting_verification_result(booted, absent, count, agents, parent, step)))]
+pub fn image_nonexecuting_verification(
+    booted: bool, absent: bool, count: usize, agents: Option<usize>, parent: Option<bool>,
+) -> ImageNonexecutingStep {
+    if booted || !absent || count != 0 {
+        return ImageNonexecutingStep::Refuse;
+    }
+    match (agents, parent) {
+        (None, _) => ImageNonexecutingStep::ReadAgents,
+        (Some(0), None) => ImageNonexecutingStep::ReadParent,
+        (Some(0), Some(true)) => ImageNonexecutingStep::Verify,
+        _ => ImageNonexecutingStep::Refuse,
+    }
+}

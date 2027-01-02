@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1204,3 +1204,3 @@
+ ) -> bool {
+-    allowed <==> observed.len() == submitted && expected.len() == observed.len()
++    allowed ==> observed.len() == submitted && expected.len() == observed.len()
+         && (forall |i: int| 0 <= i < expected.len() ==>

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2701,3 +2701,3 @@
+ pub fn image_plan_digest(required: bool, expected: &str, digest: Option<&str>) -> bool {
+-    required && matches!(digest, Some(observed) if expected == observed)
++    required && matches!(digest, Some(observed) if expected != observed)
+ }

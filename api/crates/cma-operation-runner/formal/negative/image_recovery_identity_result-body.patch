@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2721,3 +2721,3 @@
+     recorded.sandbox == current.sandbox && recorded.owner == current.owner
+-        && recorded.profile == current.profile && recorded.revision == current.revision
++        && recorded.profile == current.profile && recorded.revision != current.revision
+         && recorded.digest == current.digest

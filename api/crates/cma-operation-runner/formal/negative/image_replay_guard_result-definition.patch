@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -995,3 +995,3 @@
+         ImageReplayGuard::Successor => field matches ImageReplayField::Pause(None),
+-        ImageReplayGuard::ExactPause(pause) => field matches ImageReplayField::Pause(Some(held)) && held == pause,
++        ImageReplayGuard::ExactPause(_) => field matches ImageReplayField::Pause(Some(_)),
+     }

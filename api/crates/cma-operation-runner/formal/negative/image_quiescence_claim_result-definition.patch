@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1366,3 +1366,3 @@
+ ) -> bool {
+-    valid <==> resource && parent@ == sandbox@ && cma_sandbox_domain::lease::lease_facts(expected).1 is UpdateSandboxImage
++    valid ==> resource && parent@ == sandbox@ && cma_sandbox_domain::lease::lease_facts(expected).1 is UpdateSandboxImage
+         && cma_sandbox_domain::lease::lease_facts(expected).7 is Executing && (current matches Some(held)

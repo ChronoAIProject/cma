@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1072,3 +1072,3 @@
+ pub open spec fn image_immutable_target_result(parts: Option<(&[u8], bool)>, valid: bool) -> bool {
+-    valid <==> (parts matches Some((name, digest)) && digest && 0 < name.len() <= 2_048
++    valid ==> (parts matches Some((name, digest)) && digest && 0 < name.len() <= 2_048
+         && (forall|i: int| 0 <= i < name.len() ==> #[trigger] image_name_byte(name@, i)))

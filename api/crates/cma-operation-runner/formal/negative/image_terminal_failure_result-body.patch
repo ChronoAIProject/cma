@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2581,3 +2581,3 @@
+     match existing {
+-        Some(saved) => ImageTerminalFailure::Retain(saved),
++        Some(_) => ImageTerminalFailure::Record(cause),
+         None => ImageTerminalFailure::Record(cause),

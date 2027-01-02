@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1386,3 +1386,3 @@
+ ) -> bool {
+-    valid <==> binding.runtime@ == requested.runtime@ && binding.generation == Some(requested.generation)
++    valid ==> binding.runtime@ == requested.runtime@ && binding.generation == Some(requested.generation)
+         && (binding.boot matches Some(boot) && boot@ == requested.boot@) && parent@ == sandbox@

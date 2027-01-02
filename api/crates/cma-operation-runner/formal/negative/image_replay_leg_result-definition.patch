@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -948,7 +948,7 @@
+ pub open spec fn image_replay_leg_result(rollback: bool, leg: ImageReplayLeg) -> bool {
+     if rollback {
+-        leg.phase@ == "fencing_rollback"@ && leg.dispatch@ == "op_image_update_anchor_dispatch"@
++        leg.phase@ == "fencing_rollback"@
+     } else {
+-        leg.phase@ == "executing"@ && leg.dispatch@ == "op_image_update_target_dispatch"@
++        leg.phase@ == "executing"@
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -885,3 +885,3 @@
+     (selected == sample && cma_types::content_digest::order::lex_less(past, now))
+-        || (selected == stored && (past == now || cma_types::content_digest::order::lex_less(now, past)))
++        || selected == stored
+ }

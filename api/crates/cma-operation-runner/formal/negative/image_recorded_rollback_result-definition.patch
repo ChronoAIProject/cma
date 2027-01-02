@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1100,3 +1100,3 @@
+         Some(saved) => field matches Ok(observed) && saved@ == observed@,
+-        None => field is Err,
++        None => image is None,
+     }

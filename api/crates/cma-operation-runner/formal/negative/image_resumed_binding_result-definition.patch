@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1277,3 +1277,3 @@
+ ) -> bool {
+-    valid <==> previous is None || (previous matches Some(old)
++    valid ==> previous is None || (previous matches Some(old)
+         && old.runtime@ == next.runtime@

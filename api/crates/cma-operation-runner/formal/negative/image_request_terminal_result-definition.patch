@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1379,3 +1379,3 @@
+ pub open spec fn image_request_terminal_result(completed: bool, failed: bool, terminal: bool) -> bool {
+-    terminal <==> completed || failed
++    terminal ==> completed || failed
+ }

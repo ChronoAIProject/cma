@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2194,4 +2194,4 @@
+         && stored.home == used.home
+         && stored.boot == used.boot
+-        && stored.digest == used.digest
++        && stored.digest != used.digest
+         && directories_match

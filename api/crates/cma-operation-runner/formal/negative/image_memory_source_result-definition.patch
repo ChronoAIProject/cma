@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1314,3 +1314,3 @@
+     match source {
+-        Some((image, original, next)) => target == Some(image) && home == Some(original) && binding == Some(next),
++        Some((image, original, _)) => target == Some(image) && home == Some(original),
+         None => target is None || home is None || binding is None,

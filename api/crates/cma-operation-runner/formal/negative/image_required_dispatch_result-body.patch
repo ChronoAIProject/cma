@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2247,3 +2247,3 @@
+     match stored {
+-        Some((dispatch, true)) => Ok(dispatch),
++        Some((_, true)) => Err(()),
+         Some((_, false)) | None => Err(()),

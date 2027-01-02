@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2564,3 +2564,3 @@
+         status: "rotating",
+-        comparison: "$lt",
++        comparison: "$lte",
+         clock: "$$NOW",

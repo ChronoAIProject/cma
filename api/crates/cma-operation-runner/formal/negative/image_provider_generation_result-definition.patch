@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1136,3 +1136,3 @@
+         || (observed is None && (reserved matches Some(held) && held == generation))
+-        || (observed is None && reserved is None && generation == source)
++        || (observed is None && reserved is None)
+ }

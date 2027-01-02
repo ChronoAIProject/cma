@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2088,3 +2088,3 @@
+         }
+-        (Some(ImageLeg::Anchor), ImageAnchorRead::Original(None)) => ImageAnchorStep::Corrupt,
++        (Some(ImageLeg::Anchor), ImageAnchorRead::Original(None)) => ImageAnchorStep::ReadSandbox,
+         _ => ImageAnchorStep::Conflict,

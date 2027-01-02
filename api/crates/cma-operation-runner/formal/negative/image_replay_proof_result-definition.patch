@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -957,5 +957,5 @@
+     match selected {
+         Ok(None) => observed is None,
+-        Ok(Some(saved)) => observed matches Some((held, exact)) && exact && held == saved,
++        Ok(Some(_)) => observed matches Some((held, exact)) && exact,
+         Err(_) => observed matches Some((_, exact)) && !exact,
+     }

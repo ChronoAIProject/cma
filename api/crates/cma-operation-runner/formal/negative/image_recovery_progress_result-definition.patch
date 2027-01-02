@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1244,3 +1244,3 @@
+ ) -> bool {
+-    allowed <==> (receipt matches Some(Some(at)) && at >= admitted)
++    allowed ==> (receipt matches Some(Some(at)) && at >= admitted)
+         || (receipt is None && !current && suspended && !provision

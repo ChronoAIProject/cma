@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1325,3 +1325,3 @@
+     let held = cma_sandbox_domain::lease::lease_facts(lease);
+-    valid <==> held.1 is UpdateSandboxImage && held.7 is Executing
++    valid ==> held.1 is UpdateSandboxImage && held.7 is Executing
+         && held.4 == holder@ && held.2 == fence && held.0 == operation@

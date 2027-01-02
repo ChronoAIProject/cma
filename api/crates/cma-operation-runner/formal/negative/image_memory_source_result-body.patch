@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -2912,3 +2912,3 @@
+     match (target, home, binding) {
+-        (Some(target), Some(home), Some(binding)) => Some((target, home, binding)),
++        (Some(_), Some(_), Some(_)) => None,
+         _ => None,

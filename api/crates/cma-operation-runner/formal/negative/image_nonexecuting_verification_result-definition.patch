@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1431,3 +1431,3 @@
+         ImageNonexecutingStep::ReadAgents => empty && agents is None,
+-        ImageNonexecutingStep::ReadParent => empty && agents == Some(0) && parent is None,
++        ImageNonexecutingStep::ReadParent => empty && agents == Some(0),
+         ImageNonexecutingStep::Verify => empty && agents == Some(0) && (parent matches Some(same) && same),

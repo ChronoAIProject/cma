@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -1117,3 +1117,3 @@
+ ) -> bool {
+-    accepted <==> (!expected && !authority && !pool)
++    accepted ==> (!expected && !authority && !pool)
+         || (expected && authority && (matched matches Some(same) && same))
