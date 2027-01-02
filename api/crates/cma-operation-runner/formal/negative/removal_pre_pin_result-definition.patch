@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -123,2 +123,1 @@
+-    &&& (result is RescheduleChildren <==> observed == RemovalPrePin::Children(None))
+-    &&& (result is RetryOwner <==> observed == RemovalPrePin::Owner(None))
++    &&& (observed == RemovalPrePin::Children(None) ==> result is RescheduleChildren)

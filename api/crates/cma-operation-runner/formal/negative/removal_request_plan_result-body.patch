@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -566,1 +566,1 @@
+-        Err(error) => return Err(RemovalRequestError::Provenance(error)),
++        Err(_) => return Err(RemovalRequestError::ChildInventory),

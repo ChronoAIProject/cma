@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -431,1 +431,1 @@
+-                && worktree_revision == tree.revision
++                && worktree_revision == worktree_revision

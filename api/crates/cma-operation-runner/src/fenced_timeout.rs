@@ -323,3 +323,7 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
         }
     }
 }
+
+pub mod remove_workspace;
+pub mod remove_workspace_rules;
+pub use remove_workspace::run_remove_workspace;

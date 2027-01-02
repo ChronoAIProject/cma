@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -192,2 +191,0 @@
+-    &&& (result is Expired <==> observed is Err)
+-    &&& (result is ParentChanged <==> (observed matches Ok(changed) && changed))

@@ -749,3 +749,6 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "remove_workspace_client.rs"]
+mod remove_workspace_client;

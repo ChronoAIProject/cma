@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules.rs
++++ b/src/fenced_timeout/remove_workspace_rules.rs
+@@ -263,1 +263,1 @@
+-    matches!(phase, OpExecPhase::Executing)
++    matches!(phase, OpExecPhase::FencingRollback)

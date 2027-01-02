@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -138,1 +138,1 @@
+-    result <==> (answer matches Some(settled) && settled)
++    result ==> (answer matches Some(settled) && settled)

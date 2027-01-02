@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/remove_workspace_rules_spec.rs
++++ b/src/fenced_timeout/remove_workspace_rules_spec.rs
+@@ -176,3 +176,4 @@
+-    result <==> matching_removed_worktree && matching_terminal_log && witness_agrees && matches_worktree_revision
+-        && settled.deleted && settled.work_settled
+-        && !settled.has_operation && !settled.has_requested_stop && !settled.has_active_turn
++    let ready = matching_removed_worktree && matching_terminal_log && witness_agrees && settled.deleted && settled.work_settled
++        && !settled.has_operation && !settled.has_requested_stop && !settled.has_active_turn;
++    &&& (ready && matches_worktree_revision ==> result)
++    &&& (result ==> ready)
