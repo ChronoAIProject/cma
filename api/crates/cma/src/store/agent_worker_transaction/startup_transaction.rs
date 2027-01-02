@@ -18,7 +18,7 @@ use cma_core_store::operation_rules::startup_custody_rules::{
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::AgentStartupClaim};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Document, Timestamp};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
@@ -28,9 +28,24 @@ pub(crate) type Outcome<T> =
         mongodb::error::Error,
     >;
 
+pub(crate) struct Observed<T> {
+    pub(crate) outcome: Outcome<T>,
+    pub(crate) operation_time: Option<Timestamp>,
+}
+
+impl<T> Observed<T> {
+    // formal: no decision — Carry an answered attempt without a readback timestamp.
+    fn answered(outcome: Outcome<T>) -> Self {
+        Self {
+            outcome,
+            operation_time: None,
+        }
+    }
+}
+
 enum Attempt<T> {
     Settled(T),
-    Commit(T, CommitOutcome),
+    Commit(T, CommitOutcome, Option<Timestamp>),
     Aborted(mongodb::error::Error),
     Deadline,
 }
@@ -62,7 +77,7 @@ pub(in crate::store) fn run<'a, C: Sync, T: Send + 'static>(
         + Send
         + Sync
         + 'a,
-) -> BoxFuture<'a, Result<Outcome<T>, SandboxStoreError>> {
+) -> BoxFuture<'a, Result<Observed<T>, SandboxStoreError>> {
     run_boxed(
         (&store.client, store.agent_ownership.as_deref()),
         member,
@@ -87,7 +102,7 @@ pub(crate) fn run_boxed<'a, C: Sync, T: Send + 'a>(
         + Send
         + Sync
         + 'a,
-) -> BoxFuture<'a, Result<Outcome<T>, SandboxStoreError>> {
+) -> BoxFuture<'a, Result<Observed<T>, SandboxStoreError>> {
     Box::pin(run_attempts(
         target, member, operation, deadline, context, stage,
     ))
@@ -128,7 +143,7 @@ async fn run_attempts<C: Sync, T: Send>(
     stage: impl for<'s> Fn(&'s C, TransactionScope<'s>) -> BoxFuture<'s, Result<(T, bool), WriteError>>
         + Send
         + Sync,
-) -> Result<Outcome<T>, SandboxStoreError> {
+) -> Result<Observed<T>, SandboxStoreError> {
     let mut last_abort = None;
     let mut attempt = 0;
     loop {
@@ -175,10 +190,8 @@ async fn run_attempts<C: Sync, T: Send>(
                 match result {
                     Ok((value, true)) if Instant::now() < deadline => {
                         // A commit already in flight must settle on the same session.
-                        Ok(Attempt::Commit(
-                            value,
-                            commit_transaction(&mut session).await,
-                        ))
+                        let outcome = commit_transaction(&mut session).await;
+                        Ok(Attempt::Commit(value, outcome, session.operation_time()))
                     }
                     Ok((_, true)) => Ok(Attempt::Deadline),
                     Ok((value, false)) => {
@@ -201,20 +214,27 @@ async fn run_attempts<C: Sync, T: Send>(
                     result,
                     Ok(Attempt::Settled(_)
                         | Attempt::Aborted(_)
-                        | Attempt::Commit(_, CommitOutcome::Committed | CommitOutcome::Retry(_)))
+                        | Attempt::Commit(
+                            _,
+                            CommitOutcome::Committed | CommitOutcome::Retry(_),
+                            _
+                        ))
                 )
             },
         )
         .await?;
         let error = match result {
-            Attempt::Settled(value) | Attempt::Commit(value, CommitOutcome::Committed) => {
-                return Ok(Outcome::Settled(value));
+            Attempt::Settled(value) | Attempt::Commit(value, CommitOutcome::Committed, _) => {
+                return Ok(Observed::answered(Outcome::Settled(value)));
             }
-            Attempt::Commit(value, CommitOutcome::Unknown(error)) => {
-                return Ok(Outcome::Unknown(value, error));
+            Attempt::Commit(value, CommitOutcome::Unknown(error), operation_time) => {
+                return Ok(Observed {
+                    outcome: Outcome::Unknown(value, error),
+                    operation_time,
+                });
             }
-            Attempt::Commit(_, CommitOutcome::Failed(error)) => return Err(driver_error(error)),
-            Attempt::Commit(_, CommitOutcome::Retry(error)) | Attempt::Aborted(error) => error,
+            Attempt::Commit(_, CommitOutcome::Failed(error), _) => return Err(driver_error(error)),
+            Attempt::Commit(_, CommitOutcome::Retry(error), _) | Attempt::Aborted(error) => error,
             Attempt::Deadline => return Ok(deadline_outcome(last_abort)),
         };
         tracing::debug!(
@@ -228,8 +248,8 @@ async fn run_attempts<C: Sync, T: Send>(
     }
 }
 
-fn deadline_outcome<T>(last_abort: Option<mongodb::error::Error>) -> Outcome<T> {
-    last_abort.map_or(Outcome::Deadline, Outcome::Exhausted)
+fn deadline_outcome<T>(last_abort: Option<mongodb::error::Error>) -> Observed<T> {
+    Observed::answered(last_abort.map_or(Outcome::Deadline, Outcome::Exhausted))
 }
 
 pub(crate) const WRITE_CONFLICT: &str = "Agent startup MongoDB WriteConflict (112)";
@@ -263,22 +283,25 @@ pub(crate) fn deadline_error() -> SandboxStoreError {
 pub(in crate::store) async fn confirm_starting_postimage(
     store: &MongoSandboxStore,
     filter: mongodb::bson::Document,
+    operation_time: Option<Timestamp>,
 ) -> Result<bool, SandboxStoreError> {
-    use mongodb::options::{ReadConcern, ReadPreference};
-    store
-        .agents
-        .find_one(filter)
-        .read_concern(ReadConcern::majority())
-        .selection_criteria(ReadPreference::Primary.into())
-        .await
-        .map(|row| row.is_some())
-        .map_err(unavailable)
+    cma_kit_mongo::guarded::read_after_unknown_commit(
+        &store.client,
+        &store.agents,
+        operation_time,
+        filter,
+        Duration::from_millis(STORE_DEADLINE_MS),
+    )
+    .await
+    .map(|row| row.is_some())
+    .map_err(unavailable)
 }
 
 // formal: blocked — Confirm the original claim or renewal before accepting its unanswered commit. | MongoDB majority primary read and task-local authority | unknown_startup_step asks for the exact live postimage first and samples the receiver only when the owned row matched. | store::agent_worker_transaction::prepared_open_ready_tests::startup_claim_fence::startup_claim_and_renewal_reconcile_exact_lost_acknowledgements
 pub(in crate::store) async fn confirm_unknown_startup<Error>(
     store: &MongoSandboxStore,
     written: Option<(&AgentStartupClaim, &ActiveOpLease)>,
+    operation_time: Option<Timestamp>,
     encoding_error: impl Fn(String) -> Error,
 ) -> Result<bool, Error>
 where
@@ -294,7 +317,8 @@ where
         match unknown_startup_step(&facts) {
             UnknownStep::ReadPostimage((claim, lease)) => {
                 let filter = starting_postimage_filter(claim, lease).map_err(&encoding_error)?;
-                facts.shown = Some(confirm_starting_postimage(store, filter).await?);
+                facts.shown =
+                    Some(confirm_starting_postimage(store, filter, operation_time).await?);
             }
             UnknownStep::AskReceiver => {
                 facts.current = Some(execution_authority().is_some_and(|owner| owner.is_current()));

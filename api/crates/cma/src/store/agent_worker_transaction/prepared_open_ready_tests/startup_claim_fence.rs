@@ -27,19 +27,22 @@ async fn startup_claim_and_renewal_reconcile_exact_lost_acknowledgements() {
         .unwrap();
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let app = format!("{database}_custody_ack");
-    let postimage_reads = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&postimage_reads);
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&commands);
     let agents = initial.agents.name().to_owned();
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
-    options.command_event_handler = Some(EventHandler::callback(move |event| {
-        if let CommandEvent::Started(event) = event {
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event)
             if event.command_name == "find"
-                && event.command.get_str("find").ok() == Some(agents.as_str())
-            {
-                observed.lock().unwrap().push(event.command);
-            }
+                && event.command.get_str("find").ok() == Some(agents.as_str()) =>
+        {
+            observed.lock().unwrap().push((false, event.command));
         }
+        CommandEvent::Succeeded(event) if event.command_name == "commitTransaction" => {
+            observed.lock().unwrap().push((true, event.reply));
+        }
+        _ => {}
     }));
     let failing_client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::audit_handles(&failing_client, &database);
@@ -80,15 +83,29 @@ async fn startup_claim_and_renewal_reconcile_exact_lost_acknowledgements() {
     assert_eq!(row.get_str("status").unwrap(), "starting");
     assert!(row.get_document("startup_ready_receipt").is_err());
 
-    let postimages = postimage_reads
-        .lock()
-        .unwrap()
+    let commands = commands.lock().unwrap();
+    let postimages = commands
         .iter()
-        .filter_map(|command| {
+        .enumerate()
+        .filter_map(|(index, (commit, command))| {
+            if *commit {
+                return None;
+            }
             let filter = command.get_document("filter").ok()?;
             filter.get_document("op_lease").ok()?;
             let concern = command.get_document("readConcern").unwrap();
             assert_eq!(concern.get_str("level").unwrap(), "majority");
+            let time = concern.get_timestamp("afterClusterTime").unwrap();
+            let commit_time = commands[..index]
+                .iter()
+                .rev()
+                .find_map(|(commit, reply)| {
+                    commit
+                        .then(|| reply.get_timestamp("operationTime").ok())
+                        .flatten()
+                })
+                .expect("readback follows a commit with a server operation time");
+            assert!(time >= commit_time);
             Some(filter.clone())
         })
         .collect::<Vec<_>>();
@@ -146,18 +163,43 @@ async fn owned_startup_readback_requires_current_receiver_after_the_exact_row() 
         .unwrap();
     assert_eq!(claim.receiver_epoch, Some(authority.token.epoch));
 
-    let check = |lease| {
+    let mut session = client.start_session().await.unwrap();
+    assert!(store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .session(&mut session)
+        .await
+        .unwrap()
+        .is_some());
+    let at = session
+        .operation_time()
+        .expect("fixture Agent read has a server time");
+    let check = |lease, time| {
         confirm_unknown_startup(
             &store,
             Some((&claim, lease)),
+            time,
             SandboxStoreError::Unavailable,
         )
     };
-    assert!(authority.run(check(&claim.lease)).await.unwrap().unwrap());
-    assert!(!check(&claim.lease).await.unwrap());
+    assert!(authority
+        .run(check(&claim.lease, Some(at)))
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(!authority
+        .run(check(&claim.lease, None))
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(!check(&claim.lease, Some(at)).await.unwrap());
     let mut wrong = claim.lease.clone();
     wrong.owner_member = "foreign".into();
-    assert!(!authority.run(check(&wrong)).await.unwrap().unwrap());
+    assert!(!authority
+        .run(check(&wrong, Some(at)))
+        .await
+        .unwrap()
+        .unwrap());
     assert_eq!(
         store
             .get_agent(&agent.id)

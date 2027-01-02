@@ -4,6 +4,7 @@
 
 mod bson_values;
 mod durability;
+pub mod guarded;
 pub mod index_inventory;
 pub mod integer;
 pub mod retry;

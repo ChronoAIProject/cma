@@ -40,13 +40,20 @@ pub(super) async fn claim(
     )
     .await
     .map_err(AgentWorkClaimError::from)?;
-    match result {
+    match result.outcome {
         Outcome::Settled(claim) => Ok(claim.map(|claim| *claim)),
         Outcome::Deadline => Err(startup_transaction::deadline_error().into()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error).into()),
         Outcome::Unknown(claim, error) => {
             let written = claim.as_deref().map(|claim| (claim, &claim.lease));
-            if startup_transaction::confirm_unknown_startup(store, written, guard_error).await? {
+            if startup_transaction::confirm_unknown_startup(
+                store,
+                written,
+                result.operation_time,
+                guard_error,
+            )
+            .await?
+            {
                 Ok(claim.map(|claim| *claim))
             } else {
                 Err(guard_error(error))

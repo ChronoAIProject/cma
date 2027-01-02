@@ -151,7 +151,7 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match attempt {
+        match attempt.outcome {
             Outcome::Settled(TimeoutCustodyRefresh::Current(_)) if !(self.scope_is_current)() => {
                 Ok(TimeoutCustodyRefresh::Missing)
             }
@@ -435,7 +435,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {
@@ -532,7 +532,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {

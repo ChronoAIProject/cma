@@ -59,7 +59,7 @@ pub(in crate::store) async fn publish_startup_ready(
         },
     )
     .await?;
-    match result {
+    match result.outcome {
         Outcome::Settled(outcome) => Ok(outcome),
         Outcome::Deadline => Err(startup_transaction::deadline_error()),
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),

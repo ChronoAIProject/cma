@@ -46,7 +46,7 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_settlement(attempt) {
+        match startup_write_settlement(attempt.outcome) {
             StartupWriteSettlement::Settled(confirmed) => Ok(confirmed),
             StartupWriteSettlement::Deadline => Err(startup_transaction::deadline_error()),
             StartupWriteSettlement::DriverError(error) => {
