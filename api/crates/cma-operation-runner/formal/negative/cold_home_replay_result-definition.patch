@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules_spec.rs
++++ b/src/fenced_timeout/provision_store_rules_spec.rs
+@@ -14,3 +14,3 @@
+     &&& (route is Observe <==> (!(marker is Other) && acknowledgement is Absent))
+-    &&& (route is Decode <==> (!(marker is Other) && acknowledgement is Stored))
++    &&& (route is Decode ==> (!(marker is Other) && acknowledgement is Stored))
+     &&& (route is VerifyOriginal <==> (marker is SingleSend && acknowledgement is Decoded))

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules.rs
++++ b/src/fenced_timeout/provision_store_rules.rs
+@@ -62,3 +62,3 @@
+         (_, ColdHomeAck::Absent) => ColdHomeReplay::Observe,
+-        (_, ColdHomeAck::Stored) => ColdHomeReplay::Decode,
++        (ColdHomeMarker::SingleSend, ColdHomeAck::Stored) => ColdHomeReplay::Decode,
+         (ColdHomeMarker::SingleSend, ColdHomeAck::Decoded) => ColdHomeReplay::VerifyOriginal,

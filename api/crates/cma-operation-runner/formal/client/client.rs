@@ -40,6 +40,8 @@ mod start_agent_rules_client;
 #[path = "remove_workspace_client.rs"]
 mod remove_workspace_client;
 
+include!("provision_store_client.rs");
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");
