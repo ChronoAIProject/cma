@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -232,1 +232,1 @@
+-            return matched;
++            return false;

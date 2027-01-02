@@ -1,0 +1,13 @@
+--- a/src/fenced_timeout/start_agent_memory_spec.rs
++++ b/src/fenced_timeout/start_agent_memory_spec.rs
+@@ -45,3 +45,3 @@
+     &&& (step is Parents <==> identity && parents is None)
+-    &&& (step is Logs <==> parents_done && logs is None)
++    &&& (step is Logs ==> parents_done && logs is None)
+     &&& (step is Event <==> logs_done && event is None)
+@@ -53,3 +53,4 @@
+         || (logs_done && (event matches Some(answer) && !answer))
+-        || (event_done && (command matches Some(answer) && !answer)))
++        || (event_done && (command matches Some(answer) && !answer))
++        || (parents_done && logs is None && (step matches MemoryReadyReadStep::Answer(answer) && !answer)))
+ }

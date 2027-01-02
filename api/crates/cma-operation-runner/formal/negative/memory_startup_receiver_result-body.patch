@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -100,3 +100,3 @@
+         None => ReadCurrent,
+-        Some(true) => Current(owner.epoch),
++        Some(true) => Current(0),
+         Some(false) => Refuse,
