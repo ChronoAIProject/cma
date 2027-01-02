@@ -11,7 +11,7 @@ include!("admitted_error_spec.rs");
 
 /// Access the original payload through its counted owner.
 pub trait AdmittedErrorOwner {
-    type Error: Error + 'static;
+    type Error: 'static;
     type Policy;
 
     fn error(&self) -> &Self::Error;
@@ -97,7 +97,10 @@ impl<E> From<AdmissionRefusal> for AdmittedError<E> {
     }
 }
 
-impl<E: AdmittedErrorOwner> fmt::Display for AdmittedError<E> {
+impl<E: AdmittedErrorOwner> fmt::Display for AdmittedError<E>
+where
+    E::Error: Error,
+{
     // formal: core — Format the exact display selection through the caller's formatter. | Formatter callback | Forward the original refusal, static text, or dynamic payload selected by the rule. | ingress_budget::admitted_error::AdmittedError::display_case
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.display_case() {
@@ -108,7 +111,10 @@ impl<E: AdmittedErrorOwner> fmt::Display for AdmittedError<E> {
     }
 }
 
-impl<E: AdmittedErrorOwner + fmt::Debug> Error for AdmittedError<E> {
+impl<E: AdmittedErrorOwner + fmt::Debug> Error for AdmittedError<E>
+where
+    E::Error: Error,
+{
     // formal: core — Expose the same borrowed dynamic payload as the standard error source. | ingress_budget::admitted_error::AdmittedError::owner
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.as_adapter().map(|error| error as _)
