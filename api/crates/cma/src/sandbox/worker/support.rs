@@ -300,32 +300,48 @@ pub(crate) async fn settle_create_credential<T>(
     }
 }
 
-// formal: core — A live waiting attempt retries. A named refusal returns to the retained home. | access_gap::access_end
+// formal: blocked — Await the receipt before returning a terminal Revive refusal. | async, MongoDB | Decided by access_gap::key_access. | missing_consent_retries_a_failed_write_and_never_overrides_a_lost_claim
 pub(in crate::sandbox) async fn settle_revive_credential(
     store: &crate::store::MongoSandboxStore,
     ctx: &OperationContext,
     result: Result<CredentialMaterial, CredentialError>,
 ) -> Result<CredentialMaterial, PhaseBError> {
-    let retry = || PhaseBError::RetryAfter(std::time::Duration::from_secs(1));
-    let missing = match &result {
-        Err(CredentialError::WaitingForAccess) => None,
-        Err(CredentialError::MissingConsent {
+    use cma_auth::access_gap::{key_access, KeyAction, KeyObservation, ReviveFailure};
+    let error = match result {
+        Ok(material) => return Ok(material),
+        Err(error) => error,
+    };
+    let (failure, guidance) = match &error {
+        CredentialError::WaitingForAccess => (ReviveFailure::Waiting, None),
+        CredentialError::MissingConsent {
             services,
             consent_url,
-        }) => Some((services.as_slice(), consent_url.as_deref())),
-        Err(CredentialError::Uncertain | CredentialError::Unavailable(_)) => return Err(retry()),
-        _ => return result.map_err(|_| PhaseBError::Fatal),
+        } => (
+            ReviveFailure::Missing,
+            Some((services.as_slice(), consent_url.as_deref())),
+        ),
+        CredentialError::Uncertain => (ReviveFailure::Uncertain, None),
+        CredentialError::Unavailable(_) => (ReviveFailure::Unavailable, None),
+        _ => (ReviveFailure::Other, None),
     };
-    use cma_auth::access_gap::{access_end, AccessEnd};
-    Err(match store.note_key_access(ctx, missing).await {
-        Ok(false) => PhaseBError::CustodyLost,
-        Ok(true)
-            if access_end(missing.is_none(), missing.is_some(), false)
-                == AccessEnd::MissingService =>
-        {
-            PhaseBError::Fatal
+    let mut action = key_access(KeyObservation::Revive {
+        failure,
+        write: None,
+    });
+    if action == KeyAction::Note {
+        let write = store.note_key_access(ctx, guidance).await.ok();
+        action = key_access(KeyObservation::Revive {
+            failure,
+            write: Some(write),
+        });
+    }
+    Err(match action {
+        KeyAction::LostClaim => PhaseBError::CustodyLost,
+        KeyAction::RetryAfter(seconds) => {
+            PhaseBError::RetryAfter(std::time::Duration::from_secs(seconds))
         }
-        _ => retry(),
+        KeyAction::Fatal => PhaseBError::Fatal,
+        _ => PhaseBError::RetryAfter(std::time::Duration::from_secs(1)),
     })
 }
 
