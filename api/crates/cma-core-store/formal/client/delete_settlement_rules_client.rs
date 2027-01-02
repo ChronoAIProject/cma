@@ -136,6 +136,7 @@ pub fn paused_delete_uses_exact_ready_then_pinned_open() {
     });
     let manual = delete_paused_evidence(DeletePausedEvidence::ManualException(true));
     let automatic = delete_paused_evidence(DeletePausedEvidence::ManualException(false));
+    assert(journal is WithoutKey && missing_array is Conflict && nonempty_array is Conflict && retained_marker is Conflict && missing_proof is Conflict && workspace is CheckManualException); // checks agent_delete_paused_evidence_rule as agent-delete-paused-no-key with delete_settlement_rules_client::paused_delete_uses_exact_ready_then_pinned_open in delete_settlement_rules::paused_delete_uses_exact_ready_then_pinned_open
     assert(missing is Conflict && zero is Conflict && (fence matches DeletePausedAction::ReadMaterialization(n) && n == 7) && (exact_ready matches DeletePausedAction::UseKey(key) && key@ == "ready-key"@) && (exact_open matches DeletePausedAction::UseKey(key) && key@ == "open-key"@) && neither is ReadJournal && journal is WithoutKey && missing_proof is Conflict && missing_array is Conflict && nonempty_array is Conflict && retained_marker is Conflict && workspace is CheckManualException && manual is WithoutKey && automatic is Conflict); // checks agent_delete_paused_evidence_rule with delete_settlement_rules_client::paused_delete_uses_exact_ready_then_pinned_open in delete_settlement_rules::paused_delete_uses_exact_ready_then_pinned_open
 }
 
