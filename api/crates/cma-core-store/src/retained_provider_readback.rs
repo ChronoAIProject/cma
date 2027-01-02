@@ -1,6 +1,7 @@
 //! Majority readback of retained Sandbox provider evidence.
 
 use crate::rules::retained_text;
+use crate::stored_value::{readable, text, StoredNull};
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
@@ -24,7 +25,7 @@ use rules::{
     next_credential_generation, pause_source_authority_matches, provider_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
     revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackEvidence, PermitAction,
+    DispatchedLossRollback, ExpectedRevivePublication, PermitAction,
     ProviderPermit, RetainedPauseSource, RetainedReviveSource, RevivePublication, StoredCounter,
     UnlaunchedLossRollback,
 };
@@ -150,13 +151,17 @@ pub fn check_revive_publication(
 }
 
 /// Read the settled rollback evidence used to readmit a lost Revive.
-// formal: blocked — Decode the evidence of the selected path in its original order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::loss_rollback_path, retained_provider_readback::rules::loss_rollback_evidence, retained_provider_readback::rules::unlaunched_loss_rollback_matches and retained_provider_readback::rules::dispatched_loss_rollback_matches. | retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+// formal: no decision — Read with cma_core_store::stored_value::readable and supply the path and ordered decoders to cma_core_store::retained_provider_readback::source_rules::qualify_settled_loss_rollback. | BSON and model projections | Native case retained_provider_readback::settled_loss_rollback_distinguishes_missing_and_malformed_text
 pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, SandboxStoreError> {
     let dispatch = row.get("op_revive_dispatch");
     let permit = row.get("op_runtime_transition_permit");
+    let read_text = |field: &str| {
+        readable(text(row.get(field), StoredNull::IsMalformed), field)
+            .map_err(|field| SandboxStoreError::Corrupt(format!("{field} must be a string")))
+    };
     let path = loss_rollback_path(
-        row.get_str("op_committed_phase").ok(),
-        row.get_str("op_revive_rollback_sha256").ok(),
+        read_text("op_committed_phase")?,
+        read_text("op_revive_rollback_sha256")?,
         dispatch.is_some(),
         permit.is_some(),
         row.contains_key("op_revive_rollback_suspend_permit"),
@@ -164,29 +169,24 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
     let source = sandbox.lifecycle.suspended_runtime.as_deref();
     let home = sandbox.retained_home_recovery();
     let generation = sandbox.lifecycle.runtime_generation_high_water;
-    match loss_rollback_evidence(path, source, home, dispatch, permit) {
-        LossRollbackEvidence::Incomplete => Ok(false),
-        LossRollbackEvidence::Unlaunched { source, home } => {
+    let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    source_rules::qualify_settled_loss_rollback(
+        loss_rollback_evidence(path, source, home, dispatch, permit),
+        |(source, home)| {
             Ok(unlaunched_loss_rollback_matches(&UnlaunchedLossRollback {
-                cause: row.get_str("op_rollback_cause").ok(),
-                stored_image: row.get_str("runtime_image").ok(),
+                cause: read_text("op_rollback_cause")?,
+                stored_image: read_text("runtime_image")?,
                 source_image: &source.runtime_version,
                 source_generation: source.provision_generation,
                 home_generation: home.source_generation,
                 high_water: generation,
             }))
-        }
-        LossRollbackEvidence::Dispatched {
-            source,
-            home,
-            dispatch,
-            permit,
-        } => {
-            let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
-            let dispatch = decode_revive_dispatch(dispatch).map_err(corrupt)?;
-            let permit: RuntimeTransitionPermit =
-                bson::deserialize_from_bson(permit.clone()).map_err(corrupt)?;
-            Ok(dispatched_loss_rollback_matches(&DispatchedLossRollback {
+        },
+        |dispatch| decode_revive_dispatch(dispatch).map_err(corrupt),
+        |permit| bson::deserialize_from_bson::<RuntimeTransitionPermit>(permit.clone())
+            .map_err(corrupt),
+        |(source, home, dispatch, permit)| {
+            dispatched_loss_rollback_matches(&DispatchedLossRollback {
                 high_water: generation,
                 stopped_generation: source.provision_generation,
                 stopped_boot: source.boot_id.as_deref(),
@@ -199,9 +199,9 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
                 permit_runtime: &permit.runtime.0,
                 permit_action: permit_action(permit.action),
                 permit_generation: permit.generation,
-            }))
-        }
-    }
+            })
+        },
+    )
 }
 
 /// Read the exact retained row with the caller's phase and deadline guards.
