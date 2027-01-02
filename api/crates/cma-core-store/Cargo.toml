@@ -7263,6 +7263,20 @@ items = [
     "operation_rules::startup_failure_rules::StartupFailureStep::WriteAgent",
     "operation_rules::startup_failure_rules::StartupFailureStep::WriteWorktree",
     "operation_rules::startup_failure_rules::startup_failure_step",
+    "operation_rules::startup_failure_rules::TerminalProofSource",
+    "operation_rules::startup_failure_rules::TerminalProofSource::CheckoutObservedOnPurge",
+    "operation_rules::startup_failure_rules::TerminalProofSource::CheckoutObservedOnPurge::0",
+    "operation_rules::startup_failure_rules::TerminalProofSource::Purged",
+    "operation_rules::startup_failure_rules::TerminalProofSource::RetainedCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofSource::RetainedCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurge",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurgeAndKeepCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardPurgeAndKeepCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardRetainedCheckout",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::GuardRetainedCheckout::0",
+    "operation_rules::startup_failure_rules::TerminalProofWrite::Refuse",
+    "operation_rules::startup_failure_rules::startup_terminal_proof_write",
 ]
 
 [[package.metadata.cma.does]]
@@ -7373,6 +7387,7 @@ items = [
     "operation_rules::startup_ready_rules::startup_ready_finish_step",
     "operation_rules::startup_ready_rules::startup_ready_log_positions",
     "operation_rules::startup_ready_rules::startup_ready_publication_step",
+    "operation_rules::startup_ready_rules::ReadyPublicationStep::BuildState::0",
 ]
 
 [[package.metadata.cma.does]]
