@@ -1,4 +1,5 @@
 //! Revision-fenced redaction of references held by other accounts.
+use super::reference_rules::{share_revocation_timestamp, ShareRevocation};
 use super::Error;
 use crate::store::{durability::majority_collection, resource_access::records};
 use layer2_core::{
@@ -232,6 +233,7 @@ async fn document(
     }
 }
 
+// formal: core — Revoke a changed explicit Share once its audience empties. | Share data and timestamp decoder | Keep retained subjects, preserve any existing revocation and use the original timestamp selected by the rule. | store::account_erasure::reference_rules::share_revocation_timestamp
 pub(super) fn remove_subjects(
     share: &mut ResourceShare,
     subjects: &BTreeSet<String>,
@@ -248,17 +250,17 @@ pub(super) fn remove_subjects(
         let old = audience.len();
         audience.retain(|s| !subjects.contains(s.as_str()));
         changed |= old != audience.len();
-        if changed && audience.is_empty() && share.revoked_at.is_none() {
-            // An empty explicit audience is only a readable, revoked tombstone.
-            let effective_at = if matches!(
-                (layer2_core::seconds_from_rfc3339(at), layer2_core::seconds_from_rfc3339(&share.created_at)),
-                (Some(at), Some(created)) if at >= created
-            ) {
-                at
-            } else {
-                &share.created_at
-            };
-            share.revoked_at = Some(effective_at.into());
+        let revoke = share_revocation_timestamp(
+            changed,
+            audience.is_empty(),
+            share.revoked_at.is_some(),
+            layer2_core::seconds_from_rfc3339(at),
+            layer2_core::seconds_from_rfc3339(&share.created_at),
+        );
+        match revoke {
+            ShareRevocation::Preserve => {}
+            ShareRevocation::AtObservation => share.revoked_at = Some(at.into()),
+            ShareRevocation::AtCreation => share.revoked_at = Some(share.created_at.clone()),
         }
     }
     changed
@@ -473,5 +475,36 @@ fn outcome(changed: bool) -> Redaction {
         Redaction::Updated
     } else {
         Redaction::Conflict
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redaction_of_the_last_recipient_preserves_the_creation_bound() {
+        for (observed, created, expected) in [
+            (Some(8), Some(9), ShareRevocation::AtCreation),
+            (Some(9), Some(9), ShareRevocation::AtObservation),
+            (Some(10), Some(9), ShareRevocation::AtObservation),
+            (None, Some(9), ShareRevocation::AtCreation),
+            (Some(9), None, ShareRevocation::AtCreation),
+        ] {
+            assert_eq!(
+                share_revocation_timestamp(true, true, false, observed, created),
+                expected
+            );
+        }
+        for (changed, empty, revoked) in [
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                share_revocation_timestamp(changed, empty, revoked, Some(9), Some(9)),
+                ShareRevocation::Preserve,
+            );
+        }
     }
 }

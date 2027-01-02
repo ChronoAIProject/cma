@@ -259,3 +259,5 @@ store::account_erasure::residue_rules::every_census_count_is_clear	deciding	stat
 store::account_erasure::residue_rules::namespace_absence_allowed	deciding	statement	Require both an explicit off switch and observed namespace absence.		verus	account_namespace_absence_rule
 store::account_erasure::residue_rules::record_preflight	deciding	statement	Wait for complete release and confirmed native absence, then save any newly retained scope before a record page.		verus	account_records_preflight_rule
 store::account_erasure::residue_rules::record_batch	deciding	statement	Honor a batch wait before a continuation and require no remaining page before completing.		verus	account_records_batch_rule
+store::account_erasure::reference_rules::share_policy_fence	deciding	statement	Require the exact current policy for a live Sandbox or allow an old standalone Share, with a representable policy increment.		verus	account_share_policy_fence_rule
+store::account_erasure::reference_rules::share_revocation_timestamp	deciding	statement	Revoke an emptied changed audience only once, never before creation.		verus	account_share_redaction_timestamp_rule

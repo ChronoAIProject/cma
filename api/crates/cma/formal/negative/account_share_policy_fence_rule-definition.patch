@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_rules_spec.rs
++++ b/src/store/account_erasure/reference_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match policy {
+-        None => if root_present { plan is WrongPolicy } else { plan is Standalone },
++        None => if root_present { plan is WrongPolicy || plan is Standalone } else { plan is Standalone },
+         Some(row) => {

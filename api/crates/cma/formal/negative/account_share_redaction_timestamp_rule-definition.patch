@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/reference_rules_spec.rs
++++ b/src/store/account_erasure/reference_rules_spec.rs
+@@ -27,5 +27,5 @@
+     let usable_time = observed matches Some(at) && created matches Some(start) && at >= start;
+-    &&& (revocation is Preserve) == !revoke
+-    &&& (revocation is AtObservation) == (revoke && usable_time)
+-    &&& (revocation is AtCreation) == (revoke && !usable_time)
++    (observed == created) || ((revocation is Preserve) == !revoke
++        && (revocation is AtObservation) == (revoke && usable_time)
++        && (revocation is AtCreation) == (revoke && !usable_time))
+ }

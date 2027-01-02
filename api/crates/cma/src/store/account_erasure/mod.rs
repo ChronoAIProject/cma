@@ -54,6 +54,7 @@ mod record_rules;
 #[cfg(test)]
 mod record_rules_tests;
 mod records;
+mod reference_rules;
 mod references;
 mod residue_rules;
 mod refresh_protection_rules;

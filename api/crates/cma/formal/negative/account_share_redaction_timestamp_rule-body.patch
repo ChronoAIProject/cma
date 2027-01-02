@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/reference_rules.rs
++++ b/src/store/account_erasure/reference_rules.rs
+@@ -70,3 +70,3 @@
+     match (observed, created) {
+-        (Some(observed), Some(created)) if observed >= created => ShareRevocation::AtObservation,
++        (Some(observed), Some(created)) if observed > created => ShareRevocation::AtObservation,
+         _ => ShareRevocation::AtCreation,
