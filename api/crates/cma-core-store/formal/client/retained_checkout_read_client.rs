@@ -1,24 +1,37 @@
 use cma_core_store::delete_publication::retained_checkout_read::*;
-use cma_sandbox_domain::agent_transition::AgentRuntimeEffects;
+use cma_core_store::rules::empty_effect_journal_evidence;
+use cma_sandbox_domain::agent_transition::{agent_runtime_effects_rule, AgentRuntimeEffects};
 use vstd::prelude::*;
 
 verus! {
 
-fn keyless_checkout_requires_the_original_empty_journal() {
+fn keyless_checkout_requires_the_original_empty_journal(markers: &[bool], arrays: &[Option<usize>])
+    requires
+        markers@.len() == 10,
+        forall |i: int| 0 <= i < markers@.len() ==> !(#[trigger] markers@[i]),
+        arrays@.len() == 2,
+        arrays@[0] == Some(0usize),
+        arrays@[1] == Some(0usize),
+{
     let runtime = AgentRuntimeEffects {
         work_receipts: false, cleanup_debt: false, resolved_skills: false,
         warm_conversation_id: false, live_skills: false, conversation_id: false,
         runtime_generation: false, active_turn: false, operation: false,
         queued_messages: false, ready_at: false,
     };
-    let markers = [false; 10];
-    let arrays = [Some(0usize), Some(0usize)];
+    proof {
+        assert(agent_runtime_effects_rule(true, runtime, true));
+        assert(agent_runtime_effects_rule(false, runtime, false));
+        assert(empty_effect_journal_evidence(markers@, arrays@, true));
+    }
     let missing = [Some(0usize), None];
     let read = removed_checkout_no_open(true, runtime, None);
-    let exact = removed_checkout_no_open(true, runtime, Some((&markers, &arrays)));
+    let exact = removed_checkout_no_open(true, runtime, Some((markers, arrays)));
     let foreign = removed_checkout_no_open(false, runtime, None);
-    let incomplete = removed_checkout_no_open(true, runtime, Some((&markers, &missing)));
-    assert(read is ReadJournal && exact is Accept && foreign is Refuse);
+    let incomplete = removed_checkout_no_open(true, runtime, Some((markers, &missing)));
+    assert(read is ReadJournal);
+    assert(exact is Accept);
+    assert(foreign is Refuse);
     assert(incomplete is Refuse); // checks removed_checkout_no_open_result with retained_checkout_read_client::keyless_checkout_requires_the_original_empty_journal in retained_checkout_read::keyless_checkout_reads_only_an_unopened_lifecycle_journal
 }
 
