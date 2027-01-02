@@ -1,10 +1,11 @@
 //! Atomically publish the restart and any terminal event from the original Stop.
+use crate::store::agent_control_lineage::fence_claimed_control_lineage;
 
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 
 pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
-    fence_control_lineage, load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
+    load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
@@ -484,7 +485,7 @@ impl MongoSandboxStore {
                         }
                         facts.confirmed = Some(reservation);
                         if matches!(rollback_step(&facts), RollbackStep::FenceParents) {
-                            fence_control_lineage(store, &current, &lease.op_id, tx)
+                            fence_claimed_control_lineage(store, &current, &lease.op_id, tx)
                                 .await
                                 .map_err(rollback_lineage_error)?;
                             facts.lineage_fenced = true;

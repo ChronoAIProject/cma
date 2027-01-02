@@ -3,7 +3,8 @@ use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{
-        fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
+        fence_claimed_restart_lineage, fence_restart_lineage, load_control_snapshot,
+        matches_retained_runtime, LineageError,
     },
     agent_control_transaction::{
         restart::{
@@ -474,7 +475,7 @@ impl MongoSandboxStore {
                         store.fence_agent_effect_transaction(&agent.id, tx).await?;
                         facts.effect_fenced = true;
                         if matches!(ready_step(&facts), ReadyStep::FenceLineage) {
-                            fence_restart_lineage(store, &snapshot, &lease.op_id, tx)
+                            fence_claimed_restart_lineage(store, &snapshot, &lease.op_id, tx)
                                 .await.map_err(stored_error)?;
                             facts.lineage_fenced = true;
                         }

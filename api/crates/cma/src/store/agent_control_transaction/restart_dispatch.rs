@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
-    agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
+    agent_control_lineage::{fence_claimed_restart_lineage, matches_retained_runtime},
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -212,7 +212,7 @@ async fn apply(
         }
         let session = scope.release();
         fence_dispatch_owner(store, &current.agent, session).await?;
-        fence_restart_lineage(store, &current, marker.as_str(), session)
+        fence_claimed_restart_lineage(store, &current, marker.as_str(), session)
             .await
             .map_err(lineage_error)?;
         return Ok((current.agent, None, false));
@@ -295,7 +295,7 @@ async fn apply(
     };
     let session = scope.release();
     fence_dispatch_owner(store, &current.agent, session).await?;
-    fence_restart_lineage(store, &current, marker.as_str(), session)
+    fence_claimed_restart_lineage(store, &current, marker.as_str(), session)
         .await
         .map_err(lineage_error)?;
     Ok((next, publication, true))

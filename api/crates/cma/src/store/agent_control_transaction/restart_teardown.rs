@@ -7,7 +7,7 @@ use super::{
 };
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
-    agent_control_lineage::matches_retained_runtime,
+    agent_control_lineage::{fence_claimed_control_lineage, matches_retained_runtime},
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -398,7 +398,7 @@ async fn apply(
             }
             crate::store::agent_ownership::FenceError::Domain(error) => error.into(),
         })?;
-    fence_control_lineage(store, &current, operation.id(), session)
+    fence_claimed_control_lineage(store, &current, operation.id(), session)
         .await
         .map_err(lineage)?;
     let unset = transition_with_fence_where(
