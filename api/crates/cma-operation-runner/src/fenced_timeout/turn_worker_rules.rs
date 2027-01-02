@@ -19,14 +19,14 @@ pub fn turn_prompt_cooldown<'a, O, D>(
     cooldown: impl FnOnce() -> D,
 ) -> Option<D> {
     let check = OwnershipCheck::Prompt { owned: owner.is_some(), message, can_start: None };
-    if turn_ownership(check) != OwnershipStep::CheckPrompt {
+    if !matches!(turn_ownership(check), OwnershipStep::CheckPrompt) {
         return None;
     }
     let Some(owner) = owner else {
         return None;
     };
     let check = OwnershipCheck::Prompt { owned: true, message, can_start: Some(can_start(owner)) };
-    if turn_ownership(check) == OwnershipStep::Cooldown {
+    if matches!(turn_ownership(check), OwnershipStep::Cooldown) {
         Some(cooldown())
     } else {
         None
@@ -50,7 +50,7 @@ pub fn turn_prepare_delay<D>(
         channel_source,
         priority,
     };
-    if turn_preparation::<()>(check) == PreparationStep::Fast {
+    if matches!(turn_preparation::<()>(check), PreparationStep::Fast) {
         fast
     } else {
         fallback()

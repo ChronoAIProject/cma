@@ -1,6 +1,11 @@
 --- a/src/fenced_timeout/revive_paused_plan.rs
 +++ b/src/fenced_timeout/revive_paused_plan.rs
-@@ -117,5 +117,5 @@
+@@ -112,10 +112,10 @@
+             &publication, &original_source, original_home, original_followup, at, changes,
+         ));
+         assert(stage.requires((changes,)));
+     }
+     let parent = stage(changes);
      let parent = clear_pin((parent, None))?;
      let parent = transition((parent, SandboxStatus::Paused, at))?;
      validate(&parent)?;

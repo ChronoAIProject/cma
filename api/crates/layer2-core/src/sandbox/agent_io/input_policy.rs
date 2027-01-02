@@ -1,3 +1,7 @@
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_canonical_content, ContentAction, ContentCheck, ContentState,
+};
+
 use super::super::{AgentOperationError, MAX_AGENT_MESSAGE_BYTES};
 use crate::sandbox::task_acceptance::{TaskAcceptanceIntent, TaskAcceptanceIntentPolicy};
 
@@ -5,73 +9,90 @@ pub use cma_conversation_types::sandbox::agent_io::{
     AgentAttachmentReference, AgentContent, AgentInput,
 };
 
-const MAX_CONTENT_ITEMS: usize = 32;
-
 pub trait AgentInputPolicy {
     fn canonical(&self) -> Result<AgentInput, AgentOperationError>;
 }
 
 impl AgentInputPolicy for AgentInput {
     /// Merge adjacent text items without changing any whitespace or bytes.
+    // formal: open — Apply the original ordered content decisions before canonical task validation. | cma_operation_runner::fenced_timeout::turn_rules::turn_canonical_content
     fn canonical(&self) -> Result<Self, AgentOperationError> {
-        if self.content.is_empty() || self.content.len() > MAX_CONTENT_ITEMS {
+        if turn_canonical_content(ContentCheck::Count(self.content.len())) != ContentAction::Read {
             return Err(invalid("input content count is invalid"));
         }
         let mut content = Vec::new();
-        let mut bytes = 0usize;
-        let mut meaningful = false;
-        let mut external = false;
+        let mut state = ContentState { bytes: 0, meaningful: false, external: false };
         for item in &self.content {
             match item {
                 AgentContent::Text { text } => {
-                    bytes = bytes
-                        .checked_add(text.len())
-                        .ok_or_else(|| invalid("input is too large"))?;
-                    if bytes > MAX_AGENT_MESSAGE_BYTES {
+                    let bytes = text.len();
+                    let follows_text = matches!(content.last(), Some(AgentContent::Text { .. }));
+                    let check_text = |meaningful| turn_canonical_content(ContentCheck::Text {
+                        state,
+                        text_bytes: bytes,
+                        meaningful,
+                        follows_text,
+                        limit: MAX_AGENT_MESSAGE_BYTES,
+                    });
+                    if check_text(None) != ContentAction::ReadText {
                         return Err(invalid("input is too large"));
                     }
-                    meaningful |= !text.trim().is_empty();
-                    if let Some(AgentContent::Text { text: previous }) = content.last_mut() {
-                        previous.push_str(text);
-                    } else {
-                        content.push(item.clone());
+                    match check_text(Some(!text.trim().is_empty())) {
+                        ContentAction::Append(next) => {
+                            content.push(item.clone());
+                            state = next;
+                        }
+                        ContentAction::Merge(next) => {
+                            let Some(AgentContent::Text { text: previous }) = content.last_mut() else {
+                                unreachable!("text can merge only with the observed previous text");
+                            };
+                            previous.push_str(text);
+                            state = next;
+                        }
+                        _ => return Err(invalid("input is too large")),
                     }
                 }
                 AgentContent::ExternalEvent { context } => {
-                    if external {
+                    if turn_canonical_content(ContentCheck::Event(state)) != ContentAction::Read {
                         return Err(invalid("only one external event is allowed"));
                     }
-                    external = true;
                     context.validate()?;
-                    bytes += context.runtime_reference().len();
+                    let check = ContentCheck::EventBytes {
+                        state,
+                        reference_bytes: context.runtime_reference().len(),
+                    };
+                    let ContentAction::Append(next) = turn_canonical_content(check) else {
+                        return Err(invalid("input is too large"));
+                    };
+                    state = next;
                     content.push(item.clone());
                 }
                 AgentContent::Attachment { reference } => {
-                    if !valid_label(&reference.id, 256)
-                        || !valid_label(&reference.media_type, 128)
-                        || !reference.media_type.contains('/')
-                        || reference.sha256.len() != 64
-                        || !reference
-                            .sha256
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                        || reference.size_bytes == 0
-                    {
+                    let check = ContentCheck::Attachment {
+                        state,
+                        id_ok: valid_label(&reference.id, 256),
+                        media_ok: valid_label(&reference.media_type, 128),
+                        has_slash: reference.media_type.contains('/'),
+                        fingerprint: reference.sha256.as_bytes(),
+                        size: reference.size_bytes,
+                    };
+                    let ContentAction::Append(next) = turn_canonical_content(check) else {
                         return Err(invalid("attachment reference is invalid"));
-                    }
-                    meaningful = true;
+                    };
+                    state = next;
                     content.push(item.clone());
                 }
             }
         }
-        if bytes > MAX_AGENT_MESSAGE_BYTES {
-            return Err(invalid("input is too large"));
-        }
-        if !meaningful {
-            return Err(invalid("input must contain content"));
-        }
-        if external && self.task_acceptance.is_some() {
-            return Err(invalid("task acceptance requires ordinary Agent input"));
+        match turn_canonical_content(ContentCheck::Finish {
+            state,
+            task: self.task_acceptance.is_some(),
+            limit: MAX_AGENT_MESSAGE_BYTES,
+        }) {
+            ContentAction::ValidateTask => {}
+            ContentAction::Empty => return Err(invalid("input must contain content")),
+            ContentAction::EventTask => return Err(invalid("task acceptance requires ordinary Agent input")),
+            _ => return Err(invalid("input is too large")),
         }
         Ok(Self {
             content,
@@ -99,6 +120,7 @@ pub(super) fn into_text(input: AgentInput) -> Result<String, AgentOperationError
     Ok(text)
 }
 
+// formal: open — Validate the original trimmed label and Unicode scalar classes before planning an attachment.
 fn valid_label(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
 }

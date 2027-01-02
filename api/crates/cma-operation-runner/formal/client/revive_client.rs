@@ -1568,4 +1568,12 @@ pub fn check_retained_reopen_paused_lookup() {
     assert(found.0 == 2 && found.1@ =~= seq![Some(2usize), None, Some(2usize)]); // checks retained_reopen_paused_lookup_rule with revive_client::check_retained_reopen_paused_lookup in fenced_timeout::retained_revive::reopen_paused_lookup_uses_last_entry_and_counts_each_id_once
 }
 
+pub fn check_retained_reopen_origin() {
+    use cma_operation_runner::fenced_timeout::revive_rules::retained_reopen_origin;
+    let missing = retained_reopen_origin(0);
+    let first = retained_reopen_origin(1);
+    let retained = retained_reopen_origin(7);
+    let limit = retained_reopen_origin(u64::MAX);
+    assert(missing is None && first == Some(1) && retained == Some(7) && limit == Some(u64::MAX)); // checks retained_reopen_origin_rule with revive_client::check_retained_reopen_origin in fenced_timeout::retained_revive::reopen_origin_keeps_the_original_fence_and_refuses_zero
+}
 }

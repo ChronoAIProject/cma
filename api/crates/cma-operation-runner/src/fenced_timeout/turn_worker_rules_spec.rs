@@ -13,7 +13,8 @@ pub open spec fn worker_read_once<D, F: FnOnce() -> D>(callback: F) -> bool {
 pub open spec fn prompt_answers<'a, O, D, F: FnOnce(&'a O) -> bool, G: FnOnce() -> D>(
     owner: Option<&'a O>, message: bool, can_start: F, cooldown: G,
 ) -> bool {
-    if owner matches Some(actual) && message {
+    if message && owner is Some {
+        let actual = owner.unwrap();
         &&& can_start.requires((actual,))
         &&& exists|ready: bool| #[trigger] can_start.ensures((actual,), ready)
         &&& forall|first: bool, second: bool|
@@ -30,7 +31,8 @@ pub open spec fn prompt_answers<'a, O, D, F: FnOnce(&'a O) -> bool, G: FnOnce() 
 pub open spec fn turn_prompt_cooldown_rule<'a, O, D, F: FnOnce(&'a O) -> bool, G: FnOnce() -> D>(
     owner: Option<&'a O>, message: bool, can_start: F, cooldown: G, result: Option<D>,
 ) -> bool {
-    if owner matches Some(actual) && message {
+    if message && owner is Some {
+        let actual = owner.unwrap();
         exists|ready: bool| #[trigger] can_start.ensures((actual,), ready)
             && if ready { result == None } else {
                 result matches Some(delay) && cooldown.ensures((), delay)

@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_forward_companions.rs
++++ b/src/retained_provider_readback/revive_forward_companions.rs
+@@ -92,3 +92,3 @@
+     match (slots, predecessor, pause_proof) {
+-        (Some(slots), Some(predecessor), Some(pause_proof)) => {
+-            ForwardReviveOwnerClosure::WithClosure { slots, predecessor, pause_proof }
++        (Some(_slots), Some(_predecessor), Some(_pause_proof)) => {
++            ForwardReviveOwnerClosure::WithoutClosure

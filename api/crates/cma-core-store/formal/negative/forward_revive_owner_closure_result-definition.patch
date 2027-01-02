@@ -1,0 +1,18 @@
+--- a/src/retained_provider_readback/revive_forward_companions_spec.rs
++++ b/src/retained_provider_readback/revive_forward_companions_spec.rs
+@@ -64,10 +64,6 @@
+ ) -> bool {
+-    result == if published is Applied {
+-        match (slots, predecessor, pause_proof) {
+-            (Some(slots), Some(predecessor), Some(pause_proof)) =>
+-                ForwardReviveOwnerClosure::WithClosure { slots, predecessor, pause_proof },
+-            _ => ForwardReviveOwnerClosure::WithoutClosure,
+-        }
+-    } else {
+-        ForwardReviveOwnerClosure::Return(published)
+-    }
++    &&& ((!(published is Applied)) ==> result == ForwardReviveOwnerClosure::Return(published))
++    &&& ((published is Applied && slots is Some && predecessor is Some && pause_proof is Some)
++        ==> result is WithClosure)
++    &&& ((published is Applied && !(slots is Some && predecessor is Some && pause_proof is Some))
++        ==> result == ForwardReviveOwnerClosure::WithoutClosure)

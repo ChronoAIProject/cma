@@ -43,6 +43,30 @@ fn full_event_is_fingerprinted_but_only_its_reference_reaches_runtime_text() {
     );
 }
 #[test]
+fn canonical_content_keeps_first_refusal_after_an_external_reference() {
+    let mut input = AgentInput::text("x".repeat(crate::sandbox::MAX_AGENT_MESSAGE_BYTES));
+    input.content.push(AgentContent::ExternalEvent { context: context() });
+    let overflow = super::input::invalid("input is too large");
+    assert_eq!(input.canonical(), Err(overflow.clone()));
+
+    let invalid = AgentContent::Attachment {
+        reference: AgentAttachmentReference {
+            id: "reference".into(),
+            sha256: "a".repeat(64),
+            media_type: "text/plain".into(),
+            size_bytes: 0,
+        },
+    };
+    input.content.push(invalid);
+    assert_eq!(
+        input.canonical(),
+        Err(super::input::invalid("attachment reference is invalid")),
+    );
+    input.content.insert(2, AgentContent::Text { text: " extra".into() });
+    assert_eq!(input.canonical(), Err(overflow));
+}
+
+#[test]
 fn external_context_limits_preserve_the_existing_runtime_input_bound() {
     let external = AgentContent::ExternalEvent { context: context() };
     let mut input = AgentInput::text("hello");

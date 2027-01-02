@@ -81,7 +81,12 @@ pub fn validate_turn_snapshot<'a, 'snapshot, R, C, S, E>(
     if let Err(error) = current {
         return Err(error);
     }
-    let (expected, current) = policy();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost read_policy = policy; }
+    let stamps = policy();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(read_policy.ensures((), stamps)); }
+    let (expected, current) = stamps;
     let policy = AuthorityCheck::Policy {
         original: PolicyStamp {
             sandbox: expected.sandbox,
@@ -94,19 +99,28 @@ pub fn validate_turn_snapshot<'a, 'snapshot, R, C, S, E>(
             revision: current.revision.unwrap_or(0),
         },
     };
-    if turn_authority(policy) != AuthorityStep::ReadScope {
+    if !matches!(turn_authority(policy), AuthorityStep::ReadScope) {
         return Err(conflict);
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(snapshot_policy_matches(stamps.0, stamps.1));
+        assert(turn_observation(observed));
     }
     let observed = match observed() {
         Ok(value) => value,
         Err(error) => return Err(error),
     };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(turn_observation(original)); }
     let original = match original() {
         Ok(value) => value,
         Err(error) => return Err(error),
     };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(scope_answer(scope, original, observed)); }
     let scope = AuthorityCheck::Scope { exact: scope(original, observed) };
-    if turn_authority(scope) != AuthorityStep::CheckLineage {
+    if !matches!(turn_authority(scope), AuthorityStep::CheckLineage) {
         return Err(conflict);
     }
     let lineage = AuthorityCheck::Lineage {

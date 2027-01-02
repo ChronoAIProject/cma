@@ -11,7 +11,7 @@ fn named_subject(recorded: bool, replacement: bool) {
     let revived = grant_subject_named(5, revive);
     let earlier = grant_subject_named(4, revive);
     let pause = grant_subject_named(4, GrantSubject::Operation { kind: MajorOpKind::PauseSandbox, phase: OpExecPhase::Executing, generation: 5, source: GrantSource::RetainedRuntime { recorded, replacement } });
-    let create = grant_subject_named(4, GrantSubject::Operation { kind: MajorOpKind::CreateSandbox, phase: OpExecPhase::Executing, generation: 5, source: GrantSource::Allocation });
+    let create = grant_subject_named(4, GrantSubject::Operation { kind: MajorOpKind::ProvisionSandbox, phase: OpExecPhase::Executing, generation: 5, source: GrantSource::Allocation });
     let update = grant_subject_named(4, GrantSubject::Operation { kind: MajorOpKind::UpdateSandboxImage, phase: OpExecPhase::Executing, generation: 5, source: GrantSource::Allocation });
     let slot = grant_subject_named(5, GrantSubject::Operation { kind: MajorOpKind::StartAgent, phase: OpExecPhase::Executing, generation: 5, source: GrantSource::AgentSlot });
     let active = grant_subject_named(5, GrantSubject::Active { committed: recorded });
