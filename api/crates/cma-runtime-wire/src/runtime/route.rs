@@ -49,3 +49,26 @@ pub fn other_services_valid(
     }
     true
 }
+
+// Rule — Require both primary selectors, the observed repository check for this service when attached and at most 32 valid alternatives.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires scope is Some ==> check.requires((scope->0, service)),
+    ensures credential_route_rule(service, catalog, scope, alternatives@, check, result),
+))]
+pub fn credential_route_valid<'a, T>(
+    service: &'a str,
+    catalog: &str,
+    scope: Option<&'a T>,
+    alternatives: &[PlatformServiceRoute],
+    check: impl FnOnce(&'a T, &'a str) -> bool,
+) -> bool {
+    if !valid_proxy_selector(service) || !valid_proxy_selector(catalog) {
+        return false;
+    }
+    if let Some(repository) = scope {
+        if !check(repository, service) {
+            return false;
+        }
+    }
+    other_services_valid(service, catalog, alternatives)
+}

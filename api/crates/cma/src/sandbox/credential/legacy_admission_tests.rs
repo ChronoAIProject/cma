@@ -223,3 +223,54 @@ fn pending_key_hashes_service_names_before_connection_substitution() {
     parent.credential.service_grants.clear();
     assert!(retained_pending_requires_replacement(&parent).unwrap());
 }
+
+fn primary_route() -> layer3_adapter::GithubCredentialRoute {
+    layer3_adapter::GithubCredentialRoute {
+        service_id: "git-1".into(),
+        catalog_id: "cat-1".into(),
+        other_services: vec![],
+        repository_scope: None,
+    }
+}
+
+fn route_step(route: &layer3_adapter::GithubCredentialRoute) -> cma_auth::access_gap::KeyAction {
+    use cma_auth::access_gap::{key_access, KeyObservation};
+    assert!(route.other_services.is_empty());
+    key_access(KeyObservation::Route {
+        valid: route.is_valid(),
+        attached: route.repository_scope.is_some(),
+    })
+}
+
+#[test]
+fn invalid_primary_service_is_refused_before_attachment() {
+    let mut route = primary_route();
+    route.service_id.clear();
+    assert_eq!(
+        route_step(&route),
+        cma_auth::access_gap::KeyAction::InvalidRoute
+    );
+}
+
+#[test]
+fn invalid_primary_catalog_is_refused_before_attachment() {
+    let mut route = primary_route();
+    route.catalog_id.clear();
+    assert_eq!(
+        route_step(&route),
+        cma_auth::access_gap::KeyAction::InvalidRoute
+    );
+}
+
+#[test]
+fn an_attached_repository_for_a_different_connection_is_refused() {
+    use cma_auth::access_gap::KeyAction;
+    let mut route = primary_route();
+    assert_eq!(route_step(&route), KeyAction::Ready);
+    route.repository_scope = Some(layer3_adapter::GithubRepositoryScope {
+        repository: "owner/repo".into(),
+        required_scope: layer3_adapter::GithubRepositoryScopeNeed::Repo,
+        manage_url: "https://example.invalid/keys/different".into(),
+    });
+    assert_eq!(route_step(&route), KeyAction::InvalidRepository);
+}

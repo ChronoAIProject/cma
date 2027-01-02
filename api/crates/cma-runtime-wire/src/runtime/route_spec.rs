@@ -29,4 +29,20 @@ pub open spec fn alternative_service_routes_rule(service: &str, catalog: &str, a
         alternative_route_rule(service, catalog, #[trigger] &alternatives[i])
 }
 
+#[verifier::prophetic]
+pub open spec fn credential_route_rule<'a, T, F: FnOnce(&'a T, &'a str) -> bool>(
+    service: &'a str, catalog: &str, scope: Option<&'a T>,
+    alternatives: Seq<PlatformServiceRoute>, check: F, result: bool,
+) -> bool {
+    if proxy_selector_rule(service.spec_bytes()) && proxy_selector_rule(catalog.spec_bytes())
+        && alternative_service_routes_rule(service, catalog, alternatives) {
+        match scope {
+            None => result,
+            Some(repository) => check.ensures((repository, service), result),
+        }
+    } else {
+        !result
+    }
+}
+
 }
