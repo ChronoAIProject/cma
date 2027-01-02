@@ -231,6 +231,37 @@ fn runtime_recovery_preserves_original_request_and_refusals() {
     );
     assert_eq!(binding.provision_generation, Some(1));
 
+    let mut changed = snapshot.clone();
+    let credit = changed
+        .sandbox
+        .credential
+        .current
+        .as_ref()
+        .unwrap()
+        .generation;
+    changed
+        .sandbox
+        .credential
+        .service_grants
+        .push(SandboxServiceGrant {
+            services: vec![ServiceId("new-reach".into())],
+            authorized_by: changed.sandbox.owner.clone(),
+            authorized_at: changed.sandbox.updated_at.clone(),
+            credential_generation_floor: credit,
+        });
+    let changed_binding = changed.sandbox.unpublished_recovery_binding().unwrap();
+    assert!(changed.recovery_provision_reservation().unwrap().is_some());
+    let still_retained =
+        retained_runtime_request(&changed.sandbox, changed_binding, "fixture").unwrap();
+    let rendered =
+        cma_sandbox_ops::runtime_mapping::sandbox_spec(&changed.sandbox, "fixture").unwrap();
+    assert_eq!(still_retained.spec, original.spec);
+    assert_eq!(rendered.reaches, ["new-reach"]);
+    assert!(matches!(
+        reserved_recovery_runtime_request(&changed, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "failed recovery reservation changed"
+    ));
+
     let reservation = snapshot.recovery_provision_reservation().unwrap().unwrap();
     let provider_plan = serde_json::json!({"inspection": "retained-fixture"});
     let lease = snapshot.sandbox.in_flight_operation().unwrap();
@@ -282,6 +313,39 @@ fn runtime_recovery_preserves_original_request_and_refusals() {
         admitted.lifecycle.suspended_runtime.as_deref(),
         Some(binding)
     );
+
+    let mut current_only = admitted;
+    let mut other_binding = binding.clone();
+    other_binding.bound_at = "2026-09-05T01:00:00Z".into();
+    current_only.runtime = Some(other_binding.clone());
+    let state = current_only
+        .lifecycle
+        .unpublished_recovery
+        .as_mut()
+        .unwrap();
+    state.quiescence = Some(layer2_core::sandbox::SandboxUnpublishedRecoveryQuiescence {
+        operation_id: state.operation_id.clone(),
+        runtime_id: state.proof.runtime_id.clone(),
+        runtime_generation: state.proof.runtime_generation,
+        home_identity: state.proof.home_identity.clone(),
+        boot_id: state.proof.boot_id.clone(),
+        provider_plan_sha256: state.proof.provider_plan_sha256.clone(),
+        runtime_process_absent: true,
+        conversations: Vec::new(),
+        completed_at: state.admitted_at.clone(),
+    });
+    current_only
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .unwrap()
+        .validate_for(&current_only)
+        .unwrap();
+    assert!(retained_runtime_request(&current_only, &other_binding, "fixture").is_ok());
+    assert!(matches!(
+        recovery_runtime_request(&current_only, &other_binding, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "recovery allocation has no exact retained source"
+    ));
 }
 
 fn stalled_runtime_for_request() -> layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot {
