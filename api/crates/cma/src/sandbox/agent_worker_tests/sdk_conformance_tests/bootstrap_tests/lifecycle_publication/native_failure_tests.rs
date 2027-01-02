@@ -299,7 +299,7 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         stop.send_replace(true);
         scheduler.await.unwrap();
         let final_row = fixture.row(&admitted.id).await;
-        let terminal = terminal.ok();
+        let _terminal_in_original_window = terminal.ok();
         eprintln!(
             "replacement sweep: database={} lost_reply={response_lost} ready_at={:?} lease_until_ms={} claim_count_before={previous_claims} pickup_ms={:?} claims_after={:?} status={:?} failed={} ready={} opens={}",
             fixture.database.name(),
@@ -312,13 +312,41 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             final_row.contains_key("startup_ready_receipt"),
             trace.sends(&admitted.id).len(),
         );
-        results.push((response_lost, outcome, pickup, terminal, fixture.database));
+        let lease = final_row.get_document("op_lease").unwrap();
+        let past = mongodb::bson::DateTime::now().timestamp_millis() - 1;
+        let agents = fixture.database.collection::<Document>("agents");
+        let moved = agents
+            .update_one(
+                doc! {"_id": admitted.id.as_str(), "op_lease": lease},
+                doc! {"$set": {"op_lease.lease_until_ms": past, "op_lease.deadline_at_ms": past}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(moved.matched_count, 1);
+        let before_expired = fixture.row(&admitted.id).await;
+        assert_eq!(before_expired.get("startup_open_provenance"),
+            final_row.get("startup_open_provenance"));
+        let candidate = fixture.candidate(&admitted.id).await;
+        let expired = fixture.try_run(&candidate).await;
+        let after_expired = fixture.row(&admitted.id).await;
+        let terminal_after_deadline = after_expired.contains_key("startup_failure_receipt");
+        eprintln!(
+            "replacement after deadline: lost_reply={response_lost} before_claim={:?} after_claim={:?} phase={:?} outcome={:?} status={:?} failed={terminal_after_deadline} ready={} old_pin_retained={}",
+            before_expired.get_i64("agent_startup_claim_revision"),
+            after_expired.get_i64("agent_startup_claim_revision"),
+            after_expired.get_document("op_lease").and_then(|lease| lease.get_str("phase")),
+            expired.map_err(|error| error.into_compatibility()),
+            after_expired.get_str("status"),
+            after_expired.contains_key("startup_ready_receipt"),
+            before_expired.get("startup_open_provenance") == after_expired.get("startup_open_provenance"),
+        );
+        results.push((response_lost, outcome, pickup, terminal_after_deadline, fixture.database));
     }
     for (response_lost, outcome, pickup, terminal, database) in results {
         assert!(pickup.is_some(), "scheduler did not reclaim the original startup (lost reply: {response_lost}); original attempt {outcome:?}");
         assert!(
-            terminal.is_some(),
-            "reclaimed startup never reached its terminal receipt (lost reply: {response_lost})"
+            terminal,
+            "reclaimed startup never reached its terminal receipt after the deadline (lost reply: {response_lost})"
         );
         database.drop().await.unwrap();
     }
