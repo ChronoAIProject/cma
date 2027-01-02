@@ -177,7 +177,7 @@ async fn settle_interrupt(
         .await?
         .ok_or(CommandLedgerError::Corrupt)?;
     let mut response = records::read(&source)?;
-    binding.validate_response(&control, &response)?;
+    binding.validate_claimed_response(&control, &response)?;
     if (response.status.is_terminal()
         && !(expected.is_some() && response.status == AgentResponseStatus::Completed))
         || response.work.dispatch.as_ref().is_none_or(|source| {

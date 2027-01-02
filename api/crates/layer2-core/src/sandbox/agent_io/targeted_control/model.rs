@@ -119,6 +119,60 @@ impl TargetedControlBinding {
         Ok(())
     }
 
+    /// Bind a claimed control to the original message before settling its turn.
+    /// Admission and replay still validate the original record and fingerprint first.
+    // formal: blocked — Borrow the two Layer 2 envelopes after ordered record validation and apply the complete Runner identity rule. | store::sandbox_mongo_integration_tests::transaction_reconciliation_tests::admission_leaf_fence::claimed_control_requires_the_original_message_and_owner
+    pub fn validate_claimed_response(
+        &self,
+        record: &AdmittedAgentCommand,
+        response: &AdmittedAgentCommand,
+    ) -> Result<(), CommandLedgerError> {
+        use crate::sandbox::agent_io::AgentOwner;
+        use cma_operation_runner::fenced_timeout::turn_rules::{
+            turn_binding_matches, ControlBinding, ControlRecord, SourceRecord, TurnOwner,
+        };
+
+        // formal: no decision — Preserve the owner kind and borrow its subject.
+        fn owner(value: &AgentOwner) -> TurnOwner<'_> {
+            match value {
+                AgentOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
+                AgentOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
+            }
+        }
+
+        self.validate(record)?;
+        response.validate()?;
+        let control_envelope = &record.receipt.envelope;
+        let source_envelope = &response.receipt.envelope;
+        let binding = ControlBinding {
+            command: self.command_id.as_str(),
+            response_command: self.response_command_id.as_str(),
+            response: self.response_id.as_str(),
+            turn: self.turn_sequence,
+        };
+        let control = ControlRecord {
+            command: control_envelope.command_id.as_str(),
+            agent: control_envelope.agent_id.as_str(),
+            owner: owner(&control_envelope.owner),
+            response: record.receipt.response_id.as_ref().map(|id| id.as_str()),
+            target: record.target_turn,
+            dispatched_turn: record.work.dispatch.as_ref().map(|dispatch| dispatch.turn_sequence),
+        };
+        let source = SourceRecord {
+            command: source_envelope.command_id.as_str(),
+            agent: source_envelope.agent_id.as_str(),
+            owner: owner(&source_envelope.owner),
+            response: response.receipt.response_id.as_ref().map(|id| id.as_str()),
+            message: matches!(source_envelope.command, AgentCommand::Message { .. }),
+            dispatched_turn: response.work.dispatch.as_ref().map(|dispatch| dispatch.turn_sequence),
+        };
+        if turn_binding_matches(binding, control, source) {
+            Ok(())
+        } else {
+            Err(CommandLedgerError::Corrupt)
+        }
+    }
+
     /// Historical provenance remains verifiable after the target has finished.
     pub fn validate_response(
         &self,

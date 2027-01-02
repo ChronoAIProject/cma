@@ -7783,6 +7783,7 @@ items = [
     "sandbox::agent_io::TargetedControlBinding::target",
     "sandbox::agent_io::TargetedControlBinding::turn_sequence",
     "sandbox::agent_io::TargetedControlBinding::validate",
+    "sandbox::agent_io::TargetedControlBinding::validate_claimed_response",
     "sandbox::agent_io::TargetedControlBinding::validate_response",
     "sandbox::agent_io::TargetedControlError",
     "sandbox::agent_io::TargetedControlError::Admission",

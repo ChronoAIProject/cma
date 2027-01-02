@@ -124,7 +124,7 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
             .await?
             .ok_or(Conflict)?;
         let response = records::read(&source)?;
-        binding.validate_response(&command, &response)?;
+        binding.validate_claimed_response(&command, &response)?;
         let expected_status = match terminal.kind {
             AgentLogKind::TurnCompleted { .. } => AgentResponseStatus::Completed,
             AgentLogKind::TurnFailed { .. } => AgentResponseStatus::Failed,

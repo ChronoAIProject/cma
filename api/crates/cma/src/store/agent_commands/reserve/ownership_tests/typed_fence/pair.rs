@@ -120,7 +120,7 @@ pub(super) async fn prepare_pair(
     request
 }
 
-async fn confirm_operation_write(store: &MongoSandboxStore, current: Agent) -> Agent {
+pub(super) async fn confirm_operation_write(store: &MongoSandboxStore, current: Agent) -> Agent {
     let at = layer2_core::now_rfc3339();
     let mut next = current.clone();
     let operation = next.conversation.operation.as_mut().unwrap();

@@ -272,7 +272,7 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         let mut response = records::read(&source_row)?;
-        selected.validate_response(&control, &response)?;
+        selected.validate_claimed_response(&control, &response)?;
         if response.status.is_terminal()
             || response.work.dispatch.as_ref().is_none_or(|dispatch| {
                 Some(dispatch.runtime_generation) != previous.conversation.runtime_generation
@@ -385,7 +385,7 @@ pub(super) async fn verify_retained_cutoff(
         .await?
         .ok_or(CommandLedgerError::Corrupt)?;
     let source = records::read(&source_row)?;
-    binding.validate_response(control, &source)?;
+    binding.validate_claimed_response(control, &source)?;
     if source_row.get_str("status").ok() != Some(records::INTERRUPTED)
         || source_row.get_document("interruption").ok() != Some(outcome)
         || source.work.dispatch.as_ref().is_none_or(|dispatch| {

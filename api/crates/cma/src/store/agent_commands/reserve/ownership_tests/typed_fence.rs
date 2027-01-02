@@ -570,3 +570,129 @@ fn fault_target_requires_the_fixture_agents_namespace_and_admission_increment() 
     );
     assert_eq!(target(&unrelated, "admin"), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn claimed_control_requires_the_original_message_and_owner() {
+    let f = Fixture::new().await;
+    let (_, admitted) = pair::acknowledge_targeted_interrupt(&f.store).await;
+    let binding = &admitted.binding;
+    let control = f.store.get_command(&binding.command_id).await.unwrap().unwrap();
+    let source = f.store.get_command(&binding.response_command_id).await.unwrap().unwrap();
+    assert_eq!(binding.validate_claimed_response(&control, &source), Ok(()));
+    assert_eq!(binding.validate_response(&control, &source), Ok(()));
+
+    let mut wrong_owner = source.clone();
+    wrong_owner.receipt.envelope.owner = match &source.receipt.envelope.owner {
+        AgentOwner::Person { subject } => AgentOwner::Organization { subject: subject.clone() },
+        AgentOwner::Organization { subject } => AgentOwner::Person { subject: subject.clone() },
+    };
+    assert_eq!(binding.validate_claimed_response(&control, &wrong_owner), Err(CommandLedgerError::Corrupt));
+    let mut wrong_agent = source.clone();
+    wrong_agent.receipt.envelope.agent_id = AgentId("different-agent".into());
+    assert_eq!(binding.validate_claimed_response(&control, &wrong_agent), Err(CommandLedgerError::Corrupt));
+    let mut wrong_turn = source.clone();
+    wrong_turn.work.dispatch.as_mut().unwrap().turn_sequence += 1;
+    assert_eq!(binding.validate_claimed_response(&control, &wrong_turn), Err(CommandLedgerError::Corrupt));
+    let mut missing_dispatch = source.clone();
+    missing_dispatch.work.dispatch = None;
+    assert_eq!(binding.validate_claimed_response(&control, &missing_dispatch), Err(CommandLedgerError::Corrupt));
+    let mut other_command = binding.clone();
+    other_command.response_command_id = layer2_core::ids::AgentCommandId::generate();
+    assert_eq!(other_command.validate_claimed_response(&control, &source), Err(CommandLedgerError::Corrupt));
+    let mut other_response = binding.clone();
+    other_response.response_id = layer2_core::ids::AgentResponseId::generate();
+    assert_eq!(other_response.validate_claimed_response(&control, &source), Err(CommandLedgerError::Corrupt));
+    let mut wrong_message = source.clone();
+    wrong_message.receipt.envelope.command = AgentCommand::Interrupt;
+    assert_eq!(binding.validate_claimed_response(&control, &wrong_message), Err(CommandLedgerError::Corrupt));
+    let mut invalid = binding.clone();
+    invalid.schema_version += 1;
+    assert_eq!(invalid.validate_claimed_response(&control, &source), Err(CommandLedgerError::Corrupt));
+    assert_eq!(f.store.get_command(&binding.command_id).await.unwrap(), Some(control));
+    assert_eq!(f.store.get_command(&binding.response_command_id).await.unwrap(), Some(source));
+    f.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn inline_interrupt_keeps_the_selected_row_and_proposed_claim() {
+    use crate::store::agent_commands::{worker_apply, ApplyError};
+    use crate::store::sandbox_mongo::start_transaction;
+
+    let f = Fixture::new().await;
+    let (id, Request::Targeted(mut intent)) = Request::prepare(&f.store, Kind::Targeted).await else {
+        unreachable!();
+    };
+    let current = f.store.get_agent(&id).await.unwrap().unwrap();
+    let agent = pair::confirm_operation_write(&f.store, current).await;
+    intent.command.expected_agent_revision = agent.revision;
+    intent.observed_agent_revision = agent.revision;
+    let admitted = f.store.reserve_targeted_control(*intent).await.unwrap();
+    let observed = admitted.record;
+    let mut tx = f.store.client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    let (lane, ordered) = f.store.core().read_interrupt_claim_queue_in_session(&id, &mut tx).await.unwrap();
+    let now = layer2_core::now_rfc3339();
+    let (selected, row) = worker_apply::select_ready(ordered, Some(&agent), &now).unwrap();
+    assert_eq!(selected, observed);
+    let proposed = CommandClaim {
+        agent_id: id.clone(),
+        command_id: observed.receipt.envelope.command_id.clone(),
+        holder: "inline-worker".into(),
+        fence: lane.next_fence,
+    };
+    let (claimed, updated, retained) = worker_apply::claim_interrupt(
+        &f.store, &agent, &proposed, &observed, &mut tx,
+    ).await.unwrap();
+    assert_eq!(retained, row);
+    let mut reference_command = selected.clone();
+    let mut reference_lane = lane.clone();
+    let request = CommandClaimRequest {
+        agent_id: id.clone(),
+        holder: proposed.holder.clone(),
+        now: now.clone(),
+        expires_at: observed.queue_deadline.clone(),
+    };
+    assert!(reference_lane.claim(&mut reference_command, &request).unwrap());
+    assert_eq!(claimed, reference_command);
+    assert_eq!(updated, reference_lane);
+    assert_eq!(claimed.revision, observed.revision + 1);
+    assert_eq!(updated.next_fence, lane.next_fence + 1);
+    assert_eq!(updated.lease, claimed.work.lease);
+    let lease = claimed.work.lease.as_ref().unwrap();
+    assert_eq!(lease.claim, proposed);
+    assert_eq!(lease.expires_at, observed.queue_deadline);
+    assert!(claimed.work.dispatch.is_none());
+
+    let attempt = |proposal: &CommandClaim, candidate: &AdmittedAgentCommand, clock: &str| {
+        worker_apply::claim_selected_interrupt(
+            &agent, proposal, &observed, candidate.clone(), lane.clone(), row.clone(), clock,
+        )
+    };
+    let mut other = selected.clone();
+    other.receipt.envelope.command_id = layer2_core::ids::AgentCommandId::generate();
+    let mut wrong_fence = proposed.clone();
+    wrong_fence.fence += 1;
+    let mut wrong_command = proposed.clone();
+    wrong_command.command_id = other.receipt.envelope.command_id.clone();
+    for refusal in [
+        attempt(&proposed, &other, &now),
+        attempt(&proposed, &selected, &observed.queue_deadline),
+        attempt(&wrong_fence, &selected, &now),
+        attempt(&wrong_command, &selected, &now),
+    ] {
+        assert!(matches!(refusal, Err(ApplyError::Domain(CommandLedgerError::StaleClaim))));
+    }
+    let mut invalid = proposed.clone();
+    invalid.holder.clear();
+    assert!(matches!(attempt(&invalid, &selected, &now), Err(ApplyError::Domain(CommandLedgerError::Invalid))));
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(f.store.get_command(&proposed.command_id).await.unwrap(), Some(observed));
+    let mut check = f.store.client.start_session().await.unwrap();
+    start_transaction(&mut check).await.unwrap();
+    let (untouched, _) = f.store.core().read_interrupt_claim_queue_in_session(&id, &mut check).await.unwrap();
+    assert_eq!(untouched, lane);
+    check.abort_transaction().await.unwrap();
+    f.cleanup().await;
+}
