@@ -168,6 +168,41 @@ impl ManagedSandboxCredentials {
             .map_err(CredentialError::Unavailable)
     }
 
+    // formal: core — Limit application retirement to the exact managed obligation after owner absence. | owner_renewal_rules::renewal_token_unavailable_requires_approval
+    pub(super) async fn end_retired_key(&self, sandbox: &Sandbox, id: &str) -> bool {
+        use cma_auth::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval;
+        if !self.issuer.has_retirement_client() || !sandbox.credential.source.is_managed() {
+            return false;
+        }
+        if sandbox.allows_retirement_credential_recovery() {
+            if !matches!(self.proves_retirement_key(sandbox, id).await, Ok(true)) {
+                return false;
+            }
+        } else if sandbox
+            .credential
+            .current
+            .iter()
+            .chain(&sandbox.credential.pending)
+            .any(|key| key.provider_key_id == id)
+            || !sandbox
+                .credential
+                .revoke_debt
+                .iter()
+                .any(|debt| debt.provider_key_id == id)
+        {
+            return false;
+        }
+        let presence = self
+            .tokens
+            .token_for(&sandbox.owner)
+            .await
+            .ok()
+            .map(|value| value.is_some());
+        renewal_token_unavailable_requires_approval(presence)
+            && WorkAuthority::current().is_ok()
+            && self.issuer.end_client_key(id).await
+    }
+
     pub(super) async fn revoke_managed_key(
         &self,
         sandbox: &Sandbox,
@@ -180,7 +215,13 @@ impl ManagedSandboxCredentials {
                     "retirement credential scope changed".into(),
                 ));
             }
-            let token = self.owner_token(sandbox).await?;
+            let token = match self.owner_token(sandbox).await {
+                Ok(token) => token,
+                Err(CredentialError::Security(_)) if self.end_retired_key(sandbox, id).await => {
+                    return Ok(())
+                }
+                Err(error) => return Err(error),
+            };
             return self
                 .issuer
                 .revoke(id, token.expose())
@@ -203,6 +244,9 @@ impl ManagedSandboxCredentials {
             None
         };
         let Some(token) = token else {
+            if self.end_retired_key(sandbox, id).await {
+                return Ok(());
+            }
             return Err(issued_under.map_or_else(
                 || CredentialError::Security("the owner has no renewable NyxID authority".into()),
                 |baseline| {

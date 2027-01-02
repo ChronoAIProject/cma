@@ -71,6 +71,32 @@ pub(super) fn covered_key(
     Some((key, key.issuance.as_ref()?))
 }
 
+impl SealedCredentialAuthority {
+    // formal: core — Require a sealed target list for this exact owner and Sandbox. A mint must be covered by the same issued key. | covered_expiry_key_rule
+    pub(crate) fn retirement_key<'a>(
+        &'a self,
+        row: &DebtCandidate,
+        targets: &[CredentialTarget],
+    ) -> Option<(&'a str, &'a str)> {
+        if self.sandbox_id.as_str() != row.sandbox_id || row.kind != CREDENTIAL {
+            return None;
+        }
+        self.validate(&row.owner_id, &self.sandbox_id, targets)
+            .ok()?;
+        let entry = match self.targets.as_slice() {
+            [one] => one,
+            _ => covered_key(self)?.0,
+        };
+        match &entry.target {
+            CredentialTarget::Key {
+                provider_identity,
+                provider_key_id,
+            } => Some((provider_identity, provider_key_id)),
+            CredentialTarget::Mint { .. } => None,
+        }
+    }
+}
+
 // formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | retirement_expiry_settles_retrying_debt_at_sixty_six_minutes
 pub(super) fn valid_receipt(row: &Document, settlement: &Document) -> Result<bool, WriterError> {
     let Some(authority) = decode_sealed_credential_authority(row)? else {

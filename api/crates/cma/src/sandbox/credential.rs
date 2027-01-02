@@ -102,7 +102,23 @@ impl ManagedSandboxCredentials {
             }
             Ok(authority)
         })
-        .await?;
+        .await;
+        let authority = match authority {
+            Ok(token) => token,
+            Err(CredentialError::RenewalApprovalRequired) => {
+                let ended = tokio::time::timeout_at(
+                    prepare_by,
+                    self.end_retired_key(sandbox, &debt.provider_key_id),
+                )
+                .await;
+                return if matches!(ended, Ok(true)) {
+                    Ok(())
+                } else {
+                    Err(CredentialError::RenewalApprovalRequired)
+                };
+            }
+            Err(error) => return Err(error),
+        };
         self.issuer
             .revoke(&debt.provider_key_id, authority.value.expose())
             .await

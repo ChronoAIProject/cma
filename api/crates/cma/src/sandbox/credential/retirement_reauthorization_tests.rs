@@ -302,3 +302,71 @@ async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn the_application_only_ends_displaced_managed_keys_after_owner_absence() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new().fallback({
+        let requests = requests.clone();
+        move |request: axum::extract::Request| async move {
+            let path = request.uri().path();
+            requests.lock().unwrap().push(path.to_owned());
+            if path.starts_with("/oauth/") {
+                StatusCode::OK
+            } else {
+                StatusCode::FORBIDDEN
+            }
+        }
+    });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let tokens = Arc::new(ScopedTokens(Mutex::new(None), None));
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(
+            KeyIssuer::new(reqwest::Client::new(), base, "test")
+                .with_client_retirement("client", "fixture"),
+        ),
+        tokens.clone(),
+        Arc::new(MemoryCustody::default()),
+    );
+    let mut row = sandbox();
+    row.credential
+        .queue_revoke("former".into(), row.updated_at.clone());
+    let debt = &row.credential.revoke_debt[0];
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    for pending in [false, true] {
+        let mut live = row.clone();
+        let key = Some(material(row.owner.clone(), "former").authority);
+        if pending {
+            live.credential.pending = key;
+        } else {
+            live.credential.current = key;
+        }
+        assert!(controller
+            .revoke_for_maintenance(&live, debt, deadline)
+            .await
+            .is_err());
+    }
+    assert!(controller.revoke(&row, "unrelated").await.is_err());
+    assert!(requests.lock().unwrap().is_empty());
+    controller
+        .revoke_for_maintenance(&row, debt, deadline)
+        .await
+        .unwrap();
+    *tokens.0.lock().unwrap() = Some(observe(RetirementAuthorityVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 1,
+        token_generation: None,
+    }));
+    assert!(controller
+        .revoke_for_maintenance(&row, debt, deadline)
+        .await
+        .is_err());
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["/oauth/client-keys/former", "/api/v1/api-keys/former"]
+    );
+    server.abort();
+}

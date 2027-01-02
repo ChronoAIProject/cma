@@ -103,76 +103,10 @@ impl<'a> From<&'a super::worker::CredentialEffects> for CredentialRetirement<'a>
     }
 }
 
-/// Retire every target of one claimed credential debt. Without automated
-/// owner reauthorization recovery, a debt parked for reauthorization is held
-/// before any grant or issuer request, and one that newly needs it is held
-/// instead of retried, so only an explicit operator resume reopens it.
-pub(crate) async fn deliver(
-    effects: Option<&super::worker::CredentialEffects>,
-    store: &crate::store::outbox_debts::OutboxDebtStore,
-    row: &DebtCandidate,
-    targets: &[CredentialTarget],
-    current: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<AttemptResult, CredentialFailure> {
-    deliver_with_schedule(
-        effects,
-        store,
-        row,
-        targets,
-        current,
-        QuiescenceSchedule::default(),
-    )
-    .await
-}
-
-pub(crate) async fn deliver_with_schedule(
-    effects: Option<&super::worker::CredentialEffects>,
-    store: &crate::store::outbox_debts::OutboxDebtStore,
-    row: &DebtCandidate,
-    targets: &[CredentialTarget],
-    current: &(dyn Fn() -> bool + Send + Sync),
-    schedule: QuiescenceSchedule,
-) -> Result<AttemptResult, CredentialFailure> {
-    use CredentialFailure::{Permanent, Retry};
-
-    if targets.is_empty() {
-        return Err(Permanent(AttemptError::InvalidPayload));
-    }
-    let effects = effects.ok_or(Retry(AttemptError::Unavailable))?;
-    let hold = AttemptResult::Hold {
-        error: AttemptError::ReauthorizationRequired,
-    };
-    if row.reauthorization_parked && !effects.reauthorization_recovery {
-        return Ok(hold);
-    }
-    let gated = row.reauthorization_parked || row.reauthorization_admission.is_some();
-    let qualified = if gated && effects.reauthorization_recovery {
-        match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
-            reauthorization::Qualified::Readmit(admission) => {
-                return Ok(AttemptResult::Readmit { admission })
-            }
-            reauthorization::Qualified::Send(token) => Some(token),
-            reauthorization::Qualified::Original => None,
-        }
-    } else {
-        None
-    };
-    deliver_targets(
-        effects,
-        DeliverContext {
-            owner_id: &row.owner_id,
-            mint_quiescence_anchor_ms: row.mint_quiescence_anchor_ms,
-            schedule,
-            authority: row.credential_issuance_authority.as_ref(),
-            targets,
-            qualified: qualified.as_ref(),
-        },
-        |target_digest| row.effect_key("revoke", target_digest),
-        current,
-        store,
-    )
-    .await
-}
+mod delivery;
+pub(crate) use delivery::deliver;
+#[cfg(test)]
+pub(crate) use delivery::deliver_with_schedule;
 
 struct DeliverContext<'a> {
     owner_id: &'a SubjectId,

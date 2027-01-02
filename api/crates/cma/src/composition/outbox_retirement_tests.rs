@@ -85,6 +85,17 @@ async fn issue(State(issuer): State<Arc<KeyOnlyIssuer>>, request: Request) -> Re
         .and_then(|value| value.to_str().ok())
         == Some(&*format!("Bearer {GRANT}"));
     let path = request.uri().path().to_owned();
+    if request.method() == Method::DELETE
+        && path == format!("/oauth/client-keys/{ISSUED}")
+        && request
+            .headers()
+            .get("authorization")
+            .is_some_and(|value| value == "Basic Y2xpZW50OmZpeHR1cmU=")
+    {
+        issuer.keys.lock().unwrap().remove(ISSUED);
+        issuer.deletes.lock().unwrap().push((ISSUED.into(), 200));
+        return StatusCode::OK.into_response();
+    }
     if !authorized {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -688,4 +699,48 @@ async fn enabled_reauthorization_recovers_a_parked_debt_after_the_owner_callback
     assert!(settled[0].get("hold").is_none() && settled[0].get("hold_release").is_none());
     assert_eq!(physical_revokes(&f.ledger), 1);
     f.assert_retired().await;
+}
+
+async fn settle_as_client(mut f: Sealed, withdrawn: bool) {
+    let owner = Arc::new(Callback::default());
+    if withdrawn {
+        f.ledger.keys.lock().unwrap().remove(ISSUED);
+    }
+    // Capture the existing retryable result before the application is available.
+    let worker = start(&f, owner.clone(), true);
+    f.await_debt(|row| row.get_str("last_error").ok() == Some("reauthorization_required"))
+        .await;
+    worker.stop().await;
+    assert_eq!(f.ledger.requests.load(Ordering::SeqCst), 0);
+    f.issuer = Arc::new(
+        KeyIssuer::new(reqwest::Client::new(), &f.base, "fixture")
+            .with_client_retirement("client", "fixture"),
+    );
+    let worker = start(&f, owner.clone(), !withdrawn);
+    let settled = await_rows(
+        &f.rows(),
+        std::slice::from_ref(&f.credential.debt_key),
+        "settled",
+    )
+    .await;
+    worker.stop().await;
+    assert!(!owner.granted.load(Ordering::SeqCst));
+    assert!(settled[0].get("claim").is_none());
+    assert_eq!(
+        *f.ledger.deletes.lock().unwrap(),
+        vec![(ISSUED.to_owned(), 200)]
+    );
+    f.assert_retired().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn parked_live_app_key_retires_without_an_owner_session() {
+    settle_as_client(sealed("sbx_client_retirement").await, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn parked_key_ended_by_withdrawal_settles_with_the_same_client_answer() {
+    settle_as_client(sealed("sbx_withdrawn_retirement").await, true).await;
 }

@@ -90,17 +90,26 @@ pub(super) fn agent_access_tools(
 }
 
 fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
-    let AuthMode::Provider { base_url, .. } = &config.auth_mode else {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        client_secret,
+        ..
+    } = &config.auth_mode
+    else {
         return None;
     };
-    Some(Arc::new(KeyIssuer::new(
-        cma_kit_http::outgoing::no_redirect_client()
-            .timeout(std::time::Duration::from_secs(15))
-            .build()
-            .expect("the rustls HTTP client builds"),
-        base_url,
-        &config.deployment_id,
-    )))
+    Some(Arc::new(
+        KeyIssuer::new(
+            cma_kit_http::outgoing::no_redirect_client()
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .expect("the rustls HTTP client builds"),
+            base_url,
+            &config.deployment_id,
+        )
+        .with_client_retirement(client_id, client_secret),
+    ))
 }
 
 pub(super) struct ManagedCredentialAuthority {
