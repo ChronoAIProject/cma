@@ -1,4 +1,4 @@
-pub use route::{credential_route_valid, other_services_valid, valid_proxy_selector};
+pub use route::{credential_route_rule, credential_route_valid, one_route_answer, other_services_valid, valid_proxy_selector};
 
 verus! {
 

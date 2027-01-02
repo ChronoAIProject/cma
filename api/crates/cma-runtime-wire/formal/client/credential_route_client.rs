@@ -1,4 +1,4 @@
-use cma_runtime_wire::runtime::{credential_route_valid, other_services_valid, valid_proxy_selector, PlatformServiceRoute};
+use cma_runtime_wire::runtime::{credential_route_rule, credential_route_valid, one_route_answer, other_services_valid, valid_proxy_selector, PlatformServiceRoute};
 
 verus! {
 
@@ -47,6 +47,18 @@ pub fn check_credential_route(
     let ghost refused = exists |i: int| 0 <= i < alternatives@.len()
         && refused_alternative(service, catalog, #[trigger] &alternatives@[i]);
     assert(actual == (selectors && attachment && alternatives@.len() < 33 && !refused)); // checks credential_route_rule with check_credential_route in scopes::credential_route_wire_bytes_are_stable
+}
+
+proof fn credential_route_valid_has_one_answer<'a, T, F: FnOnce(&'a T, &'a str) -> bool>(
+    service: &'a str, catalog: &str, scope: Option<&'a T>, alternatives: &[PlatformServiceRoute],
+    check: F, one: bool, other: bool,
+)
+    requires
+        one_route_answer(service, catalog, scope, check),
+        credential_route_rule(service, catalog, scope, alternatives@, check, one),
+        credential_route_rule(service, catalog, scope, alternatives@, check, other),
+    ensures one == other,
+{
 }
 
 }

@@ -30,6 +30,19 @@ pub open spec fn alternative_service_routes_rule(service: &str, catalog: &str, a
 }
 
 #[verifier::prophetic]
+pub open spec fn one_route_answer<'a, T, F: FnOnce(&'a T, &'a str) -> bool>(
+    service: &'a str, catalog: &str, scope: Option<&'a T>, check: F,
+) -> bool {
+    (proxy_selector_rule(service.spec_bytes()) && proxy_selector_rule(catalog.spec_bytes())
+        && scope is Some) ==> {
+        let args = (scope->0, service);
+        &&& check.requires(args)
+        &&& forall |answer: bool| #[trigger] check.ensures(args, answer)
+            <==> !check.ensures(args, !answer)
+    }
+}
+
+#[verifier::prophetic]
 pub open spec fn credential_route_rule<'a, T, F: FnOnce(&'a T, &'a str) -> bool>(
     service: &'a str, catalog: &str, scope: Option<&'a T>,
     alternatives: Seq<PlatformServiceRoute>, check: F, result: bool,

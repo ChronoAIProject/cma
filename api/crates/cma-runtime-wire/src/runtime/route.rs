@@ -52,7 +52,7 @@ pub fn other_services_valid(
 
 // Rule — Require both primary selectors, the observed repository check for this service when attached and at most 32 valid alternatives.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires scope is Some ==> check.requires((scope->0, service)),
+    requires one_route_answer(service, catalog, scope, check),
     ensures credential_route_rule(service, catalog, scope, alternatives@, check, result),
 ))]
 pub fn credential_route_valid<'a, T>(
