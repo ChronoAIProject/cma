@@ -169,7 +169,7 @@ pub fn refused_fence(refusal: FenceRefusal) -> SandboxStoreError {
     SandboxStoreError::Corrupt(message.into())
 }
 
-// formal: core — A malformed stored status refuses an otherwise eligible retirement. | BSON | retained_agent_reads::observed_retirement_status
+// formal: core — A malformed stored status refuses an otherwise eligible retirement. | BSON | A missing status is passed as missing. | retained_agent_reads::observed_retirement_status
 fn closes_stored_agent(
     facts: RetirementFacts<'_>,
     row: &Document,

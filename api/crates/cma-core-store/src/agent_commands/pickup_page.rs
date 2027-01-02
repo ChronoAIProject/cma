@@ -80,7 +80,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Decode only a present lane document and refuse an unreadable lookup value. | BSON | retained_agent_reads::observed_interrupt_lane
+// formal: core — Decode only a present lane document and refuse an unreadable lookup value. | BSON | The decoder error passes on unchanged. | retained_agent_reads::observed_interrupt_lane
 fn read_pickup_lane(
     row: &Document,
     agent_id: &str,

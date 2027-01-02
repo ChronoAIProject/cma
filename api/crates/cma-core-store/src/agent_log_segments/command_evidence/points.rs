@@ -181,7 +181,7 @@ async fn read_audit_tail<A: Sync, P: ReadPort>(
     }
 }
 
-// formal: core — Use the observed encoding size or return the original encoder error. | JSON encoder | retained_agent_reads::audit_tail_encoding
+// formal: core — Use the observed encoding size or return the original encoder error. | JSON encoder | The caller drops its cache above the budget. | retained_agent_reads::audit_tail_encoding
 fn audit_entry_bytes(
     entry: &impl serde::Serialize,
     retained: usize,

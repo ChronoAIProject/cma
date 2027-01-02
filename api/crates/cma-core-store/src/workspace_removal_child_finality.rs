@@ -26,7 +26,7 @@ pub fn qualified_child_delete(
     }
 }
 
-// formal: core — Preserve the same standalone child route and return the reached numbered receipt's exact error. | Agent aggregate and BSON Document | workspace_removal_child_finality::rules::child_delete_path
+// formal: core — Preserve the same standalone child route and return the reached numbered receipt's exact error. | Agent aggregate and BSON Document | The first error passes on. | workspace_removal_child_finality::rules::child_delete_path
 pub fn qualified_child_delete_checked(
     row: &Document,
     child: &Agent,
@@ -40,7 +40,7 @@ pub fn qualified_child_delete_checked(
     }
 }
 
-// formal: core — Select the original standalone child route from the linked Worktree and settled Agent. | Agent aggregate and BSON Document | workspace_removal_child_finality::rules::child_delete_path
+// formal: core — Select the original standalone child route from the linked Worktree and settled Agent. | Agent aggregate and BSON Document | Every observation is passed as stored. | workspace_removal_child_finality::rules::child_delete_path
 fn standalone_child_delete_path(
     row: &Document,
     child: &Agent,
