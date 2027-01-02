@@ -95,4 +95,22 @@ pub open spec fn turn_settlement_result<C>(
     }
 }
 
+pub open spec fn turn_renewal_result(
+    retained: Option<u64>, requested: Option<u64>, revision: u64, step: Renewal,
+) -> bool {
+    let admissible = retained is None || (requested is Some && requested.unwrap() >= retained.unwrap());
+    match step {
+        Renewal::Invalid => !admissible,
+        Renewal::Corrupt => admissible && revision == u64::MAX,
+        Renewal::Extend(next) => admissible && next as int == revision as int + 1,
+    }
+}
+
+pub open spec fn turn_selection_result(
+    observed: Option<SelectedCommand<'_>>, selected: SelectedCommand<'_>, allow: bool,
+) -> bool {
+    allow <==> (observed is None || (observed matches Some(prior)
+        && selected.revision == prior.revision && selected.id@ == prior.id@))
+}
+
 }

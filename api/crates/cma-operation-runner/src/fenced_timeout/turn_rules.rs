@@ -341,3 +341,52 @@ pub fn turn_settlement<C: Copy>(
         TurnAttempt::RetryAttachment => TurnSettlement::ReleaseForAttachment,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renewal {
+    Invalid,
+    Corrupt,
+    Extend(u64),
+}
+
+// Rule — After custody is checked, a shorter renewal loses before revision overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_renewal_result(retained, requested, revision, step),
+))]
+pub fn turn_renewal(retained: Option<u64>, requested: Option<u64>, revision: u64) -> Renewal {
+    let shorter = match (retained, requested) {
+        (Some(old), Some(new)) => new < old,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if shorter {
+        return Renewal::Invalid;
+    }
+    match revision.checked_add(1) {
+        Some(next) => Renewal::Extend(next),
+        None => Renewal::Corrupt,
+    }
+}
+
+/// A claim selected by the store, after queue ordering and readiness checks.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SelectedCommand<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+}
+
+// Rule — An observed claim may take only the same selected command and revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(allow =>
+    ensures turn_selection_result(observed, selected, allow),
+))]
+pub fn turn_selection(
+    observed: Option<SelectedCommand<'_>>,
+    selected: SelectedCommand<'_>,
+) -> bool {
+    match observed {
+        Some(prior) => prior.id == selected.id && prior.revision == selected.revision,
+        None => true,
+    }
+}

@@ -482,3 +482,38 @@ fn lost_reply_and_takeover_preserve_dispatch_and_custody() {
         Superseded
     );
 }
+
+#[test]
+fn renewal_never_shortens_a_claim() {
+    use Renewal::*;
+    assert_eq!(turn_renewal(Some(105), Some(105), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(106), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(104), u64::MAX), Invalid);
+    assert_eq!(turn_renewal(Some(105), None, 7), Invalid);
+    assert_eq!(turn_renewal(None, Some(105), 7), Extend(8));
+    assert_eq!(turn_renewal(Some(105), Some(106), u64::MAX), Corrupt);
+}
+
+#[test]
+fn observed_claim_cannot_take_a_successor() {
+    let selected = SelectedCommand {
+        id: "i",
+        revision: 4,
+    };
+    assert!(turn_selection(None, selected));
+    assert!(turn_selection(Some(selected), selected));
+    assert!(!turn_selection(
+        Some(SelectedCommand {
+            revision: 3,
+            ..selected
+        }),
+        selected
+    ));
+    assert!(!turn_selection(
+        Some(SelectedCommand {
+            id: "other",
+            ..selected
+        }),
+        selected
+    ));
+}

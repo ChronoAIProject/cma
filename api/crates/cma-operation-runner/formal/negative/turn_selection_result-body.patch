@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -388,3 +388,3 @@
+     match observed {
+-        Some(prior) => prior.id == selected.id && prior.revision == selected.revision,
++        Some(prior) => prior.id == selected.id && prior.revision <= selected.revision,
+         None => true,
