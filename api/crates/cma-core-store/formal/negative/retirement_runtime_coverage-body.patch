@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/retirement_runtime_coverage.rs
 +++ b/src/sandbox_storage/retirement_runtime_coverage.rs
-@@ -110,3 +110,3 @@
+@@ -56,3 +56,3 @@
          {
 -            return Err(UncoveredRetirementRuntime::Suspended);
 +            return Err(UncoveredRetirementRuntime::Provision);

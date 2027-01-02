@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/retirement_runtime_coverage_spec.rs
 +++ b/src/sandbox_storage/retirement_runtime_coverage_spec.rs
-@@ -92,3 +92,3 @@
+@@ -80,3 +80,3 @@
      match result {
 -        Err(UncoveredRetirementRuntime::Current) => !current,
 +        Err(UncoveredRetirementRuntime::Current) => !current || !suspended,
