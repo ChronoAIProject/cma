@@ -1307,6 +1307,8 @@ mod agent_log_ordinary;
 mod agent_log_refusals;
 #[path = "boundary/agent_log_rows.rs"]
 mod agent_log_rows;
+#[path = "boundary/lost_create_rules.rs"]
+mod lost_create_rules;
 #[path = "boundary/agent_log_retirement.rs"]
 mod agent_log_retirement;
 #[path = "boundary/agent_log_segment_readback.rs"]

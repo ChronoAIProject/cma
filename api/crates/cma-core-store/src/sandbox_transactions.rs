@@ -12,6 +12,8 @@ pub mod image_update_admission;
 pub mod image_update_permit;
 pub mod launch_repair_receipt;
 #[doc(hidden)]
+pub mod lost_create_rules;
+#[doc(hidden)]
 pub mod operation_claim_rules;
 #[doc(hidden)]
 pub mod operation_phase_rules;

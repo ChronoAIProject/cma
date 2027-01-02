@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules.rs
++++ b/src/sandbox_transactions/lost_create_rules.rs
+@@ -144,5 +144,5 @@
+     match recorded {
+         Some(recorded) => recorded == expected,
+-        None => false,
++        None => true,
+     }
+ }

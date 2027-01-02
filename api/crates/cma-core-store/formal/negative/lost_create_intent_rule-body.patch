@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules.rs
++++ b/src/sandbox_transactions/lost_create_rules.rs
+@@ -86,5 +86,5 @@
+     let intent = intent?;
+     let successor = match create.lost {
+-        LostIssuance::Predecessor => create.fence > intent.fence && intent.holder != create.member,
++        LostIssuance::Predecessor => create.fence > intent.fence,
+         LostIssuance::Settled => true,
+     };

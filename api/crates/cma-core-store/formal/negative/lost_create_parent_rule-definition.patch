@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules_spec.rs
++++ b/src/sandbox_transactions/lost_create_rules_spec.rs
+@@ -5,5 +5,5 @@
+ ) -> bool {
+     &&& (admitted is Some <==> (parent matches Some(read) && read.0.sandbox@ == sandbox@ && read.0.managed
+-        && read.0.next_generation == Some(1u64) && !(read.0.current || read.0.pending)))
++        && read.0.next_generation == Some(1u64) && !read.0.current))
+     &&& (admitted matches Some(row) ==> (parent matches Some(read) && read.1 == row))
+ }

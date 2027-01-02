@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_create_rules.rs
++++ b/src/sandbox_transactions/lost_create_rules.rs
+@@ -181,5 +181,5 @@
+     let fence = fence as u64;
+     let successor = match create.lost {
+-        LostIssuance::Predecessor => issuer != create.member && fence != create.fence,
++        LostIssuance::Predecessor => issuer != create.member,
+         LostIssuance::Settled => true,
+     };
