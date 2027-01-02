@@ -1,0 +1,7 @@
+--- a/src/access_publication_spec.rs
++++ b/src/access_publication_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn binding_type_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> bearer(bytes@)
++    bytes@.len() > 0 ==> (result <==> bearer(bytes@))
+ }

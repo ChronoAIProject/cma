@@ -7,25 +7,49 @@ pub open spec fn binding_text_rule(bytes: &[u8], result: bool) -> bool {
     result <==> visible(bytes@)
 }
 
+pub open spec fn bearer(bytes: Seq<u8>) -> bool {
+    &&& bytes.len() == 6
+    &&& bytes[0] == b'B' || bytes[0] == b'b'
+    &&& bytes[1] == b'E' || bytes[1] == b'e'
+    &&& bytes[2] == b'A' || bytes[2] == b'a'
+    &&& bytes[3] == b'R' || bytes[3] == b'r'
+    &&& bytes[4] == b'E' || bytes[4] == b'e'
+    &&& bytes[5] == b'R' || bytes[5] == b'r'
+}
+
+pub open spec fn binding_type_rule(bytes: &[u8], result: bool) -> bool {
+    result <==> bearer(bytes@)
+}
+
+pub open spec fn has_scope(scopes: Seq<&str>, name: &str, n: int) -> bool {
+    exists |i: int| 0 <= i < n && (#[trigger] scopes[i])@ == name@
+}
+
 pub open spec fn usable_token(t: Issued) -> bool {
-    &&& !t.error && !t.refresh && t.bearer && 1 <= t.lifetime <= 300
+    let scopes = t.scopes@;
+    &&& !t.error && !t.refresh && bearer(t.token_type@) && 1 <= t.lifetime <= 300
     &&& t.token@.len() > 0 && visible(t.token@)
-    &&& t.count == 5 && (forall |i: int| 0 <= i < 5 ==> t.scopes@[i])
-    &&& t.services && t.limited is Some && !t.limited->Some_0
+    &&& scopes.len() == 5
+    &&& has_scope(scopes, "openid", 5) && has_scope(scopes, "profile", 5)
+    &&& has_scope(scopes, "email", 5) && has_scope(scopes, "roles", 5) && has_scope(scopes, "proxy", 5)
+    &&& forall |i: int| 0 <= i < t.services@.len() ==> (#[trigger] t.services@[i])@.len() > 0
+    &&& t.limited is Some && !t.limited->Some_0
 }
 
 pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
     use Action::*;
     match o {
         Observation::Unsupported { writing } => r == if writing { Refuse } else { Unavailable },
-        Observation::Mark { owner, present, text, stage } => {
-            let broken = text.is_none() || text.unwrap()@.len() == 0;
-            let found = owner && present && !broken;
-            &&& r is InvalidOwner <==> !owner
-            &&& r is InvalidMark <==> owner && present && broken
+        Observation::Mark { owner, stored, present, text, stage } => {
+            let ours = stored is Some && stored->0 is Some && stored->0->0@ == owner@;
+            let missing = stored is None || (ours && !present);
+            let readable = text is Some && text->0@.len() > 0;
+            let found = ours && present && readable;
+            &&& r is InvalidOwner <==> stored is Some && !ours
+            &&& r is InvalidMark <==> ours && present && !readable
             &&& r is CheckStanding <==> found && stage is Initial
-            &&& r is CreateMark <==> owner && !present && (stage is Initial || stage is Memory)
-            &&& r is Unavailable <==> owner && !present && !(stage is Initial || stage is Memory)
+            &&& r is CreateMark <==> missing && (stage is Initial || stage is Memory)
+            &&& r is Unavailable <==> missing && stage is Winner
             &&& r is UseMark <==> found && !(stage is Initial)
         },
         Observation::Admission { closed, reuse } => {
@@ -35,8 +59,11 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
         },
         Observation::Prepare { mark, handle, expected } =>
             r == if handle && !(expected is Unfenced) && mark@.len() > 0 { TakeFence } else { Refuse },
-        Observation::Fence { before, now, closed, expected } => {
-            let held = !(expected is Unfenced) && now.is_some() && now.unwrap()@ =~= before@;
+        Observation::Fence { before, fence, closed, expected } => {
+            let held = !(expected is Unfenced) && match fence {
+                MarkFence::Matched(n) => n == 1,
+                MarkFence::Stored(now) => now is Some && now->0@ == before@,
+            };
             &&& r is Refuse <==> !held || (closed is Some && closed->Some_0)
             &&& r is CheckStanding <==> held && closed.is_none()
             &&& held && closed is Some && !closed->Some_0 ==> r == Write(expected)
@@ -109,10 +136,10 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             &&& r is ReadDecoded <==> owner && lease.is_none()
             &&& owner && lease is Some && lease->Some_0 ==> r == (Read { status: "running", step: "verify_no_residue" })
         },
-        Observation::Selection { rows, owner, id, key } => {
-            let single = rows == Some(1) && owner is Some && owner->Some_0;
-            &&& r is Unavailable <==> rows != Some(0) && (rows != Some(1) || owner.is_none())
-            &&& r is InvalidOwner <==> rows == Some(1) && owner is Some && !owner->Some_0
+        Observation::Selection { rows, owner, stored, id, key } => {
+            let single = rows == Some(1) && stored is Some && stored->0 is Some && stored->0->0@ == owner@;
+            &&& r is Unavailable <==> rows != Some(0) && (rows != Some(1) || stored is None)
+            &&& r is InvalidOwner <==> rows == Some(1) && stored is Some && !single
             &&& r is Open <==> single && id
             &&& r is Invalid <==> single && !id && key
             &&& r is Done <==> rows == Some(0) || (single && !id && !key)

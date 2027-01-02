@@ -11,191 +11,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_publication_spec.rs");
 
-/// The subject CAS required to publish a sign-in and its retirement wake.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignInSubject<'a> {
-    Absent,
-    Unfenced,
-    Current { incarnation: &'a str, revision: u64 },
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct Issued<'a> {
-    pub error: bool,
-    pub refresh: bool,
-    pub bearer: bool,
-    pub lifetime: u64,
-    pub token: &'a [u8],
-    pub count: usize,
-    pub scopes: [bool; 5],
-    pub services: bool,
-    pub limited: Option<bool>,
-    pub expiry: Option<bool>,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum Binding<'a> {
-    Inspect,
-    Created(Option<Issued<'a>>),
-    Returning { endpoint: bool },
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum MarkRead {
-    Initial,
-    Memory,
-    Winner,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum Transaction {
-    Written,
-    Refused,
-    Invalid,
-    ConfirmedRetry,
-    Uncertain,
-    Committed,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum Return {
-    Found,
-    Missing,
-    Attempted,
-    Malformed,
-    Unavailable,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum Observation<'a> {
-    Unsupported {
-        writing: bool,
-    },
-    /// An absent field is distinct from a present non-string or empty mark.
-    Mark {
-        owner: bool,
-        present: bool,
-        text: Option<&'a str>,
-        stage: MarkRead,
-    },
-    Admission {
-        closed: bool,
-        reuse: bool,
-    },
-    Prepare {
-        mark: &'a str,
-        handle: bool,
-        expected: SignInSubject<'a>,
-    },
-    Fence {
-        before: &'a str,
-        now: Option<&'a str>,
-        closed: Option<bool>,
-        expected: SignInSubject<'a>,
-    },
-    Finish {
-        admission: bool,
-        outcome: Transaction,
-    },
-    Binding {
-        id: &'a [u8],
-        purpose: Binding<'a>,
-    },
-    Offer {
-        stored: StoredAccess,
-        owner: bool,
-        leased: bool,
-        valid: bool,
-        revision: u64,
-        generation: u64,
-    },
-    /// A definite refusal rules out any late write.
-    Write {
-        refused: bool,
-        uncertain: bool,
-    },
-    Readback {
-        offered: &'a str,
-        pending: Option<SignInSubject<'a>>,
-        read: Option<RowState<'a>>,
-        owner: bool,
-        valid: bool,
-        stored: Option<&'a str>,
-    },
-    Winner {
-        owner: bool,
-        stored: Option<StoredAccess>,
-        incarnation: bool,
-        pair: bool,
-    },
-    /// Decoded stores do not acquire a database lease.
-    Receipt {
-        owner: bool,
-        lease: Option<bool>,
-    },
-    /// A matched snapshot has an exact running receipt and a live lease.
-    Selection {
-        rows: Option<usize>,
-        owner: Option<bool>,
-        id: bool,
-        key: bool,
-    },
-    KeyRejected(&'a str),
-    Return(Return),
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action<'a> {
-    InvalidOwner,
-    InvalidMark,
-    CheckStanding,
-    CreateMark,
-    UseMark,
-    Closed,
-    TakeFence,
-    Write(SignInSubject<'a>),
-    Commit,
-    Confirmed,
-    RetryTransaction,
-    Refuse,
-    Invalid,
-    Unavailable,
-    NoPair,
-    CheckToken,
-    CheckExpiry,
-    Reconcile,
-    Accept,
-    Insert,
-    Replace {
-        revision: u64,
-        generation: u64,
-    },
-    WakeAndRead,
-    Pending,
-    Keep,
-    GiveBack,
-    CheckAccess {
-        wake: bool,
-    },
-    ReadDecoded,
-    Read {
-        status: &'static str,
-        step: &'static str,
-    },
-    Open,
-    PrepareReturn,
-    Delete,
-    Done,
-    Warn,
-}
+mod input;
+pub use input::*;
 
 // Rule — Every supplied byte must be graphic ASCII. Publication checks presence separately for each field.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_text_rule(bytes, result)))]
@@ -215,6 +32,18 @@ pub fn binding_bytes_are_graphic(bytes: &[u8]) -> bool {
     true
 }
 
+// Rule — The bearer token type is exactly six ASCII letters, ignoring case.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_type_rule(bytes, result)))]
+pub fn binding_type_is_bearer(bytes: &[u8]) -> bool {
+    bytes.len() == 6
+        && matches!(bytes[0], b'B' | b'b')
+        && matches!(bytes[1], b'E' | b'e')
+        && matches!(bytes[2], b'A' | b'a')
+        && matches!(bytes[3], b'R' | b'r')
+        && matches!(bytes[4], b'E' | b'e')
+        && matches!(bytes[5], b'R' | b'r')
+}
+
 // Rule — Publish only at the admitted owner version, preserve any possible winner and return a displaced binding only after reliable readback.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_rule(observation, result)))]
 pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
@@ -229,14 +58,15 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
         }
         Observation::Mark {
             owner,
+            stored,
             present,
             text,
             stage,
         } => {
-            if !owner {
+            if matches!(stored, Some(value) if value != Some(owner)) {
                 return InvalidOwner;
             }
-            if !present {
+            if stored.is_none() || !present {
                 return if matches!(stage, MarkRead::Initial | MarkRead::Memory) {
                     CreateMark
                 } else {
@@ -273,14 +103,18 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
         }
         Observation::Fence {
             before,
-            now,
+            fence,
             closed,
             expected,
         } => {
             if matches!(expected, SignInSubject::Unfenced) {
                 return Refuse;
             }
-            if !may_publish(before, now, closed.unwrap_or(false)) {
+            let held = match fence {
+                MarkFence::Matched(count) => count == 1,
+                MarkFence::Stored(now) => may_publish(before, now, false),
+            };
+            if !held || matches!(closed, Some(true)) {
                 Refuse
             } else if closed.is_none() {
                 CheckStanding
@@ -315,15 +149,52 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
                 Binding::Created(None) => return Reconcile,
                 Binding::Created(Some(body)) => body,
             };
+            let scopes = body.scopes;
+            let (mut openid, mut profile, mut email, mut roles, mut proxy) =
+                (false, false, false, false, false);
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant i <= scopes.len(),
+                    openid == has_scope(scopes@, "openid", i as int),
+                    profile == has_scope(scopes@, "profile", i as int),
+                    email == has_scope(scopes@, "email", i as int),
+                    roles == has_scope(scopes@, "roles", i as int),
+                    proxy == has_scope(scopes@, "proxy", i as int),
+                decreases scopes.len() - i,
+            ))]
+            while i < scopes.len() {
+                let name = scopes[i];
+                openid = openid || name == "openid";
+                profile = profile || name == "profile";
+                email = email || name == "email";
+                roles = roles || name == "roles";
+                proxy = proxy || name == "proxy";
+                i += 1;
+            }
+            let mut n = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant n <= body.services.len(),
+                    forall |j: int| 0 <= j < n ==> (#[trigger] body.services@[j])@.len() > 0,
+                decreases body.services.len() - n,
+            ))]
+            while n < body.services.len() && !body.services[n].is_empty() {
+                n += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if n < body.services.len() {
+                    assert(body.services@[n as int]@.len() == 0);
+                }
+            }
             let complete = complete_access(
                 body.error,
                 body.refresh,
-                body.bearer,
+                !body.token_type.is_empty() && binding_type_is_bearer(body.token_type),
                 body.lifetime,
                 !body.token.is_empty() && binding_bytes_are_graphic(body.token),
-                body.count,
-                body.scopes,
-                body.services,
+                scopes.len(),
+                [openid, profile, email, roles, proxy],
+                n == body.services.len(),
             );
             if !matches!(
                 fetch_answer(201, None, complete, body.limited),
@@ -429,15 +300,16 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
         Observation::Selection {
             rows,
             owner,
+            stored,
             id,
             key,
         } => match rows {
             Some(0) => Done,
-            Some(1) => match owner {
-                Some(false) => InvalidOwner,
-                Some(true) if id => Open,
-                Some(true) if key => Invalid,
-                Some(true) => Done,
+            Some(1) => match stored {
+                Some(value) if value != Some(owner) => InvalidOwner,
+                Some(_) if id => Open,
+                Some(_) if key => Invalid,
+                Some(_) => Done,
                 None => Unavailable,
             },
             _ => Unavailable,

@@ -20,7 +20,6 @@ use crate::{
 
 const LIMIT: usize = 16 * 1024;
 const DEADLINE: Duration = Duration::from_secs(10);
-const SCOPES: [&str; 5] = ["openid", "profile", "email", "roles", "proxy"];
 
 pub(in crate::auth) enum Evidence<'a> {
     Identity(&'a str),
@@ -282,7 +281,7 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     serde::de::IgnoredAny::deserialize(d).map(|_| true)
 }
 
-// formal: core — Decode both parts of a creation and distinguish no usable pair, reconciliation and a publishable token. | access_publication::publication
+// formal: blocked — Decode the binding ID first, then the token only for a usable ID, then sample expiry only for a complete token. | JSON and system clock | Decided by access_publication::publication. | auth::person_access::fetch::tests::binding_decodes_stop_before_the_next_effect
 fn decode_binding(
     bytes: &[u8],
     key: SecretValue,
@@ -299,15 +298,23 @@ fn decode_binding(
         return None;
     }
     let issued = serde_json::from_slice::<Issued>(bytes).ok();
+    let scopes: Vec<_> = issued
+        .iter()
+        .flat_map(|body| body.scope.split(' '))
+        .collect();
+    let services: Vec<_> = issued
+        .iter()
+        .flat_map(|body| &body.services)
+        .map(|s| s.trim())
+        .collect();
     let facts = issued.as_ref().map(|body| TokenFacts {
         error: body.error,
         refresh: body.refresh_token.is_some(),
-        bearer: body.token_type.eq_ignore_ascii_case("Bearer"),
+        token_type: body.token_type.as_bytes(),
         lifetime: body.expires_in,
         token: body.access_token.as_bytes(),
-        count: body.scope.split(' ').count(),
-        scopes: SCOPES.map(|scope| body.scope.split(' ').any(|s| s == scope)),
-        services: body.services.iter().all(|id| !id.trim().is_empty()),
+        scopes: &scopes,
+        services: &services,
         limited: body.limited,
         expiry: None,
     });
@@ -421,3 +428,7 @@ impl AuthState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "binding_decode_tests.rs"]
+mod tests;

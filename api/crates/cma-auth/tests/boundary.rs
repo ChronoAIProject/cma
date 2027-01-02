@@ -7,6 +7,9 @@ mod account_access;
 #[path = "boundary/access_gap.rs"]
 mod access_gap;
 
+#[path = "boundary/access_binding.rs"]
+mod access_binding;
+
 #[path = "boundary/access_publication.rs"]
 mod access_publication;
 

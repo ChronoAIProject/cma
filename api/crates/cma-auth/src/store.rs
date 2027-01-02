@@ -253,7 +253,8 @@ pub trait AuthStore: Send + Sync {
         let handle = row.as_ref().is_some_and(|row| row.access_handle.is_some());
         let choice = publication(Observation::Selection {
             rows: Some(usize::from(row.is_some())),
-            owner: row.as_ref().map(|row| row.subject == *owner),
+            owner: owner.as_str(),
+            stored: row.as_ref().map(|row| Some(row.subject.as_str())),
             id: handle,
             key: handle,
         });
