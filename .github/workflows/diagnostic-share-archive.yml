@@ -1,0 +1,9 @@
+name: "Retained reopen test archive"
+on:
+  push:
+    branches: ["proof-diagnostic/revive-archive-r029-1b12b271226e"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
