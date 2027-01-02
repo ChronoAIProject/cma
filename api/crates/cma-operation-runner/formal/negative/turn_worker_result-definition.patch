@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -999,3 +999,3 @@
+             let usable = interrupt && status is Queued && !dispatch && free && live;
+-            (step is UsePickup && usable) || (step is Read && !usable)
++            (step is UsePickup && usable) || step is Read
+         }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1481,3 +1481,3 @@
+ pub open spec fn turn_pending_skill_result(rows: &[TurnSkillState], blocked: bool) -> bool {
+-    blocked <==> exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i)
++    blocked ==> exists |i: int| 0 <= i < rows@.len() && #[trigger] turn_pending_skill_at(rows, i)
+ }

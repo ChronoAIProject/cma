@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3450,3 +3450,3 @@
+         match work.dispatch {
+-            Some(dispatch) if cursor >= dispatch.sequence => {}
++            Some(dispatch) if cursor > dispatch.sequence => {}
+             _ => return false,

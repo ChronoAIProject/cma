@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1163,3 +1163,3 @@
+     let queued = work.status is Queued;
+-    valid <==> observation && lease && dispatch && (!(work.failure is Some) || work.failure.unwrap() is Some)
++    valid ==> observation && lease && dispatch && (!(work.failure is Some) || work.failure.unwrap() is Some)
+         && (queued ==> work.dispatch is None && work.failure is None)

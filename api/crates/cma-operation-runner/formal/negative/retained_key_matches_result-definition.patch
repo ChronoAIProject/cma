@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1321,3 +1321,3 @@
+ pub open spec fn retained_key_matches_result(key: &[u8], valid: bool) -> bool {
+-    valid <==> retained_key_shape(key)
++    (valid <==> retained_key_shape(key)) || (valid && key@.len() != 64)
+ }

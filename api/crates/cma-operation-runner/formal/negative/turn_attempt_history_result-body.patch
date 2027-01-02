@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3546,3 +3546,3 @@
+     }
+-    !matches!(history.current_operation, Some(operation) if operation <= previous)
++    !matches!(history.current_operation, Some(operation) if operation < previous)
+ }
