@@ -19,6 +19,7 @@ pub(super) struct PostAuthEvidence {
 }
 
 pub(super) struct PostAuthInput {
+    pub access_opening: Option<OpeningAccountStanding>,
     method: Method,
     path: String,
     matched_path: Option<String>,
@@ -76,6 +77,7 @@ impl PostAuthInput {
                 .is_some_and(|token| auth.permits_oauth_or_key_commands(token));
         let deferred_direct_command = command.complete(has_command_authority, valid_idempotency);
         Self {
+            access_opening: None,
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
             matched_path,
@@ -95,6 +97,7 @@ pub(super) async fn verify(
     resolved: &RequestAuth,
 ) -> Result<PostAuthEvidence, Response> {
     let PostAuthInput {
+        access_opening,
         method,
         path,
         matched_path,
@@ -105,6 +108,22 @@ pub(super) async fn verify(
         deferred_direct_command,
     } = input;
     let matched_path = matched_path.as_deref();
+    let response_command = is_response_command_route(&method, matched_path);
+    if let Some(opening) = access_opening.filter(|_| !response_command) {
+        if !opening.covers(&auth.standing, &resolved.subject) {
+            return Err(super::store_failure());
+        }
+        if let Some(actor) = audit_actor {
+            request_audit::bind(actor)
+                .await
+                .map_err(|_| super::store_failure())?;
+        }
+        let custody = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
+        return Ok(PostAuthEvidence {
+            opening_standing: Some(opening),
+            api_bearer_custody: PostAuthDeferred::spawned_custody(custody),
+        });
+    }
     if deferred_direct_command {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(auth.deletion_problem());
@@ -130,7 +149,6 @@ pub(super) async fn verify(
             api_bearer_custody: PostAuthDeferred::spawned_custody(custody_task),
         });
     }
-    let response_command = is_response_command_route(&method, matched_path);
     if (response_command
         || crate::standing_rules::is_agent_command_admission_route(method.as_str(), matched_path))
         && resolved.binding.is_none()

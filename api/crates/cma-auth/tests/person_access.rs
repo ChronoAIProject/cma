@@ -42,7 +42,18 @@ fn renewal_prefers_a_working_sign_in_then_a_handle() {
         ] {
             assert!(!diagnostic.contains(hidden));
         }
+        state.tokens = None;
+        assert!(matches!(
+            state.validate(),
+            Err(layer2_core::StoreError::Malformed(_))
+        ));
+        state.revision = 2;
+        assert!(matches!(
+            state.validate_replacement(1),
+            Err(layer2_core::StoreError::Malformed(_))
+        ));
         state.access_handle = None;
+        state.validate_replacement(1).unwrap();
         assert_eq!(state.renewal(), without_binding);
     }
 }
@@ -62,11 +73,15 @@ fn only_the_named_bad_grant_ends_a_binding() {
         ] {
             assert_eq!(
                 handle_answer(200, code, token),
-                if token { Token } else { Unclear }
+                if token && code.is_none() {
+                    Token
+                } else {
+                    Unclear
+                }
             );
             assert_eq!(
                 handle_answer(400, code, token),
-                if code == Some("invalid_grant") {
+                if !token && code == Some("invalid_grant") {
                     Ended
                 } else {
                     Unclear

@@ -51,6 +51,16 @@ pub enum SignInSubject<'a> {
 
 #[async_trait::async_trait]
 pub trait AuthStore: Send + Sync {
+    /// Advance discovery for this owner's credential waits once access is durable.
+    // formal: no decision — Adapters without a discovery queue rely on ordinary retries.
+    fn wake_waiting_creations(&self, _owner: &SubjectId) {}
+
+    /// A poll is eligible only for the owner's matching waiting creation.
+    // formal: no decision — An adapter without a lifecycle reader supplies no waiting creation.
+    async fn waiting_for_access(&self, _owner: &SubjectId, _id: &str) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     async fn store_sign_in_with_retirement_wake(
         &self,
         _previous: SignInSubject<'_>,

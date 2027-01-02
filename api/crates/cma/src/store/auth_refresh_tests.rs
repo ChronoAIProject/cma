@@ -41,7 +41,7 @@ fn initial() -> SubjectAuthState {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacement() {
+async fn mongo_access_handle_is_sealed_across_replicas_and_kept_on_browser_sign_in() {
     let (client, name, first, second) = stores().await;
     let mut original = initial();
     original.tokens.as_mut().unwrap().refresh_token = None;
@@ -60,18 +60,32 @@ async fn mongo_access_handle_is_sealed_across_replicas_and_removed_on_replacemen
     assert_eq!(stored.access_handle, original.access_handle);
     assert_eq!(stored.tokens, original.tokens);
     let mut sign_in = initial();
-    sign_in.revision = stored.revision + 1;
-    sign_in.token_generation = stored.token_generation + 1;
-    assert!(second
-        .replace_subject(&stored.incarnation, stored.revision, sign_in)
-        .await
-        .unwrap());
+    let auth = crate::auth::AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
+        crate::auth::AuthMode::Provider {
+            base_url: "https://issuer.example.test".into(),
+            public_url: "https://client.example.test".into(),
+            client_id: "client".into(),
+            client_secret: "fixture".into(),
+        },
+        None,
+        second.clone(),
+    );
+    auth.store_sign_in(
+        sign_in.subject,
+        sign_in.tokens.take().unwrap(),
+        sign_in.authorization,
+        sign_in.profile,
+    )
+    .await
+    .unwrap();
     let raw = rows.find_one(filter).await.unwrap().unwrap();
     for field in ["access_binding_id", "access_signing_key"] {
-        assert!(!raw.contains_key(field));
+        assert!(raw.get_document(field).is_ok());
     }
     let current = first.subject(&original.subject).await.unwrap().unwrap();
-    assert!(current.access_handle.is_none());
+    assert_eq!(current.access_handle, original.access_handle);
+    assert_ne!(current.incarnation, original.incarnation);
     assert_eq!(current.renewal(), cma_auth::person_access::Renewal::SignIn);
     client.database(&name).drop().await.unwrap();
 }

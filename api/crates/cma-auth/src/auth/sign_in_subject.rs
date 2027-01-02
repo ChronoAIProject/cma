@@ -34,6 +34,12 @@ impl AuthState {
                 }
             };
             let previous = if let Some(current) = &current {
+                if current.subject != subject {
+                    return Err(StoreError::Malformed(
+                        "subject authority crossed identity".into(),
+                    ));
+                }
+                next.access_handle = current.access_handle.clone();
                 next.revision = persistence::next_auth_counter(current.revision)?;
                 next.token_generation = persistence::next_auth_counter(current.token_generation)?;
                 SignInSubject::Current {
@@ -72,7 +78,7 @@ impl AuthState {
         ))
     }
 
-    async fn publish_sign_in(
+    pub(super) async fn publish_sign_in(
         &self,
         previous: SignInSubject<'_>,
         next: SubjectAuthState,

@@ -27,20 +27,20 @@ pub open spec fn stored_access_rule(
     &&& result is UsedUp <==> row && !usable && renewal is Absent
 }
 
-// A working access goes on with the checks that the call already has. The
-// provider alone decides which agents may bring a new one. A key that this
-// service made never asks. Only the person's own read asks.
+// A working access, somebody else's call and a key that this service made go
+// on with the checks that the call already has. The provider alone decides
+// which agents may bring a new access. Only the person's own read asks.
 pub open spec fn access_step_rule(
     stored: StoredAccess, caller: Caller, operation: Operation, same_person: bool,
     standing: AccountState, result: AccessStep,
 ) -> bool {
-    let without = !(stored is Working) && !(caller is OwnKey);
-    let work = without && (operation is Create || operation is Message);
-    let read = without && operation is WaitingRead && caller is Person;
-    &&& result is Fetch <==> (work || read) && same_person && standing is Open
-    &&& result is Refuse <==> work && same_person && standing is Closed
-    &&& result is Retry <==> work && (!same_person || standing is Unread)
-    &&& result is Use <==> !(result is Fetch) && !(result is Refuse) && !(result is Retry)
+    let asks = !(stored is Working) && !(caller is OwnKey) && same_person;
+    let work = asks && (operation is Create || operation is Message);
+    let read = asks && operation is WaitingRead && caller is Person;
+    &&& result is Fetch <==> (work || read) && standing is Open
+    &&& result is Refuse <==> (work || read) && standing is Closed
+    &&& result is Retry <==> work && standing is Unread
+    &&& result is Continue <==> !(result is Fetch) && !(result is Refuse) && !(result is Retry)
 }
 
 pub open spec fn fetch_answer_rule(
@@ -59,7 +59,8 @@ pub open spec fn fetch_answer_rule(
         && !(result is ProofRefused) && !(result is NotOffered) && !(result is NotKnown)
 }
 
-// Work stops only for a refusal by name or an unclear answer. A read never stops.
+// Work stops only for a refusal by name or an unclear answer. A read stops
+// only for a closed account.
 pub open spec fn after_fetch_rule(
     operation: Operation, answer: FetchAnswer, result: AfterFetch,
 ) -> bool {
@@ -67,9 +68,9 @@ pub open spec fn after_fetch_rule(
     &&& result is Publish <==> answer is Fetched
     &&& result is AskConsent <==> work && answer is ConsentNeeded
     &&& result is NeedPerson <==> work && answer is PersonNeeded
-    &&& result is Refuse <==> work && answer is AccountClosed
+    &&& result is Refuse <==> answer is AccountClosed
     &&& result is Retry <==> work && (answer is ProofRefused || answer is Unclear)
-    &&& result is Continue <==> !(answer is Fetched)
+    &&& result is Continue <==> !(answer is Fetched) && !(answer is AccountClosed)
         && (!work || answer is NotOffered || answer is NotKnown)
 }
 
@@ -88,8 +89,9 @@ pub open spec fn may_ask_rule(last: Option<(FetchAnswer, u64)>, result: bool) ->
 pub open spec fn handle_answer_rule(
     status: u16, code: Option<&str>, token: bool, result: HandleAnswer,
 ) -> bool {
-    &&& result is Token <==> status == 200 && token
-    &&& result is Ended <==> status == 400 && code.is_some() && code.unwrap()@ =~= "invalid_grant"@
+    &&& result is Token <==> status == 200 && code.is_none() && token
+    &&& result is Ended <==> status == 400 && !token && code.is_some()
+        && code.unwrap()@ =~= "invalid_grant"@
     &&& result is Unclear <==> !(result is Token) && !(result is Ended)
 }
 
@@ -99,6 +101,37 @@ pub open spec fn fetched_handle_rule(stored: StoredAccess, result: FetchedHandle
     &&& result is Insert <==> stored is Absent
     &&& result is Replace <==> stored is UsedUp
     &&& result is GiveBack <==> stored is Working
+}
+
+// The write needs one exact state of the row. Once the store refused it or the
+// row has another state, it can never happen, and only then the handle goes
+// back. An incarnation is never used twice, and a revision only grows.
+pub open spec fn same_state(needed: RowState, read: RowState) -> bool {
+    match (needed, read) {
+        (RowState::Absent, RowState::Absent) => true,
+        (
+            RowState::Row { incarnation, revision },
+            RowState::Row { incarnation: now, revision: at },
+        ) => revision == at && incarnation@ =~= now@,
+        _ => false,
+    }
+}
+
+pub open spec fn unconfirmed_write_rule(
+    offered: &str, needed: Option<RowState>, read: Option<RowState>, stored: Option<&str>,
+    result: UnconfirmedWrite,
+) -> bool {
+    let ours = stored.is_some() && stored.unwrap()@ =~= offered@;
+    let possible = needed.is_some() && read.is_some() && same_state(needed.unwrap(), read.unwrap());
+    &&& result is Stored <==> read.is_some() && ours
+    &&& result is GiveBack <==> read.is_some() && !ours && !possible
+    &&& result is Leave <==> !(result is Stored) && !(result is GiveBack)
+}
+
+// Only an ended sign-in leaves something that can still renew the access.
+pub open spec fn ended_source_rule(ended: Renewal, handle: bool, result: EndedSource) -> bool {
+    &&& result is UseHandle <==> ended is SignIn && handle
+    &&& result is Clear <==> !(result is UseHandle)
 }
 
 }

@@ -188,3 +188,64 @@ async fn sign_in_wake_uses_owner_index_and_keeps_the_deadline_if_it_is_missing()
     assert!(store.pending_connection_waits().await.unwrap().is_empty());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn sign_in_wake_from_access_rediscovers_the_same_waiting_operation_and_agent() {
+    use crate::store::{auth::MongoAuthStore, encryption::AuthEncryptionKey};
+    use cma_auth::AuthStore;
+    let lifecycle = fixture().await;
+    let db = lifecycle.database();
+    let key =
+        AuthEncryptionKey::from_base64("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
+    let auth = MongoAuthStore::open(db.client(), db.name(), "fixture", &key)
+        .await
+        .unwrap();
+    let mut signals = auth.sign_in_wakes().unwrap();
+    let owner = SubjectId::new("owner");
+    let future = now(&db).await + 600_000;
+    let mut original = waiting("original", "owner", future);
+    original.agent_id = Some("existing-agent".into());
+    let mut other = waiting("other", "owner", future);
+    other.connection.as_mut().unwrap().services = vec!["mail".into()];
+    lifecycle
+        .operations
+        .insert_many([&original, &other])
+        .await
+        .unwrap();
+    assert!(auth.waiting_for_access(&owner, &original.id).await.unwrap());
+    assert!(!auth
+        .waiting_for_access(&SubjectId::new("another"), &original.id)
+        .await
+        .unwrap());
+    assert!(!auth.waiting_for_access(&owner, "absent").await.unwrap());
+    assert!(!auth.waiting_for_access(&owner, &other.id).await.unwrap());
+    assert!(lifecycle
+        .claim_connection_wait(&original.id)
+        .await
+        .unwrap()
+        .is_none());
+    auth.wake_waiting_creations(&owner);
+    let signal = signals.try_recv().unwrap();
+    assert_eq!(signal, owner);
+    assert_eq!(lifecycle.wake_after_sign_in(&signal).await.unwrap(), 1);
+    let resumed = lifecycle
+        .claim_connection_wait(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.id, original.id);
+    assert_eq!(resumed.agent_id, original.agent_id);
+    assert_eq!(resumed.owner, original.owner);
+    assert!(!auth.waiting_for_access(&owner, &original.id).await.unwrap());
+    assert!(lifecycle
+        .claim_connection_wait(&other.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        lifecycle.operations.count_documents(doc! {}).await.unwrap(),
+        2
+    );
+    db.drop().await.unwrap();
+}

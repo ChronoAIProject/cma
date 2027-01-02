@@ -218,6 +218,7 @@ pub(crate) struct MaintenanceOwnerToken {
 
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
+    async fn return_access_for_erasure(&self, _owner: &SubjectId) {}
     async fn retirement_baseline(
         &self,
         _sandbox: &Sandbox,
@@ -267,6 +268,9 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for AuthState {
+    async fn return_access_for_erasure(&self, owner: &SubjectId) {
+        AuthState::return_access_for_erasure(self, owner).await;
+    }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
         self.delegated_credential_for(owner)
             .await

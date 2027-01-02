@@ -184,6 +184,7 @@ impl AuthState {
         headers: &HeaderMap,
         personal_inventory: bool,
         approval: Option<&mut Option<SignedApprover>>,
+        access: Option<&mut super::person_access::AccessCall>,
     ) -> Result<Option<RequestAuth>, StoreError> {
         let token = match jwt::identity_token(headers) {
             Ok(Some(token)) => token,
@@ -253,18 +254,40 @@ impl AuthState {
             },
             subject: subject.clone(),
             authorization: authorization.clone(),
-            profile: identity.profile,
+            profile: identity.profile.clone(),
             delegated_credential: None,
             asserted_person: identity.person,
         };
-        let Some(mut owner) = self.store.subject(&subject).await? else {
+        let mut current = self.store.subject(&subject).await?;
+        if let Some(owner) = &mut current {
+            if owner.subject != subject {
+                return Err(StoreError::Malformed("proxy owner mismatch".into()));
+            }
+            refresh::refresh_if_needed(self, owner).await?;
+        }
+        if let Some(call) = access {
+            let request = assertion_only();
+            if let Some(published) = call
+                .proxy(
+                    self,
+                    &request,
+                    &identity,
+                    token,
+                    forwarded_key(headers),
+                    current.as_ref(),
+                )
+                .await?
+            {
+                current = Some(published);
+            }
+            if call.refusal.is_some() {
+                return Ok(None);
+            }
+        }
+        let Some(owner) = current else {
             // Renewable CMA credentials are optional for synchronous resources.
             return Ok(Some(assertion_only()));
         };
-        if owner.subject != subject {
-            return Err(StoreError::Malformed("proxy owner mismatch".into()));
-        }
-        refresh::refresh_if_needed(self, &mut owner).await?;
         let owner_incarnation = owner.incarnation.clone();
         let mut request = if personal_inventory || approving {
             let retained = cookie_authorization::verify_with_timeout(

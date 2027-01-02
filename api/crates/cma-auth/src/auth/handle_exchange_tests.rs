@@ -221,6 +221,10 @@ async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof
         (409, ENDED),
         (307, ENDED),
         (200, ENDED),
+        (
+            200,
+            r#"{"access_token":"fixture","token_type":"Bearer","expires_in":300,"error":"invalid_grant"}"#,
+        ),
         (201, SUCCESS),
         (400, r#"{"error":"proof_used"}"#),
         (400, r#"{"error":"account_inactive"}"#),
@@ -386,7 +390,8 @@ async fn late_handle_answer_cannot_erase_or_replace_a_new_sign_in() {
     for reply in [(400, ENDED), (200, SUCCESS)] {
         let f = Fixture::new(vec![reply]).await;
         let initial = f.seed().await;
-        let Acquisition::Owned(claim, held) = acquire(&f.auth, &initial).await.unwrap() else {
+        let Acquisition::Owned(claim, held) = acquire(&f.auth, &initial, false).await.unwrap()
+        else {
             panic!("expected the initial renewal lease");
         };
         let answer = run(&f.auth, &held)
@@ -410,7 +415,7 @@ async fn late_handle_answer_cannot_erase_or_replace_a_new_sign_in() {
         let stored = f.store.subject(&initial.subject).await.unwrap().unwrap();
         assert_ne!(stored.incarnation, initial.incarnation);
         assert_eq!(stored.tokens.as_ref(), Some(&signed_in));
-        assert!(stored.access_handle.is_none());
+        assert_eq!(stored.access_handle, initial.access_handle);
         assert_eq!(stored.renewal(), Renewal::SignIn);
     }
 }
@@ -430,4 +435,99 @@ async fn invalid_signing_key_keeps_the_binding_and_makes_no_provider_post() {
     assert_eq!(state.token_generation, initial.token_generation);
     assert!(state.refresh_lease.is_none());
     assert!(f.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_first_exchange_uses_the_lease_immediately_and_failure_keeps_the_five_minute_token() {
+    for (status, reply) in [(200, SUCCESS), (503, "{}")] {
+        let f = Fixture::new(vec![(status, reply)]).await;
+        let mut initial = f.seed().await;
+        initial.tokens.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(300);
+        f.store.put_subject(initial.clone()).await.unwrap();
+        assert!(!due(&initial));
+        let start = tokio::time::Instant::now();
+        crate::auth::refresh::renew_first(f.auth.clone(), initial.clone());
+        let current = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let row = f.store.subject(&initial.subject).await.unwrap().unwrap();
+                if row.revision > initial.revision && row.refresh_lease.is_none() {
+                    break row;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(current.revision, initial.revision + 2);
+        assert_eq!(current.access_handle, initial.access_handle);
+        assert_eq!(current.incarnation, initial.incarnation);
+        if status == 200 {
+            assert_eq!(current.token_generation, initial.token_generation + 1);
+            assert_eq!(
+                current.tokens.as_ref().unwrap().access_token.expose(),
+                "fixture-renewed"
+            );
+        } else {
+            assert_eq!(current.token_generation, initial.token_generation);
+            assert_eq!(current.tokens, initial.tokens);
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(3601)).await;
+        assert_eq!(f.calls.lock().unwrap().len(), 1);
+        tokio::time::resume();
+        f.check_request(0);
+    }
+}
+
+#[tokio::test]
+async fn an_ended_browser_grant_hands_over_once_in_the_same_call() {
+    for (status, reply) in [(200, SUCCESS), (400, ENDED), (503, "{}")] {
+        let f = Fixture::new(vec![(400, ENDED), (status, reply)]).await;
+        let endpoint = f.auth.transport_url(&format!("{ISSUER}/oauth/token"));
+        f.auth
+            .metadata
+            .write()
+            .await
+            .as_mut()
+            .unwrap()
+            .token_endpoint = endpoint;
+        let mut state = f.seed().await;
+        state.tokens.as_mut().unwrap().refresh_token = Some(SecretValue::new("browser".into()));
+        f.store.put_subject(state.clone()).await.unwrap();
+        let initial = state.clone();
+        let result = refresh_if_needed(&f.auth, &mut state).await;
+        assert_eq!(result.is_err(), status == 503);
+        let stored = f.store.subject(&state.subject).await.unwrap().unwrap();
+        assert_eq!(state.tokens, stored.tokens);
+        assert_eq!(state.access_handle, stored.access_handle);
+        assert_eq!(initial.incarnation, stored.incarnation);
+        assert!(stored.refresh_lease.is_none());
+        stored.validate().unwrap();
+        if status == 400 {
+            assert_eq!(stored.renewal(), Renewal::Absent);
+            assert!(stored.tokens.is_none() && stored.access_handle.is_none());
+            assert_eq!(stored.authorization, Authorization::none());
+        } else {
+            assert_eq!(stored.renewal(), Renewal::Handle);
+            assert_eq!(stored.access_handle, initial.access_handle);
+            assert_eq!(stored.authorization, initial.authorization);
+            let current = stored.tokens.as_ref().unwrap();
+            assert!(current.refresh_token.is_none());
+            if status == 200 {
+                assert_eq!(current.access_token.expose(), "fixture-renewed");
+                assert!(!due(&stored));
+            } else {
+                assert_eq!(current.access_token.expose(), "fixture-access");
+                assert_eq!(current.expires_at, SystemTime::UNIX_EPOCH);
+                assert!(due(&stored));
+            }
+        }
+        let calls = f.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].1.contains("grant_type=refresh_token"));
+        assert!(!calls[0].0.contains_key("dpop"));
+        assert!(calls[1].0.contains_key("dpop"));
+        assert!(calls[1].1.contains("binding-id"));
+    }
 }

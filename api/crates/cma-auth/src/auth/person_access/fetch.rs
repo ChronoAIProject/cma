@@ -1,0 +1,305 @@
+//! Acquire one personal binding and its first short token from the issuer.
+use std::time::{Duration, SystemTime};
+
+use layer2_core::SubjectId;
+use reqwest::{header, Method, Response, Url};
+use serde::Deserialize;
+use tokio::time::timeout;
+use zeroize::Zeroizing;
+
+use super::{proof, publish::Fetched};
+use crate::{
+    auth::{AuthMode, AuthState},
+    person_access::{fetch_answer, FetchAnswer},
+    provider::identity_throttle::RetryAfter,
+    AccessHandle, DurableSubjectTokens, SecretValue,
+};
+
+const LIMIT: usize = 16 * 1024;
+const DEADLINE: Duration = Duration::from_secs(10);
+const SCOPES: [&str; 5] = ["openid", "profile", "email", "roles", "proxy"];
+
+pub(in crate::auth) enum Evidence<'a> {
+    Identity(&'a str),
+    Bearer(&'a str),
+}
+
+pub(super) struct Reply {
+    pub answer: FetchAnswer,
+    pub access: Option<Fetched>,
+    pub consent_url: Option<String>,
+    pub retry_after: Option<u64>,
+}
+
+impl Reply {
+    // formal: no decision — Hold the provider's disposition without any credential.
+    fn empty(answer: FetchAnswer) -> Self {
+        Self {
+            answer,
+            access: None,
+            consent_url: None,
+            retry_after: None,
+        }
+    }
+}
+
+// formal: no decision — Construct the issuer URL before applying the transport origin.
+fn endpoint(base: &str) -> Option<Url> {
+    Url::parse(&format!("{}/oauth/bindings", base.trim_end_matches('/'))).ok()
+}
+
+// formal: no decision — One best-effort authenticated DELETE carries a fresh signature from the displaced binding.
+pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        client_secret,
+        ..
+    } = &auth.mode
+    else {
+        return;
+    };
+    let Some(mut url) = endpoint(base_url) else {
+        return;
+    };
+    let id = handle.binding_id.expose();
+    if matches!(id, "" | "." | "..") {
+        return;
+    }
+    let Ok(mut segments) = url.path_segments_mut() else {
+        return;
+    };
+    segments.push(id);
+    drop(segments);
+    let Ok(signature) = proof::sign(&handle.signing_key, &Method::DELETE, &url) else {
+        return;
+    };
+    let _ = auth
+        .http
+        .delete(auth.transport_url(url.as_str()))
+        .basic_auth(client_id, Some(client_secret))
+        .header("DPoP", signature)
+        .timeout(crate::auth::identity_retry::DEADLINE)
+        .send()
+        .await;
+}
+
+// formal: core — Reuse only the provider's applicable short refusal. One POST gets a fresh proof and a fresh key. | person_access::may_ask
+pub(super) async fn ask(auth: &AuthState, subject: &SubjectId, evidence: Evidence<'_>) -> Reply {
+    if let Some((answer, consent_url)) = auth.access_refusals.get(subject) {
+        return Reply {
+            consent_url,
+            ..Reply::empty(answer)
+        };
+    }
+    let reply = match timeout(DEADLINE, request(auth, evidence)).await {
+        Ok(Some((reply, unwanted))) => {
+            if let Some(handle) = unwanted {
+                let _ = auth.return_if_displaced(subject, &handle, None).await;
+            }
+            reply
+        }
+        _ => Reply::empty(FetchAnswer::Unclear),
+    };
+    auth.access_refusals
+        .remember(subject, reply.answer, reply.consent_url.as_deref());
+    reply
+}
+
+// formal: core — Normalize the status and the complete bounded body before consulting the issuer answer rule. | person_access::fetch_answer
+async fn request(
+    auth: &AuthState,
+    evidence: Evidence<'_>,
+) -> Option<(Reply, Option<AccessHandle>)> {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        client_secret,
+        ..
+    } = &auth.mode
+    else {
+        return None;
+    };
+    let url = endpoint(base_url)?;
+    let key = proof::generate_key().ok()?;
+    let signature = proof::sign(&key, &Method::POST, &url).ok()?;
+    let (subject_token_type, subject_token) = match evidence {
+        Evidence::Identity(token) => (
+            "urn:nyxid:params:oauth:token-type:identity-assertion",
+            token,
+        ),
+        Evidence::Bearer(token) => ("urn:ietf:params:oauth:token-type:access_token", token),
+    };
+    let response = auth.http.post(auth.transport_url(url.as_str()))
+        .basic_auth(client_id, Some(client_secret))
+        .header("DPoP", signature)
+        .json(&serde_json::json!({"subject_token_type":subject_token_type,"subject_token":subject_token}))
+        .send().await.ok()?;
+    let status = response.status().as_u16();
+    let retry_after = RetryAfter::from_headers(response.headers()).seconds();
+    if !matches!(status, 201 | 400 | 403 | 409) {
+        let answer = fetch_answer(status, None, false, None);
+        return Some((
+            Reply {
+                retry_after: Some(retry_after),
+                ..Reply::empty(answer)
+            },
+            None,
+        ));
+    }
+    let bytes = bounded(response).await?;
+    if bytes.trim_ascii_start().first() != Some(&b'{') {
+        return None;
+    }
+    if status == 201 {
+        return decode_binding(&bytes, key);
+    }
+    let refusal: Refusal = serde_json::from_slice(&bytes).ok()?;
+    let code = if refusal.binding_id.is_none() && refusal.access_token.is_none() {
+        Some(refusal.error.as_str())
+    } else {
+        None
+    };
+    let answer = fetch_answer(status, code, false, None);
+    let consent_url = refusal.consent_url.filter(|link| consent_link(link));
+    if answer == FetchAnswer::ConsentNeeded && consent_url.is_none() {
+        return None;
+    }
+    Some((
+        Reply {
+            consent_url,
+            retry_after: Some(retry_after),
+            ..Reply::empty(answer)
+        },
+        None,
+    ))
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    error: String,
+    consent_url: Option<String>,
+    binding_id: Option<serde::de::IgnoredAny>,
+    access_token: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Binding {
+    binding_id: String,
+}
+
+#[derive(Deserialize)]
+struct Issued {
+    access_token: String,
+    token_type: String,
+    expires_in: u64,
+    scope: String,
+    services: Vec<String>,
+    limited: Option<bool>,
+    refresh_token: Option<serde::de::IgnoredAny>,
+    #[serde(default, deserialize_with = "present")]
+    error: bool,
+}
+
+// formal: no decision — Distinguish an explicit null error from an absent member.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    serde::de::IgnoredAny::deserialize(d).map(|_| true)
+}
+
+// formal: core — Require the whole agreed access including its service list. Preserve a known binding for return on unusable replies. | person_access::fetch_answer
+fn decode_binding(bytes: &[u8], key: SecretValue) -> Option<(Reply, Option<AccessHandle>)> {
+    let Binding { binding_id } = serde_json::from_slice(bytes).ok()?;
+    if matches!(binding_id.as_str(), "" | "." | "..")
+        || !binding_id.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return None;
+    }
+    let handle = AccessHandle {
+        binding_id: SecretValue::new(binding_id),
+        signing_key: key,
+    };
+    let issued = serde_json::from_slice::<Issued>(bytes).ok();
+    let limited = issued.as_ref().and_then(|body| body.limited);
+    let complete = issued.as_ref().is_some_and(|body| {
+        !body.error
+            && body.refresh_token.is_none()
+            && body.token_type.eq_ignore_ascii_case("Bearer")
+            && (1..=300).contains(&body.expires_in)
+            && !body.access_token.is_empty()
+            && body.access_token.bytes().all(|b| b.is_ascii_graphic())
+            && body.scope.split(' ').count() == SCOPES.len()
+            && SCOPES
+                .iter()
+                .all(|scope| body.scope.split(' ').any(|s| s == *scope))
+            && body.services.iter().all(|id| !id.trim().is_empty())
+    });
+    let answer = fetch_answer(201, None, complete, limited);
+    let mut reply = Reply::empty(answer);
+    if answer != FetchAnswer::Fetched {
+        return Some((reply, Some(handle)));
+    }
+    let issued = issued?;
+    let expires_at = SystemTime::now().checked_add(Duration::from_secs(issued.expires_in))?;
+    reply.access = Some(Fetched {
+        handle,
+        tokens: DurableSubjectTokens {
+            access_token: SecretValue::new(issued.access_token),
+            refresh_token: None,
+            expires_at: bson::DateTime::from_system_time(expires_at).to_system_time(),
+        },
+    });
+    Some((reply, None))
+}
+
+// formal: no decision — Decode only complete, unpaginated provider objects into a bounded buffer.
+async fn bounded(mut response: Response) -> Option<Zeroizing<Vec<u8>>> {
+    if response.content_length().is_some_and(|n| n > LIMIT as u64)
+        || response.headers().contains_key(header::CONTENT_RANGE)
+        || response.headers().contains_key(header::LINK)
+        || response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|v| {
+                v.to_str()
+                    .ok()
+                    .is_none_or(|s| s.trim().to_ascii_lowercase().starts_with("multipart/"))
+            })
+    {
+        return None;
+    }
+    let mut bytes = Zeroizing::new(Vec::with_capacity(LIMIT));
+    while let Some(part) = response.chunk().await.ok()? {
+        if bytes.len().saturating_add(part.len()) > LIMIT {
+            return None;
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Some(bytes)
+}
+
+// formal: no decision — Decode a bounded HTTPS URL with no user information, retaining its original bytes.
+fn consent_link(link: &str) -> bool {
+    link.len() <= 2048
+        && !link.chars().any(|c| c.is_control() || c.is_whitespace())
+        && Url::parse(link).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+}
+
+impl AuthState {
+    /// Best-effort return at the final erasure of this owner's authentication row.
+    // formal: core — Only the selected owner's complete stored binding can sign its own return. | fencing::SubjectFencing::validate
+    pub async fn return_access_for_erasure(&self, owner: &SubjectId) {
+        let Ok(Some(row)) = self.store.subject(owner).await else {
+            return;
+        };
+        if row.subject == *owner && row.validate().is_ok() {
+            if let Some(handle) = row.access_handle.as_ref() {
+                give_back(self, handle).await;
+            }
+        }
+    }
+}

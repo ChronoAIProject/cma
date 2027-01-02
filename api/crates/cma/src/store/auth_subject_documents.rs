@@ -23,11 +23,6 @@ impl MongoAuthStore {
                     .transpose()?,
                 Some(DateTime::from_system_time(tokens.expires_at)),
             ),
-            None if state.access_handle.is_some() => {
-                return Err(StoreError::Malformed(
-                    "subject access token is missing".into(),
-                ))
-            }
             None => (None, None, None),
         };
         let (access_binding_id, access_signing_key) = match state.access_handle {

@@ -199,6 +199,30 @@ impl MongoAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MongoAuthStore {
+    fn wake_waiting_creations(&self, owner: &SubjectId) {
+        // A full or closed queue leaves the durable retry in place.
+        if let Some(wake) = self.sign_in_wake.get() {
+            let _ = wake.try_send(owner.clone());
+        }
+    }
+
+    async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
+        use cma_sandbox_ops::sign_in_wake::{CMA_CREDENTIALS, WAITING_FOR_CONNECTION};
+        let database = self.client.database(&self.subjects.namespace().db);
+        let store = super::agent_lifecycle_operations::MongoAgentLifecycleStore::handles(&database);
+        let Some(row) = store.read_for_owner(owner, id).await? else {
+            return Ok(false);
+        };
+        Ok(row.id == id
+            && row.owner == owner.as_str()
+            && row.status == WAITING_FOR_CONNECTION
+            && row.connection.is_some_and(|connection| {
+                connection.services == [CMA_CREDENTIALS]
+                    && connection.repository_access.is_none()
+                    && connection.repository_scope_repair.is_none()
+            }))
+    }
+
     async fn due_actor_wakeups(
         &self,
         due_before: u64,
@@ -310,9 +334,8 @@ impl AuthStore for MongoAuthStore {
         let committed = self
             .complete_browser_login_record(binding, login, explicit_started_at)
             .await?;
-        // Discovery is optional. A full or closed queue leaves the durable retry in place.
-        if let Some(wake) = self.sign_in_wake.get().filter(|_| committed) {
-            let _ = wake.try_send(subject);
+        if committed {
+            self.wake_waiting_creations(&subject);
         }
         Ok(committed)
     }

@@ -143,11 +143,17 @@ impl SubjectAuthState {
 
     // formal: core — Read the stored incarnation and refresh lease before validating the normalized fencing fields. | fencing::SubjectFencing::validate
     pub fn validate(&self) -> Result<(), StoreError> {
+        if self.access_handle.is_some() && self.tokens.is_none() {
+            return Err(StoreError::Malformed(
+                "subject access token is missing".into(),
+            ));
+        }
         self.fencing().validate()
     }
 
     // formal: core — Read the stored fields before checking the exact replacement revision and refusal order. | fencing::SubjectFencing::validate_replacement
     pub fn validate_replacement(&self, expected_revision: u64) -> Result<(), StoreError> {
+        self.validate()?;
         self.fencing().validate_replacement(expected_revision)
     }
 

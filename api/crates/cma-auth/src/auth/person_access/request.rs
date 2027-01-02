@@ -1,0 +1,240 @@
+//! Only matched submissions and one owner's waiting operation can request access.
+use axum::{
+    extract::{MatchedPath, Request},
+    response::Response,
+};
+use layer2_core::{
+    account_deletion::OpeningAccountStanding, sandbox::agent_io::ApprovalOrigin, StoreError,
+    SubjectId,
+};
+
+use super::{
+    fetch::{ask, Evidence},
+    problem,
+    publish::stored,
+};
+use crate::{
+    auth::{account_standing, agent_keys, bearer, middleware, AuthState, RequestAuth},
+    person_access::{
+        access_step, after_fetch, AccessStep, AccountState, AfterFetch, Caller, Operation,
+        StoredAccess,
+    },
+    SubjectAuthState,
+};
+
+#[derive(Default)]
+pub(in crate::auth) struct AccessCall {
+    route: Option<Operation>,
+    waiting: Option<String>,
+    pub opening: Option<OpeningAccountStanding>,
+    pub refusal: Option<Response>,
+    pub first_renewal: Option<SubjectAuthState>,
+}
+
+impl AccessCall {
+    // formal: no decision — Decode matched route templates into the operation understood by the access rule.
+    pub(in crate::auth) fn from_request(request: &Request) -> Self {
+        let matched = request
+            .extensions()
+            .get::<MatchedPath>()
+            .map(|path| path.as_str());
+        let mut waiting = None;
+        let route = match (request.method().as_str(), matched) {
+            ("POST", Some("/api/v1/agents" | "/api/v1/sandboxes")) => Some(Operation::Create),
+            (
+                "POST",
+                Some(
+                    "/api/v1/agents/{id}/input"
+                    | "/api/v1/responses"
+                    | "/api/v2/responses"
+                    | "/api/v2/agents/{agent_id}/responses",
+                ),
+            ) => Some(Operation::Message),
+            ("GET", Some("/api/v1/agent-lifecycle/{id}")) => {
+                waiting = request
+                    .uri()
+                    .path()
+                    .rsplit('/')
+                    .next()
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned);
+                Some(Operation::WaitingRead)
+            }
+            _ => None,
+        };
+        Self {
+            route,
+            waiting,
+            ..Default::default()
+        }
+    }
+
+    // formal: core — Resolve the verified bearer and its stored owner without changing the direct caller's permissions. | person_access::access_step
+    pub(in crate::auth) async fn bearer(
+        &mut self,
+        auth: &AuthState,
+        request: &RequestAuth,
+        verified: &SubjectId,
+    ) -> Result<(), StoreError> {
+        let Some(operation) = self.route else {
+            return Ok(());
+        };
+        let Some(token) = request.delegated_credential.as_deref() else {
+            return Ok(());
+        };
+        let caller = if agent_keys::is_agent_key(token)
+            || matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. })
+        {
+            Caller::Agent
+        } else if bearer::permits_personal_authority(token) {
+            Caller::Person
+        } else {
+            return Ok(());
+        };
+        let mut row = match auth.store.subject(verified).await {
+            Ok(row) => row,
+            Err(_) if operation == Operation::WaitingRead => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if let Some(owner) = row.as_mut().filter(|owner| {
+            owner.subject == *verified
+                && request.subject == *verified
+                && owner.renewal() == crate::person_access::Renewal::Handle
+                && operation != Operation::WaitingRead
+        }) {
+            if crate::auth::refresh::refresh_if_needed(auth, owner)
+                .await
+                .is_err()
+            {
+                self.refusal = Some(middleware::identity_failure());
+                return Ok(());
+            }
+        }
+        self.acquire(
+            auth,
+            request,
+            verified.as_str(),
+            row.as_ref(),
+            caller,
+            Evidence::Bearer(token),
+        )
+        .await;
+        Ok(())
+    }
+
+    // formal: core — The verified assertion names the caller. A forwarded, known deployment key can only restrict eligibility. | person_access::access_step
+    pub(in crate::auth) async fn proxy(
+        &mut self,
+        auth: &AuthState,
+        request: &RequestAuth,
+        identity: &crate::auth::nyxid_proxy::jwt::VerifiedIdentity,
+        token: &str,
+        forwarded_key: Option<String>,
+        current: Option<&SubjectAuthState>,
+    ) -> Result<Option<SubjectAuthState>, StoreError> {
+        if self.route.is_none() || stored(current) == StoredAccess::Working {
+            return Ok(None);
+        }
+        let caller = if identity.person {
+            Caller::Person
+        } else if self.waiting.is_some() {
+            return Ok(None);
+        } else if let Some(key) = forwarded_key {
+            if auth.is_known_binding_key(&key).await? {
+                Caller::OwnKey
+            } else {
+                Caller::Agent
+            }
+        } else {
+            Caller::Agent
+        };
+        Ok(self
+            .acquire(
+                auth,
+                request,
+                &identity.subject,
+                current,
+                caller,
+                Evidence::Identity(token),
+            )
+            .await)
+    }
+
+    // formal: core — Reuse the opening account check and restrict polling to a verified owner's waiting creation. | person_access::access_step
+    pub(super) async fn acquire(
+        &mut self,
+        auth: &AuthState,
+        request: &RequestAuth,
+        verified: &str,
+        current: Option<&SubjectAuthState>,
+        caller: Caller,
+        evidence: Evidence<'_>,
+    ) -> Option<SubjectAuthState> {
+        let operation = self.route?;
+        let subject = &request.subject;
+        let same_person =
+            verified == subject.as_str() && current.is_none_or(|row| row.subject == *subject);
+        let stored = stored(current);
+        if access_step(stored, caller, operation, same_person, AccountState::Open)
+            == AccessStep::Continue
+        {
+            return None;
+        }
+        let read = operation == Operation::WaitingRead;
+        if read
+            && !auth
+                .store
+                .waiting_for_access(subject, self.waiting.as_deref()?)
+                .await
+                .unwrap_or(false)
+        {
+            return None;
+        }
+        let standing = match OpeningAccountStanding::check(&auth.standing, subject).await {
+            Ok(Some(opening)) => {
+                self.opening = Some(opening);
+                AccountState::Open
+            }
+            Ok(None) => AccountState::Closed,
+            Err(_) => AccountState::Unread,
+        };
+        match access_step(stored, caller, operation, same_person, standing) {
+            AccessStep::Continue => return None,
+            AccessStep::Refuse => {
+                self.refusal = Some(auth.deletion_problem());
+                return None;
+            }
+            AccessStep::Retry => {
+                self.refusal = Some(account_standing::unavailable());
+                return None;
+            }
+            AccessStep::Fetch => {}
+        }
+        let reply = ask(auth, subject, evidence).await;
+        let action = after_fetch(operation, reply.answer);
+        self.refusal = match action {
+            AfterFetch::Publish => {
+                if let Some(fetched) = reply.access {
+                    let offered = fetched.handle.clone();
+                    if let Ok(row) = auth.publish_access(request, current, fetched).await {
+                        if row.access_handle.as_ref() == Some(&offered) {
+                            self.first_renewal = Some(row.clone());
+                        }
+                        // Polls keep the identity that could already read this operation.
+                        return (!read).then_some(row);
+                    }
+                }
+                (!read).then(middleware::identity_failure)
+            }
+            AfterFetch::Continue => None,
+            AfterFetch::Refuse => Some(auth.deletion_problem()),
+            AfterFetch::NeedPerson | AfterFetch::AskConsent => {
+                Some(problem::consent(operation, action, reply.consent_url))
+            }
+            AfterFetch::Retry => Some(middleware::identity_failure_after(
+                reply.retry_after.unwrap_or(3),
+            )),
+        };
+        None
+    }
+}

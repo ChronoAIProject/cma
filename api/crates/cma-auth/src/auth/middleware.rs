@@ -184,6 +184,7 @@ async fn attach_subject_inner(
     };
     // Keep the resolver's state out of each diagnostic scope's future.
     let mut approval = None;
+    let mut access = super::person_access::AccessCall::from_request(&request);
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
@@ -193,6 +194,7 @@ async fn attach_subject_inner(
             || (matches!(request.method().as_str(), "GET" | "HEAD")
                 && request.uri().path() == super::service_authorization::START_PATH),
         bearer_use,
+        Some(&mut access),
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
@@ -231,6 +233,15 @@ async fn attach_subject_inner(
     );
     observation.finish(outcome, consumer);
     drop(observation);
+    if let Some(row) = access.first_renewal.take() {
+        super::refresh::renew_first(auth.clone(), row);
+    }
+    if let Some(mut refusal) = access.refusal.take().filter(|_| resolved.is_ok()) {
+        if access.opening.is_some() {
+            create_refusal::decorate(&auth, &request, &mut refusal);
+        }
+        return refusal;
+    }
     let resolved = match resolved {
         Ok(resolved) => resolved,
         Err(error) => {
@@ -263,7 +274,7 @@ async fn attach_subject_inner(
     if let Some((mut resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         let key_read = ambient_routes::account_reader(&request, &resolved, verified_proxy);
-        let post_auth_input = post_auth::PostAuthInput::from_request(
+        let mut post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
@@ -275,6 +286,7 @@ async fn attach_subject_inner(
             ),
             verified_proxy,
         );
+        post_auth_input.access_opening = access.opening;
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
             Ok(evidence) => evidence,
             Err(response) => return response,
@@ -471,51 +483,9 @@ async fn attach_file_preview_peer(
     }
 }
 
-pub fn identity_failure() -> Response {
-    identity_failure_after(3)
-}
-
-fn identity_failure_after(seconds: u64) -> Response {
-    let mut response = (
-        StatusCode::SERVICE_UNAVAILABLE,
-        [
-            (axum::http::header::CONTENT_TYPE, "application/problem+json"),
-            (axum::http::header::RETRY_AFTER, "3"),
-            (axum::http::header::CACHE_CONTROL, "no-store"),
-        ],
-        Json(serde_json::json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/identity-unavailable",
-            "title": "Identity service temporarily unavailable",
-            "status": 503,
-            "detail": "The identity service is temporarily unavailable. Please retry shortly.",
-            "code": "identity_unavailable",
-            "retryable": true,
-        })),
-    )
-        .into_response();
-    response.headers_mut().insert(
-        axum::http::header::RETRY_AFTER,
-        seconds.max(1).to_string().parse().expect("integer header"),
-    );
-    response
-}
-
-pub fn store_failure() -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        Json(serde_json::json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/store-failed",
-            "title": "store failed",
-            "status": 503,
-            "detail": "Authentication authority is temporarily unavailable.",
-            "code": "store_failed",
-            // Invalid provider evidence also reaches this response. A 503 alone
-            // must not authorize automatic browser identity retries.
-            "retryable": false,
-        })),
-    )
-        .into_response()
-}
+mod errors;
+pub(super) use errors::identity_failure_after;
+pub use errors::{identity_failure, store_failure};
 
 #[cfg(test)]
 mod tests;

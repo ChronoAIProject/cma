@@ -22,6 +22,17 @@ pub(crate) async fn erase_records(
     now: &str,
     options: Options<'_>,
 ) -> Result<Batch, Error> {
+    erase_with_provider(None, db, targets, cursor, now, options).await
+}
+
+pub(super) async fn erase_with_provider(
+    provider: Option<&dyn executor::ManagedKeyAuthority>,
+    db: &Database,
+    targets: &[Target<'_>],
+    cursor: &mut Cursor,
+    now: &str,
+    options: Options<'_>,
+) -> Result<Batch, Error> {
     if targets.is_empty() {
         return Ok(Batch::default());
     }
@@ -67,6 +78,7 @@ pub(crate) async fn erase_records(
     let mut contexts = std::mem::take(&mut cursor.contexts);
     let mut batch = Batch::default();
     let input = RunInput {
+        provider,
         db,
         targets,
         now,
@@ -101,6 +113,7 @@ pub(crate) async fn erase_records(
     }
 }
 struct RunInput<'a, 'b> {
+    provider: Option<&'a dyn executor::ManagedKeyAuthority>,
     db: &'a Database,
     targets: &'a [Target<'b>],
     now: &'a str,
@@ -113,6 +126,7 @@ async fn run(
     batch: &mut Batch,
 ) -> Result<(), Error> {
     let RunInput {
+        provider,
         db,
         targets,
         now,
@@ -403,6 +417,19 @@ async fn run(
                     cursor.billing_after = None;
                     contexts.clear();
                     return Ok(());
+                }
+            }
+        }
+        // Only selected subject rows still have their per-binding signing key.
+        if let Some(provider) =
+            provider.filter(|_| entry.collection == crate::store::auth::SUBJECTS)
+        {
+            for target in targets {
+                if ids
+                    .iter()
+                    .any(|id| id.as_str() == Some(target.subject.as_str()))
+                {
+                    provider.return_access_for_erasure(target.subject).await;
                 }
             }
         }

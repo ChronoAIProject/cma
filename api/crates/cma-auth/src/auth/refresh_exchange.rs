@@ -243,8 +243,7 @@ async fn binding_response(
         serde_json::from_slice::<BindingResponse>(&bytes).map_err(|_| unclear())?
     };
     let access = body.access_token.map(SecretValue::new);
-    let token = body.error.is_none()
-        && body.refresh_token.is_none()
+    let token = body.refresh_token.is_none()
         && body
             .token_type
             .as_deref()
@@ -257,14 +256,16 @@ async fn binding_response(
         && access.as_ref().is_some_and(|value| {
             !value.expose().is_empty() && value.expose().bytes().all(|b| b.is_ascii_graphic())
         });
-    let code = body.error.as_deref().filter(|_| {
-        access.is_none()
-            && body.refresh_token.is_none()
-            && body.token_type.is_none()
-            && body.issued_token_type.is_none()
-            && body.expires_in.is_none()
-    });
-    match handle_answer(status, code, token) {
+    let evidence = if status == 400 {
+        access.is_some()
+            || body.refresh_token.is_some()
+            || body.token_type.is_some()
+            || body.issued_token_type.is_some()
+            || body.expires_in.is_some()
+    } else {
+        token
+    };
+    match handle_answer(status, body.error.as_deref(), evidence) {
         HandleAnswer::Token => Ok(Some(DurableSubjectTokens {
             access_token: access.ok_or_else(unclear)?,
             expires_at: super::refreshed_expiry(SystemTime::now(), body.expires_in)?,

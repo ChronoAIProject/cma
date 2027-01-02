@@ -25,6 +25,7 @@ async fn cold_discovery_is_shared_across_one_hundred_independently_verified_subj
                     } else {
                         BearerUse::Read
                     },
+                    None,
                 )
                 .await
                 .unwrap()

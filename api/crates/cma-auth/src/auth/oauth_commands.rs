@@ -14,7 +14,11 @@ impl AuthState {
         self
     }
     pub(super) fn permits_oauth_or_key_commands(&self, token: &str) -> bool {
-        permits(token, self.oauth_api_resource.as_deref())
+        let client = match &self.mode {
+            super::AuthMode::Provider { client_id, .. } => Some(client_id.as_str()),
+            _ => None,
+        };
+        permits_client(token, self.oauth_api_resource.as_deref(), client)
     }
 }
 fn empty_array(body: &Value, field: &str) -> bool {
@@ -37,7 +41,7 @@ fn resources_allow(value: &Value, expected: Option<&str>) -> bool {
 }
 /// This is only a negative filter. The provider must verify the exact bytes,
 /// current consent, RBAC, expiry and the positive resource match separately.
-pub(super) fn permits(token: &str, expected: Option<&str>) -> bool {
+fn permits_client(token: &str, expected: Option<&str>, client: Option<&str>) -> bool {
     if bearer::permits_independent_commands(token) {
         return true;
     }
@@ -69,7 +73,9 @@ pub(super) fn permits(token: &str, expected: Option<&str>) -> bool {
                     .get("allowed_service_ids")
                     .and_then(Value::as_array)
                     .is_some_and(|ids| {
-                        !ids.is_empty()
+                        // The client's own resource can be the only destination.
+                        (!ids.is_empty()
+                            || client.is_some_and(|id| body["client_id"].as_str() == Some(id)))
                             && ids.len() <= 128
                             && ids.iter().all(|id| {
                                 id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 256)
@@ -139,6 +145,9 @@ mod tests {
     use super::*;
     use serde_json::json;
     const RESOURCE: &str = "https://issuer.example/api/v1/proxy/s/cma";
+    fn permits(token: &str, expected: Option<&str>) -> bool {
+        permits_client(token, expected, None)
+    }
     fn token(body: &Value) -> String {
         format!(
             "e30.{}.signature",
@@ -148,6 +157,31 @@ mod tests {
     }
     fn scoped() -> Value {
         json!({"token_type":"access","scope":"openid proxy","resources":[RESOURCE],"allowed_service_ids":["connection"],"allow_all_services":false,"allowed_node_ids":[],"allow_all_nodes":true})
+    }
+    #[test]
+    fn this_client_with_no_other_services_still_requires_its_live_resource() {
+        let mut body = scoped();
+        body["client_id"] = json!("client");
+        body["allowed_service_ids"] = json!([]);
+        let raw = token(&body);
+        assert!(requires_resource(&raw));
+        assert!(permits_client(&raw, Some(RESOURCE), Some("client")));
+        assert!(!permits_client(&raw, Some(RESOURCE), Some("other")));
+        assert!(!permits_client(&raw, None, Some("client")));
+        let live = json!({"resource":[RESOURCE], "scope":"openid profile email roles proxy"});
+        assert!(provider_allows(&live, Some(RESOURCE), true));
+        assert!(!provider_allows(&live, Some("other"), true));
+        assert!(!provider_allows(
+            &json!({"scope":"proxy","resource":[]}),
+            Some(RESOURCE),
+            true
+        ));
+        body.as_object_mut().unwrap().remove("allowed_service_ids");
+        assert!(!permits_client(
+            &token(&body),
+            Some(RESOURCE),
+            Some("client")
+        ));
     }
     #[test]
     fn nyxid_user_scope_shapes_require_explicit_command_authority() {

@@ -1,0 +1,1089 @@
+use super::fetch::{ask, Evidence};
+use super::publish::Fetched;
+use crate::{
+    auth::{
+        persistence::{test_observer::ObservedAuthStore, MemoryAuthStore},
+        AuthMode, AuthState, RequestAuth,
+    },
+    person_access::{FetchAnswer, Renewal},
+    AuthStore, DurableSubjectTokens, SecretValue, SubjectAuthState,
+};
+use axum::{
+    extract::Path,
+    http::{header, HeaderMap, StatusCode},
+    routing::{delete, post},
+    Router,
+};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
+use layer2_core::{
+    resource_access::CredentialSource, sandbox::agent_io::ApprovalOrigin, Authorization,
+    Capability, SubjectId,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{atomic::Ordering, Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+const RESOURCE: &str = "https://issuer.example.test/api/v1/proxy/s/cma";
+const ISSUER: &str = "https://issuer.example.test";
+const LINK: &str = "https://issuer.example.test/oauth-consent?app=client&service=one%2Btwo";
+
+fn success(id: &str) -> Value {
+    json!({"binding_id":id, "access_token":"fixture-access", "token_type":"Bearer",
+        "expires_in":300, "scope":"openid email proxy roles profile",
+        "services":[], "limited":false})
+}
+
+fn request() -> RequestAuth {
+    RequestAuth {
+        binding: None,
+        subject: SubjectId::new("owner"),
+        credential_source: CredentialSource::Independent { expires_at: None },
+        delegated_credential: None,
+        authorization: Authorization::new([Capability::UseOwnSandboxes]),
+        profile: crate::profile::Profile {
+            display_name: Some("Owner".into()),
+            ..Default::default()
+        },
+        asserted_person: true,
+        approval_origin: ApprovalOrigin::Person,
+    }
+}
+
+#[derive(Default)]
+struct Calls {
+    end_handle: bool,
+    posts: HashMap<String, (Value, Value, Value)>,
+    returns: Vec<(String, Value, Value)>,
+}
+
+struct Fixture {
+    auth: Arc<AuthState>,
+    store: Arc<MemoryAuthStore>,
+    observed: Arc<ObservedAuthStore>,
+    calls: Arc<Mutex<Calls>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+fn claims(headers: &HeaderMap) -> (Value, Value) {
+    assert_eq!(
+        headers[header::AUTHORIZATION],
+        format!("Basic {}", STANDARD.encode("client:fixture"))
+    );
+    let mut parts = headers["dpop"].to_str().unwrap().split('.');
+    let mut part = || {
+        serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(parts.next().unwrap()).unwrap())
+            .unwrap()
+    };
+    (part()["jwk"].clone(), part())
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Fixture {
+    async fn new(replies: Vec<(u16, String)>) -> Self {
+        let calls = Arc::new(Mutex::new(Calls::default()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new()
+            .route(
+                "/oauth/bindings",
+                post({
+                    let calls = calls.clone();
+                    move |headers: HeaderMap, body: String| {
+                        let (key, proof) = claims(&headers);
+                        let mut calls = calls.lock().unwrap();
+                        let index = calls.posts.len();
+                        let (status, response) = replies.get(index).cloned().unwrap_or_else(|| {
+                            (201, success(&format!("binding-{index}")).to_string())
+                        });
+                        let id = serde_json::from_str::<Value>(&response)
+                            .ok()
+                            .and_then(|v| v["binding_id"].as_str().map(str::to_owned))
+                            .unwrap_or_else(|| format!("reply-{index}"));
+                        let body = serde_json::from_str::<Value>(&body).unwrap();
+                        calls.posts.insert(id, (key, proof, body));
+                        async move {
+                            let mut headers = HeaderMap::new();
+                            headers
+                                .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                            headers.insert(header::RETRY_AFTER, "7".parse().unwrap());
+                            if status == 307 {
+                                headers
+                                    .insert(header::LOCATION, "/oauth/bindings".parse().unwrap());
+                            }
+                            (StatusCode::from_u16(status).unwrap(), headers, response)
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/oauth/bindings/{id}",
+                delete({
+                    let calls = calls.clone();
+                    move |Path(id): Path<String>, headers: HeaderMap| {
+                        let (key, proof) = claims(&headers);
+                        calls.lock().unwrap().returns.push((id, key, proof));
+                        async move { StatusCode::NO_CONTENT }
+                    }
+                }),
+            );
+        let exchange = calls.clone();
+        let app = app.route("/oauth/token",post(move |headers:HeaderMap| async move {
+            if headers.contains_key("dpop") && !exchange.lock().unwrap().end_handle {
+                (StatusCode::OK, axum::Json(json!({"token_type":"Bearer","access_token":"worker-access","expires_in":300})))
+            } else {
+                (StatusCode::BAD_REQUEST, axum::Json(json!({"error":"invalid_grant"})))
+            }
+        }));
+        let app = app.route("/userinfo", axum::routing::get(|| async {
+            axum::Json(json!({"sub":"owner", "permissions":["cma:sandbox:use"]}))
+        })).route("/introspect", post(|body: String| async move {
+            let mut response = json!({"sub":"owner","active":true,"permissions":["cma:sandbox:use"],
+                "scope":"proxy","token_type":"access","resource":[RESOURCE],
+                "exp":SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()+300});
+            if body.contains("token_type_hint=api_key") {
+                response["aud"] = json!("service");
+                response["token_type"] = json!("api_key");
+                response["jti"] = json!("fixture-agent");
+                response.as_object_mut().unwrap().remove("resource");
+            }
+            axum::Json(response)
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let store = Arc::new(MemoryAuthStore::default());
+        let observed = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));
+        let auth = AuthState::with_store_and_nyxid_public_url(
+            crate::http_projection_fixture::PROJECTION,
+            AuthMode::Provider {
+                base_url: ISSUER.into(),
+                client_id: "client".into(),
+                client_secret: "fixture".into(),
+                public_url: "https://client.example.test".into(),
+            },
+            None,
+            observed.clone(),
+            Some(ISSUER.into()),
+        )
+        .with_internal_base_url(Some(&local))
+        .with_agent_key_service(Some("service".into()))
+        .with_oauth_api_resource(Some(RESOURCE.into()));
+        *auth.metadata.write().await = Some(crate::auth::ProviderMetadata {
+            authorization_endpoint: format!("{local}/authorize"),
+            token_endpoint: format!("{local}/oauth/token"),
+            userinfo_endpoint: Some(format!("{local}/userinfo")),
+            introspection_endpoint: Some(format!("{local}/introspect")),
+        });
+        Self {
+            auth,
+            store,
+            observed,
+            calls,
+            server,
+        }
+    }
+
+    async fn fetch(&self) -> Fetched {
+        let answer = ask(
+            &self.auth,
+            &request().subject,
+            Evidence::Identity("signed-identity"),
+        )
+        .await;
+        assert_eq!(answer.answer, FetchAnswer::Fetched);
+        answer.access.unwrap()
+    }
+
+    fn check_returns(&self, count: usize) {
+        let calls = self.calls.lock().unwrap();
+        assert_eq!(calls.returns.len(), count);
+        let mut ids = BTreeSet::new();
+        let mut keys = BTreeSet::new();
+        for (id, key, proof) in &calls.returns {
+            let (initial, post, _) = &calls.posts[id];
+            assert!(ids.insert(id));
+            assert!(keys.insert(key.to_string()));
+            assert_eq!(initial, key);
+            assert_ne!(post["jti"], proof["jti"]);
+            assert_eq!(post["htu"], format!("{ISSUER}/oauth/bindings"));
+            assert_eq!(post["htm"], "POST");
+            assert_eq!(proof["htm"], "DELETE");
+            assert_eq!(proof["htu"], format!("{ISSUER}/oauth/bindings/{id}"));
+        }
+    }
+
+    async fn sign_in(&self) {
+        self.auth
+            .store_sign_in(
+                request().subject,
+                DurableSubjectTokens {
+                    access_token: SecretValue::new("interactive".into()),
+                    refresh_token: Some(SecretValue::new("interactive-renewal".into())),
+                    expires_at: SystemTime::now() + Duration::from_secs(3600),
+                },
+                Authorization::none(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn ten_initial_fetches_publish_one_complete_row_and_return_nine_distinct_bindings() {
+    let f = Fixture::new(vec![]).await;
+    let barrier = tokio::sync::Barrier::new(10);
+    let rows = futures_util::future::join_all((0..10).map(|_| async {
+        let fetched = f.fetch().await;
+        barrier.wait().await;
+        f.auth
+            .publish_access(&request(), None, fetched)
+            .await
+            .unwrap()
+    }))
+    .await;
+    let winner = f.store.subject(&request().subject).await.unwrap().unwrap();
+    assert!(rows
+        .iter()
+        .all(|r| r.incarnation == winner.incarnation && r.access_handle == winner.access_handle));
+    assert_eq!(winner.revision, 1);
+    assert_eq!(winner.token_generation, 1);
+    assert_eq!(winner.authorization, request().authorization);
+    assert_eq!(winner.profile.display_name.as_deref(), Some("Owner"));
+    assert_eq!(winner.renewal(), Renewal::Handle);
+    assert_eq!(
+        winner.tokens.unwrap().access_token.expose(),
+        "fixture-access"
+    );
+    assert_eq!(
+        *f.observed.access_wakes.lock().unwrap(),
+        [request().subject]
+    );
+    f.check_returns(9);
+    let calls = f.calls.lock().unwrap();
+    assert_eq!(calls.posts.len(), 10);
+    assert!(calls
+        .returns
+        .iter()
+        .all(|(id, _, _)| id != winner.access_handle.as_ref().unwrap().binding_id.expose()));
+    assert!(calls
+        .posts
+        .values()
+        .all(|(_, _, body)| body["subject_token"] == "signed-identity"
+            && body["subject_token_type"]
+                == "urn:nyxid:params:oauth:token-type:identity-assertion"));
+}
+
+#[tokio::test]
+async fn sign_in_wins_before_or_after_binding_publication() {
+    for sign_in_first in [false, true] {
+        let f = Fixture::new(vec![]).await;
+        let fetched = f.fetch().await;
+        if sign_in_first {
+            f.sign_in().await;
+        }
+        let seen = f
+            .auth
+            .publish_access(&request(), None, fetched)
+            .await
+            .unwrap();
+        if !sign_in_first {
+            assert_eq!(seen.renewal(), Renewal::Handle);
+            f.sign_in().await;
+        } else {
+            assert_eq!(seen.renewal(), Renewal::SignIn);
+        }
+        let row = f.store.subject(&request().subject).await.unwrap().unwrap();
+        assert_eq!(row.access_handle, seen.access_handle);
+        assert_eq!(row.renewal(), Renewal::SignIn);
+        f.check_returns(usize::from(sign_in_first));
+    }
+}
+
+#[tokio::test]
+async fn a_lost_acknowledgement_keeps_the_committed_binding_and_an_unreadable_winner() {
+    for replace in [false, true] {
+        for unreadable in [false, true] {
+            let f = Fixture::new(vec![]).await;
+            let previous = replace.then(|| {
+                SubjectAuthState::new(
+                    request().subject,
+                    Authorization::none(),
+                    Default::default(),
+                    None,
+                )
+            });
+            if let Some(row) = &previous {
+                f.store.put_subject(row.clone()).await.unwrap();
+            }
+            let fetched = f.fetch().await;
+            let handle = fetched.handle.clone();
+            f.observed.lose_subject_ack.store(true, Ordering::SeqCst);
+            f.observed
+                .fail_subject_read
+                .store(unreadable, Ordering::SeqCst);
+            let result = f
+                .auth
+                .publish_access(&request(), previous.as_ref(), fetched)
+                .await;
+            assert_eq!(result.is_err(), unreadable);
+            assert_eq!(
+                f.observed.access_wakes.lock().unwrap().len(),
+                usize::from(!unreadable)
+            );
+            let winner = f.store.subject(&request().subject).await.unwrap().unwrap();
+            assert_eq!(winner.access_handle, Some(handle));
+            if let Some(prior) = previous {
+                assert_ne!(winner.incarnation, prior.incarnation);
+                assert_eq!(winner.revision, prior.revision + 1);
+                assert_eq!(winner.token_generation, prior.token_generation + 1);
+            }
+            f.check_returns(0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_insert_applied_after_an_empty_readback_still_owns_its_binding() {
+    let f = Fixture::new(vec![]).await;
+    let fetched = f.fetch().await;
+    let handle = fetched.handle.clone();
+    f.observed
+        .defer_subject_insert
+        .store(true, Ordering::SeqCst);
+    assert!(f
+        .auth
+        .publish_access(&request(), None, fetched)
+        .await
+        .is_err());
+    assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    f.check_returns(0);
+    assert!(f.observed.access_wakes.lock().unwrap().is_empty());
+    let pending = f.observed.pending_subject.lock().unwrap().take().unwrap();
+    assert!(f.store.insert_subject(pending).await.unwrap());
+    let row = f.store.subject(&request().subject).await.unwrap().unwrap();
+    assert_eq!(row.access_handle, Some(handle));
+    f.check_returns(0);
+}
+
+#[tokio::test]
+async fn an_unusable_created_binding_is_returned_without_publishing() {
+    for field in [
+        "access_token",
+        "token_type",
+        "expires_in",
+        "scope",
+        "services",
+        "limited",
+    ] {
+        let mut body = success("opaque-id");
+        body.as_object_mut().unwrap().remove(field);
+        let f = Fixture::new(vec![(201, body.to_string())]).await;
+        let answer = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+        assert_eq!(answer.answer, FetchAnswer::Unclear);
+        assert!(answer.access.is_none());
+        f.check_returns(1);
+    }
+    for (field, value) in [
+        ("error", Value::Null),
+        ("error", json!("invalid_grant")),
+        ("limited", json!(true)),
+        ("limited", json!("false")),
+        ("refresh_token", json!("unexpected")),
+        ("token_type", json!("DPoP")),
+        ("expires_in", json!(0)),
+        ("expires_in", json!(301)),
+        ("access_token", json!("a b")),
+        ("scope", json!("openid profile email roles offline_access")),
+        ("scope", json!("openid profile email roles roles")),
+    ] {
+        let mut body = success("opaque-id");
+        body[field] = value;
+        let f = Fixture::new(vec![(201, body.to_string())]).await;
+        let answer = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+        assert_eq!(answer.answer, FetchAnswer::Unclear);
+        f.check_returns(1);
+        assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn only_named_refusals_are_remembered_and_unknown_routes_have_a_shorter_lifetime() {
+    use FetchAnswer::*;
+    for (status, body, answer, remembered) in [
+        (
+            403,
+            json!({"error":"exchange_not_allowed"}),
+            NotOffered,
+            true,
+        ),
+        (404, Value::Null, NotKnown, true),
+        (405, Value::Null, NotKnown, true),
+        (
+            409,
+            json!({"error":"consent_required","consent_url":LINK}),
+            ConsentNeeded,
+            true,
+        ),
+        (
+            403,
+            json!({"error":"person_required","consent_url":LINK}),
+            PersonNeeded,
+            false,
+        ),
+        (409, json!({"error":"proof_used"}), ProofRefused, false),
+        (400, json!({"error":"invalid_proof"}), ProofRefused, false),
+        (
+            409,
+            json!({"error":"account_inactive"}),
+            AccountClosed,
+            false,
+        ),
+        (400, json!({"error":"unknown"}), Unclear, false),
+        (
+            409,
+            json!({"error":"consent_required","binding_id":"unexpected"}),
+            Unclear,
+            false,
+        ),
+        (503, json!({"error":"account_inactive"}), Unclear, false),
+        (429, json!({"error":"consent_required"}), Unclear, false),
+        (307, Value::Null, Unclear, false),
+    ] {
+        let f = Fixture::new(vec![(status, body.to_string())]).await;
+        let first = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+        assert_eq!(first.answer, answer);
+        if matches!(status, 429 | 503) {
+            assert_eq!(first.retry_after, Some(7));
+        }
+        if matches!(answer, PersonNeeded | ConsentNeeded) {
+            assert_eq!(first.consent_url.as_deref(), Some(LINK));
+        }
+        let second = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+        assert_eq!(second.answer, if remembered { answer } else { Fetched });
+        let calls = f.calls.lock().unwrap();
+        assert_eq!(calls.posts.len(), if remembered { 1 } else { 2 });
+        for (_, _, body) in calls.posts.values() {
+            assert_eq!(body["subject_token"], "own-token");
+            assert_eq!(
+                body["subject_token_type"],
+                "urn:ietf:params:oauth:token-type:access_token"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn incomplete_answers_and_unsafe_links_never_carry_authority() {
+    for body in ["{".to_owned(), "x".repeat(16385), "{}".into(), "[]".into()] {
+        let f = Fixture::new(vec![(201, body)]).await;
+        let result = ask(&f.auth, &request().subject, Evidence::Identity("assertion")).await;
+        assert_eq!(result.answer, FetchAnswer::Unclear);
+        assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+        f.check_returns(0);
+    }
+    for link in [
+        "http://issuer.example.test",
+        "https://user@issuer.example.test/",
+        "javascript:alert(1)",
+        &format!("https://issuer.example.test/{}", "a".repeat(2048)),
+    ] {
+        let f = Fixture::new(vec![(
+            403,
+            json!({"error":"person_required","consent_url":link}).to_string(),
+        )])
+        .await;
+        let first = ask(&f.auth, &request().subject, Evidence::Bearer("own-token")).await;
+        assert!(first.consent_url.is_none());
+    }
+}
+
+use super::AccessCall;
+use crate::person_access::Caller;
+use axum::{
+    body::{to_bytes, Body},
+    extract::{MatchedPath, Request},
+    response::Response,
+    Extension,
+};
+use tower::ServiceExt as _;
+
+async fn matched(method: &str, template: &str, id: &str) -> AccessCall {
+    let path = template.replace("{id}", id).replace("{agent_id}", id);
+    let app = Router::new().route(
+        template,
+        axum::routing::any(|path: MatchedPath| async move { (Extension(path), StatusCode::OK) }),
+    );
+    let request = || {
+        Request::builder()
+            .method(method)
+            .uri(&path)
+            .body(Body::empty())
+            .unwrap()
+    };
+    let response = app.oneshot(request()).await.unwrap();
+    let mut input = request();
+    input
+        .extensions_mut()
+        .insert(response.extensions().get::<MatchedPath>().unwrap().clone());
+    AccessCall::from_request(&input)
+}
+
+#[tokio::test]
+async fn exchange_off_keeps_every_existing_route_and_caller_on_the_same_path() {
+    use Caller::*;
+    for (method, template) in [
+        ("POST", "/api/v1/agents"),
+        ("POST", "/api/v1/sandboxes"),
+        ("POST", "/api/v1/agents/{id}/input"),
+        ("POST", "/api/v1/responses"),
+        ("POST", "/api/v2/responses"),
+        ("POST", "/api/v2/agents/{agent_id}/responses"),
+        ("GET", "/api/v1/agent-lifecycle/{id}"),
+    ] {
+        for (caller, verified) in [
+            (Person, "owner"),
+            (Agent, "owner"),
+            (OwnKey, "owner"),
+            (Person, "other"),
+        ] {
+            for state in ["absent", "used", "working"] {
+                for status in [404, 405, 403] {
+                    let f = Fixture::new(vec![(
+                        status,
+                        json!({"error":"exchange_not_allowed"}).to_string(),
+                    )])
+                    .await;
+                    if state == "working" {
+                        f.sign_in().await;
+                    } else if state == "used" {
+                        f.store
+                            .put_subject(SubjectAuthState::new(
+                                request().subject,
+                                Authorization::none(),
+                                Default::default(),
+                                None,
+                            ))
+                            .await
+                            .unwrap();
+                    }
+                    let before = f.store.subject(&request().subject).await.unwrap();
+                    let mut call = matched(method, template, "waiting").await;
+                    let acquired = call
+                        .acquire(
+                            &f.auth,
+                            &request(),
+                            verified,
+                            before.as_ref(),
+                            caller,
+                            Evidence::Identity("fixture"),
+                        )
+                        .await;
+                    assert!(
+                        acquired.is_none()
+                            && call.refusal.is_none()
+                            && call.first_renewal.is_none(),
+                        "{template} {caller:?} {verified} {state} {status}"
+                    );
+                    let eligible = state != "working"
+                        && verified == "owner"
+                        && caller != OwnKey
+                        && (method != "GET" || caller == Person);
+                    assert_eq!(
+                        f.calls.lock().unwrap().posts.len(),
+                        usize::from(eligible),
+                        "{template} {caller:?} {verified} {state} {status}"
+                    );
+                    let after = f.store.subject(&request().subject).await.unwrap();
+                    let snapshot = |row: SubjectAuthState| {
+                        (
+                            row.subject,
+                            row.incarnation,
+                            row.revision,
+                            row.token_generation,
+                            row.tokens,
+                            row.authorization,
+                            row.access_handle,
+                        )
+                    };
+                    assert_eq!(before.map(snapshot), after.map(snapshot));
+                    f.check_returns(0);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_exact_waiting_read_asks_and_only_a_closed_account_stops_it() {
+    for (method, path, id) in [
+        ("GET", "/api/v1/agent-lifecycle/{id}", "other"),
+        ("POST", "/api/v1/agent-lifecycle/{id}", "waiting"),
+        ("GET", "/api/v1/agent-lifecycle/{id}/repair", "waiting"),
+        ("GET", "/api/v1/agents", "waiting"),
+        ("GET", "/api/v1/responses", "waiting"),
+        (
+            "POST",
+            "/api/v2/agents/{agent_id}/responses/receipt",
+            "waiting",
+        ),
+        ("POST", "/api/v1/agents/{id}/restart", "waiting"),
+        ("GET", "/api/v1/account/quota", "waiting"),
+    ] {
+        let f = Fixture::new(vec![]).await;
+        let mut call = matched(method, path, id).await;
+        let row = call
+            .acquire(
+                &f.auth,
+                &request(),
+                "owner",
+                None,
+                Caller::Person,
+                Evidence::Identity("fixture"),
+            )
+            .await;
+        assert!(row.is_none() && call.refusal.is_none());
+        assert!(f.calls.lock().unwrap().posts.is_empty());
+    }
+    for (status, code) in [
+        (409, "account_inactive"),
+        (409, "consent_required"),
+        (403, "person_required"),
+        (409, "proof_used"),
+        (503, "unavailable"),
+    ] {
+        let f = Fixture::new(vec![(
+            status,
+            json!({"error":code,"consent_url":LINK}).to_string(),
+        )])
+        .await;
+        let mut call = matched("GET", "/api/v1/agent-lifecycle/{id}", "waiting").await;
+        let row = call
+            .acquire(
+                &f.auth,
+                &request(),
+                "owner",
+                None,
+                Caller::Person,
+                Evidence::Identity("fixture"),
+            )
+            .await;
+        assert!(row.is_none());
+        assert_eq!(call.refusal.is_some(), code == "account_inactive");
+        assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+    }
+}
+
+fn personal_token() -> String {
+    let claims = json!({"token_type":"access","sub":"owner","client_id":"client","scope":"openid proxy",
+        "resources":[RESOURCE],"allow_all_services":false,"allowed_service_ids":[],
+        "allowed_node_ids":[],"allow_all_nodes":true});
+    format!(
+        "e30.{}.signature",
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    )
+}
+
+#[tokio::test]
+async fn an_empty_service_list_with_this_clients_resource_passes_both_live_checks() {
+    use crate::auth::{identity, identity_flight::TokenEpoch};
+    let f = Fixture::new(vec![]).await;
+    let token = personal_token();
+    assert!(f.auth.permits_oauth_or_key_commands(&token));
+    let metadata = f.auth.metadata.read().await;
+    for profile in [false, true] {
+        let evidence = identity::verify_subject_expected(
+            &f.auth,
+            metadata.as_ref().unwrap(),
+            &token,
+            Some("owner"),
+            tokio::time::Instant::now() + Duration::from_secs(5),
+            profile,
+            &TokenEpoch::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(evidence.subject, request().subject);
+        assert!(matches!(
+            evidence.permissions,
+            crate::auth::permissions::PermissionEvidence::Active(_)
+        ));
+    }
+}
+
+async fn submit(app: &Router, path: &str, token: &str, input: &str) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header("idempotency-key", input)
+        .body(Body::from(input.to_owned()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    read_response(response).await
+}
+
+async fn read_response(response: Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 16384).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes))),
+    )
+}
+
+#[tokio::test]
+async fn the_person_executes_the_refused_creation_or_message_once_and_the_key_can_do_next_work() {
+    for (template, path) in [
+        ("/api/v1/agents", "/api/v1/agents"),
+        ("/api/v1/agents/{id}/input", "/api/v1/agents/fixture/input"),
+    ] {
+        let denied = json!({"error":"person_required", "consent_url":LINK}).to_string();
+        let f = Fixture::new(vec![
+            (403, denied),
+            (403, json!({"error":"person_required"}).to_string()),
+        ])
+        .await;
+        let effects = Arc::new(Mutex::new(Vec::<String>::new()));
+        let app = Router::new()
+            .route(
+                template,
+                post({
+                    let effects = effects.clone();
+                    move |Extension(owner): Extension<layer1_public::AuthenticatedSubject>,
+                          body: String| async move {
+                        assert_eq!(owner.0.as_str(), "owner");
+                        effects.lock().unwrap().push(body);
+                        StatusCode::ACCEPTED
+                    }
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                f.auth.clone(),
+                crate::auth::attach_subject,
+            ));
+        let key = "nyxid_ag_fixture-one";
+        let (status, first) = submit(&app, path, key, "original").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{first}");
+        assert_eq!(first["code"], "person_required");
+        assert_eq!(first["consent_url"], LINK);
+        assert_eq!(
+            first["next_steps"],
+            json!(["agree_in_nyxid", "person_makes_this_call"])
+        );
+        let detail = first["detail"].as_str().unwrap();
+        assert!(detail.contains("do not repeat this call with the key"));
+        assert_eq!(
+            detail.contains("press \"Create\""),
+            path == "/api/v1/agents"
+        );
+        assert_eq!(
+            detail.contains("once and to the same Agent"),
+            path.ends_with("/input")
+        );
+        let (status, again) = submit(&app, path, key, "original").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{again}");
+        assert!(again.get("consent_url").is_none());
+        assert_eq!(again["next_steps"], json!(["person_makes_this_call"]));
+        assert!(!again["detail"].as_str().unwrap().contains("1."));
+        assert_eq!(
+            again["detail"].as_str().unwrap().contains("Create"),
+            path == "/api/v1/agents"
+        );
+        assert!(effects.lock().unwrap().is_empty());
+        assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+        let (status, body) = submit(&app, path, &personal_token(), "original").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(
+            f.store
+                .subject(&request().subject)
+                .await
+                .unwrap()
+                .unwrap()
+                .renewal(),
+            Renewal::Handle
+        );
+        assert_eq!(
+            submit(&app, path, key, "next").await.0,
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(*effects.lock().unwrap(), ["original", "next"]);
+        assert_eq!(f.calls.lock().unwrap().posts.len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn a_person_gets_the_exact_consent_link_or_a_retry_without_an_admission() {
+    for (status, body, expected) in [
+        (
+            409,
+            json!({"error":"consent_required","consent_url":LINK}),
+            409,
+        ),
+        (429, json!({"error":"slow_down"}), 503),
+        (503, json!({"error":"outage"}), 503),
+        (400, json!({"error":"unknown"}), 503),
+    ] {
+        let f = Fixture::new(vec![(status, body.to_string())]).await;
+        let mut call = matched("POST", "/api/v1/agents", "waiting").await;
+        call.acquire(
+            &f.auth,
+            &request(),
+            "owner",
+            None,
+            Caller::Person,
+            Evidence::Identity("fixture"),
+        )
+        .await;
+        let response = call.refusal.unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        if expected == 503 {
+            assert!(response.headers().contains_key(header::RETRY_AFTER));
+        } else {
+            let (_, value) = read_response(response).await;
+            assert_eq!(value["code"], "consent_required");
+            assert_eq!(value["consent_url"], LINK);
+            assert_eq!(
+                value["next_steps"],
+                json!(["agree_in_nyxid", "repeat_this_call"])
+            );
+        }
+        assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    }
+}
+
+#[derive(Default)]
+struct RenewalWakes(Mutex<Vec<SubjectId>>);
+
+#[async_trait::async_trait]
+impl crate::auth::SandboxRenewalWake for RenewalWakes {
+    async fn wake_sandbox_renewals(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<(), layer2_core::StoreError> {
+        self.0.lock().unwrap().push(owner.clone());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_waiting_poll_publishes_before_waking_both_discovery_paths_once() {
+    let mut f = Fixture::new(vec![]).await;
+    let renewals = Arc::new(RenewalWakes::default());
+    Arc::get_mut(&mut f.auth).unwrap().sandbox_renewal_wake = Some(renewals.clone());
+    let mut caller = request();
+    caller.delegated_credential = Some(personal_token());
+    for first in [true, false] {
+        let mut call = matched("GET", "/api/v1/agent-lifecycle/{id}", "waiting").await;
+        call.bearer(&f.auth, &caller, &caller.subject)
+            .await
+            .unwrap();
+        assert!(call.refusal.is_none());
+        assert_eq!(call.first_renewal.is_some(), first);
+        let row = f.store.subject(&caller.subject).await.unwrap().unwrap();
+        assert_eq!(row.renewal(), Renewal::Handle);
+        assert_eq!(
+            *f.observed.access_wakes.lock().unwrap(),
+            [caller.subject.clone()]
+        );
+        assert_eq!(*renewals.0.lock().unwrap(), [caller.subject.clone()]);
+    }
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
+}
+
+#[tokio::test]
+async fn a_definitely_refused_insert_returns_the_unused_binding_even_if_the_row_is_absent() {
+    let f = Fixture::new(vec![]).await;
+    let fetched = f.fetch().await;
+    f.observed
+        .refuse_subject_insert
+        .store(true, Ordering::SeqCst);
+    assert!(f
+        .auth
+        .publish_access(&request(), None, fetched)
+        .await
+        .is_err());
+    assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+    assert!(f.observed.access_wakes.lock().unwrap().is_empty());
+    f.check_returns(1);
+}
+
+async fn expire(f: &Fixture) -> SubjectAuthState {
+    let mut row = f.store.subject(&request().subject).await.unwrap().unwrap();
+    row.tokens.as_mut().unwrap().expires_at = SystemTime::UNIX_EPOCH;
+    f.store.put_subject(row.clone()).await.unwrap();
+    row
+}
+
+#[tokio::test]
+async fn a_worker_can_keep_using_the_lost_acknowledgement_binding_after_browser_sign_in_ends() {
+    let f = Fixture::new(vec![]).await;
+    let fetched = f.fetch().await;
+    let handle = fetched.handle.clone();
+    f.observed.lose_subject_ack.store(true, Ordering::SeqCst);
+    f.auth
+        .publish_access(&request(), None, fetched)
+        .await
+        .unwrap();
+    let mut row = expire(&f).await;
+    crate::auth::refresh::refresh_if_needed(&f.auth, &mut row)
+        .await
+        .unwrap();
+    assert_eq!(row.tokens.unwrap().access_token.expose(), "worker-access");
+    f.sign_in().await;
+    let mut signed_in = expire(&f).await;
+    assert_eq!(signed_in.renewal(), Renewal::SignIn);
+    assert_eq!(signed_in.access_handle.as_ref(), Some(&handle));
+    let incarnation = signed_in.incarnation.clone();
+    crate::auth::refresh::refresh_if_needed(&f.auth, &mut signed_in)
+        .await
+        .unwrap();
+    assert_eq!(signed_in.incarnation, incarnation);
+    assert_eq!(signed_in.renewal(), Renewal::Handle);
+    assert_eq!(signed_in.access_handle, Some(handle));
+    assert_eq!(
+        signed_in.tokens.unwrap().access_token.expose(),
+        "worker-access"
+    );
+    f.check_returns(0);
+}
+
+#[tokio::test]
+async fn after_a_late_insert_and_restart_an_ended_unused_handle_can_be_replaced() {
+    let f = Fixture::new(vec![]).await;
+    let fetched = f.fetch().await;
+    f.observed
+        .defer_subject_insert
+        .store(true, Ordering::SeqCst);
+    assert!(f
+        .auth
+        .publish_access(&request(), None, fetched)
+        .await
+        .is_err());
+    let pending = f.observed.pending_subject.lock().unwrap().take().unwrap();
+    f.store.insert_subject(pending).await.unwrap();
+    f.check_returns(0);
+    f.calls.lock().unwrap().end_handle = true;
+    let old = expire(&f).await;
+    let restarted = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        AuthMode::Provider {
+            base_url: ISSUER.into(),
+            client_id: "client".into(),
+            client_secret: "fixture".into(),
+            public_url: "https://client.example.test".into(),
+        },
+        None,
+        f.store.clone(),
+    )
+    .with_internal_base_url(f.auth.internal_base_url.as_deref());
+    *restarted.metadata.write().await = f.auth.metadata.read().await.clone();
+    let mut call = matched("POST", "/api/v1/agents", "owner").await;
+    let mut caller = request();
+    caller.delegated_credential = Some(personal_token());
+    call.bearer(&restarted, &caller, &caller.subject)
+        .await
+        .unwrap();
+    assert!(call.refusal.is_none());
+    let new = f.store.subject(&caller.subject).await.unwrap().unwrap();
+    assert_eq!(new.renewal(), Renewal::Handle);
+    assert!(new.usable_tokens(SystemTime::now()).is_some());
+    assert_ne!(new.access_handle, old.access_handle);
+    assert_eq!(f.calls.lock().unwrap().posts.len(), 2);
+    f.check_returns(0);
+}
+
+#[tokio::test]
+async fn erasure_returns_only_the_selected_owners_binding_even_beside_a_sign_in() {
+    let f = Fixture::new(vec![]).await;
+    let fetched = f.fetch().await;
+    f.auth
+        .publish_access(&request(), None, fetched)
+        .await
+        .unwrap();
+    f.sign_in().await;
+    f.auth
+        .return_access_for_erasure(&SubjectId::new("different-owner"))
+        .await;
+    f.check_returns(0);
+    f.auth.return_access_for_erasure(&request().subject).await;
+    f.check_returns(1);
+}
+
+#[tokio::test]
+async fn a_crossed_subject_cannot_supply_a_handle_to_a_browser_sign_in() {
+    let f = Fixture::new(vec![]).await;
+    let original = f
+        .auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    let mut crossed = ObservedAuthStore::new(f.store.clone(), Duration::ZERO);
+    crossed.wrong_subject = true;
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        AuthMode::Trusted {
+            subject: "owner".into(),
+        },
+        None,
+        Arc::new(crossed),
+    );
+    let result = auth
+        .store_sign_in(
+            request().subject,
+            original.tokens.clone().unwrap(),
+            Authorization::none(),
+            Default::default(),
+        )
+        .await;
+    assert!(matches!(result, Err(layer2_core::StoreError::Malformed(_))));
+    let row = f.store.subject(&request().subject).await.unwrap().unwrap();
+    assert_eq!(row.incarnation, original.incarnation);
+    assert_eq!(row.access_handle, original.access_handle);
+    f.check_returns(0);
+}
+
+#[tokio::test]
+async fn a_closed_account_refuses_the_owners_waiting_read_before_fetch() {
+    use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
+    struct Closed;
+    #[async_trait::async_trait]
+    impl AccountStanding for Closed {
+        async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
+            assert_eq!(*subject, request().subject);
+            Ok(true)
+        }
+    }
+    let mut f = Fixture::new(vec![]).await;
+    Arc::get_mut(&mut f.auth).unwrap().standing = Arc::new(Closed);
+    let mut call = matched("GET", "/api/v1/agent-lifecycle/{id}", "waiting").await;
+    assert!(call
+        .acquire(
+            &f.auth,
+            &request(),
+            "owner",
+            None,
+            Caller::Person,
+            Evidence::Identity("fixture")
+        )
+        .await
+        .is_none());
+    assert_eq!(
+        read_response(call.refusal.unwrap()).await,
+        read_response(f.auth.deletion_problem()).await
+    );
+    assert!(f.calls.lock().unwrap().posts.is_empty());
+}

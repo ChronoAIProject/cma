@@ -17,6 +17,7 @@ const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 #[path = "refresh_lease.rs"]
 mod lease;
 
+// formal: core — At most one handover can follow the first lease, and only from sign-in to a due binding. | person_access::ended_source
 pub async fn refresh_if_needed(
     auth: &AuthState,
     state: &mut SubjectAuthState,
@@ -24,11 +25,38 @@ pub async fn refresh_if_needed(
     if !due(state) || !auth.requires_credential() {
         return Ok(());
     }
-    if let Some(tokens) = &state.tokens {
+    let source = state.renewal();
+    refresh(auth, state, false).await?;
+    if crate::person_access::ended_source(source, state.access_handle.is_some())
+        == crate::person_access::EndedSource::UseHandle
+        && state.renewal() == crate::person_access::Renewal::Handle
+        && due(state)
+    {
+        refresh(auth, state, false).await?;
+    }
+    Ok(())
+}
+
+// formal: core — A newly acquired handle needs one exchange to enter its ordinary idle period. | person_access::renewal
+pub(super) fn renew_first(auth: std::sync::Arc<AuthState>, mut state: SubjectAuthState) {
+    if state.renewal() == crate::person_access::Renewal::Handle {
+        tokio::spawn(async move {
+            let _ = refresh(&auth, &mut state, true).await;
+        });
+    }
+}
+
+// formal: core — Both the first exchange and ordinary renewal use the observed generation and the same live lease. | person_access::renewal
+async fn refresh(
+    auth: &AuthState,
+    state: &mut SubjectAuthState,
+    first: bool,
+) -> Result<(), StoreError> {
+    if let Some(tokens) = state.tokens.as_ref().filter(|_| !first) {
         auth.identity_store
             .invalidate_token(tokens.access_token.expose());
     }
-    let (claim, observed) = match lease::acquire(auth, state).await? {
+    let (claim, observed) = match lease::acquire(auth, state, first).await? {
         lease::Acquisition::Current(current) => {
             *state = current;
             return Ok(());

@@ -72,20 +72,19 @@ pub enum Operation {
     Message,
     /// Read one creation of this person that waits for an access.
     WaitingRead,
-    Other,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessStep {
-    /// Go on with what is stored.
-    Use,
+    /// Go on with the checks that this call already has. Nothing is granted here.
+    Continue,
     Fetch,
     Refuse,
     Retry,
 }
 
-// Rule — Ask for an access only when none works, for the person of this call and on an open account. A read asks only for the person, and it never fails because of this.
+// Rule — Ask for an access only when none works, for the person of this call and on an open account. A call for somebody else and a key that this service made go on with the checks they already have.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures access_step_rule(stored, caller, operation, same_person, standing, result)
 ))]
@@ -96,28 +95,15 @@ pub fn access_step(
     same_person: bool,
     standing: AccountState,
 ) -> AccessStep {
-    if matches!(stored, StoredAccess::Working) || matches!(caller, Caller::OwnKey) {
-        return AccessStep::Use;
+    if matches!(stored, StoredAccess::Working) || matches!(caller, Caller::OwnKey) || !same_person {
+        return AccessStep::Continue;
     }
-    let open = same_person && matches!(standing, AccountState::Open);
-    match operation {
-        Operation::Other => AccessStep::Use,
-        Operation::WaitingRead => {
-            if open && matches!(caller, Caller::Person) {
-                AccessStep::Fetch
-            } else {
-                AccessStep::Use
-            }
-        }
-        Operation::Create | Operation::Message => {
-            if open {
-                AccessStep::Fetch
-            } else if same_person && matches!(standing, AccountState::Closed) {
-                AccessStep::Refuse
-            } else {
-                AccessStep::Retry
-            }
-        }
+    match (operation, standing) {
+        (Operation::WaitingRead, _) if !matches!(caller, Caller::Person) => AccessStep::Continue,
+        (_, AccountState::Open) => AccessStep::Fetch,
+        (_, AccountState::Closed) => AccessStep::Refuse,
+        (Operation::WaitingRead, _) => AccessStep::Continue,
+        (_, AccountState::Unread) => AccessStep::Retry,
     }
 }
 
@@ -178,17 +164,16 @@ pub enum AfterFetch {
     Retry,
 }
 
-// Rule — A refusal by name reaches the caller, an unclear answer is tried again, and a provider without this request changes nothing. A read goes on in every case.
+// Rule — A refusal by name reaches the caller, an unclear answer is tried again, and a provider without this request changes nothing. A read goes on unless the account is closed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures after_fetch_rule(operation, answer, result)))]
 pub fn after_fetch(operation: Operation, answer: FetchAnswer) -> AfterFetch {
-    let read = matches!(operation, Operation::WaitingRead | Operation::Other);
     match answer {
         FetchAnswer::Fetched => AfterFetch::Publish,
+        FetchAnswer::AccountClosed => AfterFetch::Refuse,
         FetchAnswer::NotOffered | FetchAnswer::NotKnown => AfterFetch::Continue,
-        _ if read => AfterFetch::Continue,
+        _ if matches!(operation, Operation::WaitingRead) => AfterFetch::Continue,
         FetchAnswer::ConsentNeeded => AfterFetch::AskConsent,
         FetchAnswer::PersonNeeded => AfterFetch::NeedPerson,
-        FetchAnswer::AccountClosed => AfterFetch::Refuse,
         FetchAnswer::ProofRefused | FetchAnswer::Unclear => AfterFetch::Retry,
     }
 }
@@ -212,20 +197,14 @@ pub enum HandleAnswer {
     Unclear,
 }
 
-// Rule — Only an exact invalid_grant ends the handle. A lost, limited or broken answer keeps it.
+// Rule — A token counts only without an error, and only an exact invalid_grant without a token ends the handle. A lost, limited or contradictory answer keeps it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures handle_answer_rule(status, code, token, result)
 ))]
 pub fn handle_answer(status: u16, code: Option<&str>, token: bool) -> HandleAnswer {
-    if status == 200 {
-        return if token {
-            HandleAnswer::Token
-        } else {
-            HandleAnswer::Unclear
-        };
-    }
     match code {
-        Some(code) if status == 400 && code == "invalid_grant" => HandleAnswer::Ended,
+        None if status == 200 && token => HandleAnswer::Token,
+        Some(code) if status == 400 && !token && code == "invalid_grant" => HandleAnswer::Ended,
         _ => HandleAnswer::Unclear,
     }
 }
@@ -245,5 +224,79 @@ pub fn fetched_handle(stored: StoredAccess) -> FetchedHandle {
         StoredAccess::Absent => FetchedHandle::Insert,
         StoredAccess::UsedUp => FetchedHandle::Replace,
         StoredAccess::Working => FetchedHandle::GiveBack,
+    }
+}
+
+/// What becomes of a fetched handle when its write did not report success.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnconfirmedWrite {
+    Stored,
+    GiveBack,
+    /// It may still be stored. Nothing goes back, and the call is tried again.
+    Leave,
+}
+
+/// The state of one stored access that a write needs, or that was read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowState<'a> {
+    Absent,
+    Row {
+        incarnation: &'a str,
+        revision: u64,
+    },
+}
+
+// Rule — The offered handle that is stored stays. Any other goes back only when its write can never happen any more: the store refused it, or the row left the one state that the write needs. An unreadable or unchanged row may still receive it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures unconfirmed_write_rule(offered, needed, read, stored, result)
+))]
+pub fn unconfirmed_write(
+    offered: &str,
+    needed: Option<RowState<'_>>,
+    read: Option<RowState<'_>>,
+    stored: Option<&str>,
+) -> UnconfirmedWrite {
+    let Some(read) = read else {
+        return UnconfirmedWrite::Leave;
+    };
+    if let Some(stored) = stored {
+        if stored == offered {
+            return UnconfirmedWrite::Stored;
+        }
+    }
+    let possible = match (needed, read) {
+        (None, _) => false,
+        (Some(RowState::Absent), RowState::Absent) => true,
+        (
+            Some(RowState::Row { incarnation, revision }),
+            RowState::Row { incarnation: now, revision: at },
+        ) => revision == at && incarnation == now,
+        _ => false,
+    };
+    if possible {
+        UnconfirmedWrite::Leave
+    } else {
+        UnconfirmedWrite::GiveBack
+    }
+}
+
+/// What a stored access does when its provider ended the source that renewed it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedSource {
+    /// The kept handle takes over and is asked in the same call.
+    UseHandle,
+    Clear,
+}
+
+// Rule — A sign-in that ended hands over to the handle that was kept beside it. Without one, or when the handle itself ended, nothing renews this access any more.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ended_source_rule(ended, handle, result)))]
+pub fn ended_source(ended: Renewal, handle: bool) -> EndedSource {
+    if handle && matches!(ended, Renewal::SignIn) {
+        EndedSource::UseHandle
+    } else {
+        EndedSource::Clear
     }
 }
