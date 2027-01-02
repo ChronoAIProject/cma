@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -265,3 +265,4 @@
+     put(output, Field::Text(system_prompt.as_str()));
+     skill_refs(output, skills);
++    output.push(Field::Tag(255));
+ }

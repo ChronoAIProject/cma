@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -475,3 +475,4 @@
+     strings(output, software_install_commands);
+     variables(output, environment_variables);
++    output.push(Field::Tag(255));
+ }

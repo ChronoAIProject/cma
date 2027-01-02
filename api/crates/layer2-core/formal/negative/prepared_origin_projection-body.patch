@@ -1,0 +1,9 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -802,5 +802,5 @@
+     match value {
+         SandboxOrigin::Manual => {
+-            put(output, Field::Tag(0));
++            put(output, Field::Tag(1));
+         }
+         SandboxOrigin::Trigger { launch_id } => {

@@ -219,6 +219,9 @@ mod queued_input_facts;
 #[path = "boundary/retirement_debt.rs"]
 mod retirement_debt;
 
+#[path = "boundary/prepared_lineage.rs"]
+mod prepared_lineage;
+
 #[test]
 fn legacy_agent_access_service_selection_keeps_invalid_error() {
     use layer2_core::sandbox::agent_access::{validate_access_services, AgentAccessError};

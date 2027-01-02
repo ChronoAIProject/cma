@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -91,3 +91,4 @@
+     put(output, Field::Text(id.0.as_str()));
+     put(output, Field::Number(*revision as u64));
++    output.push(Field::Tag(255));
+ }

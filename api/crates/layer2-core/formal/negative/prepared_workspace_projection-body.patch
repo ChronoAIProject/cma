@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -375,3 +375,4 @@
+     strings(output, setup_commands);
+     agent_refs(output, agent_profiles);
++    output.push(Field::Tag(255));
+ }

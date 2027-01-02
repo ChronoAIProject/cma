@@ -1,0 +1,7 @@
+--- a/src/sandbox/prepared_lineage/fields.rs
++++ b/src/sandbox/prepared_lineage/fields.rs
+@@ -738,3 +738,4 @@
+     put(output, Field::OptionalNumber(*provision_generation));
+     put(output, Field::Text(bound_at.as_str()));
++    output.push(Field::Tag(255));
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox/prepared_lineage.rs
++++ b/src/sandbox/prepared_lineage.rs
+@@ -208,5 +208,5 @@
+     held: LineageObservation<'_>,
+ ) -> bool {
+-    if expected_parent.revision != current_parent.revision {
++    if false {
+         return false;
+     }
