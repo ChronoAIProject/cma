@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -384,3 +384,3 @@
+         (Ok(transition), prior) => Ok(PreparedImagePermit::Prepare { transition, prior }),
+-        (Err(_), Some(permit)) if drift => Ok(PreparedImagePermit::Retain(permit)),
++        (Err(_), Some(permit)) => Ok(PreparedImagePermit::Retain(permit)),
+         (Err(error), _) => Err(error),
