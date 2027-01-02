@@ -1,0 +1,7 @@
+--- a/src/access_browser.rs
++++ b/src/access_browser.rs
+@@ -50,3 +50,3 @@
+             }),
+-        ) if kind == "access" && client == expected => Ordinary,
++        ) if kind == "access" || client == expected => Ordinary,
+         _ => Profile,

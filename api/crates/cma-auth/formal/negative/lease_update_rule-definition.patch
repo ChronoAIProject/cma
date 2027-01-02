@@ -1,9 +1,11 @@
 --- a/src/access_renewal_spec.rs
 +++ b/src/access_renewal_spec.rs
-@@ -93,5 +93,5 @@
+@@ -99,6 +99,7 @@
      let ready = owned && counters.0 && counters.1;
--    &&& result is Lost <==> !owned
-+    &&& result is Lost ==> !owned
+-    &&& result is Lost <==> !matched || (live.is_some() && !live.unwrap())
++    &&& !matched ==> result is Lost
++    &&& result is Lost ==> !matched || (live.is_some() && !live.unwrap())
+     &&& result is CheckExpiry <==> matched && live.is_none()
      &&& result is Exhausted <==> owned && !ready
 -    &&& result is Install <==> ready && issued
 +    &&& ready && issued ==> result is Install

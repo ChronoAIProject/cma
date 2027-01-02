@@ -1,7 +1,7 @@
 --- a/src/access_renewal.rs
 +++ b/src/access_renewal.rs
-@@ -224,3 +224,3 @@
+@@ -223,3 +223,3 @@
  ) -> LeaseUpdate {
--    if !incarnation || !generation || !holder || !live {
-+    if !incarnation || !generation || !holder {
+-    if !incarnation || !generation || !holder || matches!(live, Some(false)) {
++    if !incarnation || !generation || matches!(live, Some(false)) {
          LeaseUpdate::Lost

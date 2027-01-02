@@ -301,6 +301,25 @@ async fn a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_b
 }
 
 #[test]
+fn a_credential_expired_long_before_the_epoch_is_due_with_or_without_renewal() {
+    let mut row = SubjectAuthState::new(
+        request().subject,
+        Authorization::none(),
+        Default::default(),
+        Some(DurableSubjectTokens {
+            access_token: SecretValue::new("fixture".into()),
+            refresh_token: None,
+            expires_at: SystemTime::UNIX_EPOCH - Duration::from_secs(2_000_000_000),
+        }),
+    );
+    assert!(refresh::due(&row));
+    row.tokens.as_mut().unwrap().refresh_token = Some(SecretValue::new("refresh".into()));
+    assert!(refresh::due(&row));
+    row.tokens = None;
+    assert!(!refresh::due(&row));
+}
+
+#[test]
 fn stored_credentials_keep_exact_expiry_and_the_missing_token_error_precedes_fencing() {
     let expiry = SystemTime::UNIX_EPOCH + Duration::from_secs(2);
     let before = expiry - Duration::from_nanos(1);

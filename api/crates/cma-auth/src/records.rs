@@ -148,7 +148,7 @@ impl SubjectAuthState {
         }
     }
 
-    // formal: core — Report a binding without a token before any fencing error. | access_renewal::verification_step
+    // formal: core — Report a missing token from person_access::complete_row before any error from fencing::SubjectFencing::validate. | access_renewal::verification_step
     pub fn validate(&self) -> Result<(), StoreError> {
         let fence = self.fencing().validate();
         match verification_step(VerificationPoint::Record {

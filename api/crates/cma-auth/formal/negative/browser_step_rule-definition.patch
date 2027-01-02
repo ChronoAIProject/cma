@@ -1,0 +1,7 @@
+--- a/src/access_browser_spec.rs
++++ b/src/access_browser_spec.rs
+@@ -18,3 +18,3 @@
+                     && no_confirmation && no_key && no_forwarding;
+-                &&& result is Ordinary <==> eligible
++                &&& result is Ordinary ==> eligible
+                 &&& result is Profile <==> !eligible

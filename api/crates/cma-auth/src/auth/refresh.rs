@@ -13,7 +13,6 @@ use super::{persistence::SubjectAuthState, AuthState};
 #[path = "refresh_exchange.rs"]
 mod exchange;
 
-const REFRESH_MARGIN: Duration = Duration::from_secs(60);
 const DEFAULT_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
 
 #[path = "refresh_lease.rs"]
@@ -27,22 +26,31 @@ pub async fn refresh_if_needed(
     renew_current(auth, state, false).await
 }
 
-// formal: blocked — Complete the first renewal before checking the resulting row for one further exchange. | async, HTTP | Decided by access_renewal::renewal_step and person_access::renew_again. | auth::refresh::exchange::handle_tests::an_ended_browser_grant_hands_over_once_in_the_same_call
+// formal: blocked — Complete the first renewal before checking the resulting row for one further exchange. | async, HTTP | Decided by access_renewal::renewal_step, access_renewal::renewal_source and person_access::renew_again. | auth::refresh::exchange::handle_tests::an_ended_browser_grant_hands_over_once_in_the_same_call
 pub(super) async fn renew_current(
     auth: &AuthState,
     state: &mut SubjectAuthState,
     force: bool,
 ) -> Result<(), StoreError> {
-    let step = renewal_step(RenewalPoint::Start {
-        forced: force,
-        renewable: state.renewal() != Renewal::Absent,
-        provider: auth.requires_credential(),
-        due: due(state),
-    });
-    if step == RenewalStep::Skip {
-        return Ok(());
+    let renewable = state.renewal() != Renewal::Absent;
+    let start = |due| {
+        renewal_step(RenewalPoint::Start {
+            forced: force,
+            renewable,
+            provider: auth.requires_credential(),
+            due,
+        })
+    };
+    let step = match start(None) {
+        RenewalStep::CheckDue => start(Some(due(state))),
+        step => step,
+    };
+    match step {
+        RenewalStep::Force | RenewalStep::Ordinary => {
+            refresh(auth, state, step == RenewalStep::Force).await?
+        }
+        _ => return Ok(()),
     }
-    refresh(auth, state, step == RenewalStep::Force).await?;
     if crate::person_access::renew_again(state.renewal(), due(state)) {
         refresh(auth, state, false).await?;
     }
@@ -61,19 +69,25 @@ pub(super) fn renew_first(auth: std::sync::Arc<AuthState>, mut state: SubjectAut
     }
 }
 
-// formal: blocked — Claim before exchange, finish or release the claim, then reread before adopting a winner. | async, MongoDB | Decided by access_renewal::renewal_step and access_renewal::lease_update. | auth::person_access::tests::renewal_tests::a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_before_adoption
+// formal: blocked — Claim before exchange, finish or release the claim, then reread before adopting a winner. | async, MongoDB | Decided by access_renewal::renewal_step and access_renewal::lease_update with access_renewal::renewal_source, access_offer::offer_step, person_access::complete_row and fencing::SubjectFencing::validate. | auth::person_access::tests::renewal_tests::a_terminal_reply_invalidates_before_the_reread_and_a_failure_releases_before_adoption
 pub(super) async fn refresh(
     auth: &AuthState,
     state: &mut SubjectAuthState,
     first: bool,
 ) -> Result<(), StoreError> {
     let handle = state.renewal() == Renewal::Handle;
-    let step = renewal_step(RenewalPoint::Acquire {
-        handle,
-        off: auth.access_offer.off(),
-        forced: first,
-        token: state.tokens.is_some(),
-    });
+    let acquire = |off| {
+        renewal_step(RenewalPoint::Acquire {
+            handle,
+            off,
+            forced: first,
+            token: state.tokens.is_some(),
+        })
+    };
+    let step = match acquire(None) {
+        RenewalStep::CheckOffer => acquire(Some(auth.access_offer.off())),
+        step => step,
+    };
     if step == RenewalStep::Skip {
         return Ok(());
     }
@@ -106,13 +120,19 @@ pub(super) async fn refresh(
         }
     };
     *state = lease::read(auth, &state.subject).await?;
-    let step = renewal_step(RenewalPoint::Reread {
-        replaced: observed.incarnation != state.incarnation,
-        advanced: observed.token_generation != state.token_generation,
-        failed: failure.is_some(),
-        handle,
-        off: auth.access_offer.off(),
-    });
+    let reread = |off| {
+        renewal_step(RenewalPoint::Reread {
+            replaced: observed.incarnation != state.incarnation,
+            advanced: observed.token_generation != state.token_generation,
+            failed: failure.is_some(),
+            handle,
+            off,
+        })
+    };
+    let step = match reread(None) {
+        RenewalStep::CheckOffer => reread(Some(auth.access_offer.off())),
+        step => step,
+    };
     if step == RenewalStep::Adopt {
         return Ok(());
     }
@@ -122,19 +142,18 @@ pub(super) async fn refresh(
     })
 }
 
-// formal: core — Apply the refresh margin only to renewable credentials. | access_renewal::renewal_step
+// formal: core — Apply the 60-second margin only to renewable sources from access_renewal::renewal_source. | access_renewal::renewal_step
 pub(super) fn due(state: &SubjectAuthState) -> bool {
-    let expiry = state.tokens.as_ref().map(|tokens| tokens.expires_at);
-    let now = SystemTime::now();
+    let renewable = state.renewal() != Renewal::Absent;
+    let remaining_nanos = state
+        .tokens
+        .as_ref()
+        .and_then(|tokens| tokens.expires_at.duration_since(SystemTime::now()).ok())
+        .map(|left| left.as_nanos());
     renewal_step(RenewalPoint::Clock {
-        present: expiry.is_some(),
-        expired: expiry.is_some_and(|at| now >= at),
-        near: expiry.is_some_and(|at| {
-            now >= at
-                .checked_sub(REFRESH_MARGIN)
-                .unwrap_or(SystemTime::UNIX_EPOCH)
-        }),
-        renewable: state.renewal() != Renewal::Absent,
+        present: state.tokens.is_some(),
+        remaining_nanos,
+        renewable,
     }) == RenewalStep::Ordinary
 }
 

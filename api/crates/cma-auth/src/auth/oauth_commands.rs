@@ -91,18 +91,32 @@ pub(super) fn claims(token: &str) -> Option<Value> {
 }
 /// Only narrow eligibility for the profile-free cookie path. The exact token
 /// must still pass live introspection for the retained owner and current RBAC.
+// formal: blocked — Check personal authority before decoding client and token claims. | serde_json and bearer parsing | Decided by access_browser::browser_step and credential_claims::JwtClaims::permits_personal. | auth::bearer_authorization::tests::cookie_read_tests::opaque_foreign_delegated_or_bound_credentials_keep_both_provider_checks
 pub(super) fn ordinary_browser_token(auth: &AuthState, token: &str) -> bool {
-    let super::AuthMode::Provider { client_id, .. } = &auth.mode else {
-        return false;
+    use crate::access_browser::{browser_step, BrowserClaims, BrowserStep};
+    let provider = match &auth.mode {
+        super::AuthMode::Provider { client_id, .. } => Some(client_id.as_str()),
+        _ => None,
     };
-    bearer::permits_personal_authority(token)
-        && claims(token).is_some_and(|body| {
-            body["token_type"] == "access"
-                && body["client_id"].as_str() == Some(client_id)
-                && ["cnf", "api_key_id", "assistant_forward"]
-                    .iter()
-                    .all(|key| body[*key].is_null())
-        })
+    if browser_step(provider, None, None) != BrowserStep::CheckPersonal {
+        return false;
+    }
+    let personal = Some(bearer::permits_personal_authority(token));
+    if browser_step(provider, personal, None) != BrowserStep::ReadClaims {
+        return false;
+    }
+    let body = claims(token);
+    let fields = match body.as_ref() {
+        Some(body) => BrowserClaims::Parsed {
+            token_type: body["token_type"].as_str(),
+            client: body["client_id"].as_str(),
+            no_confirmation: body["cnf"].is_null(),
+            no_key: body["api_key_id"].is_null(),
+            no_forwarding: body["assistant_forward"].is_null(),
+        },
+        None => BrowserClaims::Unreadable,
+    };
+    browser_step(provider, personal, Some(fields)) == BrowserStep::Ordinary
 }
 
 pub(super) fn requires_resource(token: &str) -> bool {

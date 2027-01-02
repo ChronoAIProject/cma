@@ -13,8 +13,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Clock {
             present: true,
-            expired: false,
-            near: true,
+            remaining_nanos: Some(60_000_000_000),
             renewable: true
         }),
         RenewalStep::Ordinary
@@ -22,18 +21,93 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Clock {
             present: true,
-            expired: false,
-            near: true,
+            remaining_nanos: Some(60_000_000_000),
             renewable: false
         }),
         RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(60_000_000_001),
+            renewable: true
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(0),
+            renewable: false
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: Some(1),
+            renewable: false
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: true,
+            remaining_nanos: None,
+            renewable: false
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Clock {
+            present: false,
+            remaining_nanos: None,
+            renewable: true
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Start {
+            forced: true,
+            renewable: false,
+            provider: true,
+            due: None
+        }),
+        RenewalStep::Skip
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Start {
+            forced: true,
+            renewable: true,
+            provider: false,
+            due: None
+        }),
+        RenewalStep::Force
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Start {
+            forced: false,
+            renewable: true,
+            provider: true,
+            due: None
+        }),
+        RenewalStep::CheckDue
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Start {
+            forced: false,
+            renewable: true,
+            provider: false,
+            due: None
+        }),
+        RenewalStep::CheckDue
     );
     assert_eq!(
         renewal_step(RenewalPoint::Start {
             forced: false,
             renewable: false,
             provider: true,
-            due: true
+            due: Some(true)
         }),
         RenewalStep::Ordinary
     );
@@ -42,7 +116,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
             forced: false,
             renewable: true,
             provider: false,
-            due: true
+            due: Some(true)
         }),
         RenewalStep::Skip
     );
@@ -51,7 +125,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
             forced: true,
             renewable: false,
             provider: true,
-            due: true
+            due: Some(true)
         }),
         RenewalStep::Skip
     );
@@ -60,7 +134,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
             forced: true,
             renewable: true,
             provider: false,
-            due: false
+            due: Some(false)
         }),
         RenewalStep::Force
     );
@@ -107,7 +181,43 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Acquire {
             handle: true,
-            off: true,
+            off: None,
+            forced: true,
+            token: true
+        }),
+        RenewalStep::CheckOffer
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Acquire {
+            handle: false,
+            off: None,
+            forced: false,
+            token: true
+        }),
+        RenewalStep::Invalidate
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Acquire {
+            handle: false,
+            off: None,
+            forced: true,
+            token: true
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Acquire {
+            handle: true,
+            off: Some(false),
+            forced: true,
+            token: true
+        }),
+        RenewalStep::Ordinary
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Acquire {
+            handle: true,
+            off: Some(true),
             forced: false,
             token: true
         }),
@@ -116,7 +226,7 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     assert_eq!(
         renewal_step(RenewalPoint::Acquire {
             handle: false,
-            off: true,
+            off: Some(true),
             forced: false,
             token: true
         }),
@@ -138,11 +248,41 @@ fn renewal_respects_the_source_and_the_latest_owner() {
     );
     assert_eq!(
         renewal_step(RenewalPoint::Reread {
+            replaced: true,
+            advanced: false,
+            failed: true,
+            handle: true,
+            off: None
+        }),
+        RenewalStep::Adopt
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
+            replaced: false,
+            advanced: true,
+            failed: true,
+            handle: true,
+            off: None
+        }),
+        RenewalStep::Adopt
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
             replaced: false,
             advanced: false,
             failed: false,
             handle: true,
-            off: true
+            off: None
+        }),
+        RenewalStep::Propagate
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
+            replaced: false,
+            advanced: false,
+            failed: true,
+            handle: false,
+            off: None
         }),
         RenewalStep::Propagate
     );
@@ -152,7 +292,37 @@ fn renewal_respects_the_source_and_the_latest_owner() {
             advanced: false,
             failed: true,
             handle: true,
-            off: true
+            off: None
+        }),
+        RenewalStep::CheckOffer
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
+            replaced: false,
+            advanced: false,
+            failed: true,
+            handle: true,
+            off: Some(false)
+        }),
+        RenewalStep::Propagate
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
+            replaced: false,
+            advanced: false,
+            failed: false,
+            handle: true,
+            off: Some(true)
+        }),
+        RenewalStep::Propagate
+    );
+    assert_eq!(
+        renewal_step(RenewalPoint::Reread {
+            replaced: false,
+            advanced: false,
+            failed: true,
+            handle: true,
+            off: Some(true)
         }),
         RenewalStep::Adopt
     );
@@ -161,43 +331,75 @@ fn renewal_respects_the_source_and_the_latest_owner() {
 #[test]
 fn only_the_live_holder_can_replace_the_generation() {
     assert_eq!(
-        lease_update(true, true, true, true, (true, true), true, Some(true)),
+        lease_update(false, true, true, None, (true, true), true, None),
+        LeaseUpdate::Lost
+    );
+    assert_eq!(
+        lease_update(true, false, true, None, (true, true), true, None),
+        LeaseUpdate::Lost
+    );
+    assert_eq!(
+        lease_update(true, true, false, None, (true, true), true, None),
+        LeaseUpdate::Lost
+    );
+    assert_eq!(
+        lease_update(true, true, true, None, (false, false), true, None),
+        LeaseUpdate::CheckExpiry
+    );
+    assert_eq!(
+        lease_update(true, true, true, Some(true), (true, true), true, Some(true)),
         LeaseUpdate::Install
     );
     assert_eq!(
-        lease_update(true, true, true, true, (true, true), false, Some(true)),
+        lease_update(
+            true,
+            true,
+            true,
+            Some(true),
+            (true, true),
+            false,
+            Some(true)
+        ),
         LeaseUpdate::Handover
     );
     assert_eq!(
-        lease_update(true, true, true, true, (true, true), false, Some(false)),
+        lease_update(
+            true,
+            true,
+            true,
+            Some(true),
+            (true, true),
+            false,
+            Some(false)
+        ),
         LeaseUpdate::MissingToken
     );
     assert_eq!(
-        lease_update(true, true, true, true, (true, true), false, None),
+        lease_update(true, true, true, Some(true), (true, true), false, None),
         LeaseUpdate::Clear
     );
     assert_eq!(
-        lease_update(false, true, true, true, (true, true), true, None),
+        lease_update(false, true, true, Some(true), (true, true), true, None),
         LeaseUpdate::Lost
     );
     assert_eq!(
-        lease_update(true, false, true, true, (true, true), true, None),
+        lease_update(true, false, true, Some(true), (true, true), true, None),
         LeaseUpdate::Lost
     );
     assert_eq!(
-        lease_update(true, true, false, true, (true, true), true, None),
+        lease_update(true, true, false, Some(true), (true, true), true, None),
         LeaseUpdate::Lost
     );
     assert_eq!(
-        lease_update(true, true, true, true, (false, true), true, None),
+        lease_update(true, true, true, Some(true), (false, true), true, None),
         LeaseUpdate::Exhausted
     );
     assert_eq!(
-        lease_update(true, true, true, true, (true, false), false, None),
+        lease_update(true, true, true, Some(true), (true, false), false, None),
         LeaseUpdate::Exhausted
     );
     assert_eq!(
-        lease_update(true, true, true, false, (false, false), true, None),
+        lease_update(true, true, true, Some(false), (false, false), true, None),
         LeaseUpdate::Lost
     );
 }

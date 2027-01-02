@@ -16,6 +16,8 @@ mod personal_services_fixture;
 #[doc(hidden)]
 pub mod access_consent;
 #[doc(hidden)]
+pub mod access_browser;
+#[doc(hidden)]
 pub mod access_gap;
 #[doc(hidden)]
 pub mod access_offer;
