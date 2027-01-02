@@ -15,3 +15,5 @@ pub mod startup_readback_rules;
 pub mod startup_ready_rules;
 pub mod workspace_claim_rules;
 pub mod workspace_renewal_rules;
+
+pub mod startup_ready_record_rules;

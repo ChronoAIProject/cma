@@ -90,4 +90,44 @@ pub open spec fn startup_ready_receipt_identity_rule(
     &&& (step is ExactClaim <==> epoch && evidence)
 }
 
+
+pub open spec fn startup_ready_publication_read_rule(
+    fields: &ReadyPublicationFields, step: ReadyPublicationRead,
+) -> bool {
+    let provenance = fields.provenance matches Some(equal) && equal;
+    let attachment = provenance && (fields.attachment matches Some(equal) && equal);
+    let cleared = attachment && !fields.pending_provenance && !fields.pending_payload
+        && !fields.pending_skills;
+    &&& (step is CompareProvenance <==> fields.provenance is None)
+    &&& (step is CompareAttachment <==> provenance && fields.attachment is None)
+    &&& (step is CompareSkills <==> cleared && fields.has_recorded_skills && fields.resolved_skills is None)
+    &&& (step is Exact <==> cleared && (!fields.has_recorded_skills || (fields.resolved_skills matches Some(equal) && equal)))
+}
+
+pub open spec fn startup_ready_worktree_read_rule(
+    parents: bool, status: cma_sandbox_domain::status::WorktreeStatus,
+    worktree: ReadyWorktreePath<'_>, expected: ReadyWorktreePath<'_>,
+    comparison: Option<bool>, step: ReadyWorktreeRead,
+) -> bool {
+    let coordinates = (worktree.path@, worktree.branch@, worktree.base_commit@)
+        == (expected.path@, expected.branch@, expected.base_commit@);
+    let same_worktree = parents && status is Ready && coordinates;
+    &&& (step is EncodeWorktree <==> same_worktree && comparison is None)
+    &&& (step is Exact <==> same_worktree && (comparison matches Some(equal) && equal))
+}
+
+
+pub open spec fn startup_ready_event_read_rule(
+    sandbox: &str, agent: &str, event: Option<ReadyEvent<'_>>,
+    compared: Option<bool>, step: ReadyEventRead,
+) -> bool {
+    let selected = event matches Some(event)
+        && event.sandbox@ == sandbox@
+        && (event.change matches Some(change)
+            && change.agent@ == agent@ && change.from is Starting && change.to is Ready);
+    &&& (step is ReadStored <==> selected && compared is None)
+    &&& (step matches ReadyEventRead::ReadStored(sequence) ==> (event matches Some(event) && sequence == event.sequence))
+    &&& (step is Exact <==> selected && (compared matches Some(equal) && equal))
+}
+
 }

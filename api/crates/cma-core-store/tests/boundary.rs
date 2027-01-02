@@ -1616,3 +1616,6 @@ mod startup_ready_rules;
 
 #[path = "boundary/delete_settlement_rules.rs"]
 mod delete_settlement_rules;
+
+#[path = "boundary/startup_ready_record.rs"]
+mod startup_ready_record;

@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -421,5 +421,5 @@
+     };
+     if event.sandbox != sandbox
+-        || change.agent != agent
++        || change.agent.is_empty()
+         || !matches!(change.from, AgentStatus::Starting)
+         || !matches!(change.to, AgentStatus::Ready)

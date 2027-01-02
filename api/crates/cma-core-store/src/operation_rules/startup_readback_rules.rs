@@ -288,3 +288,147 @@ pub fn startup_ready_receipt_identity_step(
         ReadyReceiptIdentityStep::ForeignClaim
     }
 }
+
+/// The ordered checks on the published Agent's attachment and cleared startup fields.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyPublicationFields {
+    pub provenance: Option<bool>,
+    pub attachment: Option<bool>,
+    pub pending_provenance: bool,
+    pub pending_payload: bool,
+    pub pending_skills: bool,
+    pub has_recorded_skills: bool,
+    pub resolved_skills: Option<bool>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyPublicationRead {
+    CompareProvenance,
+    CompareAttachment,
+    CompareSkills,
+    Exact,
+    Unresolved,
+}
+
+// Rule — A Ready readback requires its recorded provenance and attachment and no transient Open fields. Check resolved skills only when the receipt has that field.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_publication_read_rule(fields, step)))]
+pub fn startup_ready_publication_read(fields: &ReadyPublicationFields) -> ReadyPublicationRead {
+    match fields.provenance {
+        None => return ReadyPublicationRead::CompareProvenance,
+        Some(false) => return ReadyPublicationRead::Unresolved,
+        Some(true) => {}
+    }
+    match fields.attachment {
+        None => return ReadyPublicationRead::CompareAttachment,
+        Some(false) => return ReadyPublicationRead::Unresolved,
+        Some(true) => {}
+    }
+    if fields.pending_provenance || fields.pending_payload || fields.pending_skills {
+        return ReadyPublicationRead::Unresolved;
+    }
+    if !fields.has_recorded_skills {
+        return ReadyPublicationRead::Exact;
+    }
+    match fields.resolved_skills {
+        None => ReadyPublicationRead::CompareSkills,
+        Some(true) => ReadyPublicationRead::Exact,
+        Some(false) => ReadyPublicationRead::Unresolved,
+    }
+}
+
+/// Values from the Ready Worktree and its exact published Open receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyWorktreePath<'a> {
+    pub path: &'a str,
+    pub branch: &'a str,
+    pub base_commit: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyWorktreeRead {
+    EncodeWorktree,
+    Exact,
+    Unresolved,
+}
+
+// Rule — A replay requires the same active parents and exact Ready Worktree coordinates before comparing its encoded postimage.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_worktree_read_rule(parents, status, worktree, expected, comparison, step)))]
+pub fn startup_ready_worktree_read(
+    parents: bool,
+    status: cma_sandbox_domain::status::WorktreeStatus,
+    worktree: ReadyWorktreePath<'_>,
+    expected: ReadyWorktreePath<'_>,
+    comparison: Option<bool>,
+) -> ReadyWorktreeRead {
+    if !parents
+        || !matches!(status, cma_sandbox_domain::status::WorktreeStatus::Ready)
+        || worktree.path != expected.path
+        || worktree.branch != expected.branch
+        || worktree.base_commit != expected.base_commit
+    {
+        return ReadyWorktreeRead::Unresolved;
+    }
+    match comparison {
+        None => ReadyWorktreeRead::EncodeWorktree,
+        Some(true) => ReadyWorktreeRead::Exact,
+        Some(false) => ReadyWorktreeRead::Unresolved,
+    }
+}
+
+/// The status-change action named by the recorded Sandbox event.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyEventKind<'a> {
+    pub agent: &'a str,
+    pub from: cma_sandbox_domain::status::AgentStatus,
+    pub to: cma_sandbox_domain::status::AgentStatus,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyEvent<'a> {
+    pub sandbox: &'a str,
+    pub sequence: u64,
+    pub change: Option<ReadyEventKind<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadyEventRead {
+    ReadStored(u64),
+    Exact,
+    Unresolved,
+}
+
+// Rule — Look up the event only if the receipt names this Sandbox and the Agent's exact Starting to Ready transition. Replay requires the same stored event at that position.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_event_read_rule(sandbox, agent, event, compared, step)))]
+pub fn startup_ready_event_read(
+    sandbox: &str,
+    agent: &str,
+    event: Option<ReadyEvent<'_>>,
+    compared: Option<bool>,
+) -> ReadyEventRead {
+    use cma_sandbox_domain::status::AgentStatus;
+    let Some(event) = event else {
+        return ReadyEventRead::Unresolved;
+    };
+    let Some(change) = event.change else {
+        return ReadyEventRead::Unresolved;
+    };
+    if event.sandbox != sandbox
+        || change.agent != agent
+        || !matches!(change.from, AgentStatus::Starting)
+        || !matches!(change.to, AgentStatus::Ready)
+    {
+        return ReadyEventRead::Unresolved;
+    }
+    match compared {
+        None => ReadyEventRead::ReadStored(event.sequence),
+        Some(true) => ReadyEventRead::Exact,
+        Some(false) => ReadyEventRead::Unresolved,
+    }
+}

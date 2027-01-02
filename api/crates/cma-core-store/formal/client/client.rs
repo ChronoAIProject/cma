@@ -1164,3 +1164,5 @@ mod agent_tool_attachment_admission_client;
 mod inherited_answers_client;
 
 mod delete_settlement_rules_client;
+
+mod startup_ready_record_client;

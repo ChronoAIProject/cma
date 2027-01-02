@@ -1,0 +1,5 @@
+--- a/src/operation_rules/startup_ready_record_rules.rs
++++ b/src/operation_rules/startup_ready_record_rules.rs
+@@ -81,1 +81,1 @@
+-    exact_entries && current_head >= recorded_second
++    exact_entries && current_head > recorded_second

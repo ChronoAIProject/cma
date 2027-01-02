@@ -253,3 +253,185 @@ fn ready_receipt_identity_checks_the_original_lineage_before_payloads() {
         assert_eq!(startup_ready_receipt_identity_step(&claim, &fields), step);
     }
 }
+
+#[test]
+fn ready_publication_comparisons_keep_the_original_error_order() {
+    use ReadyPublicationRead as Step;
+    let mut evidence = ReadyPublicationFields {
+        provenance: None,
+        attachment: None,
+        pending_provenance: false,
+        pending_payload: true,
+        pending_skills: false,
+        has_recorded_skills: true,
+        resolved_skills: None,
+    };
+    assert_eq!(
+        startup_ready_publication_read(&evidence),
+        Step::CompareProvenance
+    );
+    evidence.provenance = Some(false);
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Unresolved);
+    evidence.provenance = Some(true);
+    assert_eq!(
+        startup_ready_publication_read(&evidence),
+        Step::CompareAttachment
+    );
+    evidence.attachment = Some(false);
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Unresolved);
+    evidence.attachment = Some(true);
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Unresolved);
+    evidence.pending_payload = false;
+    evidence.pending_skills = true;
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Unresolved);
+    evidence.pending_skills = false;
+    assert_eq!(
+        startup_ready_publication_read(&evidence),
+        Step::CompareSkills
+    );
+    evidence.resolved_skills = Some(false);
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Unresolved);
+    evidence.has_recorded_skills = false;
+    assert_eq!(startup_ready_publication_read(&evidence), Step::Exact);
+}
+
+#[test]
+fn ready_worktree_exact_coordinates_precede_encoding() {
+    use cma_sandbox_domain::status::WorktreeStatus;
+    use ReadyWorktreeRead as Step;
+    let expected = ReadyWorktreePath {
+        path: "path",
+        branch: "branch",
+        base_commit: "base",
+    };
+    for (parents, status, actual, comparison, step) in [
+        (
+            true,
+            WorktreeStatus::Ready,
+            expected,
+            None,
+            Step::EncodeWorktree,
+        ),
+        (
+            true,
+            WorktreeStatus::Ready,
+            expected,
+            Some(true),
+            Step::Exact,
+        ),
+        (
+            true,
+            WorktreeStatus::Ready,
+            expected,
+            Some(false),
+            Step::Unresolved,
+        ),
+        (
+            false,
+            WorktreeStatus::Ready,
+            expected,
+            None,
+            Step::Unresolved,
+        ),
+        (
+            true,
+            WorktreeStatus::Creating,
+            expected,
+            None,
+            Step::Unresolved,
+        ),
+        (
+            true,
+            WorktreeStatus::Ready,
+            ReadyWorktreePath {
+                path: "other",
+                ..expected
+            },
+            None,
+            Step::Unresolved,
+        ),
+        (
+            true,
+            WorktreeStatus::Ready,
+            ReadyWorktreePath {
+                branch: "other",
+                ..expected
+            },
+            None,
+            Step::Unresolved,
+        ),
+        (
+            true,
+            WorktreeStatus::Ready,
+            ReadyWorktreePath {
+                base_commit: "other",
+                ..expected
+            },
+            None,
+            Step::Unresolved,
+        ),
+    ] {
+        assert_eq!(
+            startup_ready_worktree_read(parents, status, actual, expected, comparison),
+            step
+        );
+    }
+}
+
+#[test]
+fn ready_event_binds_exact_agent_and_transition_before_read() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use ReadyEventRead as Step;
+    let change = ReadyEventKind {
+        agent: "agent",
+        from: AgentStatus::Starting,
+        to: AgentStatus::Ready,
+    };
+    let event = ReadyEvent {
+        sandbox: "sandbox",
+        sequence: 38,
+        change: Some(change),
+    };
+    for (sandbox, agent, observed, compared, step) in [
+        ("sandbox", "agent", None, None, Step::Unresolved),
+        ("sandbox", "agent", Some(event), None, Step::ReadStored(38)),
+        ("sandbox", "agent", Some(event), Some(true), Step::Exact),
+        (
+            "sandbox",
+            "agent",
+            Some(event),
+            Some(false),
+            Step::Unresolved,
+        ),
+        ("foreign", "agent", Some(event), None, Step::Unresolved),
+        ("sandbox", "foreign", Some(event), None, Step::Unresolved),
+        (
+            "sandbox",
+            "agent",
+            Some(ReadyEvent {
+                change: None,
+                ..event
+            }),
+            None,
+            Step::Unresolved,
+        ),
+        (
+            "sandbox",
+            "agent",
+            Some(ReadyEvent {
+                change: Some(ReadyEventKind {
+                    from: AgentStatus::Working,
+                    ..change
+                }),
+                ..event
+            }),
+            None,
+            Step::Unresolved,
+        ),
+    ] {
+        assert_eq!(
+            startup_ready_event_read(sandbox, agent, observed, compared),
+            step
+        );
+    }
+}
