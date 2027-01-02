@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -142,1 +142,1 @@
+-        return if reusable { Reuse } else { Continue };
++        return Continue;

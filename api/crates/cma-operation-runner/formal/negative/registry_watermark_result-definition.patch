@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -20,1 +20,1 @@
+-    accepted <==> generation > 0 && fence > 0 && !displaced
++    accepted ==> generation > 0 && fence > 0 && !displaced

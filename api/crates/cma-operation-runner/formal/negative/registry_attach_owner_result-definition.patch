@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -74,2 +74,2 @@
+-    &&& (step is Owned <==> live && (ready matches Some(ready) && ready))
+-    &&& (step is Stale <==> (member is Some && owner is Some && !exact)
++    &&& (step is Owned ==> live && (ready matches Some(ready) && ready))
++    &&& (((member is Some && owner is Some && !exact)
+@@ -77,1 +77,1 @@
+-        || (live && (ready matches Some(ready) && !ready)))
++        || (live && (ready matches Some(ready) && !ready))) ==> step is Stale)

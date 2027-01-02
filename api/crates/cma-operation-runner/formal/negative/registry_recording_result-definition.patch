@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/start_agent_registry_spec.rs
++++ b/src/fenced_timeout/start_agent_registry_spec.rs
+@@ -53,2 +53,2 @@
+-    &&& (action is Reuse <==> reusable && (unowned || (owned && observed.same_instance)))
+-    &&& (action is Continue <==> (unowned && observed.reuse_allowed && !reusable)
++    &&& (action is Reuse ==> reusable && (unowned || (owned && observed.same_instance)))
++    &&& (((unowned && observed.reuse_allowed && !reusable)
+@@ -57,1 +57,1 @@
+-        || (foreign && (observed.existing_current matches Some(live) && !live) && !equal))
++        || (foreign && (observed.existing_current matches Some(live) && !live) && !equal)) ==> action is Continue)

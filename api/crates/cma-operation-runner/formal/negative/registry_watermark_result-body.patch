@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_registry.rs
++++ b/src/fenced_timeout/start_agent_registry.rs
+@@ -47,1 +47,1 @@
+-                || (fence == mark.fence && mark.fenced))))
++                || (fence == mark.fence && !mark.fenced))))
