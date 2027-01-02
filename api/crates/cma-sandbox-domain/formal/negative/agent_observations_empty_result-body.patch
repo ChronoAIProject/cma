@@ -1,6 +1,6 @@
 --- a/src/agent_observations.rs
 +++ b/src/agent_observations.rs
-@@ -22,3 +22,2 @@
+@@ -22,3 +22,3 @@
          && usage.is_none()
 -        && task.is_none()
 +        && task.is_some()
