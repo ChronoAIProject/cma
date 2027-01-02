@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3829,3 +3829,3 @@
+             AttachmentReply::NotFound | AttachmentReply::StaleGeneration => {
+-                if claimed { RecoverAttachment } else { RuntimeUnavailable }
++                if !claimed { RecoverAttachment } else { RuntimeUnavailable }
+             }

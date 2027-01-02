@@ -1940,4 +1940,59 @@ pub fn check_turn_retained_record(key: &[u8], revision: u64, admission: Option<u
         && fingerprint && !changed;
     assert(exact); // checks turn_retained_record_result with turn_client::check_turn_retained_record in fenced_timeout::turn::retained_record_preserves_exact_header_and_source_lifetime
 }
+
+pub fn check_turn_execution(check: TurnExecution<'_>) {
+    use TurnExecution::*;
+    use TurnExecutionStep::*;
+    let step = turn_execution(check);
+    let checkpoint = turn_execution(Parent { checkpoint: true, claimed: true, phase: TurnParentPhase::Other, operation: None });
+    let not_active = turn_execution(Parent { checkpoint: false, claimed: true, phase: TurnParentPhase::Paused, operation: None });
+    let queued = turn_execution(Parent { checkpoint: false, claimed: false, phase: TurnParentPhase::Paused, operation: None });
+    let read = turn_execution(Parent { checkpoint: false, claimed: false, phase: TurnParentPhase::Transition, operation: None });
+    let absent = turn_execution(Parent { checkpoint: false, claimed: false, phase: TurnParentPhase::Transition, operation: Some(false) });
+    let exists = turn_execution(Parent { checkpoint: false, claimed: false, phase: TurnParentPhase::Transition, operation: Some(true) });
+    let parent = turn_execution(ParentIdentity { agent_parent: "parent", agent_owner: "owner", parent: Some(("parent", "owner")) });
+    let drift = turn_execution(ParentIdentity { agent_parent: "parent", agent_owner: "owner", parent: Some(("owner", "parent")) });
+    let reserved = turn_execution(First { delivery: Some(FirstSend::WriteConfirmed), dispatch_only: false });
+    let settled = turn_execution(First { delivery: Some(FirstSend::WriteConfirmed), dispatch_only: true });
+    let installing = turn_execution(Dispatch { installing: true, delivery: Some((LedgerDelivery::DispatchFenced, 7)) });
+    let fenced = turn_execution(Dispatch { installing: false, delivery: Some((LedgerDelivery::DispatchFenced, 7)) });
+    let recovery = turn_execution(Dispatch { installing: false, delivery: Some((LedgerDelivery::RecoveryRequired, 8)) });
+    let status = turn_execution(Active { permitted: false, turn: Some(9) });
+    let zero = turn_execution(Active { permitted: true, turn: Some(0) });
+    let active = turn_execution(Active { permitted: true, turn: Some(9) });
+    let older = turn_execution(Predecessor { expected: Some(4), observed: Some(5) });
+    let new = turn_execution(Predecessor { expected: None, observed: None });
+    let missing = turn_execution(Runtime { conversation: None, generation: None });
+    let blank = turn_execution(Runtime { conversation: Some(RuntimeConversation { id: " ", has_text: false }), generation: Some(3) });
+    let conversation = Some(RuntimeConversation { id: " retained ", has_text: true });
+    let generation = turn_execution(Runtime { conversation, generation: Some(0) });
+    let target = turn_execution(Runtime { conversation, generation: Some(3) });
+    let claimed = turn_execution(Attachment { claimed: true, reply: AttachmentReply::NotFound });
+    let stale = turn_execution(Attachment { claimed: true, reply: AttachmentReply::StaleGeneration });
+    let direct = turn_execution(Attachment { claimed: false, reply: AttachmentReply::NotFound });
+    let failed = turn_execution(Attachment { claimed: true, reply: AttachmentReply::Unavailable });
+    let message = turn_execution(Message { phase: PromptPhase::Ready, queues: false, funded: true, metadata: true, task: true });
+    let funding = turn_execution(Message { phase: PromptPhase::Paused, queues: false, funded: true, metadata: true, task: true });
+    let metadata = turn_execution(Message { phase: PromptPhase::Ready, queues: true, funded: false, metadata: true, task: false });
+    let task = turn_execution(Message { phase: PromptPhase::Paused, queues: false, funded: false, metadata: false, task: true });
+    let ordinary = turn_execution(Prompt { phase: PromptPhase::Paused, linear: false });
+    let linear = turn_execution(Prompt { phase: PromptPhase::Paused, linear: true });
+    let retry = turn_execution(BindReply { conflict: true });
+    let refuse = turn_execution(BindReply { conflict: false });
+    proof { reveal_strlit("parent"); reveal_strlit("owner"); reveal_strlit(" retained "); }
+    let ghost recover = check matches Attachment { claimed, reply }
+        && claimed && (reply is NotFound || reply is StaleGeneration);
+    let ghost exact = (step is RecoverAttachment <==> recover) && checkpoint is Checkpoint && not_active is Status && queued is Queue && read is ReadOperation
+        && absent is CorruptParent && exists is Queue && parent is ExactParent && drift is CorruptParent
+        && reserved is Reserved && settled is Ready && installing is Status && fenced == DispatchInProgress(7)
+        && recovery == DispatchRecovery(8) && status is Status && zero is NoActiveTurn && active == ActiveTurn(9)
+        && older is PreviousTurnConflict && new is Ready && missing is MissingConversation && blank is MissingConversation
+        && generation is MissingGeneration && (target matches Target(id, 3) && id@ == " retained "@)
+        && claimed is RecoverAttachment && stale is RecoverAttachment
+        && direct is RuntimeUnavailable && failed is RuntimeUnavailable
+        && message is Bind && funding is Checkpoint && metadata is MetadataUnsupported && task is MetadataUnsupported
+        && ordinary is Ready && linear is Status && retry is RetryBind && refuse is ReturnError;
+    assert(exact); // checks turn_execution_result with turn_client::check_turn_execution in fenced_timeout::turn::execution_retains_original_parent_turn_and_attachment
+}
 }

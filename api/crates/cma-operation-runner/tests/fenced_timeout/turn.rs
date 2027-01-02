@@ -2121,3 +2121,47 @@ fn retained_record_preserves_exact_header_and_source_lifetime() {
     assert!(!turn_retained_record(Receipt { order: 1, admission: Some(1), message: true, response: Some("") }));
     assert!(turn_retained_record(Receipt { order: 1, admission: Some(1), message: false, response: None }));
 }
+
+#[test]
+fn execution_retains_original_parent_turn_and_attachment() {
+    use TurnExecution::*;
+    use TurnExecutionStep::*;
+    let parent = |checkpoint, claimed, phase, operation| turn_execution(Parent { checkpoint, claimed, phase, operation });
+    assert_eq!(parent(true, true, TurnParentPhase::Other, None), Checkpoint);
+    assert_eq!(parent(false, true, TurnParentPhase::Paused, None), Status);
+    assert_eq!(parent(false, false, TurnParentPhase::Paused, None), Queue);
+    assert_eq!(parent(false, false, TurnParentPhase::Transition, None), ReadOperation);
+    assert_eq!(parent(false, false, TurnParentPhase::Transition, Some(false)), CorruptParent);
+    assert_eq!(parent(false, false, TurnParentPhase::Transition, Some(true)), Queue);
+    assert_eq!(parent(false, true, TurnParentPhase::Active, None), Ready);
+    assert_eq!(turn_execution(ParentIdentity { agent_parent: "p", agent_owner: "a", parent: Some(("p", "a")) }), ExactParent);
+    assert_eq!(turn_execution(ParentIdentity { agent_parent: "p", agent_owner: "a", parent: Some(("a", "p")) }), CorruptParent);
+    assert_eq!(turn_execution(First { delivery: Some(FirstSend::Completed), dispatch_only: false }), Ready);
+    assert_eq!(turn_execution(First { delivery: Some(FirstSend::WriteConfirmed), dispatch_only: false }), Reserved);
+    assert_eq!(turn_execution(First { delivery: Some(FirstSend::WriteConfirmed), dispatch_only: true }), Ready);
+    assert_eq!(turn_execution(First { delivery: Some(FirstSend::RecoveryRequired), dispatch_only: true }), Reserved);
+    assert_eq!(turn_execution(Dispatch { installing: true, delivery: Some((LedgerDelivery::DispatchFenced, 2)) }), Status);
+    assert_eq!(turn_execution(Dispatch { installing: false, delivery: Some((LedgerDelivery::DispatchFenced, 2)) }), DispatchInProgress(2));
+    assert_eq!(turn_execution(Dispatch { installing: false, delivery: Some((LedgerDelivery::RecoveryRequired, 3)) }), DispatchRecovery(3));
+    assert_eq!(turn_execution(Active { permitted: false, turn: Some(4) }), Status);
+    assert_eq!(turn_execution(Active { permitted: true, turn: Some(0) }), NoActiveTurn);
+    assert_eq!(turn_execution(Active { permitted: true, turn: Some(4) }), ActiveTurn(4));
+    assert_eq!(turn_execution(Predecessor { expected: None, observed: None }), Ready);
+    assert_eq!(turn_execution(Predecessor { expected: None, observed: Some(4) }), PreviousTurnConflict);
+    let conversation = Some(RuntimeConversation { id: " retained ", has_text: true });
+    assert_eq!(turn_execution(Runtime { conversation, generation: Some(3) }), Target(" retained ", 3));
+    assert_eq!(turn_execution(Runtime { conversation, generation: Some(0) }), MissingGeneration);
+    assert_eq!(turn_execution(Runtime { conversation: None, generation: Some(3) }), MissingConversation);
+    for reply in [AttachmentReply::NotFound, AttachmentReply::StaleGeneration] {
+        assert_eq!(turn_execution(Attachment { claimed: true, reply }), RecoverAttachment);
+        assert_eq!(turn_execution(Attachment { claimed: false, reply }), RuntimeUnavailable);
+    }
+    assert_eq!(turn_execution(Attachment { claimed: true, reply: AttachmentReply::Unavailable }), RuntimeUnavailable);
+    assert_eq!(turn_execution(Prompt { phase: PromptPhase::Paused, linear: false }), Ready);
+    assert_eq!(turn_execution(Prompt { phase: PromptPhase::Paused, linear: true }), Status);
+    assert_eq!(turn_execution(Message { phase: PromptPhase::Ready, queues: false, funded: true, metadata: true, task: true }), Bind);
+    assert_eq!(turn_execution(Message { phase: PromptPhase::Paused, queues: false, funded: true, metadata: true, task: true }), Checkpoint);
+    assert_eq!(turn_execution(Message { phase: PromptPhase::Ready, queues: true, funded: false, metadata: false, task: true }), MetadataUnsupported);
+    assert_eq!(turn_execution(BindReply { conflict: true }), RetryBind);
+    assert_eq!(turn_execution(BindReply { conflict: false }), ReturnError);
+}
