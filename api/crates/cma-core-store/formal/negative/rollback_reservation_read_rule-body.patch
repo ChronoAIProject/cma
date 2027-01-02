@@ -1,9 +1,7 @@
 --- a/src/operation_rules/restart_rollback_rules.rs
 +++ b/src/operation_rules/restart_rollback_rules.rs
-@@ -231,5 +231,5 @@
-         Some(false) => ReservationRead::Unconfirmed,
-         Some(true) => match lease {
+@@ -238,3 +238,3 @@
+         Some(Some(stored)) if same(stored, reservation) => match lease {
 -            None => ReservationRead::DecodeLease,
 +            None => ReservationRead::Unconfirmed,
              Some(held) => ReservationRead::Applied(held),
-         },

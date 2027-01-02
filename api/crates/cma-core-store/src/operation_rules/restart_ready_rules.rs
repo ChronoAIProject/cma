@@ -6,6 +6,9 @@ use vstd::prelude::*;
 include!("restart_ready_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const READY: &str = "ready";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadyFence {
     Current,
@@ -201,7 +204,7 @@ pub fn ready_readback<'a, T>(
     match found {
         None => ReadyReadback::Read {
             agent: witness.agent,
-            status: "ready",
+            status: READY,
             operation: witness.operation,
             finality: witness.finality,
             attachment: witness.attachment,
@@ -211,4 +214,127 @@ pub fn ready_readback<'a, T>(
         Some(true) if !history_verified => ReadyReadback::VerifyHistory,
         Some(true) => ReadyReadback::Applied,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyHierarchy<'a> {
+    pub renewed_agent: bool,
+    pub stop_requested: bool,
+    pub active_turn: bool,
+    pub worktree: u64,
+    pub source_worktree: u64,
+    pub sandbox_active: bool,
+    pub retained_runtime: bool,
+    pub workspace_ready: bool,
+    pub worktree_ready: bool,
+    pub provenance: (&'a str, u64, &'a str, &'a str),
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+    pub reopened: &'a str,
+    pub source_conversation: &'a str,
+    pub current_conversation: Option<&'a str>,
+    pub resume: Option<&'a str>,
+    pub pinned: bool,
+}
+
+// Rule — Ready requires the unchanged idle Agent and hierarchy, the retained runtime and conversation, and the exact pinned dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_ready_hierarchy_rule(row, valid)))]
+pub fn ready_hierarchy(row: ReadyHierarchy<'_>) -> bool {
+    row.renewed_agent
+        && !row.stop_requested
+        && !row.active_turn
+        && row.worktree == row.source_worktree
+        && row.sandbox_active
+        && row.retained_runtime
+        && row.workspace_ready
+        && row.worktree_ready
+        && row.provenance.0 == row.runtime.0
+        && row.provenance.1 == row.runtime.1
+        && row.provenance.2 == row.runtime.2
+        && row.provenance.3 == row.runtime.3
+        && row.reopened == row.source_conversation
+        && matches!(row.current_conversation, Some(id) if id == row.reopened)
+        && matches!(row.resume, Some(id) if id == row.source_conversation)
+        && row.pinned
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadySnapshot<T> {
+    ReadAt(T),
+    Unconfirmed,
+}
+
+// Rule — A lost Ready commit may only open its snapshot at the transaction operation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_ready_snapshot_rule(time, step)))]
+pub fn ready_snapshot<T>(time: Option<T>) -> ReadySnapshot<T> {
+    match time {
+        Some(time) => ReadySnapshot::ReadAt(time),
+        None => ReadySnapshot::Unconfirmed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyReceipt<'a> {
+    pub writer: u64,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub agent: &'a str,
+    pub effect: &'a str,
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyDispatch<'a> {
+    pub operation: &'a str,
+    pub writer: u64,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub runtime: (&'a str, u64, &'a str, &'a str),
+    pub effect: &'a str,
+    pub attachment_effect: &'a str,
+    pub attachment_sealed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadyAuthority<'a> {
+    pub restart: bool,
+    pub executing: bool,
+    pub writer: u64,
+    pub original: u64,
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub operation: &'a str,
+    pub effect: &'a str,
+}
+
+// Rule — A Ready writer needs the exact executing Restart, its acknowledged receiver and an unchanged sealed dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures restart_ready_receipt_rule(authority, receipt, dispatch, valid)))]
+pub fn ready_receipt(
+    authority: ReadyAuthority<'_>,
+    receipt: ReadyReceipt<'_>,
+    dispatch: ReadyDispatch<'_>,
+) -> bool {
+    authority.restart
+        && authority.executing
+        && authority.writer != 0
+        && receipt.writer == authority.writer
+        && receipt.agent == authority.agent
+        && receipt.effect == authority.effect
+        && receipt.original == authority.original
+        && matches!(receipt.workspace, Some(id) if id == authority.workspace)
+        && dispatch.operation == authority.operation
+        && dispatch.writer == authority.writer
+        && dispatch.original == receipt.original
+        && matches!(dispatch.workspace, Some(id) if id == authority.workspace)
+        && dispatch.runtime.0 == receipt.runtime.0
+        && dispatch.runtime.1 == receipt.runtime.1
+        && dispatch.runtime.2 == receipt.runtime.2
+        && dispatch.runtime.3 == receipt.runtime.3
+        && dispatch.effect == receipt.effect
+        && dispatch.attachment_effect == receipt.effect
+        && dispatch.attachment_sealed
 }

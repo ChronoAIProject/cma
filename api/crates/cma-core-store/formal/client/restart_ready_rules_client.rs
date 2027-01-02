@@ -52,4 +52,73 @@ pub fn check_ready_readback() {
     assert(settled is Applied);
 }
 
+pub fn check_ready_hierarchy(row: ReadyHierarchy<'_>) {
+    let ready = ready_hierarchy(row);
+    assert(ready ==> !row.stop_requested && row.pinned); // checks restart_ready_hierarchy_rule with restart_ready_rules_client::check_ready_hierarchy in restart_ready_rules::restart_ready_requires_exact_live_hierarchy
+}
+
+pub fn check_ready_snapshot() {
+    let unknown = ready_snapshot(None::<u64>);
+    assert(unknown is Unconfirmed); // checks restart_ready_snapshot_rule with restart_ready_rules_client::check_ready_snapshot in restart_ready_rules::restart_ready_readback_needs_operation_time
+    let at = ready_snapshot(Some(17u64));
+    assert(at == ReadySnapshot::ReadAt(17));
+}
+
+pub fn check_ready_receipt(authority: ReadyAuthority<'_>, receipt: ReadyReceipt<'_>, dispatch: ReadyDispatch<'_>) {
+    let applied = ready_receipt(authority, receipt, dispatch);
+    assert(applied ==> dispatch.attachment_sealed); // checks restart_ready_receipt_rule with restart_ready_rules_client::check_ready_receipt in restart_ready_rules::restart_ready_requires_its_acknowledged_sealed_dispatch
+    assert(applied ==> {
+        &&& authority.restart
+        &&& authority.executing
+        &&& authority.writer > 0
+        &&& receipt.writer == authority.writer
+        &&& receipt.original == authority.original
+        &&& receipt.agent@ == authority.agent@
+        &&& receipt.effect@ == authority.effect@
+        &&& (receipt.workspace matches Some(id) && id@ == authority.workspace@)
+        &&& dispatch.operation@ == authority.operation@
+        &&& dispatch.writer == authority.writer
+        &&& dispatch.original == receipt.original
+        &&& (dispatch.workspace matches Some(id) && id@ == authority.workspace@)
+        &&& dispatch.runtime.0@ == receipt.runtime.0@
+        &&& dispatch.runtime.1 == receipt.runtime.1
+        &&& dispatch.runtime.2@ == receipt.runtime.2@
+        &&& dispatch.runtime.3@ == receipt.runtime.3@
+        &&& dispatch.effect@ == receipt.effect@
+        &&& dispatch.attachment_effect@ == receipt.effect@
+    });
+
+    let runtime = ("sandbox", 3, "boot", "home");
+    let authority = ReadyAuthority {
+        restart: true,
+        executing: true,
+        writer: 9,
+        original: 7,
+        agent: "agent",
+        workspace: "workspace",
+        operation: "restart",
+        effect: "reopen",
+    };
+    let receipt = ReadyReceipt {
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        agent: "agent",
+        effect: "reopen",
+        runtime,
+    };
+    let dispatch = ReadyDispatch {
+        operation: "restart",
+        writer: 9,
+        original: 7,
+        workspace: Some("workspace"),
+        runtime,
+        effect: "reopen",
+        attachment_effect: "reopen",
+        attachment_sealed: true,
+    };
+    let accepted = ready_receipt(authority, receipt, dispatch);
+    assert(accepted);
+}
+
 }

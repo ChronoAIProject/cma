@@ -55,40 +55,82 @@ pub open spec fn rollback_check_rule(
     reserved: bool, acceptance: Option<Result<(), bool>>, source: Option<bool>,
     stopped: Option<bool>, step: RollbackCheck,
 ) -> bool {
-    let accepted = reserved && acceptance == Some(Ok(()));
-    let eligible = accepted && source == Some(true);
+    let accepted = reserved && (acceptance matches Some(Ok(_)));
+    let eligible = accepted && (source matches Some(answer) && answer);
     &&& (step is ReadAcceptance <==> reserved && acceptance is None)
     &&& (step is Corrupt <==> reserved && acceptance == Some(Err(true)))
     &&& (step is Conflict <==> !reserved || reserved && acceptance == Some(Err(false))
-        || accepted && source == Some(false) || eligible && stopped == Some(false))
+        || accepted && (source matches Some(answer) && !answer) || eligible && (stopped matches Some(answer) && !answer))
     &&& (step is CheckSource <==> accepted && source is None)
     &&& (step is CheckStop <==> eligible && stopped is None)
-    &&& (step is Confirmed <==> eligible && stopped == Some(true))
+    &&& (step is Confirmed <==> eligible && (stopped matches Some(answer) && answer))
 }
 
 pub open spec fn rollback_read_rule<T>(
     agent: &str, authority: i64, operation: &T, finality: &T, found: Option<bool>, step: RollbackRead<'_, T>,
 ) -> bool {
     &&& (step is Read <==> found is None)
-    &&& (step is Unconfirmed <==> found == Some(false))
-    &&& (step is Applied <==> found == Some(true))
+    &&& (step is Unconfirmed <==> (found matches Some(answer) && !answer))
+    &&& (step is Applied <==> (found matches Some(answer) && answer))
     &&& (step matches RollbackRead::Read { agent: id, fence, status, operation: settled, finality: receipt } ==>
         id@ == agent@ && fence == authority && status@ == "stopped"@
         && settled == operation && receipt == finality)
 }
 
-pub open spec fn rollback_reservation_read_rule<T, L>(
-    agent: &str, fence: i64, operation: &str, reservation: &T,
-    found: Option<bool>, lease: Option<&L>, step: ReservationRead<'_, T, L>,
+#[verifier::prophetic]
+pub open spec fn rollback_reservation_comparison<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    reservation: &'a T, observed: Option<Option<&'a T>>, same: F,
 ) -> bool {
-    &&& (step is Read <==> found is None)
-    &&& (step is Unconfirmed <==> found == Some(false))
-    &&& (step is DecodeLease <==> found == Some(true) && lease is None)
-    &&& (step is Applied <==> found == Some(true) && lease is Some)
-    &&& (step matches ReservationRead::Applied(held) ==> lease == Some(held))
-    &&& (step matches ReservationRead::Read { agent: id, fence: writer, operation: op, phase, reservation: value } ==>
-        id@ == agent@ && writer == fence && op@ == operation@ && phase@ == "fencing_rollback"@
-        && value == reservation)
+    observed matches Some(Some(stored)) ==> {
+        &&& same.requires((stored, reservation))
+        &&& !(same.ensures((stored, reservation), true) && same.ensures((stored, reservation), false))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn rollback_reservation_read_rule<'a, T, L, F: FnOnce(&'a T, &'a T) -> bool>(
+    agent: &'a str, fence: i64, operation: &'a str, reservation: &'a T,
+    observed: Option<Option<&'a T>>, same: F, lease: Option<&'a L>,
+    step: ReservationRead<'_, T, L>,
+) -> bool {
+    match observed {
+        None => step matches ReservationRead::Read {
+            agent: id, fence: writer, operation: op, phase, reservation: value,
+        } && id@ == agent@ && writer == fence && op@ == operation@
+            && phase@ == "fencing_rollback"@ && value == reservation,
+        Some(None) => step is Unconfirmed,
+        Some(Some(stored)) => (
+            exists |matched: bool| #[trigger] same.ensures((stored, reservation), matched)
+                && step == if !matched { ReservationRead::Unconfirmed } else {
+                    match lease {
+                        None => ReservationRead::DecodeLease,
+                        Some(held) => ReservationRead::Applied(held),
+                    }
+                }
+        ),
+    }
+}
+
+pub open spec fn rollback_evidence_rule(
+    expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>, valid: bool,
+) -> bool {
+    let coordinates =
+        observed.active_operation@ == expected.operation@
+        && (observed.reserved_operation matches Some(op) && op@ == expected.operation@)
+        && (observed.reserved_effect matches Some(key) && key@ == expected.effect@)
+        && observed.reserved_writer == Some(expected.signed_writer)
+        && observed.reserved_authority == Some(expected.signed_authority)
+        && observed.live == 0
+        && observed.slot@ == expected.agent@ && observed.effect@ == expected.effect@
+        && observed.original == expected.original
+        && (observed.workspace matches Some(id) && id@ == expected.workspace@)
+        && observed.runtime.sandbox@ == expected.runtime.sandbox@
+        && observed.runtime.generation == expected.runtime.generation
+        && observed.runtime.boot@ == expected.runtime.boot@
+        && observed.runtime.home@ == expected.runtime.home@
+        && observed.retained_runtime && observed.worktree == expected.worktree
+        && (observed.conversation matches Some(id) && id@ == expected.conversation@);
+    valid <==> coordinates && observed.authority > expected.writer
 }
 
 }

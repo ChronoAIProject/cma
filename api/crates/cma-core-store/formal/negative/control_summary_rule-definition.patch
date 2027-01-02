@@ -1,11 +1,13 @@
 --- a/src/operation_rules/control_publication_rules_spec.rs
 +++ b/src/operation_rules/control_publication_rules_spec.rs
-@@ -22,5 +22,5 @@
+@@ -31,7 +31,7 @@
+ 
  pub open spec fn control_summary_rule<T>(summary: Option<(&T, Option<bool>)>, step: LegacySummary<'_, T>) -> bool {
--    &&& (step is Use <==> summary matches Some((_, Some(true))))
--    &&& (step is Scan <==> !(summary matches Some((_, Some(true)))))
--    &&& (step matches LegacySummary::Use(value) ==> summary == Some((value, Some(true))))
+-    &&& (step is Use <==> (summary matches Some((_, same)) && compared_equal(same)))
+-    &&& (step is Scan <==> !(summary matches Some((_, same)) && compared_equal(same)))
+-    &&& (step matches LegacySummary::Use(value) ==> (summary matches Some((stored, same)) && stored == value && compared_equal(same)))
 +    &&& (step is Use ==> summary is Some)
-+    &&& (step is Scan ==> !(summary matches Some((_, Some(true)))))
-+    &&& (step matches LegacySummary::Use(value) ==> summary matches Some((stored, _)) && stored == value)
++    &&& (step is Scan ==> !(summary matches Some((_, same)) && compared_equal(same)))
++    &&& (step matches LegacySummary::Use(value) ==> (summary matches Some((stored, _)) && stored == value))
  }
+ 

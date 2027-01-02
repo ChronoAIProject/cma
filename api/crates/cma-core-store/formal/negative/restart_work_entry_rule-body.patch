@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -319,3 +319,3 @@
+ pub fn restart_work_entry(restarting: bool, requested_stop: bool) -> bool {
+-    restarting && !requested_stop
+-}
++    restarting
++}

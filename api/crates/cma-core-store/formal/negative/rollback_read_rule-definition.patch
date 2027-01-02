@@ -3,9 +3,9 @@
 @@ -71,6 +71,6 @@
  ) -> bool {
      &&& (step is Read <==> found is None)
--    &&& (step is Unconfirmed <==> found == Some(false))
--    &&& (step is Applied <==> found == Some(true))
-+    &&& (step is Unconfirmed ==> found == Some(false))
+-    &&& (step is Unconfirmed <==> (found matches Some(answer) && !answer))
+-    &&& (step is Applied <==> (found matches Some(answer) && answer))
++    &&& (step is Unconfirmed ==> (found matches Some(answer) && !answer))
 +    &&& (step is Applied ==> found is Some)
      &&& (step matches RollbackRead::Read { agent: id, fence, status, operation: settled, finality: receipt } ==>
          id@ == agent@ && fence == authority && status@ == "stopped"@

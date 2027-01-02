@@ -14,11 +14,11 @@ pub open spec fn restart_pin_clock_rule(deadline: i64, plan: Option<PinClock>) -
 pub open spec fn restart_pin_effect_rule<P>(
     runtime: bool, stored: Option<&P>, qualified: Option<bool>, writer: u64, plan: PinEffect<'_, P>,
 ) -> bool {
-    &&& (plan is Conflict <==> !runtime || qualified == Some(false))
+    &&& (plan is Conflict <==> !runtime || (qualified matches Some(answer) && !answer))
     &&& (plan is Create <==> runtime && qualified is None && stored is None)
     &&& (plan is Decode <==> runtime && qualified is None && stored is Some)
     &&& (plan matches PinEffect::Decode(row) ==> stored == Some(row))
-    &&& (plan is Confirm <==> runtime && qualified == Some(true))
+    &&& (plan is Confirm <==> runtime && (qualified matches Some(answer) && answer))
     &&& (plan matches PinEffect::Confirm { fence, stream } ==> fence == writer && stream is None)
 }
 
@@ -26,28 +26,28 @@ pub open spec fn restart_record_step_rule(
     running: bool, acceptance: Option<bool>, lease: Option<bool>, source: Option<bool>,
     open: bool, ledger: Option<bool>, step: RestartRecordStep,
 ) -> bool {
-    let admitted = running && acceptance == Some(true);
-    let held = admitted && lease == Some(true);
-    let qualified = held && source == Some(true);
+    let admitted = running && (acceptance matches Some(answer) && answer);
+    let held = admitted && (lease matches Some(answer) && answer);
+    let qualified = held && (source matches Some(answer) && answer);
     &&& (step is Conflict <==> !running)
     &&& (step is ReadAcceptance <==> running && acceptance is None)
     &&& (step is ReadLease <==> admitted && lease is None)
     &&& (step is CheckSource <==> held && source is None)
     &&& (step is DecodeOpen <==> qualified && !open)
     &&& (step is CheckLedger <==> qualified && open && ledger is None)
-    &&& (step is Stored <==> qualified && open && ledger == Some(true))
-    &&& (step is Corrupt <==> running && acceptance == Some(false)
-        || admitted && lease == Some(false) || held && source == Some(false)
-        || qualified && open && ledger == Some(false))
+    &&& (step is Stored <==> qualified && open && (ledger matches Some(answer) && answer))
+    &&& (step is Corrupt <==> running && (acceptance matches Some(answer) && !answer)
+        || admitted && (lease matches Some(answer) && !answer) || held && (source matches Some(answer) && !answer)
+        || qualified && open && (ledger matches Some(answer) && !answer))
 }
 
 pub open spec fn restart_predecessor_step_rule(
     revision: Option<bool>, stop: Option<bool>, consumed: Option<bool>,
     standing: Option<PredecessorStanding>, active: Option<bool>, step: PredecessorStep,
 ) -> bool {
-    let record = revision == Some(true);
-    let valid_stop = record && stop == Some(true);
-    let qualified = valid_stop && consumed == Some(true);
+    let record = (revision matches Some(answer) && answer);
+    let valid_stop = record && (stop matches Some(answer) && answer);
+    let qualified = valid_stop && (consumed matches Some(answer) && answer);
     let current = qualified && standing == Some(PredecessorStanding::Present);
     &&& (step is ReadStop <==> record && stop is None)
     &&& (step is ReadConsumedOperation <==> valid_stop && consumed is None)
@@ -55,11 +55,11 @@ pub open spec fn restart_predecessor_step_rule(
     &&& (step is ReadActive <==> current && active is None)
     &&& (step is Consistent <==> revision is None
         || qualified && standing == Some(PredecessorStanding::Consistent)
-        || current && active == Some(true))
-    &&& (step is Refused <==> revision == Some(false)
-        || record && stop == Some(false) || valid_stop && consumed == Some(false)
+        || current && (active matches Some(answer) && answer))
+    &&& (step is Refused <==> (revision matches Some(answer) && !answer)
+        || record && (stop matches Some(answer) && !answer) || valid_stop && (consumed matches Some(answer) && !answer)
         || qualified && standing == Some(PredecessorStanding::Refused)
-        || current && active == Some(false))
+        || current && (active matches Some(answer) && !answer))
 }
 
 
@@ -80,16 +80,62 @@ pub open spec fn restart_pin_identity_rule(
     valid <==> coordinates && authority && target && attachment && payload
 }
 
-pub open spec fn restart_pin_confirmation_rule<P>(
-    commit: PinCommit<'_, P>, exact: Option<bool>, step: PinConfirmation<'_, P>,
+#[verifier::prophetic]
+pub open spec fn restart_pin_comparison<'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
+    commit: PinCommit<'_, P>, expected: &'row T, observed: Option<Option<&'row T>>, same: F,
 ) -> bool {
-    &&& (step is Unchanged <==> commit is Unchanged)
-    &&& (step is Unconfirmed <==> commit is Unknown && exact == Some(false))
-    &&& (step is ReadMajority <==> commit is Unknown && exact is None)
-    &&& (step is Dispatch <==> commit is Committed || commit is Unknown && exact == Some(true))
-    &&& (step matches PinConfirmation::ReadMajority(pin) ==> commit == PinCommit::Unknown(pin))
-    &&& (step matches PinConfirmation::Dispatch(pin) ==>
-        commit == PinCommit::Committed(pin) || commit == PinCommit::Unknown(pin))
+    match (commit, observed) {
+        (PinCommit::Unknown(_), Some(Some(stored))) => same.requires((stored, expected))
+            && !(same.ensures((stored, expected), true) && same.ensures((stored, expected), false)),
+        _ => !(commit is Unknown) || observed is None || observed == Some(None),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn restart_pin_confirmation_rule<'row, P, T, F: FnOnce(&'row T, &'row T) -> bool>(
+    commit: PinCommit<'_, P>, expected: &'row T, observed: Option<Option<&'row T>>, same: F,
+    step: PinConfirmation<'_, P>,
+) -> bool {
+    match (commit, observed) {
+        (PinCommit::Unchanged, _) => step is Unchanged,
+        (PinCommit::Committed(pin), _) => step == PinConfirmation::Dispatch(pin),
+        (PinCommit::Unknown(pin), None) => step == PinConfirmation::ReadMajority(pin),
+        (PinCommit::Unknown(_), Some(None)) => step is Unconfirmed,
+        (PinCommit::Unknown(pin), Some(Some(stored))) => (
+            exists |matched: bool| #[trigger] same.ensures((stored, expected), matched)
+                && step == if matched { PinConfirmation::Dispatch(pin) } else { PinConfirmation::Unconfirmed }
+        ),
+    }
+}
+
+pub open spec fn restart_open_identity(
+    agent: &str, incarnation: u64, conversation: Option<&str>, open: RestartOpen<'_>,
+) -> bool {
+    let conversation_matches = (open.resume, conversation) matches (Some(reopened), Some(expected))
+        && reopened@ == expected@;
+    incarnation > 1 && open.incarnation == Some(incarnation) && open.slot@ == agent@
+        && open.sealed && conversation_matches
+}
+
+pub open spec fn restart_open_matches_rule(
+    agent: &str, incarnation: u64, conversation: Option<&str>, open: RestartOpen<'_>, valid: bool,
+) -> bool {
+    valid <==> restart_open_identity(agent, incarnation, conversation, open)
+}
+
+pub open spec fn restart_open_ledger_rule(
+    agent: &str, incarnation: u64, conversation: &str, open: Option<RestartOpen<'_>>,
+    debt_count: usize, debt: Option<RestartOpenDebt<'_>>, effect_recorded: bool, valid: bool,
+) -> bool {
+    let dispatched = open matches Some(request)
+        && restart_open_identity(agent, incarnation, Some(conversation), request) && debt_count == 1
+        && (debt matches Some(item) && item.open && item.operation@ == request.operation@
+            && item.digest@ == request.digest@) && !effect_recorded;
+    valid <==> open is None && debt_count == 0 || dispatched
+}
+
+pub open spec fn restart_work_entry_rule(restarting: bool, requested_stop: bool, allowed: bool) -> bool {
+    allowed <==> restarting && !requested_stop
 }
 
 }

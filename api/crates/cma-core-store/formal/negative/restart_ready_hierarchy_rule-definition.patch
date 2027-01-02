@@ -1,0 +1,8 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -83,3 +83,4 @@
+         && row.renewed_agent && !row.active_turn;
+-    valid <==> retained && !row.stop_requested
++    &&& (retained && !row.stop_requested ==> valid)
++    &&& (valid ==> retained)
+ }

@@ -1,9 +1,9 @@
 --- a/src/operation_rules/restart_pin_rules_spec.rs
 +++ b/src/operation_rules/restart_pin_rules_spec.rs
-@@ -77,5 +77,5 @@
-         && (stored.resume matches Some(id) && id@ == stored.conversation@);
+@@ -78,4 +78,5 @@
      let payload = (stored.computed_sha256 matches Some(digest) && digest@ == stored.payload_sha256@)
--        && stored.stream != Some(0);
-+        && (stored.stream != Some(0) || stored.write_fence == 12);
-     valid <==> coordinates && authority && target && attachment && payload
+         && stored.stream != Some(0);
+-    valid <==> coordinates && authority && target && attachment && payload
++    &&& (coordinates && authority && target && attachment && payload ==> valid)
++    &&& (valid ==> coordinates && authority && target && attachment && (payload || stored.stream == Some(0)))
  }

@@ -57,12 +57,48 @@ pub fn check_pin_identity() {
 }
 
 pub fn check_pin_confirmation() {
-    let unknown = pin_confirmation(PinCommit::Unknown(&1u8), None);
-    assert(unknown is ReadMajority); // checks restart_pin_confirmation_rule with restart_pin_rules_client::check_pin_confirmation in restart_pin_rules::restart_pin_requires_commit_or_exact_readback
-    let missing = pin_confirmation(PinCommit::Unknown(&1u8), Some(false));
+    let unknown = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, None, |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
+    assert(unknown == PinConfirmation::<u8>::ReadMajority(&1u8)); // checks restart_pin_confirmation_rule with restart_pin_rules_client::check_pin_confirmation in restart_pin_rules::restart_pin_requires_commit_or_exact_readback
+    let missing = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(None), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
     assert(missing is Unconfirmed);
-    let confirmed = pin_confirmation(PinCommit::Unknown(&1u8), Some(true));
+    let different = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(Some(&8u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
+    assert(different is Unconfirmed);
+    let confirmed = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), |a: &u8, b: &u8|
+        -> (same: bool) ensures same == (*a == *b) { *a == *b });
     assert(confirmed == PinConfirmation::<u8>::Dispatch(&1u8));
+
+    let unconstrained = |a: &u8, b: &u8| -> (same: bool)
+        ensures same ==> *a == *b
+    { *a == *b };
+    assert(!restart_pin_comparison(
+        PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), unconstrained,
+    ));
+}
+
+pub fn check_open_matches(agent: &str, conversation: &str) {
+    let open = RestartOpen {
+        operation: "open", incarnation: Some(2), slot: agent,
+        sealed: false, resume: Some(conversation), digest: "digest",
+    };
+    let unsealed = restart_open_matches(agent, 2, Some(conversation), open);
+    assert(!unsealed); // checks restart_open_matches_rule with restart_pin_rules_client::check_open_matches in restart_pin_rules::restart_open_resumes_only_the_exact_conversation
+}
+
+pub fn check_open_ledger(agent: &str, conversation: &str, open: RestartOpen<'_>, debt: RestartOpenDebt<'_>) {
+    let valid = restart_open_ledger(agent, 2, conversation, Some(open), 1, Some(debt), true);
+    assert(!valid); // checks restart_open_ledger_rule with restart_pin_rules_client::check_open_ledger in restart_pin_rules::restart_open_requires_exact_debt
+    let absent = restart_open_ledger(agent, 2, conversation, None, 0, None, true);
+    assert(absent);
+}
+
+pub fn check_work_entry() {
+    let stopping = restart_work_entry(true, true);
+    assert(!stopping); // checks restart_work_entry_rule with restart_pin_rules_client::check_work_entry in restart_pin_rules::restart_work_entry_refuses_pending_stop
+    let executing = restart_work_entry(true, false);
+    assert(executing);
 }
 
 }

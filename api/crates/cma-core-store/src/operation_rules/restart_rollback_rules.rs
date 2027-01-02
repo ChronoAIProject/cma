@@ -6,6 +6,11 @@ use vstd::prelude::*;
 include!("restart_rollback_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const STOPPED: &str = "stopped";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const FENCING_ROLLBACK: &str = "fencing_rollback";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RollbackGuard {
     Live,
@@ -72,7 +77,7 @@ pub fn reservation_update(initial: bool, expiry: i64, server: Option<i64>) -> Re
         expiry
     };
     ReservationUpdate::Write {
-        phase: "fencing_rollback",
+        phase: FENCING_ROLLBACK,
         until,
         extend: initial,
     }
@@ -96,7 +101,7 @@ pub struct StoppedRow<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures rollback_stopped_row_rule(revision, authority, at, row)))]
 pub fn stopped_row(revision: u64, authority: u64, at: &str) -> Option<StoppedRow<'_>> {
     Some(StoppedRow {
-        status: "stopped",
+        status: STOPPED,
         reason: "owner",
         requested: None,
         stopped_at: at,
@@ -184,7 +189,7 @@ pub fn rollback_read<'a, T>(
         None => RollbackRead::Read {
             agent,
             fence: authority,
-            status: "stopped",
+            status: STOPPED,
             operation,
             finality,
         },
@@ -208,30 +213,100 @@ pub enum ReservationRead<'a, T, L> {
     Applied(&'a L),
 }
 
-// Rule — A lost reservation reply requires the exact stored reservation and returns its decoded lease.
+// Rule — A lost reservation reply requires the exact stored reservation before decoding or returning its lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    ensures rollback_reservation_read_rule(agent, fence, operation, reservation, found, lease, step)
+    requires rollback_reservation_comparison(reservation, observed, same),
+    ensures rollback_reservation_read_rule(agent, fence, operation, reservation, observed, same, lease, step)
 ))]
-pub fn reservation_read<'a, T, L>(
+pub fn reservation_read<'a, T, L, F: FnOnce(&'a T, &'a T) -> bool>(
     agent: &'a str,
     fence: i64,
     operation: &'a str,
     reservation: &'a T,
-    found: Option<bool>,
+    observed: Option<Option<&'a T>>,
+    same: F,
     lease: Option<&'a L>,
 ) -> ReservationRead<'a, T, L> {
-    match found {
+    match observed {
         None => ReservationRead::Read {
             agent,
             fence,
             operation,
-            phase: "fencing_rollback",
+            phase: FENCING_ROLLBACK,
             reservation,
         },
-        Some(false) => ReservationRead::Unconfirmed,
-        Some(true) => match lease {
+        Some(Some(stored)) if same(stored, reservation) => match lease {
             None => ReservationRead::DecodeLease,
             Some(held) => ReservationRead::Applied(held),
         },
+        Some(_) => ReservationRead::Unconfirmed,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackRuntime<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackIdentity<'a> {
+    pub operation: &'a str,
+    pub effect: &'a str,
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub original: u64,
+    pub writer: u64,
+    pub signed_writer: i64,
+    pub signed_authority: i64,
+    pub runtime: RollbackRuntime<'a>,
+    pub worktree: u64,
+    pub conversation: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RollbackEvidence<'a> {
+    pub active_operation: &'a str,
+    pub reserved_operation: Option<&'a str>,
+    pub reserved_effect: Option<&'a str>,
+    pub reserved_writer: Option<i64>,
+    pub reserved_authority: Option<i64>,
+    pub authority: u64,
+    pub live: u32,
+    pub slot: &'a str,
+    pub effect: &'a str,
+    pub original: u64,
+    pub workspace: Option<&'a str>,
+    pub runtime: RollbackRuntime<'a>,
+    pub retained_runtime: bool,
+    pub worktree: u64,
+    pub conversation: Option<&'a str>,
+}
+
+// Rule — A rollback Stop settles only the reserved operation and higher receiver, with no live processes and the original retained lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures rollback_evidence_rule(expected, observed, valid)))]
+pub fn rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) -> bool {
+    observed.active_operation == expected.operation
+        && matches!(observed.reserved_operation, Some(op) if op == expected.operation)
+        && matches!(observed.reserved_effect, Some(key) if key == expected.effect)
+        && observed.reserved_writer == Some(expected.signed_writer)
+        && observed.reserved_authority == Some(expected.signed_authority)
+        && observed.authority > expected.writer
+        && observed.live == 0
+        && observed.slot == expected.agent
+        && observed.effect == expected.effect
+        && observed.original == expected.original
+        && matches!(observed.workspace, Some(workspace) if workspace == expected.workspace)
+        && observed.runtime.sandbox == expected.runtime.sandbox
+        && observed.runtime.generation == expected.runtime.generation
+        && observed.runtime.boot == expected.runtime.boot
+        && observed.runtime.home == expected.runtime.home
+        && observed.retained_runtime
+        && observed.worktree == expected.worktree
+        && matches!(observed.conversation, Some(id) if id == expected.conversation)
 }

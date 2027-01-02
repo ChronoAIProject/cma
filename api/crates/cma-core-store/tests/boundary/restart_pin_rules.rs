@@ -323,24 +323,137 @@ fn restart_pin_binds_all_retained_coordinates() {
 
 #[test]
 fn restart_pin_requires_commit_or_exact_readback() {
+    let same = |stored: &u8, expected: &u8| stored == expected;
+    let unneeded = |_: &u8, _: &u8| panic!("pin has no comparable postimage");
     assert_eq!(
-        pin_confirmation(PinCommit::<u8>::Unchanged, Some(true)),
+        pin_confirmation(PinCommit::<u8>::Unchanged, &7, Some(Some(&8)), unneeded),
         PinConfirmation::Unchanged
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Committed(&1), None),
+        pin_confirmation(PinCommit::Committed(&1), &7, Some(Some(&8)), unneeded),
         PinConfirmation::Dispatch(&1)
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), None),
+        pin_confirmation(PinCommit::Unknown(&1), &7, None, unneeded),
         PinConfirmation::ReadMajority(&1)
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), Some(false)),
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(None), unneeded),
         PinConfirmation::Unconfirmed
     );
     assert_eq!(
-        pin_confirmation(PinCommit::Unknown(&1), Some(true)),
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(Some(&8)), same),
+        PinConfirmation::Unconfirmed
+    );
+    assert_eq!(
+        pin_confirmation(PinCommit::Unknown(&1), &7, Some(Some(&7)), same),
         PinConfirmation::Dispatch(&1)
     );
+}
+
+#[test]
+fn restart_open_requires_exact_debt() {
+    let request = RestartOpen {
+        operation: "open",
+        incarnation: Some(2),
+        slot: "agent",
+        sealed: true,
+        resume: Some("conversation"),
+        digest: "digest",
+    };
+    let debt = RestartOpenDebt {
+        open: true,
+        operation: "open",
+        digest: "digest",
+    };
+    assert!(restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        1,
+        Some(debt),
+        false
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        1,
+        Some(debt),
+        true
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        2,
+        Some(debt),
+        false
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        Some(request),
+        0,
+        None,
+        false
+    ));
+    assert!(restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        None,
+        0,
+        None,
+        true
+    ));
+    assert!(!restart_open_ledger(
+        "agent",
+        2,
+        "conversation",
+        None,
+        1,
+        Some(debt),
+        false
+    ));
+}
+
+#[test]
+fn restart_work_entry_refuses_pending_stop() {
+    assert!(restart_work_entry(true, false));
+    assert!(!restart_work_entry(true, true));
+    assert!(!restart_work_entry(false, false));
+}
+
+#[test]
+fn restart_open_resumes_only_the_exact_conversation() {
+    let request = RestartOpen {
+        operation: "open",
+        incarnation: Some(2),
+        slot: "agent",
+        sealed: true,
+        resume: Some("conversation"),
+        digest: "digest",
+    };
+    assert!(restart_open_matches(
+        "agent",
+        2,
+        Some("conversation"),
+        request
+    ));
+    assert!(!restart_open_matches("agent", 2, Some("changed"), request));
+    assert!(!restart_open_matches("agent", 2, None, request));
+    assert!(!restart_open_matches(
+        "agent",
+        2,
+        Some("conversation"),
+        RestartOpen {
+            sealed: false,
+            ..request
+        }
+    ));
 }

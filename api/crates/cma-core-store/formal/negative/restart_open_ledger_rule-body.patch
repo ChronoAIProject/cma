@@ -1,0 +1,6 @@
+--- a/src/operation_rules/restart_pin_rules.rs
++++ b/src/operation_rules/restart_pin_rules.rs
+@@ -313,3 +313,2 @@
+             && debt.operation == open.operation && debt.digest == open.digest)
+-        && !effect_recorded
+ }
