@@ -277,7 +277,7 @@ struct Issuance {
     expires_in: Option<serde::de::IgnoredAny>,
 }
 
-// formal: core — Pass the extra decoder result separately from each non-null field of the refusal. | access_offer::refusal_answer
+// formal: blocked — Stop if serde_json::from_slice::<Refusal> fails, then decode Issuance separately. | serde_json | Pass the second decoder's success and each non-null field to access_offer::refusal_answer. | auth::person_access::tests::offer_tests::repeated_issuance_fields_preserve_the_consent_question_and_link
 pub(in crate::auth) fn read_refusal(status: u16, bytes: &[u8], link: bool) -> Option<FetchAnswer> {
     let body: Refusal = serde_json::from_slice(bytes).ok()?;
     let issuance = serde_json::from_slice::<Issuance>(bytes).ok();
