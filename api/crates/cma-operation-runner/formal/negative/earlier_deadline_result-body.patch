@@ -1,0 +1,13 @@
+--- a/src/receiver_claim_rules.rs
++++ b/src/receiver_claim_rules.rs
+@@ -475,9 +475,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures earlier_deadline_result(until, limit, excess_ns, result)))]
+ pub fn earlier_deadline<T>(until: T, limit: T, excess_ns: u128) -> T {
+-    if excess_ns > 0 {
+-        limit
+-    } else {
+-        until
+-    }
++    until
+ }
+ 

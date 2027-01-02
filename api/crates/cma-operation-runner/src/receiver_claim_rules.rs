@@ -470,3 +470,19 @@ pub fn later_deadline<T>(previous: T, renewed: T, extension_ns: u128) -> T {
         previous
     }
 }
+
+/// Rule — A receiver is used only until its limit. The earlier of both times ends the grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures earlier_deadline_result(until, limit, excess_ns, result)))]
+pub fn earlier_deadline<T>(until: T, limit: T, excess_ns: u128) -> T {
+    if excess_ns > 0 {
+        limit
+    } else {
+        until
+    }
+}
+
+/// Rule — A Create that was not dispatched has no receiver to lend.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures created_receiver_lent_result(undispatched, result)))]
+pub fn created_receiver_lent(undispatched: bool) -> bool {
+    !undispatched
+}

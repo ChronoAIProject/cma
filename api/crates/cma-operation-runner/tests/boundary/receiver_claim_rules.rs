@@ -307,3 +307,15 @@ fn a_held_reply_waits_for_the_proved_renewal() {
     assert_eq!(later_deadline(3, 5, 1), 5);
     assert_eq!(later_deadline(5, 3, 0), 5);
 }
+
+#[test]
+fn a_grant_ends_at_its_earlier_limit() {
+    assert_eq!(earlier_deadline(7, 4, 3), 4);
+    assert_eq!(earlier_deadline(4, 7, 0), 4);
+}
+
+#[test]
+fn only_a_dispatched_create_lends_its_receiver() {
+    assert!(created_receiver_lent(false));
+    assert!(!created_receiver_lent(true));
+}

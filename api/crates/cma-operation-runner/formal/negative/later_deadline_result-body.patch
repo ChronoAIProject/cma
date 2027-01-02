@@ -1,6 +1,6 @@
 --- a/src/receiver_claim_rules.rs
 +++ b/src/receiver_claim_rules.rs
-@@ -465,8 +465,4 @@
+@@ -465,9 +465,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures later_deadline_result(previous, renewed, extension_ns, result)))]
  pub fn later_deadline<T>(previous: T, renewed: T, extension_ns: u128) -> T {
 -    if extension_ns > 0 {
@@ -10,3 +10,4 @@
 -    }
 +    renewed
  }
+ 
