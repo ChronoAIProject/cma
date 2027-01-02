@@ -29,7 +29,7 @@ fn lease() -> ActiveOpLease {
 fn only_the_exact_incumbent_renews_a_live_start() {
     use CustodyRequest::{Read, Recover, Renew};
     let held = lease();
-    let ask = |request, now| startup_custody(&held, Some(&held), request, now);
+    let ask = |request: CustodyRequest<'_>, now| startup_custody(&held, Some(&held), request, now);
     assert_eq!(ask(Read, 199), StartupCustody::Held);
     assert_eq!(
         ask(Renew(&held), 199),
