@@ -66,8 +66,7 @@ pub(super) fn describe(document: &mut OpenApi) {
                 inline.as_ref().is_some_and(|r| r.description.ends_with('.')),
                 inline.as_ref().is_some_and(|r| r.content.contains_key(media)),
             );
-            if let ResponseEdit::Extend { separator, services, insert_schema } = edit {
-                let response = inline.expect("inline response");
+            if let (ResponseEdit::Extend { separator, services, insert_schema }, Some(response)) = (edit, inline) {
                 response.description.push_str(match separator {
                     Separator::None => "",
                     Separator::Space => " ",

@@ -81,11 +81,10 @@ pub(in crate::store) fn guidance(
             pairs: query().count(),
         },
     );
-    match action {
-        LinkAction::Discard => None,
-        LinkAction::NamesOnly => Some((services, None)),
-        LinkAction::Use => Some((services, raw.map(str::to_owned))),
-        _ => unreachable!("stored consent guidance"),
+    match (action, raw) {
+        (LinkAction::NamesOnly, _) => Some((services, None)),
+        (LinkAction::Use, Some(url)) => Some((services, Some(url.to_owned()))),
+        _ => None,
     }
 }
 

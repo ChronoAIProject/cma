@@ -115,14 +115,46 @@ impl SandboxProfileStore for Profiles {
 fn reader(f: &Fixture) -> Reader<InMemorySandboxStore> {
     Reader {
         auth: f.auth.clone(),
-        issuer: f.issuer.clone(),
+        issuer: Some(f.issuer.clone()),
         profiles: Arc::new(Profiles(f.calls.clone())),
         model: Arc::new(InMemorySandboxStore::default()),
         defaults: content("tools"),
         baseline: vec![],
         public_choice: false,
-        inline: |_, _, _, _, pin| Some(vec![ServiceId::new(if pin { "repo" } else { "model" })]),
+        inline: |_, _, _, _, pin| Ok(vec![ServiceId::new(if pin { "repo" } else { "model" })]),
     }
+}
+
+#[tokio::test]
+async fn unavailable_review_stops_before_the_issuer() {
+    use layer1_public::rest::AgentLifecycleProvisioningError;
+    let f = Fixture::new(vec![]).await;
+    let owner = request().subject;
+    f.auth
+        .publish_access(&request(), None, f.fetch().await)
+        .await
+        .unwrap();
+    let mut reader = reader(&f);
+    let create: AgentLifecycleCreateRequest =
+        serde_json::from_value(json!({"name":"Agent"})).unwrap();
+    reader.inline = |_, _, _, _, _| Err(AgentLifecycleProvisioningError::Invalid(String::new()));
+    assert!(reader
+        .refusal(&owner, Target::Create(&create))
+        .await
+        .is_none());
+    reader.inline = |_, _, _, _, _| Err(AgentLifecycleProvisioningError::Unavailable);
+    let response = reader
+        .refusal(&owner, Target::Create(&create))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    reader.issuer = None;
+    let response = reader
+        .refusal(&owner, Target::Sandbox("published", 1))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(f.calls.lock().unwrap().review_order.is_empty());
 }
 
 #[tokio::test]

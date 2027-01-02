@@ -4,7 +4,9 @@ use axum::{Extension, Router};
 use cma_auth::consent_targets::{
     inline_scope, target_action, InlineStep, ScopeChange, TargetAction, TargetPoint,
 };
-use layer1_public::rest::{personal_services::ServiceReview, AgentLifecycleCreateRequest};
+use layer1_public::rest::{
+    personal_services::ServiceReview, AgentLifecycleCreateRequest, AgentLifecycleProvisioningError,
+};
 use layer2_core::{profiles::SandboxProfileContent, ServiceId};
 use std::sync::Arc;
 
@@ -29,12 +31,16 @@ pub(super) fn routes(
         preflight: config.features.github_repository_preflight,
         snapshots: config.public_repository_snapshot_enabled,
     });
-    let TargetAction::Install { public_choice } = action else {
-        return routes;
+    let (issuer, public_choice) = match (action, authority) {
+        (TargetAction::Skip, None) => return routes,
+        (TargetAction::Install { public_choice }, Some(authority)) => {
+            (Some(authority.issuer.clone()), public_choice)
+        }
+        _ => (None, false),
     };
     let review: Arc<dyn ServiceReview> = Arc::new(Reader {
         auth: auth.clone(),
-        issuer: authority.as_ref().expect("review authority").issuer.clone(),
+        issuer,
         profiles: stores.sandbox_profiles.clone(),
         model: stores.sandbox_model.clone(),
         defaults,
@@ -52,7 +58,7 @@ fn inline(
     baseline: &[ServiceId],
     public_choice: bool,
     pin: bool,
-) -> Option<Vec<ServiceId>> {
+) -> Result<Vec<ServiceId>, AgentLifecycleProvisioningError> {
     use crate::store::LifecycleBehavior;
     let repository = request.repository.as_ref();
     let connection = repository.and_then(|repo| repo.connection_id.as_ref());
@@ -65,20 +71,27 @@ fn inline(
     let behavior = match choice {
         ScopeChange::Public => LifecycleBehavior::PublicRepository,
         ScopeChange::Prompt => LifecycleBehavior::PromptRepository,
-        _ => unreachable!("repository choice"),
+        _ => return Err(AgentLifecycleProvisioningError::Unavailable),
     };
-    profile.service_scopes =
-        crate::agent_lifecycle::inline_service_scopes(request, behavior).ok()?;
+    profile.service_scopes = crate::agent_lifecycle::inline_service_scopes(request, behavior)?;
     let mut services = profile.credential_services(baseline);
     let names: Vec<_> = services.iter().map(|id| id.as_str()).collect();
-    if let ScopeChange::Pin { index } = inline_scope(InlineStep::Credentials {
+    let change = inline_scope(InlineStep::Credentials {
         services: &names,
         pin,
         connection: connection.is_some(),
-    }) {
-        services[index] = ServiceId::new(connection.expect("selected connection").clone());
+    });
+    match (change, connection) {
+        (ScopeChange::Keep, _) => {}
+        (ScopeChange::Pin { index }, Some(connection)) => {
+            let service = services
+                .get_mut(index)
+                .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+            *service = ServiceId::new(connection.clone());
+        }
+        _ => return Err(AgentLifecycleProvisioningError::Unavailable),
     }
-    Some(services)
+    Ok(services)
 }
 
 #[cfg(test)]

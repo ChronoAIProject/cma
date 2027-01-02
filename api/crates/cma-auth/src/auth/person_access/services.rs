@@ -174,20 +174,22 @@ impl AuthState {
             AuthMode::Provider { client_id, .. } => Some(client_id),
             _ => None,
         };
-        if review_services(ReviewPoint::Start {
+        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
+        let step = review_services(ReviewPoint::Start {
             offered: self.key_access_offered(),
             provider: app.is_some(),
-        }) == Skip
-        {
-            return Ok(None);
-        }
+        });
+        let client = match (step, app) {
+            (Skip, _) => return Ok(None),
+            (ReadOwner, Some(client)) => client,
+            _ => return Err(unavailable()),
+        };
 
-        let unavailable = || KeyIssuerError::Unavailable("owner access changed".into());
         let row = self.store.subject(owner).await.ok().flatten();
         let live = row
             .as_ref()
             .and_then(|row| row.usable_tokens(SystemTime::now()));
-        match review_services(ReviewPoint::Owner {
+        let step = review_services(ReviewPoint::Owner {
             present: row.is_some(),
             same: row.as_ref().is_some_and(|r| r.subject == *owner),
             valid: row.as_ref().is_some_and(|r| r.validate().is_ok()),
@@ -195,17 +197,16 @@ impl AuthState {
             empty: required.is_empty(),
             live: live.is_some(),
             selected: selected.map(|token| live.is_some_and(|t| t.access_token == *token)),
-        }) {
-            Unavailable => return Err(unavailable()),
-            Skip => return Ok(None),
-            ReadConnections => {}
-            _ => unreachable!("owner observation"),
-        }
+        });
+        let token = match (step, live) {
+            (Skip, _) => return Ok(None),
+            (ReadConnections, Some(tokens)) => &tokens.access_token,
+            _ => return Err(unavailable()),
+        };
 
         let key = selected.is_some();
-        let token = &live.expect("review requires a live token").access_token;
         let read = issuer.consent_connections(token.expose(), required).await;
-        match review_services(ReviewPoint::Connections {
+        let step = review_services(ReviewPoint::Connections {
             key,
             read: match &read {
                 Ok(_) => ServiceRead::Granted,
@@ -213,46 +214,43 @@ impl AuthState {
                 Err(KeyIssuerError::ServiceNotGranted(_)) => ServiceRead::Unlisted,
                 Err(_) => ServiceRead::Failure,
             },
-        }) {
-            Skip => return Ok(None),
-            Propagate => return Err(read.unwrap_err()),
-            Unavailable => return Err(unavailable()),
-            Compare => {}
-            _ => unreachable!("connection observation"),
-        }
+        });
+        let (connections, mut row) = match (step, read, row) {
+            (Skip, Err(_), _) => return Ok(None),
+            (Propagate, Err(error), _) => return Err(error),
+            (Compare, Ok(connections), Some(row)) => (connections, row),
+            _ => return Err(unavailable()),
+        };
 
-        let connections = read.expect("comparison requires a listing");
-        let mut row = row.expect("comparison requires an owner");
         let mut renewed = false;
         loop {
             let names = missing(&row, &connections);
-            match review_services(ReviewPoint::Scope {
+            let step = review_services(ReviewPoint::Scope {
                 key,
                 renewed,
                 missing: names.as_ref().map(|set| !set.is_empty()),
-            }) {
-                Skip => return Ok(None),
-                Unavailable => return Err(unavailable()),
-                Name => {
-                    let names = names.expect("readable scope");
-                    let url = link(&self.nyxid_public_url, app.expect("provider mode"), &names);
+            });
+            match (step, names) {
+                (Skip, Some(_)) => return Ok(None),
+                (Name, Some(names)) => {
+                    let url = link(&self.nyxid_public_url, client, &names);
                     return Ok(Some((names, url)));
                 }
-                Renew => {}
-                _ => unreachable!("scope observation"),
+                (Renew, _) => {}
+                _ => return Err(unavailable()),
             }
             let incarnation = row.incarnation.clone();
             let result = refresh::refresh(self, &mut row, true).await;
-            match review_services(ReviewPoint::Renewed {
+            let step = review_services(ReviewPoint::Renewed {
                 offered: self.key_access_offered(),
                 success: result.is_ok(),
                 same: row.incarnation == incarnation,
                 handle: row.renewal() == Renewal::Handle,
-            }) {
-                Skip => return Ok(None),
-                Unavailable => return Err(unavailable()),
-                Compare => renewed = true,
-                _ => unreachable!("renewal observation"),
+            });
+            match (step, result) {
+                (Skip, _) => return Ok(None),
+                (Compare, Ok(())) => renewed = true,
+                _ => return Err(unavailable()),
             }
         }
     }

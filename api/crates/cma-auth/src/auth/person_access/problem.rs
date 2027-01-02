@@ -8,6 +8,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 use crate::{
+    auth::middleware,
     consent_guidance::{consent_instructions, Guidance, Instruction},
     person_access::{AfterFetch, Operation},
 };
@@ -35,7 +36,7 @@ pub(super) fn consent(
                 Create => "This key cannot start the access by itself. Ask the person to create the Agent themselves: make this call with their own NyxID sign-in, for example with `nyxid proxy request`, or press \"Create\" in a NyxID workspace. That creates the Agent, so do not repeat this call with the key. After that this key works for your next calls.",
                 AgreeAndSend => "This key cannot start the access by itself. Ask the person: 1. Open the link in `consent_url` and agree in NyxID. 2. Send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
                 Send => "This key cannot start the access by itself. Ask the person to send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
-                _ => unreachable!("personal instructions"),
+                _ => return middleware::identity_failure(),
             },
             match instructions.action {
                 AgreeAndCreate | AgreeAndSend => vec!["agree_in_nyxid", "person_makes_this_call"],
@@ -52,7 +53,7 @@ pub(super) fn consent(
             },
             vec!["agree_in_nyxid", "repeat_this_call"],
         ),
-        _ => unreachable!("initial consent instructions"),
+        _ => return middleware::identity_failure(),
     };
     let mut body = json!({
         "type": format!("https://spec.chrono-ai.fun/cma/1.0/problems/{}", code.replace('_', "-")),
@@ -81,7 +82,7 @@ pub(super) fn services(slugs: &BTreeSet<String>, link: Option<String>) -> Respon
     {
         Instruction::TickLink => "Open the link, tick them",
         Instruction::TickManually => "Tick them in NyxID",
-        _ => unreachable!("restricted grant instructions"),
+        _ => return middleware::identity_failure(),
     };
     let body = json!({
         "type":"https://spec.chrono-ai.fun/cma/1.0/problems/service-not-allowed",

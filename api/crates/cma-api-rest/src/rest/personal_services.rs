@@ -2,7 +2,11 @@
 use super::consent_routes::{
     review_route, submission_route, ReviewInput, ReviewRoute, ServiceRequest, Submission,
 };
-use axum::{extract::FromRequestParts, http::request::Parts, response::Response};
+use axum::{
+    extract::FromRequestParts,
+    http::request::Parts,
+    response::{IntoResponse, Response},
+};
 use layer2_core::{AgentId, SubjectId};
 use std::{convert::Infallible, sync::Arc};
 
@@ -59,14 +63,13 @@ impl Review {
             reader: self.1.is_some(),
             target: kind,
         });
-        if action == ReviewRoute::Skip {
-            return None;
+        match (action, self.0, self.1) {
+            (ReviewRoute::Skip, _, _) => None,
+            (ReviewRoute::Consult, Some(owner), Some(reader)) => {
+                reader.refusal(&owner.0, target).await
+            }
+            _ => Some(super::AgentLifecycleProvisioningError::Unavailable.into_response()),
         }
-        let owner = self.0.expect("review owner");
-        self.1
-            .expect("review reader")
-            .refusal(&owner.0, target)
-            .await
     }
 }
 
@@ -84,7 +87,7 @@ pub async fn requested(
     }) {
         ReviewRoute::Defaults => defaults.map(|services| services.0),
         ReviewRoute::Selected => services,
-        _ => unreachable!("selected services"),
+        _ => None,
     }
 }
 
@@ -108,14 +111,14 @@ async fn selected(
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
     let submission = submission_route(reader.is_some(), route);
-    if submission == Submission::Unavailable {
-        return None;
-    }
-    let reader = reader.expect("the submission has a reader");
-    if submission == Submission::Agent {
-        let Path(id) = request.extract_parts::<Path<String>>().await.ok()?;
-        return reader.slugs(owner, Target::Message(&AgentId(id))).await;
-    }
+    let reader = match (submission, reader) {
+        (Submission::Unavailable, _) | (_, None) => return None,
+        (Submission::Agent, Some(reader)) => {
+            let Path(id) = request.extract_parts::<Path<String>>().await.ok()?;
+            return reader.slugs(owner, Target::Message(&AgentId(id))).await;
+        }
+        (_, Some(reader)) => reader,
+    };
     let (parts, body) = std::mem::take(request).with_limited_body().into_parts();
     *request = axum::extract::Request::from_parts(parts, Body::empty());
     let bytes = Bytes::from_request(axum::extract::Request::new(body), &())
@@ -144,9 +147,6 @@ async fn selected(
                 .slugs(owner, Target::Message(&AgentId(id.to_owned())))
                 .await
         }
-        Submission::Unknown => None,
-        Submission::Agent | Submission::Unavailable => {
-            unreachable!("submission without a body read")
-        }
+        Submission::Unknown | Submission::Agent | Submission::Unavailable => None,
     }
 }
