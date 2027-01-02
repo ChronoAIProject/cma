@@ -4,7 +4,8 @@ use cma_operation_runner::fenced_timeout::turn_claim_rules::{
     turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
 };
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_memory_scan, turn_renewal, turn_selection, MemoryScan, Renewal, SelectedCommand,
+    turn_memory_scan, turn_memory_work, turn_renewal, turn_selection, MemoryScan, MemoryWork,
+    MemoryWorkStep, Renewal, SelectedCommand,
 };
 
 use crate::sandbox::agent_io::{
@@ -121,7 +122,11 @@ pub(super) fn reconcile(
         .cloned()
         .ok_or(CommandLedgerError::NotFound)?;
     command.validate()?;
-    if command.work.dispatch.is_none() || command.status.is_terminal() {
+    let observed = MemoryWork::Readback {
+        dispatched: command.work.dispatch.is_some(),
+        terminal: command.status.is_terminal(),
+    };
+    if turn_memory_work(observed) == MemoryWorkStep::Return {
         return Ok(command);
     }
     let agent_id = command.receipt.envelope.agent_id.clone();
@@ -138,9 +143,13 @@ pub(super) fn reconcile(
     for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
         evidence.observe(entry)?;
     }
-    let retry_current = evidence.has_source_deferred()
+    let retry = MemoryWork::RetryAuthority {
+        deferred: evidence.has_source_deferred(),
+    };
+    let retry_current = turn_memory_work(retry) == MemoryWorkStep::VerifyRetry
         && super::bindings::continuation_retry_authority(state, &command.receipt.envelope);
-    if evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)? {
+    let changed = evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)?;
+    if turn_memory_work(MemoryWork::Evidence { changed }) == MemoryWorkStep::Publish {
         state.agent_commands.insert(id.clone(), command.clone());
         state.agent_command_orders.insert(agent_id, lane);
     }
@@ -193,7 +202,10 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .get(id)
             .cloned()
             .ok_or(CommandLedgerError::NotFound)?;
-        if super::startup_commands::pending_startup(&state, &command) {
+        let pending = MemoryWork::Refuse {
+            startup: super::startup_commands::pending_startup(&state, &command),
+        };
+        if turn_memory_work(pending) == MemoryWorkStep::Stale {
             return Err(CommandLedgerError::StaleClaim);
         }
         command.reject_unclaimed(expected_revision, code, now)?;
@@ -302,12 +314,15 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         now: String,
     ) -> Result<(), CommandLedgerError> {
         change(self, claim, &now, |command, lane| {
+            let release = MemoryWork::Release {
+                revision: command.revision,
+            };
+            let MemoryWorkStep::Release(revision) = turn_memory_work(release) else {
+                return Err(CommandLedgerError::Corrupt);
+            };
             command.work.lease = None;
             lane.lease = None;
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?;
+            command.revision = revision;
             Ok(())
         })
         .map(|_| ())
@@ -349,7 +364,10 @@ fn change(
         .ok_or(CommandLedgerError::StaleClaim)?;
     lane.require_claim(claim, now)?;
     command.require_claim(claim, now)?;
-    if lane.lease != command.work.lease {
+    let mutation = MemoryWork::Mutation {
+        same_lease: lane.lease == command.work.lease,
+    };
+    if turn_memory_work(mutation) != MemoryWorkStep::Update {
         return Err(CommandLedgerError::Corrupt);
     }
     update(&mut command, &mut lane)?;
@@ -370,16 +388,18 @@ fn claim_next(
 ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
     request.validate()?;
     let mut state = store.lock();
-    let Some(mut lane) = state.agent_command_orders.get(&request.agent_id).cloned() else {
-        return Ok(None);
+    let lane = state.agent_command_orders.get(&request.agent_id).cloned();
+    let availability = MemoryWork::Lane {
+        live: lane.as_ref().map(|lane| {
+            lane.lease.as_ref().is_some_and(|lease| lease.live_at(&request.now))
+        }),
     };
-    if lane
-        .lease
-        .as_ref()
-        .is_some_and(|lease| lease.live_at(&request.now))
-    {
+    if turn_memory_work(availability) == MemoryWorkStep::Skip {
         return Ok(None);
     }
+    let Some(mut lane) = lane else {
+        return Ok(None);
+    };
     let agent = state.agents.get(&request.agent_id);
     let mut waiting: Vec<_> = state
         .agent_commands
