@@ -159,6 +159,21 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(policy.PolicyRefusal, "differs from the pinned review"):
                 self.check()
 
+    def test_only_the_exact_incumbent_catalogs_use_the_prior_scanner_header(self):
+        bundle = policy.MANIFEST_SHA256
+        for component, (catalog, review) in policy.INCUMBENT_PACKAGE_CATALOG_REVIEWS.items():
+            with self.subTest(component=component):
+                previous = policy.INCUMBENT_PACKAGE_CATALOG_BUNDLE
+                self.assertEqual(policy.package_catalog_bundle(component, catalog, review, bundle), previous)
+                for other_component, other_catalog, other_review in (
+                    ("web", catalog, review),
+                    (component, "a" * 64, review),
+                    (component, catalog, "b" * 64),
+                ):
+                    self.assertEqual(
+                        policy.package_catalog_bundle(other_component, other_catalog, other_review, bundle), bundle)
+                self.assertEqual(policy.package_catalog_bundle(component, catalog, review, "c" * 64), "c" * 64)
+
     def test_runtime_package_proofs_match_reserved_build_inputs(self):
         root = Path(__file__).resolve().parents[2]
         checked = set()

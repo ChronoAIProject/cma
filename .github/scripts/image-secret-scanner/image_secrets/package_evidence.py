@@ -13,6 +13,7 @@ from .gate import (
     DISTRIBUTION_RULE,
     KEY_MARKER_VIEW_ADVISORY,
     SELF_TEST_RULES,
+    SIGNED_KEY_RANGE_ADVISORY,
     valid_digest,
 )
 
@@ -33,7 +34,7 @@ OMARCHY_PORTABLE_SCHEMA = "cma-staging-omarchy-package-evidence-v2"
 PORTABLE_SCOPES = {PORTABLE_SCHEMA: "runtime", OMARCHY_PORTABLE_SCHEMA: "runtime-omarchy"}
 PORTABLE_ENTRY_FIELDS = ENTRY_FIELDS - {"layer", "diff_id", "entry"} | {"occurrences", "ownership"}
 # The nested reader verifies only these proofs, for a member or for its container.
-NESTED_PROOFS = frozenset({"reviewed_literals", "nested_certificate"})
+NESTED_PROOFS = frozenset({"reviewed_literals", "nested_certificate", "signed_key_range"})
 CONTAINER_FIELDS = ("package_sha256", "package_member", "ownership", "occurrences")
 # Views the default runtime uses for its pinned producers; Omarchy copies the same producers.
 PRODUCER_VIEWS = frozenset({"derived_payload", "reviewed_literals", "digest_frames", "npm_help_template",
@@ -139,6 +140,7 @@ class PackageEvidence:
             pooled_literals,
             portable_ownership,
             reviewed_literals,
+            signed_key_range,
         )
 
         require(len(data) <= MAX_EVIDENCE_BYTES and valid_digest(manifest_sha256)
@@ -173,10 +175,11 @@ class PackageEvidence:
             require(isinstance(row, dict))
             shape = row.keys() - {"derived_payload", "reviewed_literals", "key_marker_view", "native_json_key_view",
                                   "elf_nul_key_view", "npm_help_template", "nyxid_format_labels", "certificate_blocks",
-                                  "pooled_literals"}
+                                  "pooled_literals", signed_key_range.FIELD}
             require(shape in (entry_fields, entry_fields | {"self_test"}, entry_fields | {"digest_frames"},
                               entry_fields | {"nested_certificate"}, entry_fields | {"distribution_config"},
                               entry_fields | {"debian_control"}, entry_fields | {"distribution_config", "self_test"}))
+            require(signed_key_range.FIELD not in row or shape == entry_fields)
             origin = row.get("derived_payload")
             # Native generated proofs are limited to the MIME index and its signed sources.
             mime_index = isinstance(origin, dict) and origin.get("kind") == "mime-index"
@@ -294,6 +297,8 @@ class PackageEvidence:
                 validated = elf_nul_key_view.validate(row, package, portable=native_arch)
                 require(not key_views.keys() & validated.keys())
                 key_views.update(validated)
+            signed_ranges = (signed_key_range.validate(row, package, portable=native_arch)
+                             if signed_key_range.FIELD in row else set())
             if "nested_certificate" in row:
                 entries[key] = (row, validate_nested_certificate(row, package, portable=portable))
                 continue
@@ -321,6 +326,12 @@ class PackageEvidence:
                     reviewed_literals.acceptable_match(match, literals)
                 elif match["explanation"] == KEY_MARKER_VIEW_ADVISORY:
                     key_marker_view.acceptable_match(match, key_views)
+                elif match["explanation"] == SIGNED_KEY_RANGE_ADVISORY:
+                    require(match["rule"] == signed_key_range.RULE and match["line"] is None
+                            and match["candidate_sha256"] in signed_ranges)
+                    claim = next(item for item in row[signed_key_range.FIELD]
+                                 if item["candidate_sha256"] == match["candidate_sha256"])
+                    require(match["proof_sha256"] == signed_key_range.proof_digest(claim))
                 elif match["rule"] == DISTRIBUTION_RULE:
                     distribution_config.acceptable_match(match, distribution)
                 elif public_frames:
@@ -348,6 +359,8 @@ class PackageEvidence:
                 require(verified.get((rule, None, None), {}).get("explanation") == reviewed_literals.classification(rule))
             require(key_views.keys() == {match["candidate_sha256"] for match in verified.values()
                                          if match["explanation"] == KEY_MARKER_VIEW_ADVISORY})
+            require(signed_ranges == {match["candidate_sha256"] for match in verified.values()
+                                      if match["explanation"] == SIGNED_KEY_RANGE_ADVISORY})
             entries[key] = (dict(row, path=path), verified)
         # A container with reviewed members has only proofs the nested reader rechecks.
         nested_containers = {key[:3] for key in entries if portable and key[3] is not None}

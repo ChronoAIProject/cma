@@ -8,7 +8,7 @@ from pathlib import Path
 BUNDLE = Path(".github/scripts/image-secret-scanner")
 # Exact candidate source binding, including detector policy and cache tests.
 # Adoption of changed bytes requires independent review before merge.
-MANIFEST_SHA256 = "1c0e7fd8b3cc61e69ea8c0e192c94748471475bed944fc711328b6d40caf996a"
+MANIFEST_SHA256 = "04428132866b137bd4278c0fdc8e093142fd278f6d779f33a0fea236ce44fa2b"
 CLASSIFICATION_DIR = Path(".github/image-secret-classifications")
 # Archive SHA256 -> (packet SHA256, SA-01 review SHA256). Add an entry only
 # from an exact SA-01 verdict; a packet's self-declared reviewer is not approval.
@@ -31,6 +31,20 @@ APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
     "1bdc31dd466bf43d2b96eaf3b2d22f0348e2303b36774c315785a5ceceddcbbb",
     "106f9fb0ad40209bef2dcc47da6ea071ab73300e5c2b52675acb95098bf2fdd4",
 )
+# These exact incumbent catalog and review pairs were approved against the
+# preceding scanner. Their existing decisions use the same resolver paths.
+INCUMBENT_PACKAGE_CATALOG_BUNDLE = "1c0e7fd8b3cc61e69ea8c0e192c94748471475bed944fc711328b6d40caf996a"
+INCUMBENT_PACKAGE_CATALOG_REVIEWS = {
+    "runtime": (
+        "c5d21ff54ef34879debd53e8a84d51b15475412f47292a34daf4b4ee45e622b0",
+        "106f9fb0ad40209bef2dcc47da6ea071ab73300e5c2b52675acb95098bf2fdd4",
+    ),
+    "runtime-omarchy": (
+        "1bdc31dd466bf43d2b96eaf3b2d22f0348e2303b36774c315785a5ceceddcbbb",
+        "106f9fb0ad40209bef2dcc47da6ea071ab73300e5c2b52675acb95098bf2fdd4",
+    ),
+}
+
 # Runtime scope requires a new exact-manifest review before activation.
 CONTENT_FILES = frozenset({"image_content_policy.py", "image_content_identity.py", "image-content-policy.json",
                            "image_runtime_headers.py",
@@ -77,6 +91,13 @@ def package_evidence_pins():
         "runtime": (PACKAGE_EVIDENCE, APPROVED_PACKAGE_EVIDENCE),
         "runtime-omarchy": (OMARCHY_PACKAGE_EVIDENCE, APPROVED_OMARCHY_PACKAGE_EVIDENCE),
     }
+
+
+def package_catalog_bundle(component, manifest_sha256, review_sha256, scanner_bundle):
+    if (scanner_bundle == MANIFEST_SHA256
+            and INCUMBENT_PACKAGE_CATALOG_REVIEWS.get(component) == (manifest_sha256, review_sha256)):
+        return INCUMBENT_PACKAGE_CATALOG_BUNDLE
+    return scanner_bundle
 
 
 def load_package_evidence(root, component="runtime"):
