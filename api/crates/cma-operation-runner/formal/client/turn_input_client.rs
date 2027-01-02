@@ -31,6 +31,7 @@ pub fn check_turn_input_permission(
         TurnInputCaller { subject, grants: held }, TurnInputCaller { subject: caller, grants },
     ));
     let stale_settings = turn_input_permission(TurnInputAuthority::SettingsFence(Err(error)));
+    let current_settings = turn_input_permission::<u8>(TurnInputAuthority::SettingsFence(Ok(())));
     let execution_fence = turn_input_permission::<u8>(TurnInputAuthority::ExecutionFence(allowed));
     let personal = turn_input_permission::<u8>(TurnInputAuthority::Personal(allowed));
     let ghost same = subject@ == caller@
@@ -40,6 +41,7 @@ pub fn check_turn_input_permission(
         &&& settings == if same { Permission::CheckSettings } else { Permission::Forbidden }
         &&& execution == if same { Permission::CheckExecution } else { Permission::Forbidden }
         &&& stale_settings == Permission::SettingsError(error)
+        &&& current_settings == Permission::Accept
         &&& execution_fence == if allowed { Permission::Accept } else { Permission::Forbidden }
         &&& personal == execution_fence
     };
@@ -56,9 +58,12 @@ pub fn check_turn_input_route(
     });
     let bad_canonical = turn_input_route(SeenInput::Canonical { command: Err(error), held });
     let bad_text = turn_input_route(SeenInput::MessageText { text: Err(error), order, metadata, task });
+    let runtime_text = text.clone();
     let ghost original_text = text;
     let selected = turn_input_route(SeenInput::MessageText { text: Ok(text), order, metadata, task });
     let steer = turn_input_route(SeenInput::Canonical { command: Ok(TurnCanonicalInput::Steer(input)), held });
+    let ghost original_steer = runtime_text;
+    let steer_text = turn_input_route(SeenInput::SteerText(Ok(runtime_text)));
     let steer_error = turn_input_route(SeenInput::SteerText(Err(error)));
     let interrupt = turn_input_route(SeenInput::Canonical { command: Ok(TurnCanonicalInput::Interrupt), held });
     let ghost original_approval = approval;
@@ -77,6 +82,8 @@ pub fn check_turn_input_route(
             _ => Action::Message(original_text, metadata, task),
         }
         &&& steer == Action::ReadSteerText(input)
+        &&& original_steer@ == original_text@
+        &&& steer_text == Action::Steer(original_steer)
         &&& steer_error == Action::Error(error)
         &&& interrupt == Action::Interrupt
         &&& answer == Action::Approval(original_approval, decision)
@@ -91,29 +98,32 @@ pub fn check_turn_owned_agent(
     let ghost identity = TurnAgentIdentity { id, stopping, status };
     let read_error = turn_owned_agent(requested, SeenAgent::Scoped(Err(error)));
     let missing = turn_owned_agent(requested, SeenAgent::Scoped(Ok((None, parent))));
+    let scoped_id = id.clone();
     let scoped = turn_owned_agent(requested, SeenAgent::Scoped(Ok((
-        Some((TurnAgentIdentity { id: id.clone(), stopping, status }, agent)), parent,
+        Some((TurnAgentIdentity { id: scoped_id, stopping, status }, agent)), parent,
     ))));
+    let personal_id = id.clone();
+    let ghost personal_identity = TurnAgentIdentity { id: personal_id, stopping, status };
     let personal_read = turn_owned_agent(requested, SeenAgent::Personal(Ok(Some((
-        TurnAgentIdentity { id: id.clone(), stopping, status }, agent,
+        TurnAgentIdentity { id: personal_id, stopping, status }, agent,
     )))));
     let personal = turn_owned_agent(requested, SeenAgent::PersonalAccess {
         identity: TurnAgentIdentity { id, stopping, status }, agent, allowed,
     });
-    let ghost matches = identity.id@ == requested@;
+    let ghost same_id = identity.id@ == requested@;
     let ghost exact = {
         &&& read_error == AgentAction::Refused(TurnOwnedRefusal::Read(error))
         &&& missing == AgentAction::Refused(TurnOwnedRefusal::NotFound)
-        &&& scoped == if !matches {
+        &&& scoped == if !same_id {
             AgentAction::Refused(TurnOwnedRefusal::NotFound)
         } else if stopping {
             AgentAction::Refused(TurnOwnedRefusal::Stopping(status))
         } else {
             AgentAction::Ready(agent, Some(parent))
         }
-        &&& personal_read == if matches { AgentAction::CheckPersonal(identity, agent) }
+        &&& personal_read == if same_id { AgentAction::CheckPersonal(personal_identity, agent) }
             else { AgentAction::Refused(TurnOwnedRefusal::NotFound) }
-        &&& personal == if !(matches && allowed) {
+        &&& personal == if !(same_id && allowed) {
             AgentAction::Refused(TurnOwnedRefusal::NotFound)
         } else if stopping {
             AgentAction::Refused(TurnOwnedRefusal::Stopping(status))

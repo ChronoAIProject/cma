@@ -62,10 +62,10 @@ pub open spec fn turn_input_route_rule<I, M, P, D, E>(
             Input::Approval(id, decision) => result == Next::Approval(id, decision),
         },
         Seen::SteerText(Ok(text)) => result == Next::Steer(text),
-        Seen::MessageText { text: Ok(text), order, metadata, task } => {
-            &&& (order is Linear ==> result == Next::Linear(text, order->Linear_0, metadata, task))
-            &&& (order is Conditional ==> result == Next::ConditionalRequiresAdmission)
-            &&& (order is Append || order is InterruptAfter ==> result == Next::Message(text, metadata, task))
+        Seen::MessageText { text: Ok(text), order, metadata, task } => match order {
+            TurnInputOrder::Linear(sequence) => result == Next::Linear(text, sequence, metadata, task),
+            TurnInputOrder::Conditional(_) => result == Next::ConditionalRequiresAdmission,
+            _ => result == Next::Message(text, metadata, task),
         },
     }
 }

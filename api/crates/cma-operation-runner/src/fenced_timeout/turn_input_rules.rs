@@ -81,10 +81,8 @@ pub fn turn_input_permission<E>(observed: TurnInputAuthority<'_, E>) -> TurnInpu
             expected.grants.len() == current.grants.len(),
             expected.subject@ == current.subject@,
             forall|i: int| 0 <= i < index ==> #[trigger] expected.grants@[i] == current.grants@[i],
-            (observed is SettingsCaller && observed->SettingsCaller_0 == expected
-                && observed->SettingsCaller_1 == current && accepted is CheckSettings)
-            || (observed is ExecutionCaller && observed->ExecutionCaller_0 == expected
-                && observed->ExecutionCaller_1 == current && accepted is CheckExecution),
+            (observed == Seen::SettingsCaller(expected, current) && accepted is CheckSettings)
+            || (observed == Seen::ExecutionCaller(expected, current) && accepted is CheckExecution),
         decreases expected.grants.len() - index,
     ))]
     while index < expected.grants.len() {
