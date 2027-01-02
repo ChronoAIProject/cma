@@ -1192,3 +1192,42 @@ fn refusal_preserves_claim_custody_and_the_original_failure() {
         warn: true,
     });
 }
+
+#[test]
+fn evidence_never_releases_a_successor_or_rewrites_a_replay() {
+    use FoldStep::*;
+    let snapshot = |previous, generation, terminal, active| FoldEvidence::Snapshot {
+        agent: "a",
+        claimed_agent: "a",
+        last: 9,
+        cursor: 9,
+        fence_seen: true,
+        turn_seen: true,
+        same_dispatch: true,
+        previous,
+        closed_approval: false,
+        live: true,
+        generation,
+        dispatched_generation: 1,
+        terminal,
+        message: true,
+        active,
+        turn: 3,
+    };
+    assert_eq!(turn_evidence(snapshot(Some(10), None, false, None)), Corrupt);
+    assert_eq!(turn_evidence(snapshot(Some(9), None, false, None)), RuntimeLost);
+    assert_eq!(turn_evidence(snapshot(Some(9), None, true, None)), Continue);
+    assert_eq!(turn_evidence(snapshot(None, Some(1), false, None)), Corrupt);
+    assert_eq!(turn_evidence(snapshot(None, Some(1), false, Some(3))), CheckApproval);
+    let release = |terminal, delivered, same_claim| FoldEvidence::Release {
+        terminal,
+        delivered,
+        same_claim,
+    };
+    assert_eq!(turn_evidence(release(false, false, true)), Retain);
+    assert_eq!(turn_evidence(release(true, false, false)), ClearCommand);
+    assert_eq!(turn_evidence(release(false, true, true)), ClearBoth);
+    assert_eq!(turn_evidence(FoldEvidence::Publish { unchanged: true, revision: u64::MAX }), Unchanged);
+    assert_eq!(turn_evidence(FoldEvidence::Publish { unchanged: false, revision: u64::MAX }), Corrupt);
+    assert_eq!(turn_evidence(FoldEvidence::Publish { unchanged: false, revision: 4 }), Write(5));
+}

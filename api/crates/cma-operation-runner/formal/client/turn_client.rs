@@ -468,4 +468,24 @@ pub fn check_turn_refusal(facts: RefusalFacts) {
         && (precise matches RefusalStep::Write { revision, precise, warn } && revision == 4 && precise && warn);
     assert(exact); // checks turn_refusal_result with turn_client::check_turn_refusal in fenced_timeout::turn::refusal_preserves_claim_custody_and_the_original_failure
 }
+
+pub fn check_turn_evidence(facts: FoldEvidence<'_>) {
+    let step = turn_evidence(facts);
+    let lost = turn_evidence(FoldEvidence::Snapshot {
+        agent: "a", claimed_agent: "a", last: 9, cursor: 9, fence_seen: true, turn_seen: true,
+        same_dispatch: true, previous: Some(8), closed_approval: false, live: true,
+        generation: Some(2), dispatched_generation: 1, terminal: false, message: true, active: None, turn: 3,
+    });
+    let wrong = turn_evidence(FoldEvidence::Approval {
+        bound: true, command: "a", dispatched_command: "a", operation: 5, dispatched_operation: 6, waiting: true,
+    });
+    let foreign = turn_evidence(FoldEvidence::Release { terminal: true, delivered: true, same_claim: false });
+    let retained = turn_evidence(FoldEvidence::Release { terminal: false, delivered: false, same_claim: true });
+    let replay = turn_evidence(FoldEvidence::Publish { unchanged: true, revision: u64::MAX });
+    let ghost exact = (step is ClearBoth ==> facts matches FoldEvidence::Release {
+        terminal, delivered, same_claim,
+    } && same_claim && (terminal || delivered)) && lost is RuntimeLost && wrong is Continue
+        && foreign is ClearCommand && retained is Retain && replay is Unchanged;
+    assert(exact); // checks turn_evidence_result with turn_client::check_turn_evidence in fenced_timeout::turn::evidence_never_releases_a_successor_or_rewrites_a_replay
+}
 }

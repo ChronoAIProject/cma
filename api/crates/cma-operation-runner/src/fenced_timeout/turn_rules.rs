@@ -1331,3 +1331,115 @@ pub fn turn_refusal(facts: RefusalFacts) -> RefusalStep {
     }
     RefusalStep::Record
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FoldEvidence<'a> {
+    Snapshot {
+        agent: &'a str,
+        claimed_agent: &'a str,
+        last: u64,
+        cursor: u64,
+        fence_seen: bool,
+        turn_seen: bool,
+        same_dispatch: bool,
+        previous: Option<u64>,
+        closed_approval: bool,
+        live: bool,
+        generation: Option<u64>,
+        dispatched_generation: u64,
+        terminal: bool,
+        message: bool,
+        active: Option<u64>,
+        turn: u64,
+    },
+    Approval {
+        bound: bool,
+        command: &'a str,
+        dispatched_command: &'a str,
+        operation: u64,
+        dispatched_operation: u64,
+        waiting: bool,
+    },
+    Release { terminal: bool, delivered: bool, same_claim: bool },
+    Publish { unchanged: bool, revision: u64 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoldStep {
+    Corrupt,
+    RuntimeLost,
+    CheckApproval,
+    Waiting,
+    Continue,
+    Retain,
+    ClearCommand,
+    ClearBoth,
+    Unchanged,
+    Write(u64),
+}
+
+// Rule — Fold only exact dispatch evidence and clear the lane only for its own claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_evidence_result(facts, step),
+))]
+pub fn turn_evidence(facts: FoldEvidence<'_>) -> FoldStep {
+    match facts {
+        FoldEvidence::Snapshot {
+            agent, claimed_agent, last, cursor, fence_seen, turn_seen, same_dispatch, previous,
+            closed_approval, live, generation, dispatched_generation, terminal, message, active, turn,
+        } => {
+            if agent != claimed_agent || last != cursor || !fence_seen || !turn_seen || !same_dispatch {
+                return FoldStep::Corrupt;
+            }
+            if let Some(prior) = previous {
+                if prior > cursor {
+                    return FoldStep::Corrupt;
+                }
+            }
+            let lost = !live || generation != Some(dispatched_generation);
+            if closed_approval && !lost {
+                return FoldStep::Corrupt;
+            }
+            if !terminal && lost {
+                return FoldStep::RuntimeLost;
+            }
+            if !terminal && message {
+                if active != Some(turn) {
+                    return FoldStep::Corrupt;
+                }
+                return FoldStep::CheckApproval;
+            }
+            FoldStep::Continue
+        }
+        FoldEvidence::Approval {
+            bound, command, dispatched_command, operation, dispatched_operation, waiting,
+        } => {
+            if bound && command == dispatched_command && operation == dispatched_operation && waiting {
+                FoldStep::Waiting
+            } else {
+                FoldStep::Continue
+            }
+        }
+        FoldEvidence::Release { terminal, delivered, same_claim } => {
+            if !terminal && !delivered {
+                return FoldStep::Retain;
+            }
+            if same_claim {
+                FoldStep::ClearBoth
+            } else {
+                FoldStep::ClearCommand
+            }
+        }
+        FoldEvidence::Publish { unchanged, revision } => {
+            if unchanged {
+                return FoldStep::Unchanged;
+            }
+            match revision.checked_add(1) {
+                Some(next) => FoldStep::Write(next),
+                None => FoldStep::Corrupt,
+            }
+        }
+    }
+}

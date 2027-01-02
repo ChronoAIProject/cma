@@ -440,4 +440,39 @@ pub open spec fn turn_refusal_result(facts: RefusalFacts, step: RefusalStep) -> 
         }
     }
 }
+
+pub open spec fn turn_evidence_result(facts: FoldEvidence<'_>, step: FoldStep) -> bool {
+    match facts {
+        FoldEvidence::Snapshot {
+            agent, claimed_agent, last, cursor, fence_seen, turn_seen, same_dispatch, previous,
+            closed_approval, live, generation, dispatched_generation, terminal, message, active, turn,
+        } => {
+            let complete = agent@ == claimed_agent@ && last == cursor && fence_seen && turn_seen
+                && same_dispatch && (previous is None || previous.unwrap() <= cursor);
+            let current = live && generation == Some(dispatched_generation);
+            let valid = complete && !(closed_approval && current);
+            let pending = valid && current && !terminal && message;
+            match step {
+                FoldStep::Corrupt => !valid || (pending && active != Some(turn)),
+                FoldStep::RuntimeLost => valid && !current && !terminal,
+                FoldStep::CheckApproval => pending && active == Some(turn),
+                _ => step is Continue && valid && (terminal || (current && !message)),
+            }
+        }
+        FoldEvidence::Approval {
+            bound, command, dispatched_command, operation, dispatched_operation, waiting,
+        } => {
+            let exact = waiting && bound && command@ == dispatched_command@ && operation == dispatched_operation;
+            (step is Waiting && exact) || (step is Continue && !exact)
+        }
+        FoldEvidence::Release { terminal, delivered, same_claim } => {
+            let done = terminal || delivered;
+            (step is Retain && !done) || (step is ClearBoth && done && same_claim)
+                || (step is ClearCommand && done && !same_claim)
+        }
+        FoldEvidence::Publish { unchanged, revision } => (step is Unchanged && unchanged)
+            || (step is Corrupt && !unchanged && revision == u64::MAX)
+            || (step matches FoldStep::Write(next) && !unchanged && next as int == revision as int + 1),
+    }
+}
 }
