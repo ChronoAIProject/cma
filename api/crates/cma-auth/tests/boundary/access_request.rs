@@ -242,3 +242,121 @@ fn only_a_personal_bearer_needs_claims_and_only_the_matching_owner_can_refresh()
     assert_eq!(request_step(Refreshed(false)), Unavailable);
     assert_eq!(request_step(Refreshed(true)), ReadOffer);
 }
+
+#[test]
+fn only_the_exact_waiting_row_for_one_service_allows_the_mark() {
+    let permits = |row| waiting_evidence("id", "owner", "waiting", "service", row);
+    assert!(!permits(None));
+    assert_eq!(request_step(RequestEvent::Waiting(None)), RequestStep::Skip);
+    for id in ["id", "ID"] {
+        for owner in ["owner", "owner "] {
+            for status in ["waiting", "resumed"] {
+                let row = WaitingRow {
+                    id,
+                    owner,
+                    status,
+                    connection: None,
+                };
+                assert!(!permits(Some(row)));
+                for names in [
+                    vec![],
+                    vec!["other"],
+                    vec!["service"],
+                    vec!["service", "other"],
+                    vec!["other", "service"],
+                    vec!["service", "service"],
+                ] {
+                    let services: Vec<_> = names.iter().map(|s| s.to_string()).collect();
+                    for repository_access in [false, true] {
+                        for repository_scope_repair in [false, true] {
+                            let connection = Some(WaitingConnection {
+                                services: &services,
+                                repository_access,
+                                repository_scope_repair,
+                            });
+                            let allowed = waiting_evidence(
+                                "id",
+                                "owner",
+                                "waiting",
+                                "service",
+                                Some(WaitingRow { connection, ..row }),
+                            );
+                            let expected = (id, owner, status) == ("id", "owner", "waiting")
+                                && names == ["service"]
+                                && !repository_access
+                                && !repository_scope_repair;
+                            assert_eq!(allowed, expected);
+                            assert_eq!(
+                                request_step(RequestEvent::Waiting(Some(allowed))),
+                                if expected {
+                                    RequestStep::ReadMark
+                                } else {
+                                    RequestStep::Skip
+                                }
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bearer_length_header_and_claims_determine_the_next_step() {
+    use cma_auth::credential_claims::{
+        bearer_step, BearerInput::*, BearerStep::*, BearerUse::*, JwtClaims, TokenType::*,
+    };
+    for length in [0, 65535, 65536, 65537, usize::MAX] {
+        for usage in [Ambient, Personal] {
+            let fits = length <= 65536;
+            let ambient = matches!(usage, Ambient);
+            assert_eq!(
+                bearer_step(length, usage, Unsplit),
+                if fits { Split } else { Refuse }
+            );
+            assert_eq!(
+                bearer_step(length, usage, Opaque),
+                if fits { Verify } else { Refuse }
+            );
+            for request_proof in [false, true] {
+                let readable = fits && !request_proof;
+                let before = Jwt {
+                    request_proof,
+                    claims: None,
+                };
+                assert_eq!(
+                    bearer_step(length, usage, before),
+                    if readable { Decode } else { Refuse }
+                );
+                let unread = Jwt {
+                    request_proof,
+                    claims: Some(None),
+                };
+                assert_eq!(
+                    bearer_step(length, usage, unread),
+                    if readable && ambient { Verify } else { Refuse }
+                );
+                for token_type in [Other, Access, RestrictedAmbient] {
+                    for restricted in 0..4096 {
+                        let claims = JwtClaims {
+                            token_type,
+                            restricted,
+                        };
+                        let decoded = Jwt {
+                            request_proof,
+                            claims: Some(Some(&claims)),
+                        };
+                        let mask = if ambient { 0xff } else { 0x7ff };
+                        let allowed =
+                            readable && token_type != RestrictedAmbient && restricted & mask == 0;
+                        assert_eq!(
+                            bearer_step(length, usage, decoded),
+                            if allowed { Verify } else { Refuse }
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

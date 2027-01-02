@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 
-use crate::credential_claims::{claim_bit, classify_token_type, update_claim_flags, JwtClaims};
+use crate::credential_claims::{
+    bearer_step, claim_bit, classify_token_type, update_claim_flags, BearerInput, BearerStep,
+    BearerUse, JwtClaims, MAX_BEARER_LEN,
+};
 use axum::http::{header, HeaderMap};
 use base64::Engine as _;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-
-const MAX_BEARER_LEN: usize = 64 * 1024;
 
 struct BorrowedKey<'a>(Cow<'a, str>);
 
@@ -212,38 +213,42 @@ fn decode_claims(payload: &str) -> Option<JwtClaims> {
 /// is restricted to bridge ingress/reply. Ordinary CMA authentication must not
 /// turn that subject projection into a dashboard or owner-operation credential.
 /// Every token that passes this filter still requires provider verification.
+// formal: core — Use the ambient restrictions before provider verification. | credential_claims::bearer_step
 pub(super) fn permits_ambient_auth(token: &str) -> bool {
-    if token.len() > MAX_BEARER_LEN {
-        return false;
-    }
-    let Some((header, payload)) = split_jwt(token) else {
-        return true;
-    };
-    if is_request_proof_header(header) {
-        return false;
-    }
-    let Some(claims) = decode_claims(payload) else {
-        return true;
-    };
-    claims.permits_ambient()
+    permits_bearer(token, BearerUse::Ambient)
 }
 
 /// Negative restriction only. The provider still verifies the complete token.
 /// Service-account and delegated actor tokens cannot acquire ambient org rights.
+// formal: core — Use the personal restrictions before provider verification. | credential_claims::bearer_step
 pub(super) fn permits_personal_authority(token: &str) -> bool {
-    if token.len() > MAX_BEARER_LEN {
+    permits_bearer(token, BearerUse::Personal)
+}
+
+// formal: blocked — Check the byte length before splitting, then the header before decoding claims. | Base64 and JSON decoding | Decided by credential_claims::bearer_step, credential_claims::JwtClaims::permits_ambient and credential_claims::JwtClaims::permits_personal. | auth::bearer::tests::personal_and_ambient_filters_follow_the_observed_bearer
+fn permits_bearer(token: &str, usage: BearerUse) -> bool {
+    use BearerInput::*;
+    use BearerStep::*;
+    let step = |input| bearer_step(token.len(), usage, input);
+    if step(Unsplit) != Split {
         return false;
     }
     let Some((header, payload)) = split_jwt(token) else {
-        return true;
+        return step(Opaque) == Verify;
     };
-    if is_request_proof_header(header) {
+    let request_proof = is_request_proof_header(header);
+    if step(Jwt {
+        request_proof,
+        claims: None,
+    }) != Decode
+    {
         return false;
     }
-    let Some(claims) = decode_claims(payload) else {
-        return false;
-    };
-    claims.permits_personal()
+    let claims = decode_claims(payload);
+    step(Jwt {
+        request_proof,
+        claims: Some(claims.as_ref()),
+    }) == Verify
 }
 
 /// Negative restriction for independently retained API authority. NyxID agent
@@ -292,6 +297,38 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_and_ambient_filters_follow_the_observed_bearer() {
+        let encode = |text: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text);
+        for length in [65535, 65536, 65537] {
+            let fits = length <= 65536;
+            let opaque = "a".repeat(length);
+            assert_eq!(permits_ambient_auth(&opaque), fits);
+            assert_eq!(permits_personal_authority(&opaque), fits);
+            for (header, proof) in [
+                ("!".to_owned(), false),
+                (encode("{}"), false),
+                (encode(r#"{"typ":"nyxid-resource-request+jwt"}"#), true),
+            ] {
+                for (payload, ambient, personal) in [
+                    ("!".to_owned(), true, false),
+                    (encode("["), true, false),
+                    (encode("{}"), true, true),
+                    (encode(r#"{"delegated":true}"#), true, false),
+                    (encode(r#"{"relay":true}"#), false, false),
+                ] {
+                    let prefix = format!("{header}.{payload}.");
+                    let token = format!("{prefix}{}", "a".repeat(length - prefix.len()));
+                    assert_eq!(
+                        permits_personal_authority(&token),
+                        fits && !proof && personal
+                    );
+                    assert_eq!(permits_ambient_auth(&token), fits && !proof && ambient);
+                }
+            }
+        }
+    }
 
     #[test]
     fn exactly_one_well_formed_bearer_is_accepted() {

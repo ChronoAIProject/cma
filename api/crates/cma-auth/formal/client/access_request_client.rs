@@ -69,4 +69,25 @@ pub fn check_press_action() {
     assert(resource is Deny); // checks press_action_rule with access_request_client::check_press_action in access_request::a_press_checks_its_headers_before_mode_and_renews_once
 }
 
+pub fn check_waiting_evidence(id: &str, owner: &str, status: &str, service: &str,
+    stored_id: &str, stored_owner: &str, stored_status: &str, services: &[String],
+    repository_access: bool, repository_scope_repair: bool) {
+    let absent = waiting_evidence(id, owner, status, service, None);
+    let empty = waiting_evidence(id, owner, status, service, Some(WaitingRow {
+        id: stored_id, owner: stored_owner, status: stored_status, connection: None,
+    }));
+    let allowed = waiting_evidence(id, owner, status, service, Some(WaitingRow {
+        id: stored_id, owner: stored_owner, status: stored_status,
+        connection: Some(WaitingConnection { services, repository_access, repository_scope_repair }),
+    }));
+    assert(!absent && !empty);
+    assert(allowed ==> stored_owner@ == owner@); // checks waiting_evidence_rule with access_request_client::check_waiting_evidence in access_request::only_the_exact_waiting_row_for_one_service_allows_the_mark
+    assert(allowed ==> stored_id@ == id@ && stored_status@ == status@);
+    assert(allowed ==> services@.len() == 1 && services@[0]@ == service@);
+    assert(allowed ==> !repository_access && !repository_scope_repair);
+    assert(stored_id@ == id@ && stored_owner@ == owner@ && stored_status@ == status@
+        && services@.len() == 1 && services@[0]@ == service@
+        && !repository_access && !repository_scope_repair ==> allowed);
+}
+
 }

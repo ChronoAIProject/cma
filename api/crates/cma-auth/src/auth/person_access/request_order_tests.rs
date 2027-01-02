@@ -88,6 +88,45 @@ async fn a_known_forwarded_key_stops_before_the_access_mark_and_binding_request(
     }
 }
 
+#[tokio::test]
+async fn a_failed_or_negative_waiting_read_stops_before_the_mark() {
+    for (id, failed, permitted) in [
+        ("waiting", true, false),
+        ("other", false, false),
+        ("waiting", false, true),
+    ] {
+        let f = Fixture::new(vec![(409, json!({"error":"proof_used"}).to_string())]).await;
+        f.observed.fail_waiting_read.store(failed, Ordering::SeqCst);
+        let mut call = matched("GET", "/api/v1/agent-lifecycle/{id}", id).await;
+        let result = call
+            .acquire(
+                &f.auth,
+                &request(),
+                "owner",
+                None,
+                Caller::Person,
+                Evidence::Identity("fixture"),
+            )
+            .await;
+        assert!(result.is_none() && !call.refused());
+        let reads: Vec<_> = f
+            .observed
+            .reads
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| matches!(*name, "waiting" | "access_mark"))
+            .collect();
+        if permitted {
+            assert_eq!(reads, ["waiting", "access_mark"]);
+        } else {
+            assert_eq!(reads, ["waiting"]);
+        }
+        assert_eq!(f.calls.lock().unwrap().posts.len(), usize::from(permitted));
+    }
+}
+
 struct StandingAtMark {
     reads: Arc<ObservedAuthStore>,
     calls: Arc<Mutex<Calls>>,

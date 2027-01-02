@@ -1,0 +1,9 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -83,5 +83,5 @@
+                             &&& (result is Verify || result is Refuse)
+                             &&& match decoded {
+-                                None => (result is Verify) <==> usage is Ambient,
++                                None => (usage is Ambient) ==> result is Verify,
+                                 Some(c) => match usage {
+                                     BearerUse::Ambient => ambient_claims_rule(c, result is Verify),

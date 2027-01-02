@@ -206,21 +206,30 @@ impl AuthStore for MongoAuthStore {
         }
     }
 
+    // formal: blocked — Read the owner's operation once, then pass the requested id and owner, expected status and service, and observed row and connection to cma-auth. | async, MongoDB | Decided by access_request::waiting_evidence. | store::agent_lifecycle_operations::sign_in::tests::sign_in_wake_from_access_rediscovers_the_same_waiting_operation_and_agent
     async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
+        use cma_auth::access_request::{waiting_evidence, WaitingConnection, WaitingRow};
         use cma_sandbox_ops::sign_in_wake::{CMA_CREDENTIALS, WAITING_FOR_CONNECTION};
         let database = self.client.database(&self.subjects.namespace().db);
         let store = super::agent_lifecycle_operations::MongoAgentLifecycleStore::handles(&database);
-        let Some(row) = store.read_for_owner(owner, id).await? else {
-            return Ok(false);
-        };
-        Ok(row.id == id
-            && row.owner == owner.as_str()
-            && row.status == WAITING_FOR_CONNECTION
-            && row.connection.is_some_and(|connection| {
-                connection.services == [CMA_CREDENTIALS]
-                    && connection.repository_access.is_none()
-                    && connection.repository_scope_repair.is_none()
-            }))
+        let row = store.read_for_owner(owner, id).await?;
+        let observed = row.as_ref().map(|row| WaitingRow {
+            id: &row.id,
+            owner: &row.owner,
+            status: &row.status,
+            connection: row.connection.as_ref().map(|c| WaitingConnection {
+                services: &c.services,
+                repository_access: c.repository_access.is_some(),
+                repository_scope_repair: c.repository_scope_repair.is_some(),
+            }),
+        });
+        Ok(waiting_evidence(
+            id,
+            owner.as_str(),
+            WAITING_FOR_CONNECTION,
+            CMA_CREDENTIALS,
+            observed,
+        ))
     }
 
     async fn due_actor_wakeups(

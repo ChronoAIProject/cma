@@ -21,6 +21,8 @@ pub struct ObservedAuthStore {
     pub fail_api_bearer_read: AtomicBool,
     pub lose_subject_ack: AtomicBool,
     pub fail_subject_read: AtomicBool,
+    #[cfg(test)]
+    pub(crate) fail_waiting_read: AtomicBool,
     pub refuse_subject_insert: AtomicBool,
     pub defer_subject_insert: AtomicBool,
     pub access_wakes: Mutex<Vec<SubjectId>>,
@@ -39,6 +41,8 @@ impl ObservedAuthStore {
             fail_api_bearer_read: AtomicBool::new(false),
             lose_subject_ack: AtomicBool::new(false),
             fail_subject_read: AtomicBool::new(false),
+            #[cfg(test)]
+            fail_waiting_read: AtomicBool::new(false),
             refuse_subject_insert: AtomicBool::new(false),
             defer_subject_insert: AtomicBool::new(false),
             access_wakes: Mutex::default(),
@@ -92,6 +96,10 @@ impl AuthStore for ObservedAuthStore {
     }
     async fn waiting_for_access(&self, owner: &SubjectId, id: &str) -> Result<bool, StoreError> {
         self.observe("waiting").await;
+        #[cfg(test)]
+        if self.fail_waiting_read.load(Ordering::SeqCst) {
+            return Err(StoreError::Unavailable("unreadable waiting fixture".into()));
+        }
         Ok(owner.as_str() == "owner" && id == "waiting")
     }
     async fn browser_session(

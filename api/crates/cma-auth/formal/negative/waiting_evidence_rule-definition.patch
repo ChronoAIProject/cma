@@ -1,0 +1,9 @@
+--- a/src/access_request_spec.rs
++++ b/src/access_request_spec.rs
+@@ -180,5 +180,5 @@
+                     && c.services@.len() == 1 && c.services@[0]@ == service@
+                     && !c.repository_access && !c.repository_scope_repair;
+-                &&& result ==> target && r.owner@ == owner@
++                &&& result ==> target
+                 &&& target && r.owner@ == owner@ ==> result
+             },

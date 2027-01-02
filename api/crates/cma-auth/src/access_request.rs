@@ -10,6 +10,8 @@ use crate::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("access_request_spec.rs");
+mod waiting;
+pub use waiting::{WaitingConnection, WaitingRow};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,4 +475,26 @@ pub fn press_action(event: PressEvent<'_>) -> PressAction {
         Dispatch(true) => Attach,
         Dispatch(false) => ReturnRefusal,
     }
+}
+
+// Rule — Only the requested owner's exact waiting operation for one credential service and no repository work permits a mark read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures waiting_evidence_rule(id, owner, status, service, row, result)))]
+pub fn waiting_evidence(
+    id: &str,
+    owner: &str,
+    status: &str,
+    service: &str,
+    row: Option<WaitingRow<'_>>,
+) -> bool {
+    let Some(row) = row else { return false };
+    let Some(c) = row.connection else {
+        return false;
+    };
+    row.id == id
+        && row.owner == owner
+        && row.status == status
+        && c.services.len() == 1
+        && c.services[0].as_str() == service
+        && !c.repository_access
+        && !c.repository_scope_repair
 }

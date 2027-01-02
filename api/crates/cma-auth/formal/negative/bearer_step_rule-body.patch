@@ -1,0 +1,11 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -206,8 +206,4 @@
+         Unsplit => Split,
+         Opaque => Verify,
+-        Jwt {
+-            request_proof: true,
+-            ..
+-        } => Refuse,
+         Jwt { claims: None, .. } => Decode,
+         Jwt {
