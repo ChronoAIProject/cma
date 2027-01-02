@@ -9,7 +9,7 @@ use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement,
     workspace_displacement_claim, workspace_historical_pause, workspace_interruption_write,
     workspace_pause_stop, workspace_pin_candidate, workspace_pinned_capture,
-    workspace_pinned_stops, workspace_recorded_pause, workspace_replacement_stop,
+    workspace_pinned_stops, workspace_recorded_pause, workspace_recorded_runtime_loss, workspace_replacement_stop,
     workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
     workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceDisplacementClaim,
     WorkspaceInterruptionWrite, WorkspaceObservedParent, WorkspacePinCandidate, WorkspacePinnedCapture,
@@ -168,20 +168,28 @@ fn captured_pod_matches(
         operation,
         pin,
         member.map_or("", |native| native.sandbox_uid.as_str()),
-        WorkspaceCapturedPod {
-            operation: recorded_operation,
-            runtime: WorkspaceRuntimePin {
-                sandbox_id: &pod.sandbox_id,
-                runtime_id: &pod.runtime_id,
-                generation: pod.generation,
-                boot_id: &pod.boot_id,
-                home_identity: &pod.home_identity,
-            },
-            member_uid: &pod.member_uid,
-            pod_uid: &pod.pod_uid,
-            request_digest: &pod.request_sha256,
-        },
+        project_captured_pod(recorded_operation, pod),
     )
+}
+
+// formal: no decision — Forward the original operation and physical Pod coordinates.
+fn project_captured_pod<'a>(
+    operation: &'a str,
+    pod: &'a layer3_adapter::RetainedRuntimePod,
+) -> WorkspaceCapturedPod<'a> {
+    WorkspaceCapturedPod {
+        operation,
+        runtime: WorkspaceRuntimePin {
+            sandbox_id: &pod.sandbox_id,
+            runtime_id: &pod.runtime_id,
+            generation: pod.generation,
+            boot_id: &pod.boot_id,
+            home_identity: &pod.home_identity,
+        },
+        member_uid: &pod.member_uid,
+        pod_uid: &pod.pod_uid,
+        request_digest: &pod.request_sha256,
+    }
 }
 
 // formal: blocked — Project the actual provider and captured Pod identities into the stopped-Resume rule. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace
@@ -723,7 +731,7 @@ fn pinned_runtime_loss_matches(
     let target = row.get_document(EFFECT_TARGET).map_err(corrupt)?;
     let operation = target.get_str("operation").map_err(corrupt)?;
     let stored = read_captured_pod(row, operation, pinned, parent)?;
-    Ok(workspace_stop_claim_matches(
+    Ok(workspace_recorded_runtime_loss(
         workspace_row_stop_claim(row),
         WorkspaceStopClaim {
             workspace: &proof.workspace,
@@ -731,8 +739,10 @@ fn pinned_runtime_loss_matches(
             originating_fence: proof.originating_fence,
         },
         target == &proof.target,
-    ) && receipt.get_document("stop").ok() == Some(physical)
-        && stored.as_ref() == Some(captured))
+        receipt.get_document("stop").ok() == Some(physical),
+        project_captured_pod(operation, captured),
+        stored.as_ref().map(|pod| project_captured_pod(operation, pod)),
+    ))
 }
 
 // formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once

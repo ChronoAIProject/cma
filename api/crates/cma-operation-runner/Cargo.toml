@@ -589,6 +589,7 @@ items = [
     "workspace::displacement::WorkspaceInterruptionWrite::CheckStop",
     "workspace::displacement::WorkspaceInterruptionWrite::Publish",
     "workspace::displacement::workspace_historical_pause",
+    "workspace::displacement::workspace_recorded_runtime_loss",
     "workspace::displacement::workspace_displacement_claim",
     "workspace::displacement::WorkspaceDisplacementClaim",
     "workspace::displacement::WorkspaceDisplacementClaim::stored_claim",

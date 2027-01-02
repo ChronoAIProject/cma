@@ -605,3 +605,26 @@ pub fn workspace_historical_pause(
         && successor_home == pinned.home_identity
         && workspace_pause_stop(pinned, paused)
 }
+
+// Rule — Replayed Runtime-loss evidence must match this Workspace's claim, exact receipt and original captured Pod.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_recorded_runtime_loss_rule(claim, recorded, exact_target, exact_stop, expected, actual, accepted)))]
+pub fn workspace_recorded_runtime_loss(
+    claim: Option<WorkspaceStopClaim<'_>>,
+    recorded: WorkspaceStopClaim<'_>,
+    exact_target: bool,
+    exact_stop: bool,
+    expected: WorkspaceCapturedPod<'_>,
+    actual: Option<WorkspaceCapturedPod<'_>>,
+) -> bool {
+    if !workspace_stop_claim_matches(claim, recorded, exact_target) || !exact_stop {
+        return false;
+    }
+    let Some(actual) = actual else {
+        return false;
+    };
+    workspace_pause_stop(expected.runtime, actual.runtime)
+        && expected.operation == actual.operation
+        && expected.member_uid == actual.member_uid
+        && expected.pod_uid == actual.pod_uid
+        && expected.request_digest == actual.request_digest
+}

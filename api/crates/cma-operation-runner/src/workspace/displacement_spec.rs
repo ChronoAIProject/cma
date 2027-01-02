@@ -283,4 +283,23 @@ pub open spec fn workspace_historical_pause_rule(
     }
 }
 
+pub open spec fn workspace_recorded_runtime_loss_rule(
+    claim: Option<WorkspaceStopClaim<'_>>, recorded: WorkspaceStopClaim<'_>,
+    exact_target: bool, exact_stop: bool, expected: WorkspaceCapturedPod<'_>,
+    actual: Option<WorkspaceCapturedPod<'_>>, accepted: bool,
+) -> bool {
+    accepted <==> {
+        &&& workspace_stop_claim_rule(claim, recorded, exact_target, true)
+        &&& exact_stop
+        &&& match actual {
+            Some(actual) => {
+                &&& same_workspace_runtime_rule(expected.runtime, actual.runtime, true)
+                &&& (expected.operation@, expected.member_uid@, expected.pod_uid@, expected.request_digest@)
+                    == (actual.operation@, actual.member_uid@, actual.pod_uid@, actual.request_digest@)
+            },
+            None => false,
+        }
+    }
+}
+
 }

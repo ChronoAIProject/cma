@@ -728,3 +728,28 @@ fn historical_pause_requires_the_exact_predecessor_and_home() {
         pin, WorkspaceRuntimePin { boot_id: "another", ..pin }, "home", true, true,
     ));
 }
+
+#[test]
+fn runtime_loss_replay_requires_the_exact_workspace_and_pod() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_recorded_runtime_loss, WorkspaceCapturedPod, WorkspaceStopClaim,
+    };
+    let runtime = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    let capture = WorkspaceCapturedPod {
+        operation: "op", runtime, member_uid: "member", pod_uid: "pod", request_digest: "request",
+    };
+    let claim = WorkspaceStopClaim { workspace: "workspace", owner: "owner", originating_fence: 3 };
+    assert!(workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, Some(capture)));
+    assert!(!workspace_recorded_runtime_loss(Some(claim), claim, true, false, capture, Some(capture)));
+    assert!(!workspace_recorded_runtime_loss(Some(claim), claim, false, true, capture, Some(capture)));
+    assert!(!workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, None));
+    assert!(!workspace_recorded_runtime_loss(
+        Some(claim), WorkspaceStopClaim { originating_fence: 4, ..claim },
+        true, true, capture, Some(capture),
+    ));
+    assert!(!workspace_recorded_runtime_loss(
+        Some(claim), claim, true, true, capture, Some(WorkspaceCapturedPod { pod_uid: "other", ..capture }),
+    ));
+}

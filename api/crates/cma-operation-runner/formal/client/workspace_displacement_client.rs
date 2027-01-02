@@ -358,4 +358,21 @@ pub fn check_workspace_historical_pause() {
     assert(!wrong_lease);
 }
 
+pub fn check_workspace_recorded_runtime_loss() {
+    proof { reveal_strlit("pod"); reveal_strlit("other"); }
+    let runtime = WorkspaceRuntimePin {
+        sandbox_id: "parent", runtime_id: "runtime", generation: 4, boot_id: "boot", home_identity: "home",
+    };
+    let capture = WorkspaceCapturedPod {
+        operation: "op", runtime, member_uid: "member", pod_uid: "pod", request_digest: "request",
+    };
+    let claim = WorkspaceStopClaim { workspace: "workspace", owner: "owner", originating_fence: 3 };
+    let exact = workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, Some(capture));
+    let divergent = workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, Some(WorkspaceCapturedPod { pod_uid: "other", ..capture }));
+    let wrong_receipt = workspace_recorded_runtime_loss(Some(claim), claim, true, false, capture, Some(capture));
+    assert(exact && !divergent && !wrong_receipt); // checks workspace_recorded_runtime_loss_rule with workspace_displacement_client::check_workspace_recorded_runtime_loss in workspace_displacement::runtime_loss_replay_requires_the_exact_workspace_and_pod
+    let absent = workspace_recorded_runtime_loss(Some(claim), claim, true, true, capture, None);
+    assert(!absent);
+}
+
 }
