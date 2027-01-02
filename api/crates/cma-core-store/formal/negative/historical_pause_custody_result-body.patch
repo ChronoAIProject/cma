@@ -1,0 +1,9 @@
+--- a/src/retained_pause_custody.rs
++++ b/src/retained_pause_custody.rs
+@@ -144,5 +144,5 @@
+         || pause.operation == revive.0
+         || pause.fence == 0
+-        || pause.fence >= revive.1
++        || pause.fence > revive.1
+         || !matches!(
+             pause_digest(pause.terminal_digest.as_bytes()),

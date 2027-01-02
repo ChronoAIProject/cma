@@ -1,4 +1,9 @@
 use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+use cma_core_store::retained_pause_custody::{
+    historical_pause_custody, pause_binding_custody, HistoricalPause, PauseBinding, PauseCustody,
+    PauseEvidence, PauseReceipt,
+};
+use cma_operation_runner::workspace::displacement::WorkspaceRuntimePin;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::ReceiverReplacement;
@@ -399,31 +404,98 @@ impl RevivePauseProof {
         self.matched_binding(sandbox)
     }
 
-    // formal: blocked — Decode a complete recorded Pause binding and recheck the receipt digest. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+    // formal: blocked — Return the recorded binding only after the checked terminal and receipt gates. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
     pub(super) fn recorded_stop_binding(&self) -> Option<&RuntimeBinding> {
-        let binding = self.binding.as_ref()?;
-        (!self.operation_id.is_empty()
-            && self.terminal.fence > 0
-            && valid_digest(&self.terminal.sha256)
-            && self.matches_binding(binding))
-        .then_some(binding)
+        self.checked_pause_binding(self.binding.as_ref(), true)
     }
 
+    // formal: blocked — Forward the chronology-only result of historical_pause_custody. | Persisted Pause carrier and cross-crate proof | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
     pub(super) fn precedes_revive(&self, operation_id: &str, fence: u64) -> bool {
-        !self.operation_id.is_empty()
-            && !operation_id.is_empty()
-            && self.operation_id != operation_id
-            && self.terminal.fence > 0
-            && self.terminal.fence < fence
-            && valid_digest(&self.terminal.sha256)
-            && valid_digest(&self.terminal.receipt_sha256)
+        historical_pause_custody(
+            self.pause_evidence(),
+            (operation_id, fence),
+            None,
+            PauseReceipt::Unread,
+        ) == PauseCustody::Accepted
     }
 
-    pub(super) fn matches_binding(&self, b: &RuntimeBinding) -> bool {
-        b.provision_generation == Some(self.runtime.generation)
-            && b.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
-            && pause_receipt_sha256(b, &self.runtime.home_identity)
-                .is_ok_and(|d| d == self.terminal.receipt_sha256)
+    // formal: blocked — Ask the checked binding rule to qualify the supplied Runtime receipt. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+    pub(super) fn matches_binding(&self, binding: &RuntimeBinding) -> bool {
+        self.checked_pause_binding(Some(binding), false).is_some()
+    }
+
+    // formal: no decision — Borrow the original persisted Pause fields for the custody rules.
+    fn pause_evidence(&self) -> PauseEvidence<'_> {
+        PauseEvidence {
+            operation: &self.operation_id,
+            fence: self.terminal.fence,
+            terminal_digest: &self.terminal.sha256,
+            receipt_digest: &self.terminal.receipt_sha256,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+        }
+    }
+
+    // formal: blocked — Serialize and digest only the binding requested by the checked Pause gate. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
+    fn checked_pause_binding<'a>(
+        &self,
+        binding: Option<&'a RuntimeBinding>,
+        recorded_stop: bool,
+    ) -> Option<&'a RuntimeBinding> {
+        let pause = self.pause_evidence();
+        let fields = binding.map(pause_binding_fields);
+        if pause_binding_custody(pause, fields, recorded_stop, PauseReceipt::Unread)
+            != PauseCustody::ReadReceipt
+        {
+            return None;
+        }
+        let binding = binding?;
+        let receipt = pause_receipt_sha256(binding, &self.runtime.home_identity).ok();
+        (pause_binding_custody(
+            pause,
+            fields,
+            recorded_stop,
+            PauseReceipt::Observed(receipt.as_deref()),
+        ) == PauseCustody::Accepted)
+            .then_some(binding)
+    }
+
+    // formal: blocked — Read the original binding receipt only after the historical rule requests it. | RuntimeBinding and receipt serialization | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+    pub(super) fn settles_historical_workspace(
+        &self,
+        previous: &ActiveOpLease,
+        original: &RuntimeBinding,
+        pinned: WorkspaceRuntimePin<'_>,
+        paused: WorkspaceRuntimePin<'_>,
+        successor_home: &str,
+        revive: &ActiveOpLease,
+    ) -> bool {
+        let pause = self.pause_evidence();
+        let history = Some(HistoricalPause {
+            previous: (
+                previous.op_kind,
+                previous.phase,
+                &previous.op_id,
+                previous.op_fence,
+            ),
+            original: pause_binding_fields(original),
+            pinned,
+            paused,
+            successor_home,
+        });
+        let revive = (revive.op_id.as_str(), revive.originating_fence());
+        if historical_pause_custody(pause, revive, history, PauseReceipt::Unread)
+            != PauseCustody::ReadReceipt
+        {
+            return false;
+        }
+        let receipt = pause_receipt_sha256(original, &self.runtime.home_identity).ok();
+        historical_pause_custody(
+            pause,
+            revive,
+            history,
+            PauseReceipt::Observed(receipt.as_deref()),
+        ) == PauseCustody::Accepted
     }
 
     fn matched_binding<'a>(&'a self, sandbox: &'a Sandbox) -> Option<&'a RuntimeBinding> {
@@ -454,6 +526,14 @@ impl RevivePauseProof {
 
     pub(super) fn matches_pause_lease(&self, lease: &ActiveOpLease) -> bool {
         self.operation_id == lease.op_id && self.terminal.match_pause_lease(lease).is_some()
+    }
+}
+
+// formal: no decision — Borrow the stored generation and boot for the checked Pause rules.
+fn pause_binding_fields(binding: &RuntimeBinding) -> PauseBinding<'_> {
+    PauseBinding {
+        generation: binding.provision_generation,
+        boot: binding.boot_id.as_deref(),
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/retained_pause_custody.rs
++++ b/src/retained_pause_custody.rs
+@@ -58,3 +58,3 @@
+     if bytes.len() != 64 {
+-        return PauseDigestShape::WrongWidth;
++        return PauseDigestShape::NotHex;
+     }

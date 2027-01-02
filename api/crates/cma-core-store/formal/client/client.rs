@@ -771,6 +771,7 @@ mod pause_publication_client;
 mod pause_suspend_source_client;
 mod pause_store_intake_client;
 
+mod retained_pause_custody_client;
 mod retained_provider_readback_client;
 mod retained_revive_readback_client;
 mod retained_settlement_client;

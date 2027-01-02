@@ -1,0 +1,8 @@
+--- a/src/retained_pause_custody_spec.rs
++++ b/src/retained_pause_custody_spec.rs
+@@ -38,3 +38,4 @@
+     &&& (result is ReadReceipt) == (matches && receipt is Unread)
+-    &&& (result is Accepted) == (matches && exact_pause_receipt(pause, receipt))
++    &&& ((result is Accepted) ==> (matches && exact_pause_receipt(pause, receipt)))
++    &&& ((!recorded_stop && matches && exact_pause_receipt(pause, receipt)) ==> (result is Accepted))
+ }

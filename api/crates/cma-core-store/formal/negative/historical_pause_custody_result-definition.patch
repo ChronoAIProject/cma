@@ -1,0 +1,9 @@
+--- a/src/retained_pause_custody_spec.rs
++++ b/src/retained_pause_custody_spec.rs
+@@ -56,5 +56,5 @@
+                 && exact_pause_binding(pause, Some(history.original), false);
+             &&& (result is ReadReceipt) == (source && receipt is Unread)
+-            &&& (result is Accepted) == (source && chronology && exact_pause_receipt(pause, receipt)
++            &&& (result is Accepted) ==> (source && chronology && exact_pause_receipt(pause, receipt)
+                 && history.successor_home@ == history.pinned.home_identity@
+                 && same_workspace_runtime_rule(history.pinned, history.paused, true))
