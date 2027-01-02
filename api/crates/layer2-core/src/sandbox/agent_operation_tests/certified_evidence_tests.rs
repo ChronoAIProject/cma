@@ -574,6 +574,21 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
             invalid.receipt.envelope.continuation.as_mut().unwrap().source_expires_at =
                 crate::seconds_from_rfc3339(&invalid.queue_deadline).unwrap() as i64 - 1;
             assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+            let mut invalid = case.command.clone();
+            invalid.receipt.envelope.continuation.as_mut().unwrap().artifact_id = "\u{85}".into();
+            assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+            let mut invalid = case.command.clone();
+            invalid.receipt.envelope.continuation.as_mut().unwrap().source_proof =
+                serde_json::json!(["not an object"]);
+            assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+            let mut large = case.command.clone();
+            let proof = &mut large.receipt.envelope.continuation.as_mut().unwrap().source_proof;
+            *proof = serde_json::json!({"p": "a".repeat(16_376)});
+            assert_eq!(serde_json::to_vec(proof).unwrap().len(), 16_384);
+            large.validate().unwrap();
+            large.receipt.envelope.continuation.as_mut().unwrap().source_proof =
+                serde_json::json!({"p": "a".repeat(16_377)});
+            assert_eq!(large.validate(), Err(CommandLedgerError::Corrupt));
         }
         if fault == 1 {
             detail.push('x');

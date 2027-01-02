@@ -5,6 +5,9 @@ use crate::{
     ids::AgentResponseId,
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
 };
+use cma_operation_runner::fenced_timeout::turn_rules::{
+    turn_continuation_validation, ContinuationValidation,
+};
 use cma_sandbox_domain::command_parent::{
     continuation_parent_matches, ContinuationChild, ExpectedCommandParent, RetainedCommandParent,
 };
@@ -22,23 +25,25 @@ pub trait ExternalEventContinuationPolicy {
 }
 
 impl ExternalEventContinuationPolicy for ExternalEventContinuation {
+    // formal: open — Validate the actual retained parent and artifact before encoding the original proof. | cma_operation_runner::fenced_timeout::turn_rules::turn_continuation_validation
     fn validate(&self) -> Result<(), CommandLedgerError> {
-        if self.parent_command_id.as_str().is_empty()
-            || self.parent_response_id.as_str().is_empty()
-            || self.parent_fingerprint.len() != 64
-            || !self
-                .parent_fingerprint
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || self.binding_generation == 0
-            || self.source_generation == Some(0)
-            || self.source_expires_at <= 0
-            || self.artifact_id.is_empty()
-            || self.artifact_id.len() > 128
-            || self.artifact_id.chars().any(char::is_control)
-            || !self.source_proof.is_object()
-            || serde_json::to_vec(&self.source_proof).map_or(true, |v| v.len() > 16_384)
-        {
+        let header = ContinuationValidation::Header {
+            parent: self.parent_command_id.as_str(),
+            response: self.parent_response_id.as_str(),
+            fingerprint: self.parent_fingerprint.as_bytes(),
+            binding_generation: self.binding_generation,
+            source_generation: self.source_generation,
+            source_expiry: self.source_expires_at,
+            artifact: self.artifact_id.as_bytes(),
+            proof_object: self.source_proof.is_object(),
+        };
+        if !turn_continuation_validation(header) {
+            return Err(CommandLedgerError::Invalid);
+        }
+        let encoded = serde_json::to_vec(&self.source_proof)
+            .ok()
+            .map(|value| value.len());
+        if !turn_continuation_validation(ContinuationValidation::Encoded(encoded)) {
             return Err(CommandLedgerError::Invalid);
         }
         Ok(())

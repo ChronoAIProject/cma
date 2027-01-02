@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1340,5 +1340,5 @@
+             && (forall |i: int| 0 <= i < artifact@.len() ==> !#[trigger] artifact_control_at(artifact, i)),
+-        ContinuationValidation::Encoded(bytes) => valid <==> bytes is Some && bytes.unwrap() <= 16_384,
+-    }
+-}
+-}
++        ContinuationValidation::Encoded(bytes) => valid ==> bytes is Some && bytes.unwrap() <= 16_384,
++    }
++}
++}

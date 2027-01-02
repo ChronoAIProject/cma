@@ -2028,4 +2028,43 @@ pub fn check_turn_completed_entry<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bo
     }) && exact == Some(("agent", 0u64)) && lookalike is None && missing is None;
     assert(valid); // checks turn_completed_entry_result with turn_client::check_turn_completed_entry in fenced_timeout::turn::completed_entry_requires_the_actual_completion_variant
 }
+
+pub fn check_turn_continuation_validation(input: ContinuationValidation<'_>) {
+    use ContinuationValidation::*;
+    let valid = turn_continuation_validation(input);
+    let fingerprint = &[b'a'; 64];
+    let artifact = &[b' '];
+    let control = &[0xc2u8, 0x85u8];
+    let base = Header {
+        parent: "p", response: "r", fingerprint, binding_generation: 1,
+        source_generation: None, source_expiry: 1, artifact, proof_object: true,
+    };
+    let allowed = turn_continuation_validation(base);
+    let malformed = turn_continuation_validation(Header {
+        parent: "p", response: "r", fingerprint, binding_generation: 1,
+        source_generation: None, source_expiry: 1, artifact: control, proof_object: true,
+    });
+    let equal = turn_continuation_validation(Encoded(Some(16_384)));
+    let above = turn_continuation_validation(Encoded(Some(16_385)));
+    let absent = turn_continuation_validation(Encoded(None));
+    proof {
+        reveal_strlit("p");
+        reveal_strlit("r");
+        assert(fingerprint@.len() == 64);
+        assert(forall |i: int| 0 <= i < 64 ==> fingerprint@[i] == b'a');
+        assert(forall |i: int| 0 <= i < 64 ==> #[trigger] retained_key_byte(fingerprint@[i]));
+        assert(forall |i: int| 0 <= i < artifact@.len() ==> !#[trigger] artifact_control_at(artifact, i));
+        assert(artifact_control_at(control, 0));
+    }
+    let ghost exact = match input {
+        Header { parent, response, fingerprint, binding_generation, source_generation,
+            source_expiry, artifact, proof_object } => valid <==> parent@.len() > 0 && response@.len() > 0
+            && retained_key_shape(fingerprint) && binding_generation > 0 && source_generation != Some(0)
+            && source_expiry > 0 && 0 < artifact@.len() <= 128 && proof_object
+            && (forall |i: int| 0 <= i < artifact@.len() ==> !#[trigger] artifact_control_at(artifact, i)),
+        Encoded(bytes) => valid <==> bytes is Some && bytes.unwrap() <= 16_384,
+    };
+    let ghost witnessed = exact && allowed && !malformed && equal && !above && !absent;
+    assert(witnessed); // checks turn_continuation_validation_result with turn_client::check_turn_continuation_validation in fenced_timeout::turn::continuation_requires_exact_parent_fields_and_bounded_proof
+}
 }
