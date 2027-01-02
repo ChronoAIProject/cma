@@ -224,7 +224,7 @@ fn stored_rollback_receipt_binds_the_runtime_and_lease() {
             "runtime_id": "runtime-1", "boot_id": "boot-1",
         },
     };
-    assert!(is_settled_rollback_update(&sandbox, &row));
+    assert!(is_settled_rollback_update(&sandbox, &row).unwrap());
     for (field, changed) in [
         ("write_fence", Bson::Int32(-1)),
         ("actual_image", Bson::String("new-image".into())),
@@ -235,6 +235,9 @@ fn stored_rollback_receipt_binds_the_runtime_and_lease() {
         bad.get_document_mut("op_image_update_result")
             .unwrap()
             .insert(field, changed);
-        assert!(!is_settled_rollback_update(&sandbox, &bad), "{field}");
+        assert!(
+            !is_settled_rollback_update(&sandbox, &bad).unwrap(),
+            "{field}"
+        );
     }
 }

@@ -1,5 +1,5 @@
 use cma_core_store::work_schema::settled_rollback::rules::{
-    receipt_bounds, receipt_integer, receipt_operation, receipt_runtime_matches, target_binding_matches,
+    receipt_bounds, receipt_integer, receipt_operation, receipt_runtime_matches, rollback_for_display, target_binding_matches,
     terminal_receipt_fence, unfinished_failed_request, ReceiptBounds, RollbackReceiptRuntime,
     RollbackTarget, TerminalReceipt, TerminalReceiptError,
 };
@@ -92,5 +92,18 @@ verus! {
         let absent = receipt_integer(None, None);
         assert(wide == Some(4_294_967_296i64) && conflicting == Some(9i64) && absent.is_none());
         assert(negative == Some(-7i64)); // checks settled_rollback_integer_width with settled_rollback_client::check_integer_width in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
+    }
+
+    pub fn check_rollback_display<E>(read: Result<bool, E>) {
+        let ghost input = read;
+        let display = rollback_for_display(read);
+        let ghost observed = display;
+        assert(input is Ok ==> observed == (input->Ok_0, None));
+        assert(input is Err ==> !observed.0 && observed.1 == Some(input->Err_0));
+        let settled = rollback_for_display::<u64>(Ok(true));
+        let absent = rollback_for_display::<u64>(Ok(false));
+        let malformed = rollback_for_display(Err(17u64));
+        assert(settled == (true, None) && absent == (false, None));
+        assert(!malformed.0 && malformed.1 == Some(17)); // checks settled_rollback_display with settled_rollback_client::check_rollback_display in settled_rollback::display_reports_the_original_error_and_keeps_readable_answers
     }
 }

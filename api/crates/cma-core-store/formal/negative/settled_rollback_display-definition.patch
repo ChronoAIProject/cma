@@ -1,0 +1,7 @@
+--- a/src/work_schema/settled_rollback/rules_spec.rs
++++ b/src/work_schema/settled_rollback/rules_spec.rs
+@@ -100,3 +100,3 @@
+             Ok(settled) => display == (settled, None),
+-            Err(error) => !display.0 && display.1 == Some(error),
++            Err(error) => display.1 == Some(error),
+         }

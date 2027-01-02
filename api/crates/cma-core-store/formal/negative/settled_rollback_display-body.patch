@@ -1,0 +1,7 @@
+--- a/src/work_schema/settled_rollback/rules.rs
++++ b/src/work_schema/settled_rollback/rules.rs
+@@ -165,3 +165,3 @@
+         Ok(settled) => (settled, None),
+-        Err(error) => (false, Some(error)),
++        Err(error) => (true, Some(error)),
+     }

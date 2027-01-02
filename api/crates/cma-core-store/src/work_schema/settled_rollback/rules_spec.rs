@@ -92,4 +92,13 @@ verus! {
         &&& (wide.is_some() ==> integer == wide)
         &&& (wide.is_none() && narrow.is_some() ==> integer.unwrap() as int == narrow.unwrap() as int)
     }
+
+    pub open spec fn settled_rollback_display<E>(
+        read: Result<bool, E>, display: (bool, Option<E>),
+    ) -> bool {
+        match read {
+            Ok(settled) => display == (settled, None),
+            Err(error) => !display.0 && display.1 == Some(error),
+        }
+    }
 }

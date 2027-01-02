@@ -156,3 +156,13 @@ pub fn receipt_integer(wide: Option<i64>, narrow: Option<i32>) -> Option<i64> {
         None
     }
 }
+
+/// Rule — A display keeps a readable answer and reports an unreadable receipt
+/// as unsettled with the original diagnostic for the caller to log.
+#[cfg_attr(verus_keep_ghost, verus_spec(display => ensures settled_rollback_display(read, display)))]
+pub fn rollback_for_display<E>(read: Result<bool, E>) -> (bool, Option<E>) {
+    match read {
+        Ok(settled) => (settled, None),
+        Err(error) => (false, Some(error)),
+    }
+}

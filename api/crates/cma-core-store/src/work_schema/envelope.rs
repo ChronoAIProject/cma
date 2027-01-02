@@ -135,8 +135,53 @@ fn optional_text(
         .map(str::to_owned))
 }
 
-// formal: core — Attach the retained operation fields to the decoded Sandbox. | BSON Document and domain aggregate | Report every malformed field as the same refusal and set the lease before the Revive failure is read. Also decided by work_schema::envelope::rules::stored_flag_value, work_schema::envelope::rules::stored_fence_is_valid, work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_text_is_kept
+// formal: core — Attach the retained operation fields for a command. | BSON Document and domain aggregate | Keep the original refusal after reading the operation fields. | work_schema::settled_rollback::finality::lease_confirms_rollback
 pub fn hydrate_sandbox_operation(
+    sandbox: &mut Sandbox,
+    document: &Document,
+    persisted_sandbox_status: PersistedStatus,
+    committed_revive_failure: CommittedReviveFailure,
+) -> Result<(), SandboxStoreError> {
+    hydrate_operation_fields(
+        sandbox,
+        document,
+        persisted_sandbox_status,
+        committed_revive_failure,
+    )?;
+    sandbox.lifecycle.settled_rollback_update = is_settled_rollback_update(sandbox, document)?;
+    Ok(())
+}
+
+/// Only an unreadable settled rollback can be shown as an unavailable update.
+// formal: core — Hydrate a Sandbox for display. | BSON Document and domain aggregate | Keep other envelope errors and log the precise rollback refusal returned by the display rule. | work_schema::settled_rollback::rules::rollback_for_display
+pub fn hydrate_sandbox_operation_for_display(
+    sandbox: &mut Sandbox,
+    document: &Document,
+    persisted_sandbox_status: PersistedStatus,
+    committed_revive_failure: CommittedReviveFailure,
+) -> Result<(), SandboxStoreError> {
+    hydrate_operation_fields(
+        sandbox,
+        document,
+        persisted_sandbox_status,
+        committed_revive_failure,
+    )?;
+    let (settled, error) = super::settled_rollback::rules::rollback_for_display(
+        is_settled_rollback_update(sandbox, document),
+    );
+    if let Some(error) = error {
+        tracing::warn!(
+            sandbox = %sandbox.id,
+            %error,
+            "Runtime update unavailable: cannot read the settled rollback receipt"
+        );
+    }
+    sandbox.lifecycle.settled_rollback_update = settled;
+    Ok(())
+}
+
+// formal: core — Attach the retained operation fields to the decoded Sandbox. | BSON Document and domain aggregate | Read the lease before the Revive failure and the pending follow-up before the rollback receipt. Also decided by work_schema::envelope::rules::stored_flag_value, work_schema::envelope::rules::stored_fence_is_valid, work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_text_is_kept
+fn hydrate_operation_fields(
     sandbox: &mut Sandbox,
     document: &Document,
     persisted_sandbox_status: PersistedStatus,
@@ -160,7 +205,6 @@ pub fn hydrate_sandbox_operation(
     sandbox
         .hydrate_pending_followup_update(pending)
         .map_err(|_| invalid())?;
-    sandbox.lifecycle.settled_rollback_update = is_settled_rollback_update(sandbox, document);
     Ok(())
 }
 
