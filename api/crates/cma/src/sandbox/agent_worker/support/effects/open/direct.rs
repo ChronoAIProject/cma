@@ -34,7 +34,7 @@ impl AgentOperationClaim {
             ),
             false,
         )
-        .await
+        .await?
         else {
             return Ok(None);
         };

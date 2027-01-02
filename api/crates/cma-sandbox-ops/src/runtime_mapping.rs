@@ -97,7 +97,7 @@ pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabil
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: core — Legacy Sandbox, adapter attachment, and BSON-free environment projections delegate image, endpoint, reaches, and journal selection to the proved rules. | runtime_mapping_rules::image_source
+// formal: core — Legacy Sandbox, adapter attachment, and BSON-free environment projections delegate image, endpoint, reaches, and journal selection to the proved rules. read_runtime_home preserves an invalid Home before journal selection. | runtime_mapping_rules::image_source
 pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()
@@ -135,10 +135,8 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
         .and_then(|home| home.attachment())
         .map(Box::new);
     if let Some(evidence) = &sandbox.lifecycle.retained_startup_policy {
-        let home = spec
-            .home_volume
-            .as_ref()
-            .and_then(|home| home.identity().ok());
+        let home =
+            review_rules::read_runtime_home(spec.home_volume.as_ref().map(|home| home.identity()))?;
         if let Some(enabled) = retained_journal_policy(
             home.as_deref(),
             &evidence.observation.runtime.home_identity,
