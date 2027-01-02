@@ -1,7 +1,9 @@
 --- a/src/operation_rules/control_context_rules.rs
 +++ b/src/operation_rules/control_context_rules.rs
-@@ -66,3 +66,3 @@
+@@ -65,5 +65,5 @@
+     target: &ControlSubject<'_>,
  ) -> Option<TargetRefusal> {
 -    if agent.agent != target.agent {
 +    if agent.agent == target.agent {
          Some(TargetRefusal::Identity)
+     } else if agent.owner != target.owner {

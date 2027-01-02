@@ -1,6 +1,8 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -468,3 +468,2 @@
+@@ -467,5 +467,4 @@
+     if bootstrap.operation_owner == bootstrap.owner
          && !bootstrap.names_sandbox
 -        && !bootstrap.names_workspace
      {
+         match (bootstrap.sandbox_id, bootstrap.agent_id) {

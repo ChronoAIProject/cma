@@ -1,7 +1,9 @@
 --- a/src/operation_rules/control_context_rules.rs
 +++ b/src/operation_rules/control_context_rules.rs
-@@ -54,3 +54,3 @@
+@@ -53,5 +53,5 @@
+ pub fn stored_text(stored: Option<&str>, text: &str) -> bool {
      match stored {
 -        Some(stored) => stored == text,
 +        Some(stored) => stored != text,
          None => false,
+     }

@@ -1,7 +1,9 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -308,3 +308,3 @@
+@@ -307,5 +307,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(starting => ensures running_start_rule(kind, phase, starting)))]
  pub fn start_is_running(kind: MajorOpKind, phase: OpExecPhase) -> bool {
 -    matches!(kind, MajorOpKind::StartAgent) && matches!(phase, OpExecPhase::Executing)
 +    matches!(kind, MajorOpKind::StartAgent)
  }
+ 

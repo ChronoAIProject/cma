@@ -1,6 +1,8 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -34,3 +34,2 @@
+@@ -33,5 +33,4 @@
+             | LifecycleBehavior::ManagedRepository
              | LifecycleBehavior::RepositoryChoice
 -            | LifecycleBehavior::PublicRepository
      )
+ }

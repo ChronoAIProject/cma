@@ -1,6 +1,8 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -272,3 +272,2 @@
+@@ -271,5 +271,4 @@
+                         && pin.owner == task.owner
                          && repository == pin.repository
 -                        && reference == pin.commit
                          && commit == pin.commit
+                         && names_connected(url, pin.connected)

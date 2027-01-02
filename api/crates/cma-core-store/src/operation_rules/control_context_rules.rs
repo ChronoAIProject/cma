@@ -178,6 +178,8 @@ pub fn worker_checkout(checkout: ControlCheckout<'_>) -> bool {
         let mut index = prefix.len() + 1;
         #[cfg_attr(verus_keep_ghost, verus_spec(invariant
             suffix == 65,
+            branch@ == checkout.branch.spec_bytes(),
+            prefix@ == checkout.legacy_branch.spec_bytes(),
             prefix@.len() + 1 <= index <= branch@.len(),
             branch@.len() == prefix@.len() + suffix,
             forall |i: int| prefix@.len() < i < index ==> control_branch_hex(#[trigger] branch@[i]),

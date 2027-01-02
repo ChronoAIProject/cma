@@ -1,7 +1,9 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -683,3 +683,3 @@
+@@ -682,5 +682,5 @@
+     match stored() {
          Ok(Some(review)) => Ok(same(&review, expected)),
 -        Ok(None) => Ok(false),
 +        Ok(None) => Ok(true),
          Err(error) => Err(error),
+     }

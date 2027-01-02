@@ -746,7 +746,10 @@ pub fn repository_authority_filter<'a>(
             field: "sandbox_id",
         },
         OtherAuthorityCollection::WarmSandboxes | OtherAuthorityCollection::NativePrepared => {
-            OtherAuthorityFilter::Named { sandbox, field: "_id" }
+            OtherAuthorityFilter::Named {
+                sandbox,
+                field: "_id",
+            }
         }
     }
 }
@@ -771,12 +774,24 @@ pub fn repository_authority_next<T, E>(
         Err(error) => OtherAuthorityNext::Failed(error),
         Ok(Some(_)) => OtherAuthorityNext::Veto,
         Ok(None) => match collection {
-            OtherAuthorityCollection::Workspaces => OtherAuthorityNext::Read(OtherAuthorityCollection::ProviderBindings),
-            OtherAuthorityCollection::ProviderBindings => OtherAuthorityNext::Read(OtherAuthorityCollection::ResourceShares),
-            OtherAuthorityCollection::ResourceShares => OtherAuthorityNext::Read(OtherAuthorityCollection::SandboxSessions),
-            OtherAuthorityCollection::SandboxSessions => OtherAuthorityNext::Read(OtherAuthorityCollection::AgentReuseBindings),
-            OtherAuthorityCollection::AgentReuseBindings => OtherAuthorityNext::Read(OtherAuthorityCollection::WarmSandboxes),
-            OtherAuthorityCollection::WarmSandboxes => OtherAuthorityNext::Read(OtherAuthorityCollection::NativePrepared),
+            OtherAuthorityCollection::Workspaces => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::ProviderBindings)
+            }
+            OtherAuthorityCollection::ProviderBindings => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::ResourceShares)
+            }
+            OtherAuthorityCollection::ResourceShares => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::SandboxSessions)
+            }
+            OtherAuthorityCollection::SandboxSessions => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::AgentReuseBindings)
+            }
+            OtherAuthorityCollection::AgentReuseBindings => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::WarmSandboxes)
+            }
+            OtherAuthorityCollection::WarmSandboxes => {
+                OtherAuthorityNext::Read(OtherAuthorityCollection::NativePrepared)
+            }
             OtherAuthorityCollection::NativePrepared => OtherAuthorityNext::Clear,
         },
     }
@@ -788,11 +803,19 @@ pub enum ExclusiveBootstrapObservation<'a, T, E, F> {
     OperationRead(Result<Option<T>, E>),
     Children(FailedBootstrap<'a>),
     AgentRead(Result<Option<T>, E>),
-    Agent { agent: FailedAgent<'a>, first: Option<FailedMessage<'a>> },
+    Agent {
+        agent: FailedAgent<'a>,
+        first: Option<FailedMessage<'a>>,
+    },
     ParentRead(Result<Option<T>, E>),
     Parent(BootstrapParent<'a>),
     WorkspaceRead(Result<Option<T>, E>),
-    Workspace { owner: &'a str, sandbox_owner: &'a str, profile_slot: Option<u16>, own_profile: F },
+    Workspace {
+        owner: &'a str,
+        sandbox_owner: &'a str,
+        profile_slot: Option<u16>,
+        own_profile: F,
+    },
     OtherAuthority(Result<bool, E>),
     SiblingAgent(Result<Option<T>, E>),
     SiblingWorktree(Result<Option<T>, E>),
@@ -841,14 +864,27 @@ pub fn exclusive_bootstrap_next<'a, T, E, F: FnOnce() -> bool>(
         },
         Observation::AgentRead(Ok(Some(row))) => Next::CheckAgent(row),
         Observation::Agent { agent, first } => {
-            if agent_failed_before_dispatch(agent, first) { Next::ReadParent } else { Next::Refuse }
+            if agent_failed_before_dispatch(agent, first) {
+                Next::ReadParent
+            } else {
+                Next::Refuse
+            }
         }
         Observation::ParentRead(Ok(Some(row))) => Next::CheckParent(row),
         Observation::Parent(parent) => {
-            if bootstrap_parent_is_idle(parent) { Next::ReadWorkspace } else { Next::Refuse }
+            if bootstrap_parent_is_idle(parent) {
+                Next::ReadWorkspace
+            } else {
+                Next::Refuse
+            }
         }
         Observation::WorkspaceRead(Ok(Some(row))) => Next::CheckWorkspace(row),
-        Observation::Workspace { owner, sandbox_owner, profile_slot, own_profile } => {
+        Observation::Workspace {
+            owner,
+            sandbox_owner,
+            profile_slot,
+            own_profile,
+        } => {
             if bootstrap_workspace_is_own(owner, sandbox_owner, profile_slot, own_profile) {
                 Next::ReadOtherAuthority
             } else {
@@ -860,7 +896,11 @@ pub fn exclusive_bootstrap_next<'a, T, E, F: FnOnce() -> bool>(
         Observation::SiblingWorktree(Ok(None)) => Next::ReadWorktree,
         Observation::WorktreeRead(Ok(Some(row))) => Next::CheckWorktree(row),
         Observation::Worktree(worktree) => {
-            if worktree_is_removed(worktree) { Next::Retire } else { Next::Refuse }
+            if worktree_is_removed(worktree) {
+                Next::Retire
+            } else {
+                Next::Refuse
+            }
         }
         Observation::OperationRead(Err(error))
         | Observation::AgentRead(Err(error))

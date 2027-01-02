@@ -1,6 +1,8 @@
 --- a/src/operation_rules/control_context_rules.rs
 +++ b/src/operation_rules/control_context_rules.rs
-@@ -94,3 +94,2 @@
+@@ -93,5 +93,4 @@
+         && parents.workspace.2 == agent.owner
          && parents.sandbox.0 == agent.sandbox
 -        && parents.sandbox.1 == agent.owner
  }
+ 

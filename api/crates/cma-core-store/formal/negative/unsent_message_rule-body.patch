@@ -1,8 +1,10 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -391,4 +391,3 @@
+@@ -390,6 +390,5 @@
+         (None, None) => false,
      };
 -    matches!(first.state, FirstMessageDelivery::Queued)
 -        && asked
 +    asked
          && first.attempt == 0
+         && first.dispatch_generation == 0

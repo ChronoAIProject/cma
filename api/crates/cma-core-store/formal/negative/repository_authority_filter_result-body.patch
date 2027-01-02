@@ -1,7 +1,9 @@
 --- a/src/sandbox_transactions/workspace_repository_failure_rules.rs
 +++ b/src/sandbox_transactions/workspace_repository_failure_rules.rs
-@@ -739,3 +739,3 @@
+@@ -738,5 +738,5 @@
+             sandbox,
              nested_field: "record.sandbox_id",
 -            legacy_field: "sandbox_id",
 +            legacy_field: "record.sandbox_id",
          },
+         OtherAuthorityCollection::ResourceShares
