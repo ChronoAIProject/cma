@@ -1,6 +1,6 @@
 --- a/src/retirement_custody_spec.rs
 +++ b/src/retirement_custody_spec.rs
-@@ -197,3 +197,3 @@
+@@ -198,3 +198,3 @@
  ) -> bool {
 -    result.generation == generation
 +    (result.generation == generation || result.generation == 0)

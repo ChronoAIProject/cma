@@ -44,6 +44,8 @@ fn authority_agrees_with_layer_two() {
             Some(String::new()),
             Some("a".repeat(4096)),
             Some("a".repeat(4097)),
+            Some("é".repeat(2048)),
+            Some(format!("{}a", "é".repeat(2048))),
             Some("a\u{2002}b".into()),
             Some("a\u{7f}b".into()),
         ] {

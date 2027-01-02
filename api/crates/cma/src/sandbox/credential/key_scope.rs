@@ -68,7 +68,7 @@ pub(crate) fn credential_key_scope(sandbox: &Sandbox) -> CredentialKeyScope<'_> 
     }
 }
 
-// formal: blocked — Observe binding ID syntax and optional endpoint text separately. | cross-crate call | cma-auth proves retirement_custody::material_authority. CMA passes the source, provider ID bytes, state version and expiry. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
+// formal: blocked — Observe binding ID syntax and optional endpoint text separately. | cross-crate call | layer2-core proves sandbox::binding::validation::valid_id and cma-auth proves retirement_custody::material_authority. CMA observes endpoint byte length, Unicode whitespace and control characters only after a valid ID. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
 pub(crate) fn material_authority(
     source: &layer2_core::sandbox::SandboxCredentialSource,
     authority: &layer2_core::sandbox::SandboxCredentialAuthority,
@@ -82,15 +82,13 @@ pub(crate) fn material_authority(
             binding_id,
             tool_endpoint,
         } => {
-            let valid_id = (1..=128).contains(&binding_id.len())
-                && binding_id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+            let valid_id = layer2_core::sandbox::binding::valid_id(binding_id, 1);
             let endpoint = tool_endpoint.as_deref().filter(|_| valid_id).map(|value| {
-                !value.is_empty()
-                    && value.len() <= 4096
-                    && !value.chars().any(char::is_whitespace)
-                    && !value.chars().any(char::is_control)
+                (
+                    value.len(),
+                    value.chars().any(char::is_whitespace),
+                    value.chars().any(char::is_control),
+                )
             });
             MaterialSource::Binding { valid_id, endpoint }
         }

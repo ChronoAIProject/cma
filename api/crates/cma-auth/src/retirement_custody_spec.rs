@@ -135,7 +135,8 @@ pub open spec fn material_authority_rule(
         MaterialSource::ManagedConnection =>
             result == (if expiry@.len() > 0 { Some(MaterialKind::ManagedConnection) } else { None }),
         MaterialSource::Binding { valid_id, endpoint } =>
-            if supplied && valid_id && (endpoint is None || endpoint->0) {
+            if valid_id && (endpoint is None || (1 <= (endpoint->0).0 <= 4096
+                && !(endpoint->0).1 && !(endpoint->0).2)) && supplied {
                 (result is None || result->0 is Binding) && issuance_digest_rule(id.skip(9), result is Some)
             } else { result is None },
         MaterialSource::Provided(hash) =>

@@ -192,7 +192,7 @@ proof fn issuance_mint_id_has_one_answer<'a, F: FnOnce(&'a [u8]) -> bool>(
 }
 
 pub fn check_authority(
-    hash: &[u8], id: &[u8], version: i64, expiry: &str, valid_id: bool, endpoint: Option<bool>,
+    hash: &[u8], id: &[u8], version: i64, expiry: &str, valid_id: bool, endpoint: Option<(usize, bool, bool)>,
 ) {
     let managed = material_authority(MaterialSource::Managed, id, version, expiry);
     let binding = material_authority(MaterialSource::Binding { valid_id, endpoint }, id, version, expiry);
@@ -201,7 +201,10 @@ pub fn check_authority(
     let ghost allowed = prefix && version == 1 && expiry@.len() == 0;
     let digest = issuance_digest(hash);
     assert((managed is Some) == (expiry@.len() > 0));
-    assert(binding is Some ==> allowed && valid_id && (endpoint is None || endpoint->0));
+    let ghost usable = endpoint is None || ((endpoint->0).0 > 0 && (endpoint->0).0 <= 4096
+        && !(endpoint->0).1 && !(endpoint->0).2);
+    assert(binding is Some ==> allowed && valid_id && usable);
+    assert(allowed && digest && id@.skip(9) == hash@ && valid_id && usable ==> binding is Some);
     assert((supplied is Some) == (allowed && digest && id@.skip(9) == hash@)); // checks material_authority_rule with access_retirement_client::check_authority in access_recovery::authority_checks_every_source_before_reading_material
 }
 

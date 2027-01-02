@@ -4410,6 +4410,7 @@ items = [
     "sandbox::binding::store::validate_binding_write",
     "sandbox::binding::store::validate_conversation_write",
     "sandbox::binding::store::validate_page_limit",
+    "sandbox::binding::valid_id",
     "sandbox::channel_usage",
     "sandbox::channel_usage::ActiveChannelBinding",
     "sandbox::channel_usage::ActiveChannelBinding::attached_at",

@@ -1,6 +1,6 @@
 --- a/src/retirement_custody_spec.rs
 +++ b/src/retirement_custody_spec.rs
-@@ -185,3 +185,3 @@
+@@ -186,3 +186,3 @@
          exists |floor: u64| #[trigger] generation_floor_rule(revision, last_grant, floor) && {
 -            if generation <= floor { result is Absent }
 +            if generation <= floor { result is Absent || (generation == floor && result is Selected) }

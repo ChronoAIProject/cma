@@ -202,7 +202,7 @@ pub enum MaterialSource<'a> {
     ManagedConnection,
     Binding {
         valid_id: bool,
-        endpoint: Option<bool>,
+        endpoint: Option<(usize, bool, bool)>,
     },
     Provided(&'a [u8]),
 }
@@ -222,11 +222,15 @@ pub fn material_authority(
         MaterialSource::Managed => MaterialKind::Managed,
         MaterialSource::ManagedConnection => MaterialKind::ManagedConnection,
         MaterialSource::Binding { valid_id, endpoint } => {
-            if !valid_id
-                || endpoint == Some(false)
-                || !provider_id.starts_with(&prefix)
-                || !issuance_digest(&provider_id[9..])
-            {
+            if !valid_id {
+                return None;
+            }
+            if let Some((bytes, whitespace, control)) = endpoint {
+                if bytes == 0 || bytes > 4096 || whitespace || control {
+                    return None;
+                }
+            }
+            if !provider_id.starts_with(&prefix) || !issuance_digest(&provider_id[9..]) {
                 return None;
             }
             MaterialKind::Binding

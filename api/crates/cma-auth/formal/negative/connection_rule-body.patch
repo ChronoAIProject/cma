@@ -1,6 +1,6 @@
 --- a/src/retirement_custody.rs
 +++ b/src/retirement_custody.rs
-@@ -313,3 +313,3 @@
+@@ -317,3 +317,3 @@
          (Some((service, id)), Some(actual)) => {
 -            if service != facts.github || id != actual {
 +            if service != facts.github {

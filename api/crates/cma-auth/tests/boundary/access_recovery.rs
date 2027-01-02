@@ -369,7 +369,16 @@ fn authority_checks_every_source_before_reading_material() {
     for version in [0, 1, 2] {
         for expiry in ["", "present"] {
             for valid_id in [false, true] {
-                for endpoint in [None, Some(false), Some(true)] {
+                for (endpoint, usable) in [
+                    (None, true),
+                    (Some((0, false, false)), false),
+                    (Some((1, false, false)), true),
+                    (Some((4096, false, false)), true),
+                    (Some((4097, false, false)), false),
+                    (Some((12, true, false)), false),
+                    (Some((12, false, true)), false),
+                    (Some((12, true, true)), false),
+                ] {
                     let valid = version == 1 && expiry.is_empty();
                     for (source, expected) in [
                         (
@@ -382,8 +391,7 @@ fn authority_checks_every_source_before_reading_material() {
                         ),
                         (
                             MaterialSource::Binding { valid_id, endpoint },
-                            (valid && valid_id && endpoint != Some(false))
-                                .then_some(MaterialKind::Binding),
+                            (valid && valid_id && usable).then_some(MaterialKind::Binding),
                         ),
                         (
                             MaterialSource::Provided(&hash),

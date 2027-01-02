@@ -1,6 +1,6 @@
 --- a/src/retirement_custody.rs
 +++ b/src/retirement_custody.rs
-@@ -284,3 +284,3 @@
+@@ -288,3 +288,3 @@
          (Some(true), None, _) => CheckSource,
 -        (Some(true), Some(true), None) => CheckConnection,
 +        (Some(true), Some(true), None) => Accept,
