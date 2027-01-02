@@ -1041,3 +1041,41 @@ fn bind_preserves_authority_custody_and_expiry_order() {
     assert_eq!(turn_bind_gate(queue(false, false, "a", "b", false)), Conflict);
     assert_eq!(turn_bind_gate(queue(false, false, "a", "a", false)), InspectOperation);
 }
+
+#[test]
+fn bind_requires_the_first_log_and_exact_payload_before_revision() {
+    use BindWrite::*;
+    let operation = ObservedOperation {
+        sequence: 8,
+        turn: 3,
+        generation: 2,
+        dispatch_fenced: true,
+    };
+    let header = |last, generation, first_log| BindEvidence::Header {
+        last,
+        generation,
+        operation,
+        fenced_at: "at",
+        appended_at: "at",
+        active: Some(3),
+        first_log,
+    };
+    assert_eq!(turn_bind_write(header(u64::MAX, 1, false)), Corrupt);
+    assert_eq!(turn_bind_write(header(6, 1, false)), Conflict);
+    assert_eq!(turn_bind_write(header(7, 1, false)), WrongGeneration);
+    assert_eq!(turn_bind_write(header(7, 2, false)), Conflict);
+    assert_eq!(turn_bind_write(header(7, 2, true)), CheckTask);
+    assert_eq!(turn_bind_write(BindEvidence::Task { matches: false }), Conflict);
+    assert_eq!(turn_bind_write(BindEvidence::Task { matches: true }), CheckTarget);
+    let payload = |intent, text, metadata, revision| BindEvidence::Payload {
+        intent,
+        text,
+        metadata,
+        revision,
+    };
+    assert_eq!(turn_bind_write(payload(false, true, true, 9)), Conflict);
+    assert_eq!(turn_bind_write(payload(true, false, true, 9)), Conflict);
+    assert_eq!(turn_bind_write(payload(true, true, false, u64::MAX)), Conflict);
+    assert_eq!(turn_bind_write(payload(true, true, true, u64::MAX)), Corrupt);
+    assert_eq!(turn_bind_write(payload(true, true, true, 9)), Write(10));
+}

@@ -367,4 +367,30 @@ pub fn check_turn_bind_gate(gate: BindGate<'_>) {
         && foreign is Conflict && expired is Expired;
     assert(exact); // checks turn_bind_gate_result with turn_client::check_turn_bind_gate in fenced_timeout::turn::bind_preserves_authority_custody_and_expiry_order
 }
+
+pub fn check_turn_bind_write(evidence: BindEvidence<'_>) {
+    let step = turn_bind_write(evidence);
+    let operation = ObservedOperation { sequence: 8, turn: 3, generation: 2, dispatch_fenced: true };
+    let log = turn_bind_write(BindEvidence::Header {
+        last: 7, generation: 2, operation, fenced_at: "at", appended_at: "at",
+        active: Some(3), first_log: false,
+    });
+    let stale = turn_bind_write(BindEvidence::Header {
+        last: 7, generation: 1, operation, fenced_at: "at", appended_at: "at",
+        active: Some(3), first_log: false,
+    });
+    let task = turn_bind_write(BindEvidence::Task { matches: false });
+    let bad = turn_bind_write(BindEvidence::Payload {
+        intent: true, text: true, metadata: false, revision: u64::MAX,
+    });
+    let good = turn_bind_write(BindEvidence::Payload {
+        intent: true, text: true, metadata: true, revision: 9,
+    });
+    let ghost exact = (step matches BindWrite::Write(next) ==> evidence matches BindEvidence::Payload {
+        intent, text, metadata, revision,
+    } && intent && text && metadata && next as int == revision as int + 1)
+        && log is Conflict && stale is WrongGeneration && task is Conflict && bad is Conflict
+        && (good matches BindWrite::Write(n) && n == 10);
+    assert(exact); // checks turn_bind_write_result with turn_client::check_turn_bind_write in fenced_timeout::turn::bind_requires_the_first_log_and_exact_payload_before_revision
+}
 }

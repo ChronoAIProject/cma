@@ -976,3 +976,79 @@ pub fn turn_bind_gate(gate: BindGate<'_>) -> BindGateStep {
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindEvidence<'a> {
+    Header {
+        last: u64,
+        generation: u64,
+        operation: ObservedOperation,
+        fenced_at: &'a str,
+        appended_at: &'a str,
+        active: Option<u64>,
+        first_log: bool,
+    },
+    Task { matches: bool },
+    Payload {
+        intent: bool,
+        text: bool,
+        metadata: bool,
+        revision: u64,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindWrite {
+    Corrupt,
+    Conflict,
+    WrongGeneration,
+    CheckTask,
+    CheckTarget,
+    Write(u64),
+}
+
+// Rule — Check the fence log before the target and the entire payload before advancing revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_write_result(evidence, step),
+))]
+pub fn turn_bind_write(evidence: BindEvidence<'_>) -> BindWrite {
+    match evidence {
+        BindEvidence::Header {
+            last, generation, operation, fenced_at, appended_at, active, first_log,
+        } => {
+            let Some(next) = last.checked_add(1) else {
+                return BindWrite::Corrupt;
+            };
+            if operation.sequence != next {
+                return BindWrite::Conflict;
+            }
+            if operation.generation != generation {
+                return BindWrite::WrongGeneration;
+            }
+            if !operation.dispatch_fenced || fenced_at != appended_at
+                || active != Some(operation.turn) || !first_log
+            {
+                return BindWrite::Conflict;
+            }
+            BindWrite::CheckTask
+        }
+        BindEvidence::Task { matches } => {
+            if matches {
+                BindWrite::CheckTarget
+            } else {
+                BindWrite::Conflict
+            }
+        }
+        BindEvidence::Payload { intent, text, metadata, revision } => {
+            if !intent || !text || !metadata {
+                return BindWrite::Conflict;
+            }
+            match revision.checked_add(1) {
+                Some(next) => BindWrite::Write(next),
+                None => BindWrite::Corrupt,
+            }
+        }
+    }
+}

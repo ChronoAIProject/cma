@@ -333,4 +333,34 @@ pub open spec fn turn_bind_gate_result(gate: BindGate<'_>, step: BindGateStep) -
         }
     }
 }
+
+pub open spec fn turn_bind_write_result(evidence: BindEvidence<'_>, step: BindWrite) -> bool {
+    match evidence {
+        BindEvidence::Header {
+            last, generation, operation, fenced_at, appended_at, active, first_log,
+        } => {
+            let successor = operation.sequence as int == last as int + 1;
+            let same = operation.generation == generation;
+            let logged = operation.dispatch_fenced && fenced_at@ == appended_at@
+                && active == Some(operation.turn) && first_log;
+            match step {
+                BindWrite::Corrupt => last == u64::MAX,
+                BindWrite::WrongGeneration => successor && !same,
+                BindWrite::CheckTask => successor && same && logged,
+                _ => step is Conflict && last < u64::MAX && (!successor || (same && !logged)),
+            }
+        }
+        BindEvidence::Task { matches } => {
+            (step is CheckTarget && matches) || (step is Conflict && !matches)
+        }
+        BindEvidence::Payload { intent, text, metadata, revision } => {
+            let exact = metadata && text && intent;
+            match step {
+                BindWrite::Write(next) => exact && next as int == revision as int + 1,
+                BindWrite::Corrupt => exact && revision == u64::MAX,
+                _ => step is Conflict && !exact,
+            }
+        }
+    }
+}
 }
