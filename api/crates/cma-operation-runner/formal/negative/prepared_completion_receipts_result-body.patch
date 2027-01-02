@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -282,3 +282,2 @@
+         && setup.command_count == 0
+-        && credential_count == 0
+         && prepared_directory_receipt_matches(directory, directory_receipt, path)

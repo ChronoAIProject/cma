@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation_spec.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation_spec.rs
+@@ -34,3 +34,2 @@
+     &&& (action is Retry <==> evidence is None)
+-    &&& (action matches WorkspaceInitializationDiscard::Retry(original) ==> error == original)
+ }

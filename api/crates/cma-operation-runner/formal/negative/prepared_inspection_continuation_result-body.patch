@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -363,3 +363,3 @@
+         PreparedInspectionAction::CheckProcess => match status {
+-            Some(status) => PreparedInspectionContinuation::Check(status),
++            Some(_) => PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus),
+             None => PreparedInspectionContinuation::Finish(PreparedInspectionAction::MissingStatus),

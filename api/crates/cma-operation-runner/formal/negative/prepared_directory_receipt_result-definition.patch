@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn prepared_directory_receipt_result(request: PreparedDirectoryRequest<'_>, observed: PreparedDirectoryReceipt<'_>, path: &str, valid: bool) -> bool {
+-    valid <==> prepared_directory_receipt_valid(request, observed, path)
++    valid ==> prepared_directory_receipt_valid(request, observed, path)
+ }

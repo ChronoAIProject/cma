@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -27,3 +27,2 @@
+     &&& (action matches PreparedCompletionOpening::RetryInspection(error) ==> inspection == Err(error))
+-    &&& (action matches PreparedCompletionOpening::Validate(value) ==> execution == Some(value))
+ }

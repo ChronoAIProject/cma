@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -137,3 +137,3 @@
+     match action {
+-        PreparedInspectionAction::MissingBinding => (result matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime missing"@),
++        PreparedInspectionAction::MissingBinding => result matches Err(PreparedInspectionRefusal::Rejected(_)),
+         PreparedInspectionAction::MissingStatus => (result matches Err(PreparedInspectionRefusal::Rejected(detail)) && detail@ == "prepared runtime status missing"@),

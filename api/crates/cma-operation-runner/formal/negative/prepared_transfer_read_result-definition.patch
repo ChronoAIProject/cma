@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -12,3 +12,2 @@
+     &&& (action is Error <==> observed is Err)
+-    &&& (action matches PreparedRead::Continue(value) ==> observed == Ok(Some(value)))
+     &&& (action matches PreparedRead::Error(error) ==> observed == Err(error))

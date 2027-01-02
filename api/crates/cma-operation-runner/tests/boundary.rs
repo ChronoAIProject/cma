@@ -304,3 +304,7 @@ mod remove_workspace_boundary;
 mod startup_rollback_rules;
 
 mod start_agent_rules;
+
+mod create_workspace_prepared;
+
+mod create_workspace_target_continuation;

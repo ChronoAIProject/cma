@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn prepared_transfer_open_result(slot: Option<u16>, recovery_present: bool, allowed: bool) -> bool {
+-    allowed <==> slot == Some(0) && !recovery_present
++    allowed ==> slot == Some(0) && !recovery_present
+ }

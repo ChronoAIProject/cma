@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation_spec.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation_spec.rs
+@@ -19,3 +19,2 @@
+     &&& (action is Pin <==> observed matches WorkspaceInitializationTargetObservation::Owner { owner:Some(_), .. })
+-    &&& (action matches WorkspaceInitializationTargetAction::Pin {parent,runtime,request,owner} ==> observed == WorkspaceInitializationTargetObservation::Owner {parent,runtime,request,owner:Some(owner)})
+ }
