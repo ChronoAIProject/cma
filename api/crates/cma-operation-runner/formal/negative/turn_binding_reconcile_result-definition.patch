@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -150,4 +150,4 @@
+         DeferredBinding::AgentFence(matched) => {
+-            &&& (step is Publish <==> matched == 1)
+-            &&& (step is Conflict <==> matched != 1)
++            &&& (step is Publish ==> matched == 1)
++            &&& (step is Conflict ==> matched != 1)
+         }

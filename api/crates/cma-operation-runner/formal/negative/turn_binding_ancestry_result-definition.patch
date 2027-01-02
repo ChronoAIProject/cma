@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -33,3 +33,3 @@
+         && same_conversation.ensures(facts.conversation, true);
+-    current <==> exact_records && parent_live && facts.conversation_ready && family
++    current ==> exact_records && parent_live && facts.conversation_ready && family
+ }

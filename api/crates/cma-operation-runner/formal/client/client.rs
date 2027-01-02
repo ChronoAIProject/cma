@@ -817,3 +817,6 @@ mod start_agent_rules_client;
 
 #[path = "restart_credit_client.rs"]
 mod restart_credit_client;
+
+#[path = "turn_binding_authority_client.rs"]
+mod turn_binding_authority_client;

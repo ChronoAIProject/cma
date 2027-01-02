@@ -13,6 +13,7 @@ pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
 pub mod delete_agent_rules;
 pub mod turn_rules;
+pub mod turn_binding_authority;
 pub mod create_terminal_store_rules;
 pub mod remove_workspace;
 pub mod remove_workspace_rules;

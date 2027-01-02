@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -48,4 +48,4 @@
+             let admitted = cma_sandbox_domain::command_parent::binding_command_rule(&expected, &observed, owner, true);
+-            &&& (step is Accepted <==> admitted)
+-            &&& (step is Invalid <==> !admitted)
++            &&& (step is Accepted ==> admitted)
++            &&& (step is Invalid ==> !admitted)
+         }

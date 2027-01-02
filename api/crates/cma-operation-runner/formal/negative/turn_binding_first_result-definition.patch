@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_binding_authority_spec.rs
++++ b/src/fenced_timeout/turn_binding_authority_spec.rs
+@@ -83,3 +83,3 @@
+             && forall |prior: int| 0 <= prior < index ==> !binding_slot_matches(request, #[trigger] rows[prior]),
+-        None => forall |index: int| 0 <= index < rows.len() ==> !binding_slot_matches(request, #[trigger] rows[index]),
++        None => forall |index: int| 0 <= index && index + 1 < rows.len() ==> !binding_slot_matches(request, #[trigger] rows[index]),
+     }

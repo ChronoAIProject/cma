@@ -440,6 +440,7 @@ mod prepared_create_store;
 mod provision_sandbox;
 mod retire_sandbox;
 mod turn;
+mod turn_binding_authority;
 mod create_terminal_store;
 mod provision_store;
 mod stop_agent;
