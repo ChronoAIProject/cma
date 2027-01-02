@@ -428,7 +428,9 @@ pub(super) async fn startup_ready_proof(
             env: Default::default(),
         },
     };
-    let provenance = super::super::startup_open::startup_open_provenance(claim).unwrap();
+    let provenance = super::super::startup_open::startup_open_provenance(claim)
+        .unwrap()
+        .unwrap();
     store
         .agents
         .update_one(

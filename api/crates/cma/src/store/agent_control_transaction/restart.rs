@@ -37,6 +37,7 @@ pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_
 const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
 pub(in crate::store) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
 
+// formal: no decision — Pass the credit read error through and retry transaction start only through cma_core_store::operation_rules::restart_observation_rules::retry_start.
 pub(in crate::store) async fn schedule_restart(
     store: &MongoSandboxStore,
     request: AgentRestartRequest,
@@ -52,17 +53,25 @@ pub(in crate::store) async fn schedule_restart(
     {
         return Err(AgentControlStoreError::NotFound);
     }
+    use cma_core_store::operation_rules::restart_observation_rules::retry_start;
+
     let credit = store
         .credit_preflight_for_sandbox(&request.target.sandbox_id)
         .await
-        .ok()
-        .flatten();
-    for attempt in 0..CONTROL_ATTEMPTS {
-        super::super::workspace_admission::retry::retry_delay(attempt).await;
+        .map_err(|error| match error.get_custom::<SandboxStoreError>() {
+            Some(SandboxStoreError::Corrupt(detail)) => {
+                AgentControlStoreError::Corrupt(detail.clone())
+            }
+            _ => unavailable(error),
+        })?;
+    for attempt in 1..=CONTROL_ATTEMPTS {
+        super::super::workspace_admission::retry::retry_delay(attempt - 1).await;
         let mut session = store.client.start_session().await.map_err(unavailable)?;
         let scope = match TransactionScope::start(&mut session).await {
             Ok(scope) => scope,
-            Err(error) if is_transient(&error) => continue,
+            Err(error) if retry_start(is_transient(&error), attempt, CONTROL_ATTEMPTS) => {
+                continue;
+            }
             Err(error) => return Err(unavailable(error)),
         };
         let (acceptance, publication, fresh, wake) =

@@ -250,7 +250,7 @@ fn read_publication_evidence(
     row: &Document,
     witness: &Document,
 ) -> Result<bool, GuardedWriteError> {
-    let Some(provenance) = startup_open_provenance(claim) else {
+    let Some(provenance) = startup_open_provenance(claim).map_err(invalid_startup)? else {
         return Ok(false);
     };
     let recorded_skills = witness.get("resolved_skills");

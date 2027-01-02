@@ -8,6 +8,7 @@ use crate::startup_open_rules::{
     startup_skill_material, startup_skill_pin_accepted, StartupAttachmentError, StartupOpenTarget,
     StartupSkillArchive, StartupSkillDisposition,
 };
+use crate::stored_value::{document, readable, StoredNull};
 use cma_kit_mongo::record_bson;
 use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -124,12 +125,20 @@ fn invalid_command_origin(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(format!("Invalid startup command origin: {error}"))
 }
 
-// formal: core — Read record.work.resolved_skills and preserve every non-null value. | BSON Document | Project the nested field and its BSON Null discriminant. | startup_open_rules::startup_record_skill
-pub fn record_skills(row: &Document) -> Option<&Bson> {
-    let work = row.get_document("record").ok()?.get_document("work").ok()?;
-    startup_record_skill(work.get("resolved_skills"), |value| {
-        matches!(value, Bson::Null)
-    })
+// formal: core — Read record.work.resolved_skills and preserve every non-null value. | BSON Document | Use cma_core_store::stored_value::rules::readable at both parent documents before applying the original Null selection. | startup_open_rules::startup_record_skill
+pub fn record_skills(row: &Document) -> Result<Option<&Bson>, SandboxStoreError> {
+    let null = StoredNull::IsMalformed;
+    let corrupt =
+        |field| SandboxStoreError::Corrupt(format!("Invalid startup skill field {field}"));
+    let record = readable(document(row.get("record"), null), corrupt("record"))?;
+    let work = readable(
+        document(record.and_then(|record| record.get("work")), null),
+        corrupt("record.work"),
+    )?;
+    Ok(startup_record_skill(
+        work.and_then(|work| work.get("resolved_skills")),
+        |value| matches!(value, Bson::Null),
+    ))
 }
 
 // formal: core — Match the original authority, stored pin and exact runtime resources before replay. | BSON, OpenAgentCompletePayload and caller policy | Decode before comparing the freshly encoded evidence through startup_retained_bson_matches and checking the target. Each answer is asked only after the one before it holds. | startup_open_rules::startup_pin_replays
@@ -143,7 +152,7 @@ pub fn matches_new_skill_pin<E>(
         current.work.resolved_skills.as_ref(),
         row.get(RESOLVED_SKILLS),
         row.get("startup_open_payload"),
-        startup_open_provenance(claim),
+        startup_open_provenance(claim)?,
     ) else {
         return Ok(false);
     };
@@ -271,20 +280,32 @@ pub fn resolved_skills<E>(
 // formal: core — Validate the retained generation, boot and Home before recording provenance. | RuntimeBinding, HomeVolumeAttachment and wire provenance | Qualify the runtime before resolving Home identity and copy the original fence, Sandbox and Workspace. | startup_open_rules::startup_runtime_provenance
 pub fn startup_open_provenance(
     claim: &AgentStartupClaim,
-) -> Option<layer3_adapter::wire::v4::MutationProvenance> {
+) -> Result<Option<layer3_adapter::wire::v4::MutationProvenance>, SandboxStoreError> {
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
-    let runtime = claim.sandbox.runtime.as_ref()?;
-    let boot_id = runtime.boot_id.as_deref()?;
-    let generation = startup_runtime_provenance(runtime.provision_generation, boot_id.as_bytes())?;
-    let home_identity = claim
+    let Some(runtime) = claim.sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let Some(boot_id) = runtime.boot_id.as_deref() else {
+        return Ok(None);
+    };
+    let Some(generation) =
+        startup_runtime_provenance(runtime.provision_generation, boot_id.as_bytes())
+    else {
+        return Ok(None);
+    };
+    let Some(home) = claim
         .sandbox
         .lifecycle
         .home
-        .as_ref()?
-        .attachment()?
+        .as_ref()
+        .and_then(|home| home.attachment())
+    else {
+        return Ok(None);
+    };
+    let home_identity = home
         .identity()
-        .ok()?;
-    Some(MutationProvenance {
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(Some(MutationProvenance {
         originating_fence: claim.lease.originating_fence(),
         runtime: RuntimeIdentity {
             sandbox_id: claim.sandbox.id.to_string(),
@@ -293,7 +314,7 @@ pub fn startup_open_provenance(
             boot_id: boot_id.into(),
         },
         workspace_id: Some(claim.workspace.id.to_string()),
-    })
+    }))
 }
 
 // formal: core — Encode the checked attachment fields and preserve BSON width and refusal order. | BSON Document and TryFromIntError | Encode the signed values in the retained field order, with Int64 version and null stream ID. | startup_open_rules::startup_attachment_fields

@@ -182,7 +182,7 @@ impl ScopedTimeout<'_> {
         }
         let skills = resolved_skills(&row, &self.claim.agent, payload, supplied)
             .and_then(|skills| serialize_to_bson(&skills).map_err(encode_error))?;
-        let current = record_skills(&row);
+        let current = record_skills(&row)?;
         if current.is_some_and(|current| current != &skills) {
             return Err(SandboxStoreError::Conflict.into());
         }

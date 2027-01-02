@@ -83,8 +83,8 @@ pub(super) fn retry_logs(
 }
 
 // The same guarded publication binds the normalized observed marker and its raw
-// head hash. Any missing or changed witness requires a complete scan.
-// formal: blocked — Decode the exact retry receipt, produce its digest after qualification and compare the stored head. | BSON and result digest codec | control_retry_digest_read selects the original inputs and control_retry_hash_matches requires both hashes and the exact head sequence. | store::agent_control_transaction::retry_history::tests::retained_retry_requires_the_exact_raw_head_and_bson_subtypes
+// head hash. A missing or changed witness requires a complete scan. An unreadable witness refuses.
+// formal: blocked — Decode the exact retry receipt, produce its digest after qualification and compare the stored head. | BSON and result digest codec | cma_core_store::stored_value::rules::readable refuses a damaged field. control_retry_digest_read selects the original inputs and control_retry_hash_matches requires both hashes and the exact head sequence. | store::agent_control_transaction::retry_history::tests::retained_retry_requires_the_exact_raw_head_and_bson_subtypes
 fn retained_retry_hash_matches(
     agent: &Agent,
     lease: &ActiveOpLease,
@@ -96,16 +96,27 @@ fn retained_retry_hash_matches(
         RetryDigestRead,
     };
 
-    let receipt = row
-        .get_document(RETRY_FIELD)
-        .ok()
-        .map(|retry| RetainedRetryReceipt {
-            row: retry,
-            operation: retry.get_str("operation_id").ok(),
-            origin: retry.get_i64("originating_fence").ok(),
-            sequence: retry.get_i64("published_tail_seq").ok(),
-        });
-    let proof = parse_integrity(row).ok().flatten();
+    use cma_core_store::stored_value::{document, int64, readable, stored_value, text, StoredNull};
+
+    let corrupt = |field| SandboxStoreError::Corrupt(format!("Invalid Agent retry {field}"));
+    let null = StoredNull::IsMalformed;
+    let receipt = readable(document(row.get(RETRY_FIELD), null), corrupt("receipt"))?
+        .map(|retry| {
+            Ok::<_, SandboxStoreError>(RetainedRetryReceipt {
+                row: retry,
+                operation: readable(text(retry.get("operation_id"), null), corrupt("operation"))?,
+                origin: readable(
+                    int64(retry.get("originating_fence"), null),
+                    corrupt("origin"),
+                )?,
+                sequence: readable(
+                    int64(retry.get("published_tail_seq"), null),
+                    corrupt("sequence"),
+                )?,
+            })
+        })
+        .transpose()?;
+    let proof = parse_integrity(row)?;
     let (tail, retry, proof) = match control_retry_digest_read(
         &lease.op_id,
         lease.originating_fence(),
@@ -134,10 +145,24 @@ fn retained_retry_hash_matches(
         }
         _ => None,
     };
-    let stored_hash = retry
-        .get_binary_generic("published_raw_tail_hash")
-        .ok()
-        .map(Vec::as_slice);
+    let raw_hash = retry.get("published_raw_tail_hash");
+    let generic = match raw_hash {
+        Some(Bson::Binary(value))
+            if value.subtype == mongodb::bson::spec::BinarySubtype::Generic =>
+        {
+            Some(value.bytes.as_slice())
+        }
+        _ => None,
+    };
+    let stored_hash = readable(
+        stored_value(
+            raw_hash.is_some(),
+            raw_hash == Some(&Bson::Null),
+            null,
+            generic,
+        ),
+        corrupt("raw tail hash"),
+    )?;
     Ok(control_retry_hash_matches(
         stored_digest,
         &expected.bytes,
@@ -275,6 +300,40 @@ mod tests {
             |row: &Document| retained_retry_hash_matches(&agent, &lease, row, Some(&tail)).unwrap();
         assert!(check(&row));
 
+        for field in [
+            "operation_id",
+            "originating_fence",
+            "published_tail_seq",
+            "published_raw_tail_hash",
+        ] {
+            let mut damaged = row.clone();
+            let retry = damaged.get_document_mut(RETRY_FIELD).unwrap();
+            retry.insert(field, Bson::Null);
+            assert!(
+                matches!(
+                    retained_retry_hash_matches(&agent, &lease, &damaged, Some(&tail)),
+                    Err(SandboxStoreError::Corrupt(_))
+                ),
+                "{field}"
+            );
+            damaged.get_document_mut(RETRY_FIELD).unwrap().remove(field);
+            assert!(!check(&damaged), "{field}");
+        }
+        let mut damaged = row.clone();
+        damaged.insert(RETRY_FIELD, 4_i64);
+        assert!(matches!(
+            retained_retry_hash_matches(&agent, &lease, &damaged, Some(&tail)),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+        damaged.remove(RETRY_FIELD);
+        assert!(!check(&damaged));
+        let mut damaged = row.clone();
+        damaged.insert(INTEGRITY_FIELD, "bad integrity");
+        assert!(matches!(
+            retained_retry_hash_matches(&agent, &lease, &damaged, Some(&tail)),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+
         let mut raw_hash = Binary {
             subtype: BinarySubtype::Generic,
             bytes: head_hash.to_vec(),
@@ -290,7 +349,10 @@ mod tests {
         row.get_document_mut(RETRY_FIELD)
             .unwrap()
             .insert("published_raw_tail_hash", raw_hash.clone());
-        assert!(!check(&row));
+        assert!(matches!(
+            retained_retry_hash_matches(&agent, &lease, &row, Some(&tail)),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
 
         raw_hash.subtype = BinarySubtype::Generic;
         digest.subtype = BinarySubtype::BinaryOld;
