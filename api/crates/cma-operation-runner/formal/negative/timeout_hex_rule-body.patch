@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -28,3 +28,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.len() != width {
++    if bytes.len() == width {
+         return false;

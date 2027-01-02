@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -151,3 +151,3 @@
+         if let Some(&(last_start, last_end)) = union.last() {
+-            if start <= last_end {
++            if start < last_end {
+                 union.pop();

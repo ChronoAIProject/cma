@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn timeout_hex_rule(value: &str, width: usize, valid: bool) -> bool {
+-    valid == timeout_hex_shape(value, width)
++    valid ==> timeout_hex_shape(value, width)
+ }

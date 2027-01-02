@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -102,3 +102,3 @@
+         let row = rows[index];
+-        if let Some(start) = row.started {
++        if let Some(start) = row.ended {
+             let end = row.ended.unwrap_or(i64::MAX);

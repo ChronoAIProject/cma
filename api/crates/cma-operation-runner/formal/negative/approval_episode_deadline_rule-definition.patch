@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    deadline == approval_episode_prefix(rows, limit, rows.len())
++    deadline is Some ==> deadline == approval_episode_prefix(rows, limit, rows.len())
+ }

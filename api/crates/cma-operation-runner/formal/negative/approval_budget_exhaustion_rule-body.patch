@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -189,3 +189,3 @@
+                 let duration = end.saturating_sub(start);
+-                if duration >= remaining {
++                if duration > remaining {
+                     ApprovalBudgetExhaustion::Exhausted(start.saturating_add(remaining))

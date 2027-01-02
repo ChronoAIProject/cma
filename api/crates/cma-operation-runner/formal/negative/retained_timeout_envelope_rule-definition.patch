@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules_spec.rs
+@@ -67,3 +67,3 @@
+         ==> (facts.deadline_at_ms <= committed_at_ms == facts.observed_at_ms);
+-    valid == (facts.version == 1 && facts.uuid_valid
++    valid ==> (facts.version == 1 && facts.uuid_valid
+         && 0 < facts.revision <= 9_007_199_254_740_991

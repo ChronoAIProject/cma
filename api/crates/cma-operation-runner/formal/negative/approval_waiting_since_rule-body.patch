@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -29,3 +29,3 @@
+         let row = rows[index];
+-        if !row.resolved {
++        if row.resolved {
+             earliest = earliest_approval_limit(earliest, row.started);

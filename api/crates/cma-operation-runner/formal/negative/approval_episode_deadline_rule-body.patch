@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -70,3 +70,3 @@
+                     let active = match row.ended {
+-                        Some(end) => end > deadline,
++                        Some(end) => end >= deadline,
+                         None => true,

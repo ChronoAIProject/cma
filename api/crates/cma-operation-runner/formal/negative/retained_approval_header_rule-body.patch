@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -35,3 +35,3 @@
+         && 0 <= width
+-        && width <= 4_000
++        && width < 4_000
+         && header.operations <= 64

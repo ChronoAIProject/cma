@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    valid == (timeout_identifier_shape(operation, 256) && timeout_identifier_shape(attempt, 256)
++    valid ==> (timeout_identifier_shape(operation, 256) && timeout_identifier_shape(attempt, 256)
+         && timeout_identifier_shape(provider, 64) && timeout_hex_shape(authority, 64))

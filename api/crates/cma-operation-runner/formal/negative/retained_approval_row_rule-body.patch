@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -89,3 +89,3 @@
+     while index < earlier.len() {
+-        if earlier[index] == row.operation {
++        if earlier[index] != row.operation {
+             return false;

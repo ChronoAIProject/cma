@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -143,3 +143,3 @@
+ ) -> bool {
+-    if header.operations != operations.len() || !retained_approval_header_valid(header) {
++    if header.operations != operations.len() && !retained_approval_header_valid(header) {
+         return false;
