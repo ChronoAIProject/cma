@@ -22,6 +22,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the observed cleanup field shape before checking the original rollback receipt."
+items = [
+    "create_rollback::cleanup_record",
+    "create_rollback::cleanup_record::CleanupField",
+    "create_rollback::cleanup_record::CleanupField::Missing",
+    "create_rollback::cleanup_record::CleanupField::WrongType",
+    "create_rollback::cleanup_record::CleanupField::Document",
+    "create_rollback::cleanup_record::CleanupFieldRefusal",
+    "create_rollback::cleanup_record::CleanupFieldRefusal::Missing",
+    "create_rollback::cleanup_record::CleanupFieldRefusal::WrongType",
+    "create_rollback::cleanup_record::cleanup_document",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify the original Create rollback parent and Home before confirming terminal custody."
 items = [
     "create_rollback::terminal_home",

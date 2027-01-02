@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -23,3 +23,3 @@
+         Ok(NumberedLifecycle::Required(lease)) => numbered && transitional && held == Some(lease),
+-        Ok(NumberedLifecycle::Outside(selected)) => !transitional && (
++        Ok(NumberedLifecycle::Outside(selected)) => (!transitional || !numbered) && (
+             (numbered && selected == held) || (!numbered && selected is None)

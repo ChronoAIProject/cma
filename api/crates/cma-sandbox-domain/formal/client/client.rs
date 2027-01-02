@@ -270,3 +270,19 @@ mod first_message_validation_client;
 mod first_message_failure_client;
 #[path = "agent_preferences_client.rs"]
 mod agent_preferences_client;
+
+mod sandbox_credential_state_client;
+mod sandbox_credential_validation_client;
+
+mod sandbox_entry_validation_client;
+
+mod sandbox_lifecycle_validation_client;
+
+mod sandbox_runtime_validation_client;
+
+mod sandbox_service_validation_client;
+
+mod sandbox_validation_order_client;
+mod sandbox_validation_client;
+
+mod rotation_agent_roster_client;

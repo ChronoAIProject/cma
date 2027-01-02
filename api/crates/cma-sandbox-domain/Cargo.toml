@@ -26,6 +26,197 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check the whole retained Sandbox credential and each original provider debt."
+items = [
+    "sandbox_credential_state",
+    "sandbox_credential_state::InitialCredentialScope",
+    "sandbox_credential_state::InitialCredentialScope::service",
+    "sandbox_credential_state::InitialCredentialScope::connection",
+    "sandbox_credential_state::InitialCredentialScope::reaches",
+    "sandbox_credential_state::CredentialState",
+    "sandbox_credential_state::CredentialState::source",
+    "sandbox_credential_state::CredentialState::initial",
+    "sandbox_credential_state::CredentialState::grants",
+    "sandbox_credential_state::CredentialState::revision",
+    "sandbox_credential_state::CredentialState::reserved_generation",
+    "sandbox_credential_state::CredentialState::current",
+    "sandbox_credential_state::CredentialState::pending",
+    "sandbox_credential_state::CredentialState::delivered",
+    "sandbox_credential_state::CredentialState::debts",
+    "sandbox_credential_state::sandbox_credential_state",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run Sandbox validation stages in their original first-refusal order."
+items = [
+    "sandbox_validation_order",
+    "sandbox_validation_order::SandboxValidationStage",
+    "sandbox_validation_order::SandboxValidationStage::Header",
+    "sandbox_validation_order::SandboxValidationStage::RetirementRecovery",
+    "sandbox_validation_order::SandboxValidationStage::CredentialAndWork",
+    "sandbox_validation_order::SandboxValidationStage::ServiceAccess",
+    "sandbox_validation_order::SandboxValidationStage::Lifecycle",
+    "sandbox_validation_order::SandboxValidationStage::RuntimeGeneration",
+    "sandbox_validation_order::SandboxValidationStage::CheckpointCapture",
+    "sandbox_validation_order::SandboxValidationStage::Tail",
+    "sandbox_validation_order::sandbox_validation_order",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the optional execution before qualifying the original Sandbox header."
+items = [
+    "sandbox_entry_validation",
+    "sandbox_entry_validation::SandboxEntryRefusal",
+    "sandbox_entry_validation::SandboxEntryRefusal::Execution",
+    "sandbox_entry_validation::SandboxEntryRefusal::Header",
+    "sandbox_entry_validation::sandbox_entry_header",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored service grants and owner scope revisions."
+items = [
+    "sandbox_service_validation",
+    "sandbox_service_validation::ServiceGrant",
+    "sandbox_service_validation::ServiceGrant::owner",
+    "sandbox_service_validation::ServiceGrant::author",
+    "sandbox_service_validation::ServiceGrant::authorized_at",
+    "sandbox_service_validation::ServiceGrant::previous_at",
+    "sandbox_service_validation::ServiceGrant::updated_at",
+    "sandbox_service_validation::ServiceGrant::count",
+    "sandbox_service_validation::ServiceGrant::floor",
+    "sandbox_service_validation::ServiceGrant::previous_floor",
+    "sandbox_service_validation::ServiceGrant::reserved",
+    "sandbox_service_validation::sandbox_service_grant",
+    "sandbox_service_validation::sandbox_additional_service",
+    "sandbox_service_validation::sandbox_runtime_service",
+    "sandbox_service_validation::sandbox_service_pair",
+    "sandbox_service_validation::sandbox_service_count",
+    "sandbox_service_validation::sandbox_service_scope_identity",
+    "sandbox_service_validation::sandbox_service_scope_stamps",
+    "sandbox_service_validation::sandbox_service_scope_floor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored Sandbox credential and retirement authority without secret material."
+items = [
+    "sandbox_credential_validation",
+    "sandbox_credential_validation::CredentialSource",
+    "sandbox_credential_validation::CredentialSource::Managed",
+    "sandbox_credential_validation::CredentialSource::Provided",
+    "sandbox_credential_validation::CredentialSource::Binding",
+    "sandbox_credential_validation::RecordedCredential",
+    "sandbox_credential_validation::RecordedCredential::generation",
+    "sandbox_credential_validation::RecordedCredential::provider_key",
+    "sandbox_credential_validation::RecordedCredential::provider_version",
+    "sandbox_credential_validation::RecordedCredential::expiry",
+    "sandbox_credential_validation::RecordedCredential::grant_fingerprint",
+    "sandbox_credential_validation::RetirementCredential",
+    "sandbox_credential_validation::RetirementCredential::granted_at_ms",
+    "sandbox_credential_validation::RetirementCredential::scope",
+    "sandbox_credential_validation::RetirementCredential::generation",
+    "sandbox_credential_validation::retirement_credential_route",
+    "sandbox_credential_validation::retirement_credential_admission",
+    "sandbox_credential_validation::sandbox_credential_source",
+    "sandbox_credential_validation::supplied_credential_key",
+    "sandbox_credential_validation::sandbox_credential_accepts",
+    "sandbox_credential_validation::sandbox_credential_authority",
+    "sandbox_credential_validation::sandbox_credential_access",
+    "sandbox_credential_validation::sandbox_credential_delivery",
+    "sandbox_credential_validation::sandbox_credential_debt",
+    "sandbox_credential_validation::sandbox_credential_work",
+    "sandbox_credential_validation::RecordedRetirementRecovery",
+    "sandbox_credential_validation::RecordedRetirementRecovery::newer_than_ms",
+    "sandbox_credential_validation::RecordedRetirementRecovery::expected_scope",
+    "sandbox_credential_validation::RecordedRetirementRecovery::previous_generation",
+    "sandbox_credential_validation::RecordedRetirementRecovery::authorization_updated",
+    "sandbox_credential_validation::RecordedRetirementRecovery::admitted",
+    "sandbox_credential_validation::sandbox_retirement_recovery",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate exact retained Sandbox Runtime allocation and checkpoint capture custody."
+items = [
+    "sandbox_runtime_validation",
+    "sandbox_runtime_validation::Capture",
+    "sandbox_runtime_validation::Capture::id",
+    "sandbox_runtime_validation::Capture::started_at",
+    "sandbox_runtime_validation::Capture::epoch",
+    "sandbox_runtime_validation::Capture::runtime",
+    "sandbox_runtime_validation::Capture::next_fence",
+    "sandbox_runtime_validation::Capture::ready_at",
+    "sandbox_runtime_validation::Capture::lease",
+    "sandbox_runtime_validation::CaptureLease",
+    "sandbox_runtime_validation::CaptureLease::holder",
+    "sandbox_runtime_validation::CaptureLease::fence",
+    "sandbox_runtime_validation::CaptureLease::expires_at",
+    "sandbox_runtime_validation::RuntimeReservation",
+    "sandbox_runtime_validation::RuntimeReservation::operation_id",
+    "sandbox_runtime_validation::RuntimeReservation::generation",
+    "sandbox_runtime_validation::sandbox_runtime_binding",
+    "sandbox_runtime_validation::sandbox_boot_home",
+    "sandbox_runtime_validation::sandbox_generation",
+    "sandbox_runtime_validation::sandbox_capture_lease",
+    "sandbox_runtime_validation::sandbox_capture",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate original numbered lifecycle, retained Home and pause metadata."
+items = [
+    "sandbox_lifecycle_validation",
+    "sandbox_lifecycle_validation::NumberedLifecycle",
+    "sandbox_lifecycle_validation::NumberedLifecycle::Outside",
+    "sandbox_lifecycle_validation::NumberedLifecycle::Required",
+    "sandbox_lifecycle_validation::lifecycle_capture_stamp",
+    "sandbox_lifecycle_validation::lifecycle_home_recovery",
+    "sandbox_lifecycle_validation::lifecycle_pause",
+    "sandbox_lifecycle_validation::lifecycle_recovery_attempt",
+    "sandbox_lifecycle_validation::lifecycle_retained_home",
+    "sandbox_lifecycle_validation::lifecycle_update_failure",
+    "sandbox_lifecycle_validation::numbered_lifecycle",
+    "sandbox_lifecycle_validation::numbered_lifecycle_home",
+    "sandbox_lifecycle_validation::numbered_lifecycle_lease",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the persisted Sandbox header, tail, and execution policy fields in validation order."
+items = [
+    "sandbox_validation",
+    "sandbox_validation::SandboxHeaderRefusal",
+    "sandbox_validation::SandboxHeaderRefusal::Failure",
+    "sandbox_validation::SandboxHeaderRefusal::Limits",
+    "sandbox_validation::SandboxHeaderRefusal::Name",
+    "sandbox_validation::SandboxHeaderRefusal::Revision",
+    "sandbox_validation::SandboxTailRefusal",
+    "sandbox_validation::SandboxTailRefusal::Purge",
+    "sandbox_validation::SandboxTailRefusal::Retirement",
+    "sandbox_validation::SandboxTailRefusal::Runtime",
+    "sandbox_validation::sandbox_header",
+    "sandbox_validation::sandbox_tail",
+    "sandbox_validation::rotation_sandbox_header",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original ordered Agent and conversation roster for image rotation."
+items = [
+    "rotation_agent_roster",
+    "rotation_agent_roster::rotation_agent_roster",
+    "rotation_agent_roster::RotationAgent",
+    "rotation_agent_roster::RotationAgent::agent",
+    "rotation_agent_roster::RotationAgent::workspace",
+    "rotation_agent_roster::RotationAgent::worktree",
+    "rotation_agent_roster::RotationAgent::conversation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate the retained binding destination and select the effective credential services."
 items = [
     "credential_endpoint",

@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation.rs
++++ b/src/sandbox_lifecycle_validation.rs
+@@ -92,3 +92,3 @@
+ ) -> bool {
+-    !attempted
++    attempted
+         || matches!(numbered, Some(lease) if matches!(lease.kind, MajorOpKind::UpdateSandboxImage))

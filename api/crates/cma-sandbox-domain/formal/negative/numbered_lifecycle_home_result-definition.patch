@@ -1,0 +1,9 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -39,4 +39,4 @@
+ ) -> bool {
+-    valid <==> (home matches Some((released, Some(_))) && !released)
+-        && (!(status is Pausing || status is Reviving) || recovery is Some)
++    ((home matches Some((released, Some(_))) && !released)
++        && (!(status is Pausing || status is Reviving) || recovery is Some)) ==> valid
+ }

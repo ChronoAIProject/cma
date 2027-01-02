@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    valid <==> !attempted || (numbered matches Some(lease) && lease.kind is UpdateSandboxImage)
++    valid ==> !attempted || (numbered matches Some(lease) && lease.kind is UpdateSandboxImage)
+ }

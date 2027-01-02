@@ -1,0 +1,7 @@
+--- a/src/sandbox_runtime_validation.rs
++++ b/src/sandbox_runtime_validation.rs
+@@ -102,3 +102,3 @@
+                 && lease.fence > 0
+-                && lease.fence < next_fence
++                && lease.fence <= next_fence
+                 && seconds_from_rfc3339(lease.expires_at).is_some()

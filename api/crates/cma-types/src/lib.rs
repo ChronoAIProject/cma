@@ -44,7 +44,10 @@ pub use pressure::{
     PressureTransition,
 };
 pub use pressure_service::{PressureEdges, PressureMonitor};
-pub use text::nonblank;
+pub use text::{contains_control, nonblank, trimmed};
+
+#[cfg(verus_keep_ghost)]
+pub use text::{has_control, no_edge_whitespace};
 
 #[doc(hidden)]
 pub mod content_digest;

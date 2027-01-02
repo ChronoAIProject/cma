@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_validation_spec.rs
++++ b/src/sandbox_service_validation_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn sandbox_service_scope_identity_result(managed: bool, revision: u64, owner: &str, author: &str, valid: bool) -> bool {
+-    valid <==> managed && revision > 0 && owner@ == author@
++    (managed && revision > 0 && owner@ == author@) ==> valid
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -70,3 +70,3 @@
+         || (status is Failed && runtime is None && receipt is None && pool is None);
+-    valid <==> (runtime is None || attachment is Some)
++    valid ==> (runtime is None || attachment is Some)
+         && (released ==> releasable) && (status is Retired ==> released)

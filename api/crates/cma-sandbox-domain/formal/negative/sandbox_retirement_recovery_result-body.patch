@@ -1,0 +1,7 @@
+--- a/src/sandbox_credential_validation.rs
++++ b/src/sandbox_credential_validation.rs
+@@ -234,3 +234,3 @@
+     };
+-    retirement_credential_route(status, held, managed)
++    !retirement_credential_route(status, held, managed)
+         && match recovery.admitted {

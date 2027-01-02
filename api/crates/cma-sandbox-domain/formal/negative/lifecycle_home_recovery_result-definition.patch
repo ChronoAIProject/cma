@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -61,3 +61,3 @@
+     );
+-    valid <==> (numbered is Some || status is Paused) && (pause is None || interrupted)
++    ((numbered is Some || status is Paused) && (pause is None || interrupted)) ==> valid
+ }

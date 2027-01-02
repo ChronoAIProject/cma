@@ -1,3 +1,6 @@
+use cma_sandbox_domain::sandbox_credential_validation::{
+    retirement_credential_admission, RecordedRetirementRecovery, RetirementCredential,
+};
 use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
@@ -69,23 +72,36 @@ impl RetirementCredentialRecovery {
     }
 
     pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
-        let Some(generation) = authority.token_generation else {
-            return self.previous_token_generation.is_none()
-                && authority.granted_at_ms > self.newer_than_ms
-                && authority.scope == self.expected_scope;
-        };
-        if let Some(previous) = self.previous_token_generation {
-            return authority.scope == self.expected_scope
-                && generation >= previous
-                && (generation > previous
-                    || authority.granted_at_ms > self.newer_than_ms
-                    || self.authorization_updated);
+        retirement_credential_admission(
+            self.newer_than_ms,
+            &self.expected_scope,
+            self.previous_token_generation,
+            self.authorization_updated,
+            authority.observe(),
+        )
+    }
+
+    pub(super) fn observe(&self) -> RecordedRetirementRecovery<'_> {
+        RecordedRetirementRecovery {
+            newer_than_ms: self.newer_than_ms,
+            expected_scope: &self.expected_scope,
+            previous_generation: self.previous_token_generation,
+            authorization_updated: self.authorization_updated,
+            admitted: self
+                .admitted
+                .as_ref()
+                .map(RetirementAuthorityVersion::observe),
         }
-        // Retained rows may contain the hash of the entire historical consent.
-        // A verified authorization update can recheck the actual Sandbox scope.
-        self.authorization_updated
-            || (authority.scope == self.expected_scope
-                && authority.granted_at_ms > self.newer_than_ms)
+    }
+}
+
+impl RetirementAuthorityVersion {
+    fn observe(&self) -> RetirementCredential<'_> {
+        RetirementCredential {
+            granted_at_ms: self.granted_at_ms,
+            scope: &self.scope,
+            generation: self.token_generation,
+        }
     }
 }
 

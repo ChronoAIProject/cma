@@ -1,0 +1,7 @@
+--- a/src/sandbox_lifecycle_validation_spec.rs
++++ b/src/sandbox_lifecycle_validation_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn lifecycle_capture_stamp_result(authority: u64, completed: Option<&str>, valid: bool) -> bool {
+-    valid <==> authority > 0
++    valid ==> authority > 0
+         && (completed is None || (completed matches Some(time) && !utc_text_result(time, None)))

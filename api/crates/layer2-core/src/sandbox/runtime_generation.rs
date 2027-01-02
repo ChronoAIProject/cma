@@ -159,40 +159,37 @@ impl Sandbox {
     }
 
     pub(super) fn validate_runtime_generation(&self) -> Result<(), SandboxModelError> {
-        let high_water = self.lifecycle.runtime_generation_high_water;
-        if self.runtime.as_ref().is_some_and(|runtime| {
-            !runtime.valid_boot_id()
-                || (runtime.boot_id.is_some()
-                    && self
-                        .lifecycle
-                        .home
-                        .as_ref()
-                        .and_then(|home| home.attachment())
-                        .is_none())
-        }) {
-            return Err(invalid_generation());
-        }
-        if self
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .is_some_and(|generation| generation == 0 || generation > high_water)
+        use cma_sandbox_domain::sandbox_runtime_validation::{
+            sandbox_boot_home, sandbox_generation, RuntimeReservation,
+        };
+
+        if sandbox_boot_home(self.runtime.as_ref()).map_err(|()| invalid_generation())?
+            && self
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .is_none()
         {
             return Err(invalid_generation());
         }
-        if let Some(reservation) = self.lifecycle.runtime_provision.as_ref() {
-            if self.runtime.is_some()
-                || reservation.generation == 0
-                || reservation.generation != high_water
-                || self.in_flight_operation().is_none_or(|lease| {
-                    !matches!(
-                        lease.op_kind,
-                        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                    ) || lease.op_id != reservation.operation_id
-                })
-            {
-                return Err(invalid_generation());
-            }
+        let reservation = self
+            .lifecycle
+            .runtime_provision
+            .as_ref()
+            .map(|reservation| RuntimeReservation {
+                operation_id: &reservation.operation_id,
+                generation: reservation.generation,
+            });
+        if !sandbox_generation(
+            self.runtime.as_ref(),
+            self.lifecycle.runtime_generation_high_water,
+            reservation,
+            self.in_flight_operation()
+                .map(|lease| lease.observe())
+                .as_ref(),
+        ) {
+            return Err(invalid_generation());
         }
         Ok(())
     }

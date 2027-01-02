@@ -1,3 +1,7 @@
+use cma_sandbox_domain::sandbox_service_validation::{
+    sandbox_additional_service, sandbox_service_count, sandbox_service_grant, sandbox_service_pair,
+    ServiceGrant,
+};
 use std::collections::BTreeSet;
 
 use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
@@ -24,14 +28,22 @@ impl Sandbox {
         let mut count = 0;
         let mut generation_floor = 0;
         for grant in &self.credential.service_grants {
-            let at = seconds_from_rfc3339(&grant.authorized_at).ok_or_else(invalid_access)?;
-            if grant.authorized_by != self.owner
-                || at < previous
-                || at > updated
-                || grant.services.is_empty()
-                || grant.credential_generation_floor <= generation_floor
-                || grant.credential_generation_floor > self.credential.key_generation
-                || !grant.services.windows(2).all(|pair| pair[0] < pair[1])
+            let at = sandbox_service_grant(ServiceGrant {
+                owner: self.owner.as_str(),
+                author: grant.authorized_by.as_str(),
+                authorized_at: &grant.authorized_at,
+                previous_at: previous,
+                updated_at: updated,
+                count: grant.services.len(),
+                floor: grant.credential_generation_floor,
+                previous_floor: generation_floor,
+                reserved: self.credential.key_generation,
+            })
+            .map_err(|()| invalid_access())?;
+            if !grant
+                .services
+                .windows(2)
+                .all(|pair| sandbox_service_pair(pair[0].as_str(), pair[1].as_str()))
                 || grant
                     .services
                     .iter()
@@ -41,10 +53,8 @@ impl Sandbox {
             }
             previous = at;
             generation_floor = grant.credential_generation_floor;
-            count += grant.services.len();
-            if count > MAX_ADDITIONAL_SERVICES {
-                return Err(invalid_access());
-            }
+            count =
+                sandbox_service_count(count, grant.services.len()).ok_or_else(invalid_access)?;
         }
         Ok(())
     }
@@ -157,11 +167,7 @@ impl Sandbox {
 }
 
 fn valid_service(service: &ServiceId) -> bool {
-    let value = service.as_str();
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    sandbox_additional_service(service.as_str())
 }
 
 fn invalid_access() -> SandboxModelError {
