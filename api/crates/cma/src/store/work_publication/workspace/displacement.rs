@@ -7,7 +7,7 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement,
-    workspace_displacement_claim, workspace_historical_pause, workspace_interruption_write,
+    workspace_displacement_claim, workspace_interruption_write,
     workspace_pause_stop, workspace_pin_candidate, workspace_pinned_capture,
     workspace_pinned_stops, workspace_recorded_pause, workspace_recorded_runtime_loss, workspace_replacement_stop,
     workspace_runtime_loss_predecessor, workspace_runtime_loss_source, workspace_stop_claim_matches,
@@ -1108,7 +1108,7 @@ async fn observe_replacement(
     }))
 }
 
-// formal: blocked — Recover a Workspace's older physical Pause from the exact committed same-Home Revive. | BSON | The existing receiver readback supplies the committed replacement, and workspace_historical_pause checks the original pin. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
+// formal: blocked — Recover a Workspace's older physical Pause from the exact committed same-Home Revive. | BSON and receipt serialization | The existing receiver readback supplies the committed replacement, and historical_pause_custody checks the exact Pause, original binding and Workspace pin. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::legacy_initialization_uses_the_pause_retained_by_revive
 fn historical_pause_stop(
     row: &Document,
     parent_row: &Document,
@@ -1140,12 +1140,13 @@ fn historical_pause_stop(
     let target: EffectTarget = bson::deserialize_from_document(
         row.get_document(EFFECT_TARGET).map_err(corrupt)?.clone(),
     ).map_err(corrupt)?;
-    if !workspace_historical_pause(
+    if !pause.settles_historical_workspace(
+        &previous,
+        &original,
         target.runtime.borrow(parent.id.as_str()),
         paused,
         &successor.home_identity,
-        pause.matches_pause_lease(&previous) && pause.matches_binding(&original),
-        pause.precedes_revive(&revive.op_id, revive.originating_fence()),
+        revive,
     ) {
         return Ok(None);
     }
