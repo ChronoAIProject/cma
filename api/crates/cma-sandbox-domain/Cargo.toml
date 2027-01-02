@@ -431,6 +431,7 @@ items = [
     "lease::valid_removal",
     "lease::removal_parts",
     "lease::budget_seconds",
+    "lease::origin_fence",
     "lease::ActiveOpLease",
     "lease::ActiveOpLease::LEASE_DURATION",
     "lease::ActiveOpLease::RENEWAL_INTERVAL",

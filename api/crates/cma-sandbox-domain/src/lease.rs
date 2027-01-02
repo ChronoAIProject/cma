@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 mod rules;
 
-pub use rules::budget_seconds;
+pub use rules::{budget_seconds, origin_fence};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
