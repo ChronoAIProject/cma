@@ -34,6 +34,20 @@ pub fn conversation_identity_covers_legacy_and_byte_bounds(id: &str) {
     assert(older && !ready && !retired && !partial && !zero); // checks agent_conversation_identity_result as agent_conversation_identity_result with agent_model_validation_client::conversation_identity_covers_legacy_and_byte_bounds in agent_model_validation::conversation_identity_covers_legacy_and_byte_bounds
 }
 
+proof fn ordered_queue_successor<'a, F: Fn(&'a u64) -> Option<u64>>(
+    messages: &'a [u64], observe: F, position: int, earlier: u64, later: u64,
+)
+    requires
+        position > 0,
+        earlier < later,
+        observe.ensures((&messages@[position - 1],), Some(earlier)),
+        observe.ensures((&messages@[position],), Some(later)),
+    ensures queue_ordered_through(messages, observe, position, later),
+{
+    assert(exists |before: u64| before < later
+        && #[trigger] observe.ensures((&messages@[position - 1],), Some(before)));
+}
+
 pub fn validation_queue_stops_before_the_unreached_tail(
     empty: &[u64], over: &[u64], tied: &[u64], ordered: &[u64],
 )
@@ -60,10 +74,9 @@ pub fn validation_queue_stops_before_the_unreached_tail(
         assert(observe.ensures((&ordered@[0],), first));
         assert(observe.ensures((&ordered@[1],), second));
         assert(queue_ordered_through(ordered, observe, 0, 1u64));
+        assert(observe.ensures((&ordered@[0int],), Some(1u64)));
         assert(observe.ensures((&ordered@[1int],), Some(2u64)));
-        assert(1int > 0 ==> exists |earlier: u64| earlier < 2u64
-            && #[trigger] observe.ensures((&ordered@[1int - 1],), Some(earlier)));
-        assert(queue_ordered_through(ordered, observe, 1int, 2u64));
+        ordered_queue_successor(ordered, observe, 1int, 1u64, 2u64);
         assert(agent_queue_prefix(ordered, observe, 2)) by {
             assert(agent_queue_row(ordered, observe, 0));
             assert(agent_queue_row(ordered, observe, 1));
