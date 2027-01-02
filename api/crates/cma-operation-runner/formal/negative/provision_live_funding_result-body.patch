@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_live_funding_rules.rs
++++ b/src/fenced_timeout/provision_live_funding_rules.rs
+@@ -212,1 +212,1 @@
+-        } => Action::SaveExclusion,
++        } => Action::Fund,

@@ -415,3 +415,5 @@ pub mod provision_coverage_quote_rules;
 pub mod provision_funding_identity_rules;
 pub mod provision_live_funding_rules;
 pub mod provision_missing_funding_rules;
+
+pub mod provision_pending_recovery_rules;

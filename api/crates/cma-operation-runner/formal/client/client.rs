@@ -904,3 +904,6 @@ mod workspace_memory_renewal_client;
 
 mod provision_coverage_quote_client;
 mod provision_missing_funding_client;
+
+mod provision_live_funding_client;
+mod provision_pending_recovery_client;
