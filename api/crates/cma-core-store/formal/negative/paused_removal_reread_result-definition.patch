@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -119,3 +119,3 @@
+ ) -> bool {
+-    ready <==> cma_operation_runner::removal::same_victim_ids(admitted.agents@, agents.map_values(|row: VictimAgent| row.id))
++    ready ==> cma_operation_runner::removal::same_victim_ids(admitted.agents@, agents.map_values(|row: VictimAgent| row.id))
+         && cma_operation_runner::removal::same_victim_ids(admitted.worktrees@, worktrees.map_values(|row: VictimWorktree| row.id))

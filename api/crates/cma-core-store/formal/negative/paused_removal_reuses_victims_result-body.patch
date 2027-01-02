@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules.rs
++++ b/src/workspace_removal_children/rules.rs
+@@ -160,3 +160,3 @@
+ ) -> bool {
+-    agents.is_empty() && victims_are_terminal(agents, worktrees)
++    victims_are_terminal(agents, worktrees)
+ }
