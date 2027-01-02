@@ -2253,3 +2253,6 @@ mod retained_custody;
 
 #[path = "boundary/revive_acquisition.rs"]
 mod revive_acquisition;
+
+#[path = "boundary/credential_replay.rs"]
+mod credential_replay;

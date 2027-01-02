@@ -261,7 +261,12 @@ impl ManagedSandboxCredentials {
                     .await
                     .map_err(custody_error)?
                     .ok_or(CredentialError::Uncertain)?;
-                return fingerprint::replay_material(material, sandbox, &grant, intent, now);
+                let fence = match &grant {
+                    IssuanceGrant::Admitted { fence, .. } => Some(*fence),
+                    #[cfg(test)]
+                    IssuanceGrant::Legacy { .. } => None,
+                };
+                return fingerprint::replay_material(material, sandbox, fence, intent, now);
             }
             if intent.generation > sandbox.credential.key_generation {
                 // A request/generation change cannot skip an accepted result

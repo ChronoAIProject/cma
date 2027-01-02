@@ -515,6 +515,8 @@ mod reconciliation_telemetry_client;
 
 mod retained_reaches_client;
 
+mod credential_replay;
+
 mod authority_client;
 
 mod suggestion_response_rules_client;

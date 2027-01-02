@@ -1,0 +1,5 @@
+--- a/src/credential_replay.rs
++++ b/src/credential_replay.rs
+@@ -84,1 +84,1 @@
+-        Some(Some(expiry)) if expiry <= now => return Uncertain,
++        Some(Some(expiry)) if expiry < now => return Uncertain,
