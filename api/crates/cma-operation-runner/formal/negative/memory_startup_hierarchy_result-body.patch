@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_memory.rs
++++ b/src/fenced_timeout/start_agent_memory.rs
+@@ -57,1 +57,1 @@
+-        && workspace.owner == owner
++        && workspace.owner != owner

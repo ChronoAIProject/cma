@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1214,1 +1214,1 @@
+-            base: resolved_commit,
++            base: "",
