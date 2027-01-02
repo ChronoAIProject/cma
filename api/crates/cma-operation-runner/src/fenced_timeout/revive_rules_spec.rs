@@ -50,6 +50,19 @@ pub open spec fn revive_boot_result(
     )
 }
 
+pub open spec fn revive_successor_result<E>(
+    status: Result<(), E>, predecessor: Option<&str>, dispatched: Option<&str>,
+    observed: ReviveBoot, result: Result<(), ReviveSuccessorRefusal<E>>,
+) -> bool {
+    match status {
+        Err(error) => result == Err(ReviveSuccessorRefusal::Status(error)),
+        Ok(()) => {
+            let boot = revive_boot_result(predecessor, dispatched, observed, true);
+            (boot && result == Ok(())) || (!boot && result == Err(ReviveSuccessorRefusal::Boot))
+        },
+    }
+}
+
 pub open spec fn revive_payload_receiver_result(
     observed: ReviveReceiverIdentity, planned: Option<ReviveReceiverIdentity>, accepted: bool,
 ) -> bool {
@@ -102,13 +115,23 @@ pub open spec fn revive_inspection_matches_result(
 
 pub open spec fn revive_inspection_route_result<S>(
     retained: &str, dispatched: &str, sandbox: &str, generation: u64,
-    inspected: ReviveInspection, status: Option<S>, result: ReviveInspectionRoute<S>,
+    inspected: Option<(ReviveInspection, Option<S>)>, result: ReviveInspectionRoute<S>,
 ) -> bool {
-    let qualified = revive_inspection_matches_result(retained, dispatched, sandbox, generation, inspected, true);
-    match result {
-        ReviveInspectionRoute::Refuse => !qualified,
-        ReviveInspectionRoute::UseObserved(observed) => qualified && status == Some(observed),
-        ReviveInspectionRoute::ReadStatus => qualified && status is None,
+    match inspected {
+        None => result is Unobserved,
+        Some((inspection, status)) => {
+            let qualified = revive_inspection_matches_result(
+                retained, dispatched, sandbox, generation, inspection, true,
+            );
+            match result {
+                ReviveInspectionRoute::Unobserved => false,
+                ReviveInspectionRoute::Refuse => !qualified,
+                ReviveInspectionRoute::UseObserved(handle, observed) =>
+                    qualified && handle == inspection.handle && status == Some(observed),
+                ReviveInspectionRoute::ReadStatus(handle) =>
+                    qualified && handle == inspection.handle && status is None,
+            }
+        },
     }
 }
 
@@ -164,6 +187,21 @@ pub open spec fn revive_rollback_claim_result(claim: ReviveRollbackClaim, result
     result <==> (current && allowed_restore)
 }
 
+pub open spec fn revive_rollback_source_result<B, H>(
+    claim: ReviveRollbackClaim, binding: Option<B>, home: Option<H>,
+    result: ReviveRollbackSourceDecision<B, H>,
+) -> bool {
+    if revive_rollback_claim_result(claim, true) {
+        match (binding, home) {
+            (None, _) => result is MissingRuntime,
+            (Some(_), None) => result is MissingHome,
+            (Some(binding), Some(home)) =>
+                result == ReviveRollbackSourceDecision::Stop { binding, home },
+        }
+    } else {
+        result is Yield
+    }
+}
 
 pub open spec fn forward_publication_result(
     before: SandboxStatus, after: SandboxStatus, plan: Option<ForwardPublication>,

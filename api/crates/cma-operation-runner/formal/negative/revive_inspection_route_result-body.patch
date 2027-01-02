@@ -1,8 +1,7 @@
 --- a/src/fenced_timeout/revive_rules.rs
 +++ b/src/fenced_timeout/revive_rules.rs
-@@ -144,4 +144,4 @@
- ) -> ReviveInspectionRoute<S> {
+@@ -325,3 +325,3 @@
+     };
 -    if !revive_inspection_matches(retained, dispatched, sandbox, generation, inspected) {
 +    if status.is_none() && !revive_inspection_matches(retained, dispatched, sandbox, generation, inspected) {
          return ReviveInspectionRoute::Refuse;
-     }

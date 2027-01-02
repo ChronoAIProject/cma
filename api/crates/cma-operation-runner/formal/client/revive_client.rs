@@ -25,6 +25,41 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_rollback_selects_runtime_before_home(binding: u64, home: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        select_revive_rollback_source, ReviveRollbackSourceDecision,
+    };
+
+    let claim = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sandbox", observed_sandbox: "sandbox",
+        kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving, generation: 8, high_water: 8,
+        operation: "revive", restore: None,
+    };
+    let selected = select_revive_rollback_source(claim, Some(binding), Some(home));
+    let missing = select_revive_rollback_source::<u64, u64>(claim, None, None);
+    let no_home = select_revive_rollback_source::<u64, u64>(claim, Some(binding), None);
+    let stale = select_revive_rollback_source::<u64, u64>(
+        ReviveRollbackClaim { generation: 7, ..claim }, None, None,
+    );
+    assert(selected == (ReviveRollbackSourceDecision::Stop { binding, home }) // checks revive_rollback_source_result with revive_client::revive_rollback_selects_runtime_before_home in fenced_timeout::retained_revive::revive_rollback_source_preserves_refusal_order
+        && missing is MissingRuntime && no_home is MissingHome && stale is Yield);
+}
+
+pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'_>) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_successor, ReviveSuccessorRefusal,
+    };
+
+    let refused = qualify_revive_successor(Err(error), Some(observed.id), None, observed);
+    assert(refused == Err(ReviveSuccessorRefusal::Status(error))); // checks revive_successor_result with revive_client::revive_successor_preserves_wire_refusal in fenced_timeout::retained_revive::revive_status_refusal_precedes_the_successor_boot_check
+    let accepted = qualify_revive_successor::<u8>(Ok(()), None, None, observed);
+    assert((accepted is Ok) <==> (observed.installation_ready && !observed.restore_pending));
+    let old_boot = qualify_revive_successor::<u8>(Ok(()), Some(observed.id), None, observed);
+    assert(old_boot == Err(ReviveSuccessorRefusal::Boot));
+}
+
 pub fn revive_dispatch_requires_the_exact_payload_receiver<'a>(
     observed: cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'a>,
     planned: Option<cma_operation_runner::fenced_timeout::revive_rules::ReviveReceiverIdentity<'a>>,
@@ -279,14 +314,15 @@ pub fn check_revive_inspection_route(status: u64) {
     let exact = ReviveInspection {
         handle: "retained", sandbox: "sbx_revive", generation: 8, running: true,
     };
-    let embedded = revive_inspection_route("retained", "retained", "sbx_revive", 8, exact, Some(status));
-    assert(embedded == ReviveInspectionRoute::UseObserved(status)); // checks revive_inspection_route_result with revive_client::check_revive_inspection_route in fenced_timeout::retained_revive::revive_replay_selects_status_only_after_inspection_matches
+    let embedded = revive_inspection_route("retained", "retained", "sbx_revive", 8, Some((exact, Some(status))));
+    assert(embedded == ReviveInspectionRoute::UseObserved(exact.handle, status)); // checks revive_inspection_route_result with revive_client::check_revive_inspection_route in fenced_timeout::retained_revive::revive_replay_selects_status_only_after_inspection_matches
 
-    let missing = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, exact, None);
-    assert(missing is ReadStatus);
+    let missing = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, Some((exact, None)));
+    let unobserved = revive_inspection_route::<u64>("retained", "retained", "sbx_revive", 8, None);
+    assert(missing == ReviveInspectionRoute::ReadStatus(exact.handle) && unobserved is Unobserved);
 
-    let stale = revive_inspection_route("retained", "retained", "sbx_revive", 9, exact, Some(status));
-    let changed = revive_inspection_route::<u64>("retained", "other", "sbx_revive", 8, exact, None);
+    let stale = revive_inspection_route("retained", "retained", "sbx_revive", 9, Some((exact, Some(status))));
+    let changed = revive_inspection_route::<u64>("retained", "other", "sbx_revive", 8, Some((exact, None)));
     assert(stale is Refuse && changed is Refuse);
 }
 

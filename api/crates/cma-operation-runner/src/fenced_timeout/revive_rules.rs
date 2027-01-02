@@ -185,6 +185,32 @@ pub fn revive_boot_allowed(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveSuccessorRefusal<E> {
+    Status(E),
+    Boot,
+}
+
+// Rule — Keep the exact status refusal before checking the admitted successor boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_successor_result(status, predecessor, dispatched, observed, result),
+))]
+pub fn qualify_revive_successor<E>(
+    status: Result<(), E>,
+    predecessor: Option<&str>,
+    dispatched: Option<&str>,
+    observed: ReviveBoot<'_>,
+) -> Result<(), ReviveSuccessorRefusal<E>> {
+    if let Err(error) = status {
+        return Err(ReviveSuccessorRefusal::Status(error));
+    }
+    if !revive_boot_allowed(predecessor, dispatched, observed) {
+        return Err(ReviveSuccessorRefusal::Boot);
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReviveReceiverIdentity<'a> {
     pub sandbox: &'a str,
@@ -302,30 +328,33 @@ pub fn revive_inspection_matches(
 /// The status source authorized by the retained provider inspection.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum ReviveInspectionRoute<S> {
+pub enum ReviveInspectionRoute<'a, S> {
+    Unobserved,
     Refuse,
-    UseObserved(S),
-    ReadStatus,
+    UseObserved(&'a str, S),
+    ReadStatus(&'a str),
 }
 
-// Rule — Refuse an unrelated runtime before using its status. For the exact running runtime, prefer its embedded status and read status only when absent.
+// Rule — Distinguish an absent observation from unrelated compute. Use embedded status or read it only from the exact running runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures revive_inspection_route_result(retained, dispatched, sandbox, generation, inspected, status, result),
+    ensures revive_inspection_route_result(retained, dispatched, sandbox, generation, inspected, result),
 ))]
-pub fn revive_inspection_route<S>(
+pub fn revive_inspection_route<'a, S>(
     retained: &str,
     dispatched: &str,
     sandbox: &str,
     generation: u64,
-    inspected: ReviveInspection<'_>,
-    status: Option<S>,
-) -> ReviveInspectionRoute<S> {
+    inspected: Option<(ReviveInspection<'a>, Option<S>)>,
+) -> ReviveInspectionRoute<'a, S> {
+    let Some((inspected, status)) = inspected else {
+        return ReviveInspectionRoute::Unobserved;
+    };
     if !revive_inspection_matches(retained, dispatched, sandbox, generation, inspected) {
         return ReviveInspectionRoute::Refuse;
     }
     match status {
-        Some(status) => ReviveInspectionRoute::UseObserved(status),
-        None => ReviveInspectionRoute::ReadStatus,
+        Some(status) => ReviveInspectionRoute::UseObserved(inspected.handle, status),
+        None => ReviveInspectionRoute::ReadStatus(inspected.handle),
     }
 }
 
@@ -463,6 +492,34 @@ pub fn revive_rollback_claim(claim: ReviveRollbackClaim<'_>) -> bool {
         return false;
     }
     !revive_restore_pin(claim.restore, claim.operation)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveRollbackSourceDecision<B, H> {
+    Yield,
+    MissingRuntime,
+    MissingHome,
+    Stop { binding: B, home: H },
+}
+
+// Rule — Confirm rollback custody before selecting the exact suspended runtime and Home in refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_rollback_source_result(claim, binding, home, result),
+))]
+pub fn select_revive_rollback_source<B, H>(
+    claim: ReviveRollbackClaim<'_>,
+    binding: Option<B>,
+    home: Option<H>,
+) -> ReviveRollbackSourceDecision<B, H> {
+    if !revive_rollback_claim(claim) {
+        return ReviveRollbackSourceDecision::Yield;
+    }
+    match (binding, home) {
+        (None, _) => ReviveRollbackSourceDecision::MissingRuntime,
+        (Some(_), None) => ReviveRollbackSourceDecision::MissingHome,
+        (Some(binding), Some(home)) => ReviveRollbackSourceDecision::Stop { binding, home },
+    }
 }
 
 /// The forward lifecycle transition to publish under current custody.

@@ -230,6 +230,37 @@ fn only_pause_and_revive_completions_need_forward_write_custody() {
 }
 
 #[test]
+fn revive_status_refusal_precedes_the_successor_boot_check() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        qualify_revive_successor, ReviveSuccessorRefusal,
+    };
+
+    let observed = ReviveBoot {
+        id: "observed",
+        installation_ready: true,
+        restore_pending: false,
+    };
+    for dispatched in [None, Some("different")] {
+        assert_eq!(
+            qualify_revive_successor(Err("invalid provider status"), None, dispatched, observed),
+            Err(ReviveSuccessorRefusal::Status("invalid provider status"))
+        );
+    }
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("predecessor"), Some("observed"), observed),
+        Ok(())
+    );
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("predecessor"), Some("different"), observed),
+        Err(ReviveSuccessorRefusal::Boot)
+    );
+    assert_eq!(
+        qualify_revive_successor::<&str>(Ok(()), Some("observed"), None, observed),
+        Err(ReviveSuccessorRefusal::Boot)
+    );
+}
+
+#[test]
 fn revive_keeps_the_exact_successor_boot() {
     let ready = ReviveBoot {
         id: "successor",
@@ -584,19 +615,24 @@ fn revive_replay_selects_status_only_after_inspection_matches() {
     let status = String::from("embedded status");
     let allocation = status.as_ptr();
     let embedded =
-        revive_inspection_route("retained", "retained", "sbx_revive", 8, exact, Some(status));
-    let ReviveInspectionRoute::UseObserved(observed) = embedded else {
+        revive_inspection_route("retained", "retained", "sbx_revive", 8, Some((exact, Some(status))));
+    let ReviveInspectionRoute::UseObserved(handle, observed) = embedded else {
         panic!("qualified inspection must use the status it received");
     };
     assert_eq!(observed, "embedded status");
     assert_eq!(observed.as_ptr(), allocation);
+    assert_eq!(handle, "retained");
     assert_eq!(
-        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, exact, None),
-        ReviveInspectionRoute::ReadStatus
+        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, None),
+        ReviveInspectionRoute::Unobserved
+    );
+    assert_eq!(
+        revive_inspection_route::<String>("retained", "retained", "sbx_revive", 8, Some((exact, None))),
+        ReviveInspectionRoute::ReadStatus("retained")
     );
     for status in [Some(String::from("embedded status")), None] {
         assert_eq!(
-            revive_inspection_route("retained", "other", "sbx_revive", 8, exact, status),
+            revive_inspection_route("retained", "other", "sbx_revive", 8, Some((exact, status))),
             ReviveInspectionRoute::Refuse
         );
     }
@@ -866,6 +902,41 @@ fn revive_rollback_checks_the_actual_generation_and_restore() {
         ..claim
     }));
     assert!(revive_rollback_claim(claim));
+}
+
+#[test]
+fn revive_rollback_source_preserves_refusal_order() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::{select_revive_rollback_source, ReviveRollbackClaim, ReviveRollbackSourceDecision},
+        OperationResource,
+    };
+    use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
+
+    let claim = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sandbox",
+        observed_sandbox: "sandbox",
+        kind: MajorOpKind::ReviveSandbox,
+        phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving,
+        generation: 8,
+        high_water: 8,
+        operation: "revive",
+        restore: None,
+    };
+    use ReviveRollbackSourceDecision::{MissingHome, MissingRuntime, Stop, Yield};
+    assert_eq!(
+        select_revive_rollback_source::<&str, &str>(
+            ReviveRollbackClaim { generation: 7, ..claim }, None, None,
+        ),
+        Yield
+    );
+    assert_eq!(select_revive_rollback_source::<&str, &str>(claim, None, None), MissingRuntime);
+    assert_eq!(select_revive_rollback_source::<&str, &str>(claim, Some("runtime"), None), MissingHome);
+    assert_eq!(
+        select_revive_rollback_source(claim, Some("runtime"), Some("home")),
+        Stop { binding: "runtime", home: "home" }
+    );
 }
 
 #[test]
