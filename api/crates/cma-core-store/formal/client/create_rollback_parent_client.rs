@@ -36,6 +36,11 @@ pub fn check_create_rollback_parent(
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    proof {
+        if let Some(other) = observed_home {
+            assert(same.ensures((home, other), *home == *other));
+        }
+    }
     let original = CreateRollbackParent {
         owner, origin: None, revision: 7, runtime: Some(original_runtime), home: Some(home),
     };

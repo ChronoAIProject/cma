@@ -24,6 +24,10 @@ pub fn check_create_publication_parent(write: Confirmed<()>, row: u64, original:
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    proof {
+        assert(same.ensures((original, retained), *original == *retained));
+        assert(same.ensures((original, original), *original == *original));
+    }
     let selected = create_publication_parent(
         CreatePublicationParent::Written { write, snapshot: Some(row) }, same,
     );

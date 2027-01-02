@@ -31,6 +31,10 @@ pub fn check_create_publication_guard(held: bool, expected: &u64, retained: &u64
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    proof {
+        assert(same.ensures((expected, retained), *expected == *retained));
+        assert(same.ensures((expected, expected), *expected == *expected));
+    }
     let first = create_publication_guard(CreatePublicationGuard::BeforeStart { held_under_live_custody: held }, same);
     let second = create_publication_guard(CreatePublicationGuard::InSnapshot { expected, observed: Some(retained) }, same);
     let missing = create_publication_guard(CreatePublicationGuard::InSnapshot { expected, observed: None }, same);

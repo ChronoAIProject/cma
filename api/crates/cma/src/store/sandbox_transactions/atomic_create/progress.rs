@@ -1,12 +1,19 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
+use cma_core_store::create_rollback::{
+    prepared_startup::unpublished_prepared_startup, startup_operation_id,
+};
 use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_publication_timestamp;
 use cma_operation_runner::fenced_timeout::prepared_child_publication_rules::{
     prepared_agent_profile, PreparedAgentProfile, PreparedAgentProfileStep,
 };
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_workspace_authority;
 use layer2_core::profiles::AgentProfileSnapshot;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent};
 
+#[cfg(test)]
+#[path = "progress/prepared_startup_tests.rs"]
+mod prepared_startup_tests;
 #[path = "progress/save.rs"]
 mod save;
 #[cfg(test)]
@@ -288,7 +295,21 @@ pub(in crate::store) fn matches_prepared_workspace(
     )
 }
 
-pub(in crate::store) use cma_core_store::create_rollback::prepared_startup::unpublished_prepared_agent as matches_unpublished_prepared_agent;
+// formal: blocked — Borrow the original Agent, lease and unopened conversation before qualifying the startup. | Layer 2 Agent and derived operation key | create_rollback::prepared_startup::unpublished_prepared_startup | store::sandbox_admission::atomic_create::progress::prepared_startup_tests::unpublished_startup_uses_the_real_agent_and_lease
+pub(in crate::store) fn matches_unpublished_prepared_agent(
+    agent: &Agent,
+    lease: &ActiveOpLease,
+) -> bool {
+    let expected = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+    unpublished_prepared_startup(
+        &expected,
+        &lease.observe(),
+        agent.status,
+        agent.requested_stop_reason.as_ref(),
+        agent.conversation.conversation_id.as_deref(),
+        agent.conversation.runtime_generation,
+    )
+}
 
 // formal: blocked — Decode the original profile pair, recompute a differing profile’s digest and read the Agent only on the admitted profile. | BSON and profile digest | fenced_timeout::prepared_child_publication_rules::prepared_agent_profile | sandbox::worker_tests::execution_tests::b2_mongo_contracts::prepared_publication_tests::prepared_publication_classifies_replacement_profile_digest_before_agent_read
 pub(in crate::store) fn read_prepared_publication_agent(

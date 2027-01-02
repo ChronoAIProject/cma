@@ -8002,6 +8002,5 @@ check = "exports"
 text = "Qualify the original unopened Prepared Agent before publication."
 items = [
     "create_rollback::prepared_startup",
-    "create_rollback::prepared_startup::unpublished_prepared_agent",
     "create_rollback::prepared_startup::unpublished_prepared_startup",
 ]

@@ -1,6 +1,6 @@
 --- a/src/create_rollback/prepared_startup.rs
 +++ b/src/create_rollback/prepared_startup.rs
-@@ -47,3 +47,3 @@
+@@ -32,3 +32,3 @@
          && conversation.is_none()
 -        && generation.is_none()
 +        && generation.is_some()

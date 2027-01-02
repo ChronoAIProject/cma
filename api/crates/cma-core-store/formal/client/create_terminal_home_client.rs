@@ -42,6 +42,7 @@ pub fn check_terminal_home_ack(original: &u64, observed: &u64) {
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    assert(same.ensures((original, observed), *original == *observed));
     let valid = terminal_home_ack_matches(
         TerminalHomeAck::Accepted { retained: Some(original), observed }, same,
     );

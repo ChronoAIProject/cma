@@ -42,6 +42,10 @@ pub fn check_prepared_agent_profile(admitted: &u64, retained: &u64, digest: &str
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
         *left == *right
     };
+    proof {
+        assert(same.ensures((admitted, retained), *admitted == *retained));
+        assert(same.ensures((admitted, admitted), *admitted == *admitted));
+    }
     let profile = prepared_agent_profile(PreparedAgentProfile::Snapshot { admitted, retained }, same);
     let exact = prepared_agent_profile(PreparedAgentProfile::Snapshot { admitted, retained: admitted }, same);
     let replacement = prepared_agent_profile(PreparedAgentProfile::Digest { recorded: digest, computed: digest }, same);
