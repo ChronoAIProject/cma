@@ -1,7 +1,7 @@
 --- a/src/provider/retained_receiver_rules_spec.rs
 +++ b/src/provider/retained_receiver_rules_spec.rs
-@@ -26,3 +26,3 @@
-             let captured = match captured_uid { Some(captured) => captured@ == uid@, None => false };
--            let belongs = captured || exists|i: int| 0 <= i < owners@.len() && owners@[i]@ == member_uid@;
-+            let belongs = exists|i: int| 0 <= i < owners@.len() && owners@[i]@ == member_uid@;
-             if belongs { PodCohortMember::Include } else { PodCohortMember::Ignore }
+@@ -62,3 +62,3 @@
+ ) -> bool {
+-    result == cohort_membership(namespace, expected_namespace, uid, captured_uid, member_uid, owners)
++    result == cohort_membership(namespace, expected_namespace, uid, None, member_uid, owners)
+ }
