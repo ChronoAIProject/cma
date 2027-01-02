@@ -1010,6 +1010,19 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal '${{ steps.private.outputs.revision }}', checkout['with']['ref']
   end
 
+  def test_dispatch_resolves_live_release_refs_against_local_tag_objects
+    job = workflow('redeploy-staging').fetch('jobs').fetch('resolve')
+    steps = job.fetch('steps')
+    checkout = steps.find { |step| step['uses'].to_s.start_with?('actions/checkout@') }
+    resolver = steps.find { |step| step['id'] == 'resolve' }
+    assert_operator steps.index(checkout), :<, steps.index(resolver)
+    assert_equal 0, checkout.dig('with', 'fetch-depth')
+    assert_equal '.github/scripts', checkout.dig('with', 'sparse-checkout')
+    assert_equal false, checkout.dig('with', 'persist-credentials')
+    assert_equal 4, job.fetch('timeout-minutes')
+    assert_equal 'python3 -B .github/scripts/staging_cd_resolve.py', resolver.fetch('run')
+  end
+
   def test_dispatch_cannot_supply_admission_clock_or_publish_anything
     manual = workflow('redeploy-staging')
     inputs = manual.fetch('on', manual[true])['workflow_dispatch']['inputs']
