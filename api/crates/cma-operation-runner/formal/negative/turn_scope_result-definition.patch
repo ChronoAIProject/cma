@@ -1,8 +1,8 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -713,4 +713,3 @@
+@@ -718,4 +718,3 @@
          && observed.owner matches TurnOwner::Organization(right) && left@ == right@);
--    equal <==> owner && original.sandbox@ == observed.sandbox@ && original.agent == observed.agent
+-    equal <==> owner && original.sandbox@ == observed.sandbox@ && turn_optional_text(original.agent, observed.agent)
 -        && original.isolated == observed.isolated
-+    equal ==> owner && original.sandbox@ == observed.sandbox@ && original.agent == observed.agent
++    equal ==> owner && original.sandbox@ == observed.sandbox@ && turn_optional_text(original.agent, observed.agent)
  }

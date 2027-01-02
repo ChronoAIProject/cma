@@ -545,11 +545,16 @@ pub open spec fn turn_metadata_at(left: MetadataFields<'_>, right: MetadataField
     left.items@[i].0@ == right.items@[i].0@ && left.items@[i].1@ == right.items@[i].1@
 }
 
+pub open spec fn turn_optional_text(left: Option<&str>, right: Option<&str>) -> bool {
+    (left is None && right is None)
+        || (left matches Some(a) && right matches Some(b) && a@ == b@)
+}
+
 pub open spec fn turn_payload_result(payload: BindPayload<'_>, equal: bool) -> bool {
     match payload {
         BindPayload::Intent { expected, observed } => {
-            let same = expected.kind@ == observed.kind@ && expected.value == observed.value;
-            let exact = same && expected.decision == observed.decision;
+            let same = expected.kind@ == observed.kind@ && turn_optional_text(expected.value, observed.value);
+            let exact = same && turn_optional_text(expected.decision, observed.decision);
             (exact ==> equal) && (equal ==> exact)
         }
         BindPayload::Text { expected, observed } =>
@@ -711,7 +716,7 @@ pub open spec fn turn_scope_result(original: TurnScope<'_>, observed: TurnScope<
     let owner = (original.owner matches TurnOwner::Person(left) && observed.owner matches TurnOwner::Person(right)
         && left@ == right@) || (original.owner matches TurnOwner::Organization(left)
         && observed.owner matches TurnOwner::Organization(right) && left@ == right@);
-    equal <==> owner && original.sandbox@ == observed.sandbox@ && original.agent == observed.agent
+    equal <==> owner && original.sandbox@ == observed.sandbox@ && turn_optional_text(original.agent, observed.agent)
         && original.isolated == observed.isolated
 }
 
@@ -725,7 +730,7 @@ pub open spec fn turn_lineage_result(
         && left.workspace_id@ == right.workspace_id@ && left.workspace_created@ == right.workspace_created@
         && left.workspace_revision <= right.workspace_revision
         && left.worktree_id@ == right.worktree_id@ && left.path@ == right.path@
-        && left.branch@ == right.branch@ && left.base@ == right.base@ && left.assigned == right.assigned
+        && left.branch@ == right.branch@ && left.base@ == right.base@ && turn_optional_text(left.assigned, right.assigned)
         && left.worktree_revision <= right.worktree_revision)
 }
 }

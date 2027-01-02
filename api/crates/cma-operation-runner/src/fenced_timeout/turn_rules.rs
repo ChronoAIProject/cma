@@ -1668,8 +1668,17 @@ pub enum BindPayload<'a> {
 pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
     match payload {
         BindPayload::Intent { expected, observed } => {
-            expected.kind == observed.kind && expected.value == observed.value
-                && expected.decision == observed.decision
+            expected.kind == observed.kind
+                && (match (expected.value, observed.value) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            })
+                && (match (expected.decision, observed.decision) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            })
         }
         BindPayload::Text { expected, observed } => match expected {
             None => observed.is_empty(),
@@ -1689,6 +1698,8 @@ pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
             let mut index = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant
+                    payload == (BindPayload::Metadata { expected, observed }),
+                    expected == Some(wanted),
                     index <= wanted.items.len(),
                     observed.len() == 1,
                     actual == observed[0],
@@ -1712,6 +1723,13 @@ pub fn turn_payload_matches(payload: BindPayload<'_>) -> bool {
                 #[cfg(verus_keep_ghost)]
                 proof! { assert(turn_metadata_at(wanted, actual, index as int)); }
                 index += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(index == wanted.items@.len());
+                assert(forall |i: int| 0 <= i < wanted.items@.len() ==>
+                    #[trigger] turn_metadata_at(wanted, observed@[0], i));
+                assert(turn_payload_result(payload, true));
             }
             true
         }
@@ -2234,7 +2252,12 @@ pub fn turn_scope(original: TurnScope<'_>, observed: TurnScope<'_>) -> bool {
         | (TurnOwner::Organization(left), TurnOwner::Organization(right)) => left == right,
         _ => false,
     };
-    owner && original.sandbox == observed.sandbox && original.agent == observed.agent
+    owner && original.sandbox == observed.sandbox
+        && (match (original.agent, observed.agent) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            })
         && original.isolated == observed.isolated
 }
 
@@ -2256,6 +2279,11 @@ pub fn turn_lineage(
         && left.workspace_id == right.workspace_id && left.workspace_created == right.workspace_created
         && right.workspace_revision >= left.workspace_revision
         && left.worktree_id == right.worktree_id && left.path == right.path
-        && left.branch == right.branch && left.base == right.base && left.assigned == right.assigned
+        && left.branch == right.branch && left.base == right.base
+        && (match (left.assigned, right.assigned) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            })
         && right.worktree_revision >= left.worktree_revision
 }

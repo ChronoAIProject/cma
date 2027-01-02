@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules.rs
 +++ b/src/fenced_timeout/turn_rules.rs
-@@ -2212,3 +2212,3 @@
-     owner && original.sandbox == observed.sandbox && original.agent == observed.agent
+@@ -2260,3 +2260,3 @@
+             })
 -        && original.isolated == observed.isolated
 +        && original.isolated != observed.isolated
  }

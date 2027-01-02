@@ -592,6 +592,8 @@ pub fn check_turn_log(log: BindLog<'_>) {
 pub fn check_turn_payload(payload: BindPayload<'_>) {
     let equal = turn_payload_matches(payload);
     proof {
+        reveal_strlit("allow");
+        reveal_strlit("deny");
         reveal_strlit("k");
         reveal_strlit("v");
         reveal_strlit("x");
@@ -614,9 +616,25 @@ pub fn check_turn_payload(payload: BindPayload<'_>) {
     let different_value = turn_payload_matches(BindPayload::Metadata {
         expected: Some(row), observed: &[MetadataFields { turn: 3, items: &[("k", "x")] }],
     });
+    proof {
+        let other_key = MetadataFields { turn: 3, items: &[("x", "v")] };
+        let other_value = MetadataFields { turn: 3, items: &[("k", "x")] };
+        assert(!turn_metadata_at(row, other_key, 0));
+        assert(!turn_metadata_at(row, other_value, 0));
+        assert(forall |i: int| 0 <= i < row.items@.len() ==> #[trigger] turn_metadata_at(row, row, i));
+        if let BindPayload::Metadata { expected: Some(wanted), observed } = payload {
+            if equal {
+                assert forall |i: int| 0 <= i < wanted.items@.len() implies
+                    (#[trigger] wanted.items@[i]).0@ == observed@[0].items@[i].0@
+                    && wanted.items@[i].1@ == observed@[0].items@[i].1@ by {
+                    assert(turn_metadata_at(wanted, observed@[0], i));
+                }
+            }
+        }
+    }
     let ghost exact = (equal ==> match payload {
         BindPayload::Intent { expected, observed } => expected.kind@ == observed.kind@
-            && expected.value == observed.value && expected.decision == observed.decision,
+            && ((expected.value is None && observed.value is None) || (expected.value matches Some(a) && observed.value matches Some(b) && a@ == b@)) && ((expected.decision is None && observed.decision is None) || (expected.decision matches Some(a) && observed.decision matches Some(b) && a@ == b@)),
         BindPayload::Text { expected, observed } => (expected is None && observed@.len() == 0)
             || (expected matches Some(value) && observed@.len() == 1 && observed@[0]@ == value@),
         BindPayload::Metadata { expected, observed } => (expected is None && observed@.len() == 0)
@@ -647,18 +665,18 @@ pub fn check_turn_evidence_key(expected: EvidenceKey<'_>, observed: Option<Evide
     let missing = turn_evidence_key(key, Some(EvidenceKey { dispatch: None, ..key }));
     let newer = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { fence: 3, ..claim }, ..key }));
     let stale = turn_evidence_key(key, Some(EvidenceKey {
-        dispatch: Some(DispatchStamp { generation: 1, ..dispatch }), ..key,
+        dispatch: Some(DispatchStamp { generation: 1, ..dispatch }), ..key
     }));
     let agent = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { agent: "x", ..claim }, ..key }));
     let command = turn_evidence_key(key, Some(EvidenceKey { claim: TurnClaim { command: "x", ..claim }, ..key }));
     let sequence = turn_evidence_key(key, Some(EvidenceKey {
-        dispatch: Some(DispatchStamp { sequence: 9, ..dispatch }), ..key,
+        dispatch: Some(DispatchStamp { sequence: 9, ..dispatch }), ..key
     }));
     let delivery = turn_evidence_key(key, Some(EvidenceKey {
-        dispatch: Some(DispatchStamp { delivery: LedgerDelivery::WriteConfirmed, ..dispatch }), ..key,
+        dispatch: Some(DispatchStamp { delivery: LedgerDelivery::WriteConfirmed, ..dispatch }), ..key
     }));
     let timestamp = turn_evidence_key(key, Some(EvidenceKey {
-        dispatch: Some(DispatchStamp { fenced_at: "ax", ..dispatch }), ..key,
+        dispatch: Some(DispatchStamp { fenced_at: "ax", ..dispatch }), ..key
     }));
     let ghost exact = (equal ==> (observed matches Some(current)
         && current.claim.agent@ == expected.claim.agent@ && current.claim.command@ == expected.claim.command@
@@ -832,6 +850,10 @@ pub fn check_turn_pacing(input: PacingInput) {
         interactive_source: true, ordinary_actor: true, message: true,
         now: None, deadline: Some(120), admitted: Some(0),
     });
+    let bad_deadline = turn_pacing(PacingInput::Append {
+        interactive_source: true, ordinary_actor: true, message: true,
+        now: Some(30), deadline: None, admitted: Some(0),
+    });
     let future = turn_pacing(PacingInput::Append {
         interactive_source: true, ordinary_actor: true, message: true,
         now: Some(30), deadline: Some(120), admitted: Some(31),
@@ -844,7 +866,7 @@ pub fn check_turn_pacing(input: PacingInput) {
     } && interrupt && requested >= remaining && control < remaining))
         && first is OneSecond && later is FiveSeconds && old is Normal
         && tie is Control && short is Remaining && normal is Remaining
-        && requested is Requested && due is Normal && missing is Normal && future is Normal;
+        && requested is Requested && due is Normal && missing is Normal && bad_deadline is Normal && future is Normal;
     assert(exact); // checks turn_pacing_result with turn_client::check_turn_pacing in fenced_timeout::turn::cooldown_preserves_retry_and_queue_deadline_ties
 }
 
@@ -865,6 +887,8 @@ pub fn check_turn_authority(check: AuthorityCheck<'_>) {
     let source = turn_authority(AuthorityCheck::Source { continuation: true, guard: false });
     let guard = turn_authority(AuthorityCheck::Source { continuation: false, guard: true });
     let revoked = turn_authority(AuthorityCheck::Revoked);
+    let unavailable = turn_authority(AuthorityCheck::Unavailable);
+    let renewal = turn_authority(AuthorityCheck::RenewalRequired);
     let timeout = turn_authority(AuthorityCheck::GuardTimeout);
     let snapshot = turn_authority(AuthorityCheck::SnapshotTimeout);
     let policy = PolicyStamp { sandbox: "s", created_at: "at", revision: 7 };
@@ -884,7 +908,8 @@ pub fn check_turn_authority(check: AuthorityCheck<'_>) {
         && original.sandbox@ == current.sandbox@ && original.created_at@ == current.created_at@
         && original.revision == current.revision))
         && expired is Revalidate && source is NotFound && guard is CheckSource
-        && revoked is NotFound && timeout is Unavailable && snapshot is Revalidate
+        && revoked is NotFound && unavailable is Unavailable && renewal is Unavailable
+        && timeout is Unavailable && snapshot is Revalidate
         && changed is Conflict && ordinary is Accept && credit is Credit
         && ordinary_window is Resource && read is ReadSnapshot && original is ReadScope
         && valid_scope is CheckLineage && invalid_scope is Conflict && invalid_parent is Conflict
@@ -896,6 +921,7 @@ pub fn check_turn_scope(original: TurnScope<'_>, observed: TurnScope<'_>) {
     let equal = turn_scope(original, observed);
     proof {
         reveal_strlit("s");
+        reveal_strlit("a");
         reveal_strlit("x");
         reveal_strlit("y");
     }
@@ -903,14 +929,16 @@ pub fn check_turn_scope(original: TurnScope<'_>, observed: TurnScope<'_>) {
     let same = turn_scope(scope, scope);
     let organization = TurnScope { owner: TurnOwner::Organization("x"), ..scope };
     let same_organization = turn_scope(organization, organization);
+    let other_org = turn_scope(organization, TurnScope { owner: TurnOwner::Organization("y"), ..scope });
+    let other_agent = turn_scope(scope, TurnScope { agent: Some("x"), ..scope });
     let changed_subject = turn_scope(scope, TurnScope { owner: TurnOwner::Person("y"), ..scope });
     let changed_sandbox = turn_scope(scope, TurnScope { sandbox: "x", ..scope });
     let changed_agent = turn_scope(scope, TurnScope { agent: None, ..scope });
     let changed = turn_scope(scope, TurnScope { owner: TurnOwner::Organization("x"), ..scope });
     let isolated = turn_scope(scope, TurnScope { isolated: false, ..scope });
-    let ghost exact = (equal ==> original.agent == observed.agent && original.sandbox@ == observed.sandbox@
+    let ghost exact = (equal ==> ((original.agent is None && observed.agent is None) || (original.agent matches Some(a) && observed.agent matches Some(b) && a@ == b@)) && original.sandbox@ == observed.sandbox@
         && original.isolated == observed.isolated) && same && !changed && !isolated
-        && same_organization && !changed_subject && !changed_sandbox && !changed_agent;
+        && same_organization && !other_org && !other_agent && !changed_subject && !changed_sandbox && !changed_agent;
     assert(exact); // checks turn_scope_result with turn_client::check_turn_scope in fenced_timeout::turn::scope_rejects_a_changed_owner_or_isolation
 }
 
@@ -935,6 +963,7 @@ pub fn check_turn_lineage(original: Option<TurnLineage<'_>>, observed: Option<Tu
     };
     let same = turn_lineage(Some(row), Some(row), true);
     let missing = turn_lineage(Some(row), None, true);
+    let absent = turn_lineage(None, Some(row), true);
     let rollback = turn_lineage(Some(row), Some(TurnLineage { worktree_revision: 2, ..row }), true);
     let changed = turn_lineage(Some(row), Some(row), false);
     let advanced = turn_lineage(Some(row), Some(TurnLineage {
@@ -954,14 +983,15 @@ pub fn check_turn_lineage(original: Option<TurnLineage<'_>>, observed: Option<Tu
     let path = turn_lineage(Some(row), Some(TurnLineage { path: "x", ..row }), true);
     let branch = turn_lineage(Some(row), Some(TurnLineage { branch: "x", ..row }), true);
     let base = turn_lineage(Some(row), Some(TurnLineage { base: "x", ..row }), true);
+    let reassigned = turn_lineage(Some(row), Some(TurnLineage { assigned: Some("x"), ..row }), true);
     let assignment = turn_lineage(Some(row), Some(TurnLineage { assigned: None, ..row }), true);
     let ghost exact = (equal ==> (original matches Some(left) && observed matches Some(right)
         && profile && left.agent@ == right.agent@ && left.created@ == right.created@
         && left.agent_revision <= right.agent_revision && left.workspace_revision <= right.workspace_revision
-        && left.worktree_revision <= right.worktree_revision && left.assigned == right.assigned))
-        && same && !missing && !rollback && !changed && advanced && !agent_rollback && !workspace_rollback
+        && left.worktree_revision <= right.worktree_revision && ((left.assigned is None && right.assigned is None) || (left.assigned matches Some(a) && right.assigned matches Some(b) && a@ == b@))))
+        && same && !missing && !absent && !rollback && !changed && advanced && !agent_rollback && !workspace_rollback
         && !agent && !created && !owner && !sandbox && !workspace && !worktree
-        && !parent && !parent_birth && !tree && !path && !branch && !base && !assignment;
+        && !parent && !parent_birth && !tree && !path && !branch && !base && !assignment && !reassigned;
     assert(exact); // checks turn_lineage_result with turn_client::check_turn_lineage in fenced_timeout::turn::lineage_preserves_parent_identity_and_allows_revision_advances
 }
 }

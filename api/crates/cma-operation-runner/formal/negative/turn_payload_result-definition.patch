@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -549,3 +549,3 @@
-             let exact = same && expected.decision == observed.decision;
+@@ -557,3 +557,3 @@
+             let exact = same && turn_optional_text(expected.decision, observed.decision);
 -            (exact ==> equal) && (equal ==> exact)
 +            (exact ==> equal) && (equal ==> same && expected.decision.is_some() == observed.decision.is_some())
          }
