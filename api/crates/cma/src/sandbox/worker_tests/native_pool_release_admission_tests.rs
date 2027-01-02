@@ -274,6 +274,10 @@ async fn missed_refresh_is_rejected_before_any_stale_allocation() {
     );
     assert_pin(&fixture.read().await, &latest);
     assert_eq!(
+        source.refreshed.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    assert_eq!(
         source.release.take_calls(),
         [
             Call::Snapshot(2),
