@@ -17,13 +17,16 @@ use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdate
 use cma_operation_runner::fenced_timeout::{
     image_provider_rules::{
         image_reopen_authority, image_reopen_dispatch, image_reopen_lease, image_reopen_material,
-        ImageReopenAttempt, ImageReopenMaterialRead, ImageReopenMaterialStep,
+        ImageCredentialAuthority, ImageCredentialSource, ImageReopenAttempt,
+        ImageReopenMaterialRead, ImageReopenMaterialStep,
     },
     image_update_rules::image_credential,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxStatus,
+};
 use layer3_adapter::wire::v4::{AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity};
 use layer3_adapter::{
     AdapterError, AgentOpenRequest, ConversationId, RuntimeCredential, RuntimeHandle,
@@ -216,8 +219,14 @@ impl NativeImageUpdate {
                 let mut step = image_reopen_material(ImageReopenMaterialRead::Identity {
                     sandbox: (material.sandbox_id.as_str(), sandbox.id.as_str()),
                     owner: (material.owner.as_str(), sandbox.owner.as_str()),
-                    source: material.source == sandbox.credential.source,
-                    authority: &material.authority == authority,
+                    source: (
+                        credential_source_view(&material.source),
+                        credential_source_view(&sandbox.credential.source),
+                    ),
+                    authority: (
+                        credential_authority_view(&material.authority),
+                        credential_authority_view(authority),
+                    ),
                 });
                 loop {
                     step = match step {
@@ -365,3 +374,49 @@ impl NativeImageUpdate {
         })
     }
 }
+
+// formal: blocked — Borrow every coordinate of the typed Sandbox credential source. | Layer 2 credential identity | Match all four original Source forms and preserve optional endpoint presence and exact repository access. | sandbox::native_image_update::reopen::tests::provider_credential_view_matches_the_original_record_equality
+fn credential_source_view(source: &SandboxCredentialSource) -> ImageCredentialSource<'_> {
+    use layer2_core::sandbox::RepositoryCredentialRequirement;
+    match source {
+        SandboxCredentialSource::Managed => ImageCredentialSource::Managed,
+        SandboxCredentialSource::ManagedConnection { initial } => {
+            ImageCredentialSource::ManagedConnection {
+                service: initial.selection.service.as_str(),
+                connection: &initial.selection.connection_id,
+                repository: &initial.repository,
+                private_read: matches!(
+                    initial.requirement,
+                    RepositoryCredentialRequirement::PrivateRepositoryRead
+                ),
+            }
+        }
+        SandboxCredentialSource::Provided { key_sha256 } => {
+            ImageCredentialSource::Provided { digest: key_sha256 }
+        }
+        SandboxCredentialSource::Binding {
+            binding_id,
+            tool_endpoint,
+        } => ImageCredentialSource::Binding {
+            id: binding_id,
+            endpoint: tool_endpoint.as_deref(),
+        },
+    }
+}
+
+// formal: no decision — Borrow each field of the original credential authority.
+fn credential_authority_view(
+    authority: &SandboxCredentialAuthority,
+) -> ImageCredentialAuthority<'_> {
+    ImageCredentialAuthority {
+        generation: authority.generation,
+        provider_key_id: &authority.provider_key_id,
+        provider_state_version: authority.provider_state_version,
+        issued_at: &authority.issued_at,
+        expires_at: &authority.expires_at,
+        grant_fingerprint: &authority.grant_fingerprint,
+    }
+}
+
+#[cfg(test)]
+mod tests;
