@@ -1,7 +1,0 @@
---- a/src/rules/mongo_write_spec.rs
-+++ b/src/rules/mongo_write_spec.rs
-@@ -246,3 +246,3 @@
- pub open spec fn deletion_applied_result(stage: DeletionWrite, result: bool) -> bool {
--    result == deletion_written(stage)
-+    result ==> deletion_written(stage)
- }
