@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_readback_rules.rs
++++ b/src/operation_rules/startup_readback_rules.rs
+@@ -60,5 +60,5 @@
+         (ReadyLogHead::Missing, ReadyLogHead::Missing) => Some(claim),
+         (ReadyLogHead::Recorded(recorded), ReadyLogHead::Recorded(source))
+-            if recorded >= 0 && recorded as u64 == claim && source >= recorded =>
++            if recorded >= 0 && recorded as u64 <= claim && source >= recorded =>
+         {
+             Some(source as u64)

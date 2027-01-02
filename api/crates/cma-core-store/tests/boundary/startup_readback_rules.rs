@@ -1,0 +1,101 @@
+use cma_core_store::operation_rules::startup_readback_rules::*;
+
+#[test]
+fn ready_readback_requires_every_effect_in_order() {
+    use ReadyReadbackStep as Step;
+    let command = "first";
+    let mut facts = ReadyReadback {
+        receipt: None,
+        parents: None,
+        publication: None,
+        worktree: None,
+        first_command: None,
+        expected_command: Some(&command),
+        release: None,
+        event: None,
+        log_authority: None,
+        segmented_log: None,
+        legacy_first: None,
+        legacy_second: None,
+    };
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadReceipt);
+    facts.receipt = Some(ReadyReceiptRead::Absent);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.receipt = Some(ReadyReceiptRead::ForeignClaim);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Superseded);
+    facts.receipt = Some(ReadyReceiptRead::ExactClaim);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadParents);
+    facts.parents = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.parents = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadPublication);
+    facts.publication = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.publication = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadWorktree);
+    facts.worktree = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.worktree = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadFirstCommand);
+    facts.first_command = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.first_command = Some(true);
+    assert_eq!(
+        startup_ready_readback_step(&facts),
+        Step::CheckRelease(&command)
+    );
+    facts.release = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.release = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadEvent);
+    facts.event = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.event = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::PrepareLogRead);
+    facts.log_authority = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.log_authority = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadSegmentedLog);
+    facts.segmented_log = Some(ReadyLogRead::Different);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.segmented_log = Some(ReadyLogRead::Exact);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Replayed);
+    facts.segmented_log = Some(ReadyLogRead::Legacy);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadLegacyFirst);
+    facts.legacy_first = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.legacy_first = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::ReadLegacySecond);
+    facts.legacy_second = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.legacy_second = Some(true);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Replayed);
+    facts.expected_command = None;
+    facts.release = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Replayed);
+    facts.receipt = Some(ReadyReceiptRead::Absent);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+    facts.receipt = Some(ReadyReceiptRead::ExactClaim);
+    facts.publication = Some(false);
+    assert_eq!(startup_ready_readback_step(&facts), Step::Unresolved);
+}
+
+#[test]
+fn ready_log_head_accepts_only_exact_numbered_or_legacy_pairs() {
+    use ReadyLogHead::{Invalid, Missing, Recorded};
+    for (claim, recorded, source, head) in [
+        (7, Missing, Missing, Some(7)),
+        (7, Recorded(7), Recorded(7), Some(7)),
+        (7, Recorded(7), Recorded(9), Some(9)),
+        (7, Recorded(7), Recorded(6), None),
+        (7, Recorded(6), Recorded(9), None),
+        (7, Missing, Recorded(9), None),
+        (7, Recorded(7), Missing, None),
+        (7, Invalid, Missing, None),
+        (7, Recorded(7), Invalid, None),
+        (u64::MAX, Recorded(-1), Recorded(9), None),
+        (u64::MAX, Missing, Missing, Some(u64::MAX)),
+    ] {
+        assert_eq!(startup_ready_log_head(claim, recorded, source), head);
+    }
+}

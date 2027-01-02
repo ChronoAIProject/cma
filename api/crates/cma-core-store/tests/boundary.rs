@@ -1593,3 +1593,5 @@ mod agent_tool_attachment_admission;
 mod legacy_prefix_admission;
 #[path = "boundary/startup_ready_rules.rs"]
 mod startup_ready_rules;
+#[path = "boundary/startup_readback_rules.rs"]
+mod startup_readback_rules;
