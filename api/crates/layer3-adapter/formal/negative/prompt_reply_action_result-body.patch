@@ -1,0 +1,7 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -91,3 +91,3 @@
+     match read {
+-        ReadObservation::Malformed(_) if recoverable => PromptReplyAction::RetainForRecovery,
++        ReadObservation::Malformed(_) if recoverable => PromptReplyAction::PublishFailure,
+         ReadObservation::Malformed(_) => PromptReplyAction::PublishFailure,

@@ -6,7 +6,8 @@ use super::acp_provider_failure::{normalize, unknown};
 use super::update_relay::UpdateRelay;
 use crate::ingress_budget::diagnostic::make;
 use crate::prompt_permission::{
-    attach_permission, permission_step, prompt_attempt, PermissionWrite, PromptAttempt,
+    attach_permission, observe_read, permission_step, prompt_attempt, prompt_reply_action,
+    PermissionWrite, PromptAttempt, PromptReplyAction,
 };
 use crate::{ConversationInput, ConversationUpdate, PromptResponse};
 
@@ -226,7 +227,7 @@ impl Bridge {
             .transpose()
     }
 
-    // formal: core — Refuse a prompt whose permission is still open before its frame. | prompt_permission::prompt_attempt
+    // formal: blocked — Dispatch the original prompt and wait for its reply. | provider dispatch and reply effects | prompt_permission::prompt_reply_action keeps a failed recoverable waiter on its original recovery path. | hosted::acp::tests::provider_recovery_tests::failed_prompt_waiter_publishes_only_for_untracked_prompt
     async fn drive_prompt(
         &self,
         session: String,
@@ -270,23 +271,19 @@ impl Bridge {
                     let previous = owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                     debug_assert!(previous > 0, "prompt waiter is released once");
                     answered_permissions.lock().await.clear();
-                    let update = match answered {
-                        Ok(_) => None,
-                        // The runtime still owns this identified prompt when
-                        // its API attachment closes. Connection recovery must
-                        // observe its original result, never invent a failure.
-                        Err(_) if recoverable => None,
-                        Err(_) => Some(scoped_turn_outcome(
-                            Outcome::Failed {
-                                message: "agent stopped answering before the turn finished".into(),
-                                capability: None,
-                            },
-                            false,
-                            None,
-                        )),
-                    };
-                    if let Some(update) = update {
-                        updates.send(update).await;
+                    if prompt_reply_action(observe_read(Some(answered)), recoverable)
+                        == PromptReplyAction::PublishFailure
+                    {
+                        updates
+                            .send(scoped_turn_outcome(
+                                Outcome::Failed {
+                                    message: "agent stopped answering before the turn finished".into(),
+                                    capability: None,
+                                },
+                                false,
+                                None,
+                            ))
+                            .await;
                     }
                 });
                 Ok(())

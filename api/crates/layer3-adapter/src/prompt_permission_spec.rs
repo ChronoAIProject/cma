@@ -23,4 +23,24 @@ pub open spec fn prompt_attempt_rule(permission: AttachPermission, attempt: Prom
     &&& (attempt is Begin) == !(permission is Unconfirmed)
 }
 
+
+pub open spec fn permission_read_step_result<E>(
+    read: ReadObservation<bool, E>,
+    step: PermissionStep,
+) -> bool {
+    &&& (step is Settled <==> read is Absent || (read matches ReadObservation::Present(open) && !open))
+    &&& (step is Confirm <==> (read matches ReadObservation::Present(open) && open))
+    &&& (step is Unknown <==> read is Malformed)
+}
+
+pub open spec fn prompt_reply_action_result<T, E>(
+    read: ReadObservation<T, E>,
+    recoverable: bool,
+    action: PromptReplyAction,
+) -> bool {
+    &&& (action is NoFailure <==> read is Absent || read is Present)
+    &&& (action is RetainForRecovery <==> read is Malformed && recoverable)
+    &&& (action is PublishFailure <==> read is Malformed && !recoverable)
+}
+
 } // verus!

@@ -1,0 +1,7 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -80,3 +80,3 @@
+         ReadObservation::Present(true) => PermissionStep::Confirm,
+-        ReadObservation::Malformed(_) => PermissionStep::Unknown,
++        ReadObservation::Malformed(_) => PermissionStep::Settled,
+     }

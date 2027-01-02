@@ -1,0 +1,12 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -40,5 +40,6 @@
+ ) -> bool {
+-    &&& (action is NoFailure <==> read is Absent || read is Present)
+-    &&& (action is RetainForRecovery <==> read is Malformed && recoverable)
+-    &&& (action is PublishFailure <==> read is Malformed && !recoverable)
++    ||| (action is PublishFailure && read is Malformed && recoverable)
++    ||| ((action is NoFailure <==> read is Absent || read is Present)
++        && (action is RetainForRecovery <==> read is Malformed && recoverable)
++        && (action is PublishFailure <==> read is Malformed && !recoverable))
+ }

@@ -113,3 +113,71 @@ async fn unwritten_prompt_returns_classified_refusal_without_adapter_terminal() 
     server_task.await.unwrap();
     stop(opened).await;
 }
+
+#[tokio::test]
+async fn failed_prompt_waiter_publishes_only_for_untracked_prompt() {
+    for recoverable in [false, true] {
+        let (client, mut server) = socket_pair().await;
+        send_ready(&mut server, "agent-1").await;
+        let (prompt_seen, prompt) = tokio::sync::oneshot::channel();
+        let (release, hold) = tokio::sync::oneshot::channel();
+        let server_task = tokio::spawn(async move {
+            let initialize = receive_json(&mut server).await;
+            respond(&mut server, &initialize, serde_json::json!({})).await;
+            let open = receive_json(&mut server).await;
+            respond(&mut server, &open, serde_json::json!({"sessionId": "original"})).await;
+            let prompt = receive_json(&mut server).await;
+            assert_eq!(prompt["method"], "session/prompt");
+            prompt_seen.send(prompt).unwrap();
+            hold.await.unwrap();
+        });
+        let (updates, mut received) = mpsc::channel(4);
+        let opened = Bridge::open(
+            client,
+            "agent-1",
+            "/workspace".into(),
+            settings(None, false),
+            None,
+            updates,
+        )
+        .await
+        .unwrap();
+        let content = vec![ContentBlock::from("fixture prompt")];
+        let input = if recoverable {
+            ConversationInput::RecoverablePrompt {
+                content,
+                prompt_id: crate::PromptIdentity::new("original", 1, 2),
+            }
+        } else {
+            ConversationInput::Prompt(content)
+        };
+        opened.channel.input.send(input).await.unwrap();
+        let sent = tokio::time::timeout(Duration::from_secs(1), prompt).await.unwrap().unwrap();
+        let id = sent["id"].as_str().expect("a string RPC id");
+        assert!(opened.bridge.pending.lock().await.remove(id).is_some());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while opened.bridge.owned_prompt_waiters.load(Ordering::SeqCst) != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a closed reply receiver settles the local waiter");
+        if recoverable {
+            assert!(tokio::time::timeout(Duration::from_millis(40), received.recv()).await.is_err());
+        } else {
+            let update = tokio::time::timeout(Duration::from_secs(1), received.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                update,
+                ConversationUpdate::WithoutPromptEvidence(update)
+                if matches!(update.as_ref(), ConversationUpdate::Failed { message, capability: None }
+                    if message.as_str() == "agent stopped answering before the turn finished")
+            ));
+        }
+        release.send(()).unwrap();
+        server_task.await.unwrap();
+        stop(opened).await;
+    }
+}

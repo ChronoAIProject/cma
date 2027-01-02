@@ -389,6 +389,24 @@ impl ConversationSettingsSupport for LateReport {
 }
 
 #[tokio::test(start_paused = true)]
+async fn permission_report_timeout_refuses_without_sending() {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let absent = counting_sender(&writes);
+    assert_eq!(
+        absent.confirm_permission(Guard::new(true, 1)).await,
+        PromptAttempt::Begin
+    );
+
+    let timed_out = counting_sender(&writes)
+        .with_settings_support(Arc::new(LateReport(Duration::from_secs(20))));
+    assert_eq!(
+        timed_out.confirm_permission(Guard::new(true, 1)).await,
+        PromptAttempt::NotWritten
+    );
+    assert_eq!(writes.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_report_and_the_permission_share_one_time_limit() {
     for report in [10, 20] {
         let writes = Arc::new(AtomicUsize::new(0));

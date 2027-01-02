@@ -47,6 +47,54 @@ pub enum PermissionWrite {
     Unanswered,
 }
 
+/// The original read state, including its value or error when a read was made.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReadObservation<T, E> {
+    Absent,
+    Present(T),
+    Malformed(E),
+}
+
+// formal: no decision — Preserve absence, the original successful payload, or the original read error.
+pub fn observe_read<T, E>(read: Option<Result<T, E>>) -> ReadObservation<T, E> {
+    match read {
+        None => ReadObservation::Absent,
+        Some(Ok(value)) => ReadObservation::Present(value),
+        Some(Err(error)) => ReadObservation::Malformed(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PromptReplyAction {
+    NoFailure,
+    RetainForRecovery,
+    PublishFailure,
+}
+
+// Rule — A missing attachment or a report of no open permission is settled. Failure to read a report cannot authorize a permission write.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures permission_read_step_result(read, step)))]
+pub fn permission_read_step<E>(read: ReadObservation<bool, E>) -> PermissionStep {
+    match read {
+        ReadObservation::Absent | ReadObservation::Present(false) => PermissionStep::Settled,
+        ReadObservation::Present(true) => PermissionStep::Confirm,
+        ReadObservation::Malformed(_) => PermissionStep::Unknown,
+    }
+}
+
+// Rule — A failed waiter cannot settle a recoverable prompt. Only the loss of an untracked prompt publishes the legacy failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures prompt_reply_action_result(read, recoverable, action)))]
+pub fn prompt_reply_action<T, E>(
+    read: ReadObservation<T, E>,
+    recoverable: bool,
+) -> PromptReplyAction {
+    match read {
+        ReadObservation::Malformed(_) if recoverable => PromptReplyAction::RetainForRecovery,
+        ReadObservation::Malformed(_) => PromptReplyAction::PublishFailure,
+        ReadObservation::Absent | ReadObservation::Present(_) => PromptReplyAction::NoFailure,
+    }
+}
+
 // Rule — An attachment that defers no permission, or that reports none as open, is settled. A reported open one must be confirmed. Without a report in time it stays unknown.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures permission_step_rule(defers, open, step)))]
 pub fn permission_step(defers: bool, open: Option<bool>) -> PermissionStep {

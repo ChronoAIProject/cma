@@ -10,8 +10,8 @@ use tokio::time::Instant;
 
 use crate::ingress_budget::{observation::DeliveryWatchReceiver, DeliveryObservation};
 use crate::prompt_permission::{
-    attach_permission, permission_step, prompt_attempt, AttachPermission, PermissionStep,
-    PermissionWrite, PromptAttempt,
+    attach_permission, observe_read, permission_read_step, prompt_attempt, AttachPermission,
+    PermissionStep, PermissionWrite, PromptAttempt,
 };
 use crate::{AdapterError, ConversationInput};
 
@@ -345,22 +345,20 @@ impl ConversationInputSender {
 
     /// One time limit covers the report of the attachment and the write. The
     /// guard's own refusal is reported.
-    // formal: core — Supply the attachment's report and the delivery result. | prompt_permission::attach_permission
+    // formal: blocked — Read the attachment and deliver only when the proven permission step asks for it. | attachment and writer effects | prompt_permission::permission_read_step preserves the distinction between absence and timeout. | conversation_channel::guard_tests::permission_report_timeout_refuses_without_sending
     async fn settle_permission(
         &self,
         guard: Option<Arc<dyn ConversationInputGuard>>,
     ) -> (AttachPermission, Option<AdapterError>) {
         let started = Instant::now();
         let deadline = delivery_deadline(&ConversationInput::ConfirmPermission);
-        let open = match &self.settings_support {
-            Some(support) => {
-                tokio::time::timeout_at(started + deadline, support.attach_permission_open())
-                    .await
-                    .ok()
-            }
+        let read = match &self.settings_support {
+            Some(support) => Some(
+                tokio::time::timeout_at(started + deadline, support.attach_permission_open()).await,
+            ),
             None => None,
         };
-        let step = permission_step(self.settings_support.is_some(), open);
+        let step = permission_read_step(observe_read(read));
         let (write, refusal) = if step == PermissionStep::Confirm {
             match self
                 .deliver(

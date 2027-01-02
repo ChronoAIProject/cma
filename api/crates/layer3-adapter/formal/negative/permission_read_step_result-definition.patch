@@ -1,0 +1,12 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -30,5 +30,6 @@
+ ) -> bool {
+-    &&& (step is Settled <==> read is Absent || (read matches ReadObservation::Present(open) && !open))
+-    &&& (step is Confirm <==> (read matches ReadObservation::Present(open) && open))
+-    &&& (step is Unknown <==> read is Malformed)
++    ||| (step is Settled && read is Malformed)
++    ||| ((step is Settled <==> read is Absent || (read matches ReadObservation::Present(open) && !open))
++        && (step is Confirm <==> (read matches ReadObservation::Present(open) && open))
++        && (step is Unknown <==> read is Malformed))
+ }

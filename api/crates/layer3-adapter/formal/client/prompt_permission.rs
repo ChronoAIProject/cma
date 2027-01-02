@@ -1,8 +1,8 @@
 //! Exercise the retained prompt permission rule compiled into the adapter.
 
 use layer3_adapter::prompt_permission::{
-    attach_permission, permission_step, prompt_attempt, AttachPermission, PermissionStep,
-    PermissionWrite,
+    attach_permission, permission_read_step, permission_step, prompt_attempt, prompt_reply_action,
+    AttachPermission, PermissionStep, PermissionWrite, ReadObservation,
 };
 use vstd::prelude::*;
 
@@ -39,6 +39,20 @@ fn only_an_acknowledged_write_confirms() {
     assert(unknown is Unconfirmed);
     let settled = attach_permission(PermissionStep::Settled, PermissionWrite::NotTried);
     assert(settled is Settled);
+}
+
+fn permission_reader_checks_all_observations(read: ReadObservation<bool, u8>) {
+    let ghost open = read matches ReadObservation::Present(value) && value;
+    let ghost settled = read is Absent || (read matches ReadObservation::Present(value) && !value);
+    let ghost failed = read is Malformed;
+    let result = permission_read_step(read);
+    assert(((result is Confirm) == open) && ((result is Settled) == settled) && ((result is Unknown) == failed)); // checks permission_read_step_result with permission_reader_checks_all_observations in conversation_channel::guard_tests::permission_report_timeout_refuses_without_sending
+}
+
+fn prompt_waiter_checks_all_observations(read: ReadObservation<u8, u8>, recoverable: bool) {
+    let ghost failed = read is Malformed;
+    let action = prompt_reply_action(read, recoverable);
+    assert(((action is NoFailure) == !failed) && ((action is RetainForRecovery) == (failed && recoverable)) && ((action is PublishFailure) == (failed && !recoverable))); // checks prompt_reply_action_result with prompt_waiter_checks_all_observations in hosted::acp::tests::provider_recovery_tests::failed_prompt_waiter_publishes_only_for_untracked_prompt
 }
 
 } // verus!
