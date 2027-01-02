@@ -47,12 +47,10 @@ pub open spec fn child_lineage_matches<'a, Value, E, F: Fn(Option<&'a Value>, Op
 pub open spec fn child_status_postimage(
     fields: &ChildStatusFields<'_>, status: &str, revision: i64,
 ) -> bool {
-    &&& fields.status.0@ == "status"@
-    &&& fields.record_status.0@ == "record.status"@
-    &&& fields.revision.0@ == "revision"@
-    &&& fields.record_revision.0@ == "record.revision"@
-    &&& fields.status.1@ == status@
-    &&& fields.record_status.1@ == status@
+    &&& fields.status == ("status", status)
+    &&& fields.record_status == ("record.status", status)
+    &&& fields.revision.0 == "revision"
+    &&& fields.record_revision.0 == "record.revision"
     &&& fields.revision.1 as int == revision as int + 1
     &&& fields.record_revision.1 == fields.revision.1
 }

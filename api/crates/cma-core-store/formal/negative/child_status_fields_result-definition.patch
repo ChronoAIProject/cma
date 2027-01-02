@@ -1,6 +1,6 @@
 --- a/src/retirement_child_rules_spec.rs
 +++ b/src/retirement_child_rules_spec.rs
-@@ -74,3 +74,4 @@
+@@ -72,3 +72,4 @@
              Ok(revision) if revision == i64::MAX => *result == Err(ChildStatusRefusal::RevisionOverflow),
 -            Ok(revision) => result matches Ok(fields) && child_status_postimage(fields, status, revision),
 +            Ok(revision) => (result matches Ok(fields) && child_status_postimage(fields, status, revision))
