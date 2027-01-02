@@ -4,9 +4,10 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_timed_effect() {
-    let reply = timed_effect::<_, u8>(Ok(7u16));
-    let elapsed = timed_effect::<u16, _>(Err(1u8));
-    assert(reply == TimedEffect::Observed(7) && elapsed is LookAgain); // checks timed_effect_rule with timeout_observation_rules_client::check_timed_effect in fenced_timeout::timeout_observation::timed_out_effect_requests_a_fresh_observation
+    let reply = timed_effect::<_, u8>(Ok(7u16), 9, 10);
+    let elapsed = timed_effect::<u16, _>(Err(1u8), 9, 10);
+    let expired = timed_effect::<u16, _>(Err(1u8), 10, 10);
+    assert(reply == TimedEffect::Observed(7) && elapsed is LookAgain && expired is Deadline); // checks timed_effect_rule with timeout_observation_rules_client::check_timed_effect in fenced_timeout::timeout_observation::timed_out_effect_requests_a_fresh_observation
 }
 
 pub fn check_custody_clock() {

@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/timeout_observation_rules.rs
 +++ b/src/fenced_timeout/timeout_observation_rules.rs
-@@ -26,3 +26,3 @@
-     match observed {
--        Ok(reply) => TimedEffect::Observed(reply),
-+        Ok(_) => TimedEffect::LookAgain,
-         Err(_) => TimedEffect::LookAgain,
+@@ -29,3 +29,3 @@
+         Err(_) if now >= deadline => TimedEffect::Deadline,
+-        Err(_) => TimedEffect::LookAgain,
++        Err(_) => TimedEffect::Deadline,
+     }

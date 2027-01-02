@@ -4,8 +4,9 @@ use cma_operation_runner::fenced_timeout::timeout_observation_rules::{
 
 #[test]
 fn timed_out_effect_requests_a_fresh_observation() {
-    assert_eq!(timed_effect::<_, u8>(Ok(7u16)), TimedEffect::Observed(7));
-    assert_eq!(timed_effect::<u16, _>(Err(1u8)), TimedEffect::LookAgain);
+    assert_eq!(timed_effect::<_, u8>(Ok(7u16), 9, 10), TimedEffect::Observed(7));
+    assert_eq!(timed_effect::<u16, _>(Err(1u8), 9, 10), TimedEffect::LookAgain);
+    assert_eq!(timed_effect::<u16, _>(Err(1u8), 10, 10), TimedEffect::Deadline);
 }
 
 #[test]

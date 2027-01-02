@@ -3,6 +3,7 @@
 use std::{error::Error, future::Future, time::Duration};
 
 use super::context::projected_provider_object;
+use super::timeout_observation_rules::{timed_effect, TimedEffect};
 use super::{
     effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
     rollback_authority_matches, rollback_cause_applies, rollback_phase,
@@ -439,11 +440,16 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                 .ok_or(ExecError::InvalidDeadline)?;
             let effect = tokio::time::timeout_at(expires, phase_b).await;
             let now = (self.now_ms)();
+            let observed = match timed_effect(effect, now, deadline) {
+                TimedEffect::Observed(reply) => Some(reply),
+                TimedEffect::Deadline => None,
+                TimedEffect::LookAgain => return Ok(Outcome::AwaitingQuiescence),
+            };
             let local_remaining_ns = wall_budget_open(now, deadline)
                 .then(|| expires.saturating_duration_since(Instant::now()).as_nanos());
             let ms = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
             let (ready_at, class) =
-                match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
+                match phase_b_action(observed, now, deadline, local_remaining_ns) {
                     PhaseBAction::Superseded => return Ok(Outcome::Superseded),
                     PhaseBAction::Publish(output) => {
                         return Ok(constructed(|| commit_c(output))

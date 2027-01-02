@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/timeout_observation_rules_spec.rs
 +++ b/src/fenced_timeout/timeout_observation_rules_spec.rs
-@@ -12,4 +12,4 @@
+@@ -18,4 +18,4 @@
  ) -> bool {
 -    &&& (result is LookAgain <==> now is Err)
 -    &&& (result is Expired <==> now matches Ok(sample) && sample >= deadline)

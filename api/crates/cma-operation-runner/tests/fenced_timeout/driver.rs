@@ -277,6 +277,27 @@ async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn elapsed_read_before_wall_deadline_leaves_the_operation_open() {
+    let port = RecordingPort::default();
+    let context = operation();
+    let now = context.lease.deadline_at_ms - 1;
+    let clock = || now;
+    let guard = FencedTimeoutGuard::new(&port, &clock);
+    let outcome = guard
+        .run(
+            &context,
+            std::future::pending::<Result<(), PhaseBError>>(),
+            async |_: &OperationContext| panic!("an elapsed read cannot begin rollback"),
+            async |(): ()| panic!("an elapsed read cannot publish"),
+            async |_: QuiescenceProof, _| panic!("an elapsed read cannot publish rollback"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome, Outcome::AwaitingQuiescence);
+    assert!(port.steps.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication() {
     let port = RecordingPort {

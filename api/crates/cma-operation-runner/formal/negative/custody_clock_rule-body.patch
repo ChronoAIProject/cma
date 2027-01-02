@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/timeout_observation_rules.rs
 +++ b/src/fenced_timeout/timeout_observation_rules.rs
-@@ -39,3 +39,3 @@
+@@ -41,3 +41,3 @@
          Ok(_) => CustodyClock::Expired,
 -        Err(_) => CustodyClock::LookAgain,
 +        Err(_) => CustodyClock::Expired,

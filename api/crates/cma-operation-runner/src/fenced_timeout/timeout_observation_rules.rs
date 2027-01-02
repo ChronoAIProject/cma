@@ -9,6 +9,7 @@ include!("timeout_observation_rules_spec.rs");
 #[derive(Debug, PartialEq, Eq)]
 pub enum TimedEffect<T> {
     Observed(T),
+    Deadline,
     LookAgain,
 }
 
@@ -20,11 +21,12 @@ pub enum CustodyClock {
     LookAgain,
 }
 
-// Rule — Keep a completed timed effect intact. Timer expiry without a reply calls for a fresh observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timed_effect_rule(observed, result)))]
-pub fn timed_effect<T, E>(observed: Result<T, E>) -> TimedEffect<T> {
+// Rule — Keep a completed timed effect intact. Require wall-clock expiry before treating an elapsed read as a deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timed_effect_rule(observed, now, deadline, result)))]
+pub fn timed_effect<T, E>(observed: Result<T, E>, now: i64, deadline: i64) -> TimedEffect<T> {
     match observed {
         Ok(reply) => TimedEffect::Observed(reply),
+        Err(_) if now >= deadline => TimedEffect::Deadline,
         Err(_) => TimedEffect::LookAgain,
     }
 }

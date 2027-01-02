@@ -4921,6 +4921,7 @@ items = [
     "fenced_timeout::timeout_observation_rules::CustodyClock::Wait",
     "fenced_timeout::timeout_observation_rules::CustodyClock::Wait::0",
     "fenced_timeout::timeout_observation_rules::TimedEffect",
+    "fenced_timeout::timeout_observation_rules::TimedEffect::Deadline",
     "fenced_timeout::timeout_observation_rules::TimedEffect::LookAgain",
     "fenced_timeout::timeout_observation_rules::TimedEffect::Observed",
     "fenced_timeout::timeout_observation_rules::TimedEffect::Observed::0",

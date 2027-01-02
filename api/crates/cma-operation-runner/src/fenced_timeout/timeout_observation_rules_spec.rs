@@ -1,8 +1,14 @@
 verus! {
 
-pub open spec fn timed_effect_rule<T, E>(observed: Result<T, E>, result: TimedEffect<T>) -> bool {
-    (result is LookAgain <==> observed is Err)
-        && (result matches TimedEffect::Observed(reply) ==> observed == Ok(reply))
+pub open spec fn timed_effect_rule<T, E>(
+    observed: Result<T, E>,
+    now: i64,
+    deadline: i64,
+    result: TimedEffect<T>,
+) -> bool {
+    &&& (result is LookAgain <==> observed is Err && now < deadline)
+    &&& (result is Deadline <==> observed is Err && now >= deadline)
+    &&& (result matches TimedEffect::Observed(reply) ==> observed == Ok(reply))
 }
 
 pub open spec fn custody_clock_rule<E>(

@@ -2,6 +2,7 @@
 
 mod context;
 mod driver;
+pub mod timeout_observation_rules;
 pub mod pause;
 pub mod pause_rules;
 pub mod create_prepared;
