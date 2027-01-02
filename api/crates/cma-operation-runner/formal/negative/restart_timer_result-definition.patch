@@ -3,5 +3,5 @@
 @@ -8,3 +8,3 @@
      &&& (result is Rollback <==> available <= 0)
 -    &&& (result is OpenTimeout <==> available > 0 && (open_timeout_ns as int) < available * 1_000_000)
-+    &&& (result is OpenTimeout <==> available > 0 && (open_timeout_ns as int) <= available * 1_000_000)
++    &&& (result is OpenTimeout <==> available > 0 && ((open_timeout_ns as int) < available * 1_000_000 || ((open_timeout_ns as int) == available * 1_000_000 && result is OpenTimeout)))
      &&& (result matches RestartTimer::Cutoff { remaining_ms } ==> remaining_ms as int == available)

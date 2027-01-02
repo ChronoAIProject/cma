@@ -4,6 +4,6 @@
  ) -> bool {
 -    &&& (action is RecordChoices <==> activation is Ok)
 -    &&& (action is RecoverAttachment <==> activation is Err)
-+    &&& (action is RecordChoices <==> activation is Ok || activation is Err)
++    &&& (activation is Ok ==> action is RecordChoices)
 +    &&& (action is RecoverAttachment ==> activation is Err)
  }

@@ -61,4 +61,30 @@ pub open spec fn restart_skew_result(cutoff_ms: i64, server_ms: i64, wait: Optio
     &&& (wait matches Some(ms) ==> ms as int == gap + 1)
 }
 
+pub open spec fn restart_attachment_rule<L, E>(
+    generation: Option<u64>, capability: Option<bool>, custody: Option<Result<L, E>>,
+    step: RestartAttachmentStep<L, E>,
+) -> bool {
+    let admitted = generation is Some && (capability matches Some(answer) && answer);
+    &&& (step is GenerationConflict <==> generation is None)
+    &&& (step is CheckCapability <==> generation is Some && capability is None)
+    &&& (step is ReserveRollback <==> generation is Some && (capability matches Some(answer) && !answer))
+    &&& (step is ReadCustody <==> admitted && custody is None)
+    &&& (admitted && (custody matches Some(Err(_))) ==> step is RefuseCustody)
+    &&& (step matches RestartAttachmentStep::RefuseCustody(error) ==> admitted && custody == Some(Err(error)))
+    &&& (step matches RestartAttachmentStep::Stage { generation: next, lease } ==>
+        generation == Some(next) && (capability matches Some(answer) && answer) && custody == Some(Ok(lease)))
+}
+
+pub open spec fn restart_entry_rule<E>(
+    rolling_back: bool, deadline: i64, now: Option<Result<i64, E>>, step: RestartEntry<E>,
+) -> bool {
+    let cutover = now matches Some(Ok(time)) && time as int + 4_000 >= deadline as int;
+    &&& (step is ResumeRollback <==> rolling_back)
+    &&& (step is SampleClock <==> !rolling_back && now is None)
+    &&& (step is ReserveRollback <==> !rolling_back && cutover)
+    &&& (step is Execute <==> !rolling_back && (now matches Some(Ok(_))) && !cutover)
+    &&& (step matches RestartEntry::InvalidClock(error) ==> !rolling_back && now == Some(Err(error)))
+}
+
 }

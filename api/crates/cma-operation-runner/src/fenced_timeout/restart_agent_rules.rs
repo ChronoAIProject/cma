@@ -178,3 +178,66 @@ pub fn restart_skew_ms(cutoff_ms: i64, server_ms: i64) -> Option<u64> {
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartAttachmentStep<L, E> {
+    GenerationConflict,
+    CheckCapability,
+    ReserveRollback,
+    ReadCustody,
+    RefuseCustody(E),
+    Stage { generation: u64, lease: L },
+}
+
+// Rule — A Restart stages an attachment only after its next generation, the offered capabilities and fresh custody have qualified, in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_attachment_rule(generation, capability, custody, step)))]
+pub fn restart_attachment_step<L, E>(
+    generation: Option<u64>,
+    capability: Option<bool>,
+    custody: Option<Result<L, E>>,
+) -> RestartAttachmentStep<L, E> {
+    let Some(generation) = generation else {
+        return RestartAttachmentStep::GenerationConflict;
+    };
+    match capability {
+        None => return RestartAttachmentStep::CheckCapability,
+        Some(false) => return RestartAttachmentStep::ReserveRollback,
+        Some(true) => {}
+    }
+    match custody {
+        None => RestartAttachmentStep::ReadCustody,
+        Some(Err(error)) => RestartAttachmentStep::RefuseCustody(error),
+        Some(Ok(lease)) => RestartAttachmentStep::Stage { generation, lease },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartEntry<E> {
+    ResumeRollback,
+    SampleClock,
+    Execute,
+    ReserveRollback,
+    InvalidClock(E),
+}
+
+// Rule — Resume a reserved rollback without reading time. An executing Restart reserves rollback at the cutoff, including equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures restart_entry_rule(rolling_back, deadline, now, step)))]
+pub fn restart_entry<E>(
+    rolling_back: bool,
+    deadline: i64,
+    now: Option<Result<i64, E>>,
+) -> RestartEntry<E> {
+    if rolling_back {
+        return RestartEntry::ResumeRollback;
+    }
+    match now {
+        None => RestartEntry::SampleClock,
+        Some(Err(error)) => RestartEntry::InvalidClock(error),
+        Some(Ok(now)) if i128::from(now) + 4_000 >= i128::from(deadline) => {
+            RestartEntry::ReserveRollback
+        }
+        Some(Ok(_)) => RestartEntry::Execute,
+    }
+}
