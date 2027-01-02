@@ -1,0 +1,9 @@
+name: "Build the joined operation engine test archive"
+on:
+  push:
+    branches: ["proof-diagnostic/engine-archive-r018-0fe17a839bb1"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
