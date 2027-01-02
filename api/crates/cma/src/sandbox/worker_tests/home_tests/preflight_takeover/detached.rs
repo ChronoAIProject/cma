@@ -128,6 +128,50 @@ async fn assert_detached_home_rollback_after_switch(original_engine: bool) {
         assert_eq!(known, checkpoint);
     }
     let worker = fixture.worker_with_engine(&next, !original_engine);
+    if !original_engine {
+        use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
+
+        let original = checkpoint.as_ref().unwrap();
+        let mut changed = original.clone();
+        let member = changed
+            .members
+            .iter_mut()
+            .find(|member| member.name == detached.sandbox_name && member.uid == detached.sandbox_uid)
+            .unwrap();
+        member.pvc_uid = Some("foreign-pvc".into());
+        assert_ne!(changed, *original);
+        changed.validate().unwrap();
+
+        let refused = with_create_fixture_receiver(store, &next, async {
+            worker
+                .fence_and_capture_after_test_read(store, &next, async {
+                    let changed = rows
+                        .update_one(
+                            id.clone(),
+                            doc! {"$set": {
+                                PREPARED_CLAIM_CLEANUP: serialize_to_document(&changed).unwrap()
+                            }},
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(changed.modified_count, 1);
+                })
+                .await
+                .unwrap()
+        })
+        .await;
+        assert!(refused.is_none(), "capture must refuse a changed checkpoint");
+        let restored = rows
+            .update_one(
+                id.clone(),
+                doc! {"$set": {
+                    PREPARED_CLAIM_CLEANUP: serialize_to_document(original).unwrap()
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored.modified_count, 1);
+    }
     let (proof, receipt) = with_create_fixture_receiver(store, &next, async {
         worker
             .fence_and_capture_create_rollback(store, &next)

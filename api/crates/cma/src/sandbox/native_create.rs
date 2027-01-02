@@ -6,7 +6,8 @@ use cma_operation_runner::fenced_timeout::provision_sandbox::{
     execute_provision_sandbox, ProvisionSandboxPort,
 };
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_roster, provision_sandbox_executes, ProvisionCredentialSource, ProvisionRosterAction,
+    provision_issuance, provision_roster, provision_sandbox_executes, ProvisionCredentialSource,
+    ProvisionIssuanceAction, ProvisionIssuanceObservation, ProvisionRosterAction,
     ProvisionRosterObservation,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
@@ -491,21 +492,35 @@ impl ProvisionSandboxPort for ColdCreateEffects<'_> {
         provision_credential_source(&parent.credential.source)
     }
 
+    // formal: blocked — Issue through the admitted managed credential controller. | custody and issuer effects | provision_issuance selects the exact issuer and carries its first refusal to the original settlement. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::lost_mint_reply_then_retire_closes_late_issuance
     async fn issue_managed(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
-        let credentials = self.credentials.ok_or(PhaseBError::Fatal)?;
-        match issue_create_credential(credentials, self.custody, parent, self.ctx).await {
-            Ok(material) => Ok(material),
-            Err(error) => Err(create_issuance_refusal(self.store, self.ctx, error).await),
+        use ProvisionIssuanceAction as Action;
+        use ProvisionIssuanceObservation as Observation;
+
+        let mut observed = Observation::Issuer(self.credentials);
+        loop {
+            observed = match provision_issuance::<_, _, _, ()>(observed) {
+                Action::Issue(credentials) => Observation::Managed(
+                    issue_create_credential(credentials, self.custody, parent, self.ctx).await,
+                ),
+                Action::Ready(material) => return Ok(material),
+                Action::Settle(error) => {
+                    return Err(create_issuance_refusal(self.store, self.ctx, error).await);
+                }
+                Action::MissingIssuer => return Err(PhaseBError::Fatal),
+                Action::Retry => return Err(retry(self.ctx)),
+            };
         }
     }
 
+    // formal: blocked — Read generation one from the original admitted custody path. | custody effect | provision_issuance keeps the original material and retries absent or unavailable custody. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::supplied_key_bootstrap_replays_without_issuer_or_mint_guard
     async fn read_provided(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
-        // Provided keys are staged by admission and never cross the issuer boundary.
-        self.custody
-            .get(&parent.id, 1)
-            .await
-            .map_err(|_| retry(self.ctx))?
-            .ok_or_else(|| retry(self.ctx))
+        let read = self.custody.get(&parent.id, 1).await;
+        match provision_issuance::<(), _, (), _>(ProvisionIssuanceObservation::Supplied(read)) {
+            ProvisionIssuanceAction::Ready(material) => Ok(material),
+            ProvisionIssuanceAction::Retry => Err(retry(self.ctx)),
+            _ => unreachable!("supplied custody can only return material or retry"),
+        }
     }
 
     async fn bootstrap(

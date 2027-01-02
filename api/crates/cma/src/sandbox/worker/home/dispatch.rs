@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_home_ack_requires_verify, provision_home_send, provision_progress_timestamp,
-    ProvisionHomeGrant, ProvisionHomeReceipt, ProvisionHomeSend,
+    provision_home_ack_requires_verify, provision_home_prepare, provision_home_send,
+    provision_progress_timestamp, ProvisionHomeGrant, ProvisionHomePrepareAction,
+    ProvisionHomePrepareObservation, ProvisionHomeReceipt, ProvisionHomeSend,
 };
 use cma_operation_runner::writer::next_revision;
 use layer3_adapter::{HomePreparation, HomeVolumeReceipt};
@@ -9,7 +10,7 @@ use super::*;
 use crate::store::HomeDispatch;
 
 impl SandboxWorker {
-    // formal: blocked — Carry out the Home grant and verify its retained acknowledgement when required. | MongoDB and provider calls | provision_home_send gates the POST. provision_home_ack_requires_verify compares the scoped read to the retained receipt once before binding and saving the next revision. | sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
+    // formal: blocked — Carry out the original Home preflight, grant and acknowledgement. | MongoDB and provider effects | provision_home_prepare checks placement before planning and again before grant. provision_home_send gates the POST and provision_home_ack_requires_verify selects retained receipt verification. | sandbox::worker_tests::home_tests::preflight_takeover::failed_home_preflight_leaves_the_first_post_for_takeover, sandbox::worker_tests::home_tests::preflight_takeover::outstanding_home_post_and_scoped_absence_never_grant_a_second_post
     pub(super) async fn prepare_original_home(
         &self,
         store: &MongoSandboxStore,
@@ -17,19 +18,38 @@ impl SandboxWorker {
         parent: &mut Sandbox,
         started: Instant,
     ) -> Result<(), PhaseBError> {
-        let home = parent.lifecycle.home.as_deref().ok_or(PhaseBError::Fatal)?;
-        require_sandbox_provider_placement(ctx)?;
-        let storage = self
-            .dependencies
-            .adapter
-            .home_volumes()
-            .ok_or(PhaseBError::Fatal)?;
+        use ProvisionHomePrepareAction as Action;
+        use ProvisionHomePrepareObservation as Observation;
+
         let failure = |error| self.cold_home_failure(parent, ctx, error, started);
-        let preparation = storage
-            .plan_dispatch(&home.request, &ctx.lease.op_id)
-            .await
-            .map_err(failure)?;
-        require_sandbox_provider_placement(ctx)?;
+        let mut observed = Observation::Home(parent.lifecycle.home.as_deref());
+        let (home, storage, preparation) = loop {
+            observed = match provision_home_prepare(observed) {
+                Action::CheckPlacement(home) => {
+                    Observation::BeforePlan(home, require_sandbox_provider_placement(ctx))
+                }
+                Action::ReadStorage(home) => {
+                    Observation::Storage(home, self.dependencies.adapter.home_volumes())
+                }
+                Action::Plan(home, storage) => Observation::Plan(
+                    home,
+                    storage,
+                    storage
+                        .plan_dispatch(&home.request, &ctx.lease.op_id)
+                        .await
+                        .map_err(failure),
+                ),
+                Action::RecheckPlacement(home, storage, plan) => Observation::BeforeGrant(
+                    home,
+                    storage,
+                    plan,
+                    require_sandbox_provider_placement(ctx),
+                ),
+                Action::RequestGrant(home, storage, plan) => break (home, storage, plan),
+                Action::MissingHomeOrStorage => return Err(PhaseBError::Fatal),
+                Action::Refuse(error) => return Err(error),
+            };
+        };
         let dispatch = store
             .dispatch_cold_home(ctx, &home.request)
             .await

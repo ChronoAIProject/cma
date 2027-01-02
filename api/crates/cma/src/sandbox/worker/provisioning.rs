@@ -10,8 +10,9 @@ use cma_operation_runner::fenced_timeout::provision_sandbox::{
     fence_provision_allocation, ProvisionRollbackFinality, ProvisionRollbackPort,
 };
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_checkpoint_member, provision_home_readback, provision_rollback_home, ProvisionHomeMode,
-    ProvisionHomeReadback, ProvisionHomeRequest, ProvisionRollbackHome,
+    provision_checkpoint_member, provision_home_capture, provision_home_readback,
+    provision_rollback_home, ProvisionHomeCaptureAction, ProvisionHomeCaptureObservation,
+    ProvisionHomeMode, ProvisionHomeRequest, ProvisionRollbackHome,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
@@ -151,8 +152,24 @@ impl SandboxWorker {
             .await
     }
 
-    // formal: blocked — Return the fencing proof to callers that drive capture separately. | async Store and provider | The fixture observes the exact allocation proof. | sandbox::worker_tests::home_tests::preflight_takeover::detached::detached_home_rollback_recovers_an_absent_member_after_takeover
     #[cfg(test)]
+    pub(in crate::sandbox) async fn fence_and_capture_after_test_read(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        after_fence: impl std::future::Future<Output = ()>,
+    ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
+        let Some((proof, checkpoint)) = self.fence_create_allocation_observed(store, ctx).await?
+        else {
+            return Ok(None);
+        };
+        after_fence.await;
+        self.capture_rollback(store, ctx, proof, None, checkpoint)
+            .await
+    }
+
+    #[cfg(test)]
+    // formal: blocked — Return the fencing proof to callers that drive capture separately. | async Store and provider | The fixture observes the exact allocation proof. | sandbox::worker_tests::home_tests::preflight_takeover::detached::detached_home_rollback_recovers_an_absent_member_after_takeover
     pub(crate) async fn fence_create_allocation(
         &self,
         store: &MongoSandboxStore,
@@ -365,6 +382,7 @@ impl SandboxWorker {
     /// Qualify the storage allocation after the provider has fenced compute.
     /// A lost home-prepare reply is recoverable from the original storage scope.
     #[cfg(test)]
+    // formal: blocked — Run the rollback capture phase for fixtures that already hold a fencing proof. | async Store and provider | The split fixture drives the original request and all inventory outcomes. | sandbox::worker_tests::home_tests::preflight_takeover::rollback_inventory::cold_home_rollback_inventory_keeps_the_exact_original_row
     pub(crate) async fn capture_create_rollback(
         &self,
         store: &MongoSandboxStore,
@@ -424,7 +442,10 @@ impl SandboxWorker {
                             .is_some_and(|origin| {
                                 confirmed.claim.as_ref() == Some(&origin.claim)
                                     && provision_checkpoint_member(
-                                        (detached.sandbox_name.as_str(), origin.sandbox_uid.as_str()),
+                                        (
+                                            detached.sandbox_name.as_str(),
+                                            origin.sandbox_uid.as_str(),
+                                        ),
                                         &confirmed.members,
                                     )
                             })
@@ -452,59 +473,32 @@ impl SandboxWorker {
             None if matches!(&provider, Some(ProvisionCheckpoint::Detached(_))) => return Ok(None),
             None => (None, None),
         };
-        let mut observed_home = None;
-        if let Some(original_request) = provision_rollback_home(
+        let original_request = provision_rollback_home(
             detached_home.is_some(),
             home_dispatched,
-            parent.lifecycle.home.as_deref().map(|home| ProvisionRollbackHome {
-                request: &home.request,
-                released: home.released,
-                native_claim: home.native_pool.is_some(),
-                receipt: home.receipt.is_some(),
-            }),
-        ) {
-            let volume = self.dependencies.adapter.home_volumes().ok_or_else(|| {
-                SandboxStoreError::Unavailable("original home authority is unavailable".into())
-            })?;
-            if original_request
-                .scope
-                .as_ref()
-                .is_none_or(|scope| !volume.accepts_scope(scope))
-            {
-                return Err(SandboxStoreError::Conflict.into());
+            parent
+                .lifecycle
+                .home
+                .as_deref()
+                .map(|home| ProvisionRollbackHome {
+                    request: &home.request,
+                    released: home.released,
+                    native_claim: home.native_pool.is_some(),
+                    receipt: home.receipt.is_some(),
+                }),
+        );
+        let observed_home = match original_request {
+            Some(request) => {
+                let Some(home) = self
+                    .read_dispatched_rollback_home(store, ctx, request)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                Some(home)
             }
-            let inventory = volume
-                .inventory()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            let rows: Vec<_> = inventory
-                .iter()
-                .map(|attachment| home_readback_request(&attachment.request))
-                .collect();
-            observed_home = Some(
-                match provision_home_readback(home_readback_request(original_request), &rows) {
-                    ProvisionHomeReadback::Conflict => {
-                        return Err(SandboxStoreError::Conflict.into());
-                    }
-                    ProvisionHomeReadback::Validate(index) => {
-                        let attachment = inventory.into_iter().nth(index).ok_or_else(|| {
-                            SandboxStoreError::Corrupt("Home inventory index is missing".into())
-                        })?;
-                        attachment
-                            .receipt
-                            .validate_for(original_request)
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                        RollbackHome::Observed(Box::new(attachment.receipt))
-                    }
-                    ProvisionHomeReadback::Missing => {
-                        if !store.expired_unbound_home(ctx, original_request).await? {
-                            return Ok(None);
-                        }
-                        RollbackHome::Outstanding
-                    }
-                },
-            );
-        }
+            None => None,
+        };
         let claim_cleanup = if let Some(confirmed) = detached_cleanup {
             Some(confirmed)
         } else if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox
@@ -564,6 +558,80 @@ impl SandboxWorker {
                 claim_cleanup,
             },
         )))
+    }
+
+    // formal: blocked — Read the original dispatched Home inventory and retain its receipt or an outstanding obligation. | provider and MongoDB effects | provision_home_capture authorizes each read in order and retains typed errors. provision_home_readback selects the unique exact request before receipt validation. | sandbox::worker_tests::home_tests::preflight_takeover::rollback_inventory::cold_home_rollback_inventory_keeps_the_exact_original_row
+    async fn read_dispatched_rollback_home(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        request: &layer3_adapter::HomeVolumeRequest,
+    ) -> Result<Option<RollbackHome>, ExecError> {
+        use ProvisionHomeCaptureAction as Action;
+        use ProvisionHomeCaptureObservation as Observation;
+
+        let mut observed = Observation::Storage(self.dependencies.adapter.home_volumes());
+        loop {
+            observed = match provision_home_capture(observed) {
+                Action::CheckScope(storage) => Observation::Scope(
+                    storage,
+                    request
+                        .scope
+                        .as_ref()
+                        .is_some_and(|scope| storage.accepts_scope(scope)),
+                ),
+                Action::ReadInventory(storage) => Observation::Inventory(
+                    storage
+                        .inventory()
+                        .await
+                        .map(|inventory| {
+                            let rows: Vec<_> = inventory
+                                .iter()
+                                .map(|attachment| home_readback_request(&attachment.request))
+                                .collect();
+                            let selected =
+                                provision_home_readback(home_readback_request(request), &rows);
+                            (selected, inventory)
+                        })
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()).into()),
+                ),
+                Action::Validate(index, inventory) => Observation::Receipt(
+                    inventory
+                        .into_iter()
+                        .nth(index)
+                        .ok_or_else(|| {
+                            SandboxStoreError::Corrupt("Home inventory index is missing".into())
+                        })
+                        .and_then(|attachment| {
+                            attachment
+                                .receipt
+                                .validate_for(request)
+                                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                            Ok(attachment.receipt)
+                        })
+                        .map_err(Into::into),
+                ),
+                Action::ConfirmExpiry => Observation::Expired(
+                    store
+                        .expired_unbound_home(ctx, request)
+                        .await
+                        .map_err(Into::into),
+                ),
+                Action::Pending => return Ok(None),
+                Action::Outstanding => return Ok(Some(RollbackHome::Outstanding)),
+                Action::Observed(receipt) => {
+                    return Ok(Some(RollbackHome::Observed(Box::new(receipt))));
+                }
+                Action::MissingStorage => {
+                    return Err(SandboxStoreError::Unavailable(
+                        "original home authority is unavailable".into(),
+                    )
+                    .into());
+                }
+                Action::Conflict => return Err(SandboxStoreError::Conflict.into()),
+                Action::Refuse(error) => return Err(error),
+            };
+        }
     }
 }
 

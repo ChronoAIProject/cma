@@ -4,9 +4,11 @@ use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_allocation_action, provision_progress_write, ProvisionAllocationAction,
-    ProvisionAllocationObservation, ProvisionJournalWrite, ProvisionProgressAction,
-    ProvisionProgressWrite,
+    provision_allocation_action, provision_execution_entry, provision_progress_write,
+    provision_warm_pool_entry, provision_warm_pool_selection, ProvisionAllocationAction,
+    ProvisionAllocationObservation, ProvisionExecutionAction, ProvisionJournalWrite,
+    ProvisionProgressAction, ProvisionProgressWrite, ProvisionWarmPoolAction,
+    ProvisionWarmPoolEntry, ProvisionWarmPoolObservation, ProvisionWarmPoolSelection,
 };
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
@@ -119,11 +121,17 @@ impl SandboxWorker {
         reservation: Option<(RuntimeProvisionRequest, bool)>,
     ) -> Result<Sandbox, PhaseBError> {
         let started = Instant::now();
-        let defer_execution_save = parent.lifecycle.home.is_none();
-        if parent.work.execution.is_none() {
-            parent.work.execution = Some(self.config.execution);
-            if !defer_execution_save {
-                save_progress(store, ctx, &mut parent, None).await?;
+        match provision_execution_entry(
+            parent.work.execution,
+            self.config.execution,
+            parent.lifecycle.home.is_some(),
+        ) {
+            ProvisionExecutionAction::Keep(_) => {}
+            ProvisionExecutionAction::Pin(execution, save) => {
+                parent.work.execution = Some(execution);
+                if save {
+                    save_progress(store, ctx, &mut parent, None).await?;
+                }
             }
         }
         let adapter = self.dependencies.adapter.as_ref();
@@ -156,13 +164,18 @@ impl SandboxWorker {
                 .canary_runtime_image(&parent)
                 .await
                 .map_err(|_| retry(ctx))?;
-            if let Some(v2) = self
-                .warm_pool_v2
-                .get()
-                .filter(|_| request.native_canary_image.is_none())
+            let pool_route = provision_warm_pool_entry(ProvisionWarmPoolEntry {
+                pool: self.warm_pool_v2.get(),
+                canary: request.native_canary_image.is_some(),
+                attempt: ctx.attempt,
+                write_fence: ctx.lease.op_fence,
+                origin_fence: ctx.lease.originating_fence(),
+            });
+            if let ProvisionWarmPoolAction::ReadOriginal(v2) | ProvisionWarmPoolAction::Fresh(v2) =
+                pool_route
             {
                 let mut guarded_pool_id = None;
-                if ctx.attempt > 1 || ctx.lease.op_fence > ctx.lease.originating_fence() {
+                if matches!(pool_route, ProvisionWarmPoolAction::ReadOriginal(_)) {
                     use crate::store::V2ExecutingHomeRecovery;
                     match store
                         .read_executing_v2_home_recovery(ctx)
@@ -189,17 +202,32 @@ impl SandboxWorker {
                 if !home_bound {
                     // Warm Pool v2 has no canary lane. Fence the release before starting a
                     // fresh adoption, unless Txn-1 already guarded a pool before cutover.
-                    if guarded_pool_id.is_none() {
-                        if let (Some(source), Some(release)) =
-                            (&self.config.released, &request.released)
-                        {
-                            if requires_current_release && source.require_current(release).is_err()
-                            {
+                    use ProvisionWarmPoolObservation as Observation;
+                    use ProvisionWarmPoolSelection as Selection;
+                    let selection =
+                        provision_warm_pool_selection::<_, (), ()>(Observation::Select(
+                            guarded_pool_id.as_deref(),
+                            requires_current_release,
+                            self.config.released.as_ref().zip(request.released.as_ref()),
+                        ));
+                    let guarded_pool = match selection {
+                        Selection::Guarded(pool) => Some(pool),
+                        Selection::CheckRelease((source, release)) => {
+                            let observed = Observation::ReleaseCurrent(
+                                source.require_current(release).is_ok(),
+                            );
+                            if matches!(
+                                provision_warm_pool_selection::<(), (), ()>(observed),
+                                Selection::RefreshRelease
+                            ) {
                                 source.refresh_after_stale().await;
                                 return Err(retry(ctx));
                             }
+                            None
                         }
-                    }
+                        Selection::Fresh => None,
+                        _ => unreachable!("pool selection expects a release or retained guard"),
+                    };
                     let image = request
                         .spec
                         .runtime_image
@@ -229,12 +257,12 @@ impl SandboxWorker {
                         isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
                         home_volume_request: home.request.clone(),
                         capacity: request.spec.capacity,
-                        custom_pool_id: guarded_pool_id.clone(),
+                        custom_pool_id: guarded_pool.map(str::to_owned),
                         #[cfg(feature = "qualification-hooks")]
                         sandbox_name: parent.name.clone(),
                     };
                     require_sandbox_provider_placement(ctx)?;
-                    let outcome = if guarded_pool_id.is_some() {
+                    let outcome = if guarded_pool.is_some() {
                         crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
                             .await
                             .map(Some)
@@ -254,38 +282,49 @@ impl SandboxWorker {
                             ProvisionPoolV2Error::Retryable(_) => retry(ctx),
                             ProvisionPoolV2Error::Fatal(_) => PhaseBError::Fatal,
                         }
-                    })?;
-                    if let Some(outcome) = outcome {
-                        tracing::debug!(
-                            sandbox_id = parent.id.as_str(),
-                            pool_id = %outcome.pool_id,
-                            promoted = outcome.promoted_from_preparing,
-                            k8s_sandbox = %outcome.authority.sandbox_name,
-                            "warm pool v2 Op 1B claim and adopt succeeded"
-                        );
-                        parent.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
-                            request: outcome.authority.home_attachment.request,
-                            receipt: Some(outcome.authority.home_receipt),
-                            released: false,
-                            native_pool: None,
-                        }));
-                        // Txn-2 has already durably bound the adopted pod to this Sandbox;
-                        // do not reject `save_progress` on a concurrent release flip.
-                        save_progress(store, ctx, &mut parent, None).await?;
-                        home_bound = true;
-                    } else {
-                        let pools =
+                    });
+                    let mut observed = Observation::Adopt(outcome);
+                    loop {
+                        observed = match provision_warm_pool_selection::<(), _, _>(observed) {
+                            Selection::Save(outcome) => {
+                                tracing::debug!(
+                                    sandbox_id = parent.id.as_str(),
+                                    pool_id = %outcome.pool_id,
+                                    promoted = outcome.promoted_from_preparing,
+                                    k8s_sandbox = %outcome.authority.sandbox_name,
+                                    "warm pool v2 Op 1B claim and adopt succeeded"
+                                );
+                                parent.lifecycle.home =
+                                    Some(Box::new(layer2_core::sandbox::SandboxHome {
+                                        request: outcome.authority.home_attachment.request,
+                                        receipt: Some(outcome.authority.home_receipt),
+                                        released: false,
+                                        native_pool: None,
+                                    }));
+                                // Txn-2 has already durably bound the adopted pod to this Sandbox;
+                                // do not reject `save_progress` on a concurrent release flip.
+                                save_progress(store, ctx, &mut parent, None).await?;
+                                home_bound = true;
+                                break;
+                            }
+                            Selection::ReadOpenClaim => {
+                                let pools =
                             crate::store::warm_pools_v2::MongoWarmPoolV2Store::for_sandbox_store(
                                 store,
                                 &self.config.deployment_id,
                             );
-                        if pools
-                            .has_create_claim(parent.id.as_str())
-                            .await
-                            .map_err(|_| retry(ctx))?
-                        {
-                            return Err(retry(ctx));
-                        }
+                                Observation::OpenClaim(
+                                    pools
+                                        .has_create_claim(parent.id.as_str())
+                                        .await
+                                        .map_err(|_| retry(ctx)),
+                                )
+                            }
+                            Selection::OrdinaryHome => break,
+                            Selection::Retry => return Err(retry(ctx)),
+                            Selection::Refuse(error) => return Err(error),
+                            _ => unreachable!("pool adoption expects a Home or Claim observation"),
+                        };
                     }
                 }
             }

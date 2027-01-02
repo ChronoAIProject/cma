@@ -2,10 +2,13 @@
 use std::time::SystemTime;
 
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_bootstrap_receipt, provision_bootstrap_request_action, provision_runtime_boot,
-    provision_sandbox_executes, ProvisionBootstrapAuthority, ProvisionBootstrapPlan,
-    ProvisionBootstrapReadback, ProvisionBootstrapRefusal, ProvisionBootstrapRequestAction,
-    ProvisionBootstrapRequestObservation,
+    provision_bootstrap_parent, provision_bootstrap_receipt, provision_bootstrap_request_action,
+    provision_bootstrap_send, provision_credential, provision_runtime_boot,
+    ProvisionBootstrapAuthority, ProvisionBootstrapParentAction,
+    ProvisionBootstrapParentObservation, ProvisionBootstrapPlan, ProvisionBootstrapReadback,
+    ProvisionBootstrapRefusal, ProvisionBootstrapRequestAction,
+    ProvisionBootstrapRequestObservation, ProvisionBootstrapSendAction,
+    ProvisionBootstrapSendObservation, ProvisionCredentialAction, ProvisionCredentialObservation,
 };
 #[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -14,9 +17,9 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
     CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest};
 #[cfg(test)]
 use layer3_adapter::WorkspaceSource;
+use layer3_adapter::{AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{
@@ -164,12 +167,13 @@ fn require_cold_bootstrap_receipt(
     response: &BootstrapRuntimeResponse,
 ) -> layer3_adapter::Result<()> {
     let plan = &request.request.default_workspace;
+    let runtime_home = layer3_adapter::DEFAULT_HOME_DIRECTORY;
     provision_bootstrap_receipt(
         ProvisionBootstrapPlan {
             fence: request.authority_fence,
             operation: &request.request.rt_op_id,
             workspace: plan,
-            path: &format!("/home/cma/{}", plan.name),
+            path: &format!("{runtime_home}/{}", plan.name),
             command_count: request.request.install.commands.len(),
         },
         ProvisionBootstrapReadback {
@@ -198,44 +202,69 @@ pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+// formal: blocked — Read and qualify the original custody material before passing it to Bootstrap. | typed credential checks, fingerprint and local clock | provision_credential preserves authority, source, connection, grant and expiry order. The original secret and route are consumed only after Ready. | sandbox::worker::initial_runtime::tests::cold_bootstrap_passes_only_the_original_supplied_key
 pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
 ) -> Result<CredentialPlan, PhaseBError> {
-    if material.sandbox_id != sandbox.id
-        || material.owner != sandbox.owner
-        || material.source != sandbox.credential.source
-        || material.authority.generation != 1
-        || !material.matches_source()
-        || !material.matches_connection(sandbox)
-    {
-        return Err(PhaseBError::Fatal);
+    bootstrap_credential_at(sandbox, material, SystemTime::now)
+}
+
+// formal: blocked — Read the clock only for managed delivery and qualify the original custody record. | typed authority checks, local clock and fingerprint | provision_credential enforces the order and returns the original refusal. | sandbox::worker::initial_runtime::tests::cold_bootstrap_managed_credential_checks_fingerprint_before_expiry
+fn bootstrap_credential_at(
+    sandbox: &Sandbox,
+    material: CredentialMaterial,
+    sample: impl Fn() -> SystemTime,
+) -> Result<CredentialPlan, PhaseBError> {
+    use ProvisionCredentialAction as Action;
+    use ProvisionCredentialObservation as Observation;
+
+    let mut action = provision_credential(Observation::Material {
+        sandbox: (material.sandbox_id.as_str(), sandbox.id.as_str()),
+        owner: (material.owner.as_str(), sandbox.owner.as_str()),
+        same_source: material.source == sandbox.credential.source,
+        generation: material.authority.generation,
+    });
+    loop {
+        action = match action {
+            Action::ValidateSource => {
+                provision_credential(Observation::Source(material.matches_source()))
+            }
+            Action::ValidateConnection => provision_credential(Observation::Connection(
+                material.matches_connection(sandbox),
+                material.source.is_managed(),
+            )),
+            Action::ReadExpiry => {
+                let now = sample()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
+                provision_credential(Observation::Expiry(expiry, now))
+            }
+            Action::ReadGrant { expires, now } => {
+                let expected =
+                    layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+                        .ok();
+                provision_credential(Observation::Grant {
+                    expires,
+                    now,
+                    margin: super::CREDENTIAL_EXPIRY_MARGIN.as_secs(),
+                    actual: &material.authority.grant_fingerprint,
+                    expected: expected.as_deref(),
+                })
+            }
+            Action::Ready => {
+                return Ok(CredentialPlan {
+                    value: RuntimeCredential::new(material.value.expose()),
+                    custody_generation: Some(material.authority.generation),
+                    github_route: material.github_route,
+                });
+            }
+            Action::Refuse => return Err(PhaseBError::Fatal),
+            Action::Expiring => return Err(PhaseBError::CreateCredentialExpiry),
+        };
     }
-    if material.source.is_managed() {
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
-        let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at)
-            .ok_or(PhaseBError::Fatal)?;
-        let expected =
-            layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-                .map_err(|_| PhaseBError::Fatal)?;
-        if material.authority.grant_fingerprint != expected {
-            return Err(PhaseBError::Fatal);
-        }
-        if expiry
-            <= now
-                .as_secs()
-                .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
-        {
-            return Err(PhaseBError::CreateCredentialExpiry);
-        }
-    }
-    Ok(CredentialPlan {
-        value: RuntimeCredential::new(material.value.expose()),
-        custody_generation: Some(material.authority.generation),
-        github_route: material.github_route,
-    })
 }
 
 /// The immutable profile keeps the qualified image selected by this creation
@@ -293,6 +322,7 @@ impl SandboxWorker {
             .await
     }
 
+    // formal: blocked — Retain the fresh binding or read the exact executing parent before bootstrap. | MongoDB, receiver and provider effects | provision_bootstrap_parent selects the original parent and carries the fresh binding observation. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     pub(in crate::sandbox) async fn execute_cold_bootstrap_with_bound(
         &self,
         store: &MongoSandboxStore,
@@ -313,25 +343,34 @@ impl SandboxWorker {
             op_fence: ctx.lease.op_fence,
             stage: "operation_claim",
         };
-        if !provision_sandbox_executes(ctx.lease.op_kind, ctx.lease.phase) {
-            return Err(PhaseBError::CustodyLost);
-        }
-        progress.stage = "read_executing_create";
-        let (current, freshly_bound) = match freshly_bound {
-            Some(bound) => (bound, true),
-            None => (
-                store
-                    .read_executing_create(ctx)
-                    .await
-                    .map_err(|_| retry(ctx))?
-                    .ok_or(PhaseBError::CustodyLost)?,
-                false,
-            ),
+        use ProvisionBootstrapParentAction as Action;
+        use ProvisionBootstrapParentObservation as Observation;
+        let mut observed = Observation::Entry(ctx.lease.op_kind, ctx.lease.phase, freshly_bound);
+        let (current, freshly_bound) = loop {
+            observed = match provision_bootstrap_parent(observed) {
+                Action::ReadParent => {
+                    progress.stage = "read_executing_create";
+                    Observation::Read(
+                        store
+                            .read_executing_create(ctx)
+                            .await
+                            .map_err(|_| retry(ctx)),
+                    )
+                }
+                Action::ReadRuntime(parent, fresh) => {
+                    progress.stage = "read_executing_create";
+                    let present = parent.runtime.is_some();
+                    Observation::Runtime(parent, fresh, present)
+                }
+                Action::Run(parent, fresh) => break (parent, fresh),
+                Action::RuntimeMissing => {
+                    progress.stage = "runtime_missing";
+                    return Err(retry(ctx));
+                }
+                Action::LoseCustody => return Err(PhaseBError::CustodyLost),
+                Action::Refuse(error) => return Err(error),
+            };
         };
-        if current.runtime.is_none() {
-            progress.stage = "runtime_missing";
-            return Err(retry(ctx));
-        }
         let authority = material.authority.clone();
         let response = self
             .bootstrap_initial_runtime(
@@ -349,6 +388,7 @@ impl SandboxWorker {
 
     /// Dispatch the owned Bootstrap only after admission, receiver binding and
     /// credential custody have been confirmed by the creation operation.
+    // formal: blocked — Carry the original receiver, response and refusal through Bootstrap. | provider and Store effects | provision_bootstrap_send orders the fresh or adopted handle, confirmed send and exact receipt qualification. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     async fn bootstrap_initial_runtime(
         &self,
         sandbox: &Sandbox,
@@ -364,53 +404,66 @@ impl SandboxWorker {
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)
             .map_err(|error| provider_failure(ctx, error))?;
         let adapter = self.dependencies.adapter.as_ref();
-        let handle = if freshly_bound {
-            // `bind_cold_runtime` just provisioned, checked status, and saved
-            // this binding on the same adapter; `with_confirmed_sandbox_receiver`
-            // and Layer 4 provenance still verify the live receiver before Bootstrap.
-            let binding = sandbox.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
-            layer3_adapter::RuntimeHandle(binding.runtime_id.clone())
-        } else {
-            progress.stage = "adopt_runtime";
-            crate::sandbox::runtime_attachment::adopt_bound_runtime(
-                adapter,
-                sandbox,
-                &self.config.deployment_id,
-            )
-            .await
-            .map_err(|error| provider_failure(ctx, error))?
-        };
-        let identity = &request
-            .provenance
-            .as_ref()
-            .ok_or(PhaseBError::Fatal)?
-            .runtime;
-        progress.stage = "confirm_receiver";
-        let response = with_confirmed_sandbox_receiver(
-            ctx,
-            &handle,
-            identity,
-            progress.authorized(adapter.bootstrap_runtime(&handle, &request)),
-        )
-        .await
-        .map_err(|_| {
-            progress.stage = "receiver_store";
-            retry(ctx)
-        })?
-        .ok_or_else(|| progress.lost_receiver())?
-        .map_err(|error| {
-            progress.stage = match &error {
-                AdapterError::StaleFence { .. } => "bootstrap_stale_fence",
-                AdapterError::Unavailable(_) => "bootstrap_unavailable",
-                AdapterError::Rejected(_) => "bootstrap_refused",
-                _ => "bootstrap_error",
+        use ProvisionBootstrapSendAction as Action;
+        use ProvisionBootstrapSendObservation as Observation;
+        let mut observed = Observation::Binding(freshly_bound, sandbox.runtime.as_ref());
+        loop {
+            observed = match provision_bootstrap_send(observed) {
+                Action::Fresh(handle) => {
+                    Observation::Handle(Ok(layer3_adapter::RuntimeHandle(handle.to_owned())))
+                }
+                Action::Adopt => {
+                    progress.stage = "adopt_runtime";
+                    Observation::Handle(
+                        crate::sandbox::runtime_attachment::adopt_bound_runtime(
+                            adapter,
+                            sandbox,
+                            &self.config.deployment_id,
+                        )
+                        .await,
+                    )
+                }
+                Action::ConfirmReceiver(handle) => {
+                    let identity = &request
+                        .provenance
+                        .as_ref()
+                        .ok_or(PhaseBError::Fatal)?
+                        .runtime;
+                    progress.stage = "confirm_receiver";
+                    Observation::Reply(
+                        with_confirmed_sandbox_receiver(
+                            ctx,
+                            &handle,
+                            identity,
+                            progress.authorized(adapter.bootstrap_runtime(&handle, &request)),
+                        )
+                        .await,
+                    )
+                }
+                Action::ValidateReceipt(response) => {
+                    progress.stage = "receipt";
+                    let validated = require_cold_bootstrap_receipt(&request, &response);
+                    Observation::Receipt(response, validated)
+                }
+                Action::Complete(response) => return Ok(response),
+                Action::BindingMissing => return Err(PhaseBError::Fatal),
+                Action::ReceiverMissing => return Err(progress.lost_receiver()),
+                Action::ReceiverError(_) => {
+                    progress.stage = "receiver_store";
+                    return Err(retry(ctx));
+                }
+                Action::SendRefused(error) => {
+                    progress.stage = match &error {
+                        AdapterError::StaleFence { .. } => "bootstrap_stale_fence",
+                        AdapterError::Unavailable(_) => "bootstrap_unavailable",
+                        AdapterError::Rejected(_) => "bootstrap_refused",
+                        _ => "bootstrap_error",
+                    };
+                    return Err(provider_failure(ctx, error));
+                }
+                Action::Refuse(error) => return Err(provider_failure(ctx, error)),
             };
-            provider_failure(ctx, error)
-        })?;
-        progress.stage = "receipt";
-        require_cold_bootstrap_receipt(&request, &response)
-            .map_err(|error| provider_failure(ctx, error))?;
-        Ok(response)
+        }
     }
 
     pub(super) async fn initial_runtime_release(
