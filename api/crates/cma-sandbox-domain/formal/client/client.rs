@@ -251,3 +251,5 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 
 mod answer_context_client;
+
+mod startup_parents_client;

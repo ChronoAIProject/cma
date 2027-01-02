@@ -1,0 +1,9 @@
+--- a/src/lease/startup_parents_spec.rs
++++ b/src/lease/startup_parents_spec.rs
+@@ -53,5 +53,5 @@
+                 })
+     } else {
+-        !result
++        result ==> current.workspace_fence != claimed.workspace_fence
+     }
+ }

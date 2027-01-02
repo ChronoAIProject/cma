@@ -1,9 +1,0 @@
---- a/src/operation_rules/startup_ready_record_rules_spec.rs
-+++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -106,5 +106,5 @@
-                 })
-     } else {
--        !result
-+        result ==> current.workspace_fence != claimed.workspace_fence
-     }
- }

@@ -9,6 +9,7 @@ mod rules;
 pub mod runtime_loss;
 pub mod startup_claim_scope;
 pub mod startup_custody;
+pub mod startup_parents;
 
 pub use rules::{budget_seconds, origin_fence};
 

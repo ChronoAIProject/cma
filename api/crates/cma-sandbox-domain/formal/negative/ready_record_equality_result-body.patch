@@ -1,6 +1,6 @@
---- a/src/operation_rules/startup_ready_record_rules.rs
-+++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -125,5 +125,5 @@
+--- a/src/lease/startup_parents.rs
++++ b/src/lease/startup_parents.rs
+@@ -18,5 +18,5 @@
      match (expected, observed) {
          (Some(expected), Some(observed)) => compare(expected, observed),
 -        (None, None) => true,
