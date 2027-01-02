@@ -1,9 +1,11 @@
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_clone_depth, provision_home_inventory, provision_home_inventory_match, provision_rollback_dispatch, provision_rollback_entry,
-    provision_sandbox_executes, provision_uses_issuer, ProvisionCredentialSource, ProvisionHomeSelection,
+    provision_bootstrap_entry, provision_clone_depth, provision_forward_action, provision_home_inventory, provision_home_inventory_match, provision_rollback_dispatch, provision_rollback_entry,
+    provision_sandbox_executes, provision_uses_issuer, ProvisionBootstrapAuthority, ProvisionCredentialSource, ProvisionHomeSelection,
+    ProvisionBootstrap, ProvisionForwardAction, ProvisionForwardObservation, ProvisionWorkspace,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
 verus! {
@@ -14,6 +16,34 @@ pub fn check_provision_entry(kind: MajorOpKind, phase: OpExecPhase) {
     let prepared = provision_sandbox_executes(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);
     let rollback = provision_sandbox_executes(MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback);
     assert((enter ==> (kind is ProvisionSandbox && phase is Executing)) && cold && !prepared && !rollback); // checks provision_sandbox_executes_result with provision_sandbox_client::check_provision_entry in fenced_timeout::provision_sandbox::provision_refuses_foreign_kind_and_rollback
+}
+
+pub fn check_provision_bootstrap_entry(observed: ProvisionBootstrapAuthority<'_>) {
+    let allowed = provision_bootstrap_entry(observed);
+    let authority = ProvisionBootstrapAuthority {
+        status: SandboxStatus::Provisioning,
+        parent_sandbox: "original",
+        claimed_sandbox: "original",
+        sandbox_resource: true,
+        kind: MajorOpKind::ProvisionSandbox,
+        phase: OpExecPhase::Executing,
+        operation_id: "first",
+        origin_fence: 3,
+        write_fence: 5,
+        credential_generation: Some(1),
+    };
+    proof {
+        reveal_strlit("original"); reveal_strlit("first"); reveal_strlit("replacement");
+    }
+    let original = provision_bootstrap_entry(authority);
+    let foreign = provision_bootstrap_entry(ProvisionBootstrapAuthority {
+        parent_sandbox: "replacement", ..authority
+    });
+    assert((allowed ==> observed.parent_sandbox@ == observed.claimed_sandbox@) && original && !foreign); // checks provision_bootstrap_entry_result with provision_sandbox_client::check_provision_bootstrap_entry in fenced_timeout::provision_sandbox::provision_bootstrap_binds_parent_and_current_authority
+    assert(allowed ==> observed.status is Provisioning && observed.sandbox_resource
+        && observed.kind is ProvisionSandbox && observed.phase is Executing
+        && observed.operation_id@.len() > 0 && 0 < observed.origin_fence <= observed.write_fence
+        && observed.credential_generation == Some(1));
 }
 
 pub fn check_provision_credential_source(source: ProvisionCredentialSource) {
@@ -102,6 +132,22 @@ pub fn check_provision_home_inventory(target: (&str, &str), rows: &[(&str, &str)
     assert(unique matches ProvisionHomeSelection::Unique(1));
     assert(missing is Missing);
     assert(duplicate is Duplicate);
+}
+
+
+pub fn check_provision_forward_action(parent: u64, workspace: u64, roster: u64, plan: u64, error: u64) {
+    use ProvisionForwardAction as Forward;
+    use ProvisionForwardObservation as Observed;
+    let refused = provision_forward_action::<u64, u64, u64, u64, u64, u64, u64>(
+        Observed::Bound(parent, ProvisionWorkspace { workspace, roster }, plan, Err(error)),
+    );
+    let literal = provision_forward_action::<u64, u64, u64, u64, u64, u64, u64>(
+        Observed::Bound(1, ProvisionWorkspace { workspace: 2, roster: 3 }, 4, Err(5)),
+    );
+    let accepted = provision_forward_action::<u64, u64, u64, u64, u64, u64, u64>(
+        Observed::Bound(1, ProvisionWorkspace { workspace: 2, roster: 3 }, 4, Ok(Some(6))),
+    );
+    assert((refused matches Forward::ReturnError(actual) && actual == error) && (literal matches Forward::ReturnError(5)) && (accepted matches Forward::ReadCredentialSource(1, ProvisionWorkspace { workspace: 2, roster: 3 }, ProvisionBootstrap { plan: 4, freshly_bound: Some(6) }))); // checks provision_forward_action_result with provision_sandbox_client::check_provision_forward_action in fenced_timeout::provision_sandbox::provision_carries_admitted_plan_into_bootstrap
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/provision_sandbox_rules_spec.rs
+@@ -109,3 +109,3 @@
+                 || (observed matches ProvisionForwardObservation::Plan(_, _, Err(actual)) && actual == error)
+-                || (observed matches ProvisionForwardObservation::Bound(_, _, _, Err(actual)) && actual == error)
++                || (observed matches ProvisionForwardObservation::Bound(_, _, _, Err(_)))
+                 || (observed matches ProvisionForwardObservation::Credential(_, _, Err(actual)) && actual == error)

@@ -7,11 +7,13 @@ use cma_operation_runner::fenced_timeout::{
         ProvisionSandboxPort,
     },
     provision_sandbox_rules::{
-        provision_home_inventory, ProvisionCredentialSource, ProvisionHomeSelection,
+        provision_bootstrap_entry, provision_home_inventory, ProvisionBootstrapAuthority,
+        ProvisionCredentialSource, ProvisionHomeSelection,
     },
     PhaseBAction, PhaseBError,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +201,71 @@ fn provision_closes_forward_at_the_original_deadline() {
     );
 }
 
+#[test]
+fn provision_bootstrap_binds_parent_and_current_authority() {
+    let original = ProvisionBootstrapAuthority {
+        status: SandboxStatus::Provisioning,
+        parent_sandbox: "original",
+        claimed_sandbox: "original",
+        sandbox_resource: true,
+        kind: MajorOpKind::ProvisionSandbox,
+        phase: OpExecPhase::Executing,
+        operation_id: "first",
+        origin_fence: 3,
+        write_fence: 3,
+        credential_generation: Some(1),
+    };
+    assert!(provision_bootstrap_entry(original));
+    assert!(provision_bootstrap_entry(ProvisionBootstrapAuthority {
+        write_fence: 5,
+        ..original
+    }));
+    for changed in [
+        ProvisionBootstrapAuthority {
+            status: SandboxStatus::Active,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            parent_sandbox: "replacement",
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            sandbox_resource: false,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            kind: MajorOpKind::ClaimPreparedSandbox,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            phase: OpExecPhase::FencingRollback,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            operation_id: "",
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            origin_fence: 0,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            write_fence: 2,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            credential_generation: None,
+            ..original
+        },
+        ProvisionBootstrapAuthority {
+            credential_generation: Some(2),
+            ..original
+        },
+    ] {
+        assert!(!provision_bootstrap_entry(changed));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn provision_binds_before_acquiring_credentials() {
     use ProvisionCredentialSource::{Binding, Managed, ManagedConnection, Provided};
@@ -298,6 +365,25 @@ async fn provision_carries_admitted_plan_into_bootstrap() {
         ))
     );
     assert_eq!(*calls.lock().unwrap(), expected);
+
+    calls.lock().unwrap().clear();
+    port.admitted_depth = Some(0);
+    let receipt = execute_provision_sandbox(
+        &mut port,
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::Executing,
+    )
+    .await;
+    assert_eq!(
+        receipt,
+        Ok((
+            (None, "provided-material", 0),
+            "admitted-workspace",
+            "pinned-roster"
+        ))
+    );
+    assert_eq!(calls.lock().unwrap()[2], Plan(0));
+    port.admitted_depth = None;
 
     for index in [0, 1, 2, 3, 4, 6] {
         calls.lock().unwrap().clear();

@@ -1,6 +1,7 @@
 //! Decisions over the admitted cold Create inputs.
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -12,6 +13,35 @@ include!("provision_sandbox_rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provision_sandbox_executes_result(kind, phase, result)))]
 pub fn provision_sandbox_executes(kind: MajorOpKind, phase: OpExecPhase) -> bool {
     matches!(kind, MajorOpKind::ProvisionSandbox) && matches!(phase, OpExecPhase::Executing)
+}
+
+/// Original operation and parent coordinates required before binding Bootstrap.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProvisionBootstrapAuthority<'a> {
+    pub status: SandboxStatus,
+    pub parent_sandbox: &'a str,
+    pub claimed_sandbox: &'a str,
+    pub sandbox_resource: bool,
+    pub kind: MajorOpKind,
+    pub phase: OpExecPhase,
+    pub operation_id: &'a str,
+    pub origin_fence: u64,
+    pub write_fence: u64,
+    pub credential_generation: Option<u64>,
+}
+
+/// Rule — Bootstrap requires the exact provisioning parent, the executing Sandbox claim, ordered positive fences and generation-one credential custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures provision_bootstrap_entry_result(authority, allowed)))]
+pub fn provision_bootstrap_entry(authority: ProvisionBootstrapAuthority<'_>) -> bool {
+    matches!(authority.status, SandboxStatus::Provisioning)
+        && authority.parent_sandbox == authority.claimed_sandbox
+        && authority.sandbox_resource
+        && provision_sandbox_executes(authority.kind, authority.phase)
+        && authority.origin_fence != 0
+        && authority.origin_fence <= authority.write_fence
+        && !authority.operation_id.is_empty()
+        && authority.credential_generation == Some(1)
 }
 
 /// Credential source families on the admitted parent.
@@ -154,5 +184,103 @@ pub fn provision_home_inventory(
     match selected {
         Some(index) => ProvisionHomeSelection::Unique(index),
         None => ProvisionHomeSelection::Missing,
+    }
+}
+
+/// Immutable data needed to construct the final cold Create receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProvisionWorkspace<W, R> {
+    pub workspace: W,
+    pub roster: R,
+}
+
+/// The saved bootstrap inputs carried through credential acquisition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProvisionBootstrap<P, Q> {
+    pub plan: Q,
+    pub freshly_bound: Option<P>,
+}
+
+/// The most recent completed effect, carrying the values needed by the next one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionForwardObservation<P, W, R, Q, M, B, E> {
+    Start(MajorOpKind, OpExecPhase),
+    Admitted(Result<(P, W), E>),
+    Roster(P, W, Result<R, E>),
+    Plan(P, ProvisionWorkspace<W, R>, Result<Q, E>),
+    Bound(P, ProvisionWorkspace<W, R>, Q, Result<Option<P>, E>),
+    CredentialSource(
+        P,
+        ProvisionWorkspace<W, R>,
+        ProvisionBootstrap<P, Q>,
+        ProvisionCredentialSource,
+    ),
+    Credential(
+        ProvisionWorkspace<W, R>,
+        ProvisionBootstrap<P, Q>,
+        Result<M, E>,
+    ),
+    Bootstrapped(ProvisionWorkspace<W, R>, Result<B, E>),
+}
+
+/// Perform only the selected effect, or return the exact completed result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProvisionForwardAction<P, W, R, Q, M, B, E> {
+    Admit,
+    RefuseCustody,
+    ReturnError(E),
+    ReadRoster(P, W),
+    BuildPlan(P, ProvisionWorkspace<W, R>),
+    Bind(P, ProvisionWorkspace<W, R>, Q),
+    ReadCredentialSource(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    IssueManaged(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    ReadProvided(P, ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>),
+    Bootstrap(ProvisionWorkspace<W, R>, ProvisionBootstrap<P, Q>, M),
+    Finish(ProvisionWorkspace<W, R>, B),
+}
+
+/// Rule — Continue after each successful observation with the exact original values. Stop on the first error.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provision_forward_action_result(observed, action)))]
+pub fn provision_forward_action<P, W, R, Q, M, B, E>(
+    observed: ProvisionForwardObservation<P, W, R, Q, M, B, E>,
+) -> ProvisionForwardAction<P, W, R, Q, M, B, E> {
+    use ProvisionForwardAction as Action;
+    use ProvisionForwardObservation as Observation;
+
+    match observed {
+        Observation::Start(kind, phase) if provision_sandbox_executes(kind, phase) => Action::Admit,
+        Observation::Start(_, _) => Action::RefuseCustody,
+        Observation::Admitted(Err(error))
+        | Observation::Roster(_, _, Err(error))
+        | Observation::Plan(_, _, Err(error))
+        | Observation::Bound(_, _, _, Err(error))
+        | Observation::Credential(_, _, Err(error))
+        | Observation::Bootstrapped(_, Err(error)) => Action::ReturnError(error),
+        Observation::Admitted(Ok((parent, workspace))) => Action::ReadRoster(parent, workspace),
+        Observation::Roster(parent, workspace, Ok(roster)) => {
+            Action::BuildPlan(parent, ProvisionWorkspace { workspace, roster })
+        }
+        Observation::Plan(parent, workspace, Ok(plan)) => Action::Bind(parent, workspace, plan),
+        Observation::Bound(parent, workspace, plan, Ok(freshly_bound)) => {
+            Action::ReadCredentialSource(
+                parent,
+                workspace,
+                ProvisionBootstrap {
+                    plan,
+                    freshly_bound,
+                },
+            )
+        }
+        Observation::CredentialSource(parent, workspace, bootstrap, source) => {
+            if provision_uses_issuer(source) {
+                Action::IssueManaged(parent, workspace, bootstrap)
+            } else {
+                Action::ReadProvided(parent, workspace, bootstrap)
+            }
+        }
+        Observation::Credential(workspace, bootstrap, Ok(material)) => {
+            Action::Bootstrap(workspace, bootstrap, material)
+        }
+        Observation::Bootstrapped(workspace, Ok(response)) => Action::Finish(workspace, response),
     }
 }

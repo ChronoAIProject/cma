@@ -6,6 +6,18 @@ pub open spec fn provision_sandbox_executes_result(
     result <==> (kind is ProvisionSandbox && phase is Executing)
 }
 
+pub open spec fn provision_bootstrap_entry_result(
+    authority: ProvisionBootstrapAuthority<'_>, allowed: bool,
+) -> bool {
+    let parent_is_claimed = authority.status is Provisioning
+        && authority.sandbox_resource
+        && authority.parent_sandbox@ == authority.claimed_sandbox@;
+    let lease_allows_bootstrap = authority.kind is ProvisionSandbox && authority.phase is Executing
+        && authority.operation_id@.len() > 0
+        && 0 < authority.origin_fence <= authority.write_fence;
+    allowed <==> (parent_is_claimed && lease_allows_bootstrap && authority.credential_generation == Some(1))
+}
+
 pub open spec fn provision_uses_issuer_result(
     source: ProvisionCredentialSource, result: bool,
 ) -> bool {
@@ -76,6 +88,54 @@ pub open spec fn provision_home_inventory_result(
         ProvisionHomeSelection::Duplicate => exists|first: int, second: int| first < second
             && provision_home_inventory_match(target, rows@, first)
             && provision_home_inventory_match(target, rows@, second),
+    }
+}
+
+
+pub open spec fn provision_forward_action_result<P, W, R, Q, M, B, E>(
+    observed: ProvisionForwardObservation<P, W, R, Q, M, B, E>,
+    action: ProvisionForwardAction<P, W, R, Q, M, B, E>,
+) -> bool {
+    match action {
+        ProvisionForwardAction::Admit =>
+            observed matches ProvisionForwardObservation::Start(kind, phase)
+                && kind is ProvisionSandbox && phase is Executing,
+        ProvisionForwardAction::RefuseCustody =>
+            observed matches ProvisionForwardObservation::Start(kind, phase)
+                && !(kind is ProvisionSandbox && phase is Executing),
+        ProvisionForwardAction::ReturnError(error) =>
+            (observed matches ProvisionForwardObservation::Admitted(Err(actual)) && actual == error)
+                || (observed matches ProvisionForwardObservation::Roster(_, _, Err(actual)) && actual == error)
+                || (observed matches ProvisionForwardObservation::Plan(_, _, Err(actual)) && actual == error)
+                || (observed matches ProvisionForwardObservation::Bound(_, _, _, Err(actual)) && actual == error)
+                || (observed matches ProvisionForwardObservation::Credential(_, _, Err(actual)) && actual == error)
+                || (observed matches ProvisionForwardObservation::Bootstrapped(_, Err(actual)) && actual == error),
+        ProvisionForwardAction::ReadRoster(parent, workspace) =>
+            observed matches ProvisionForwardObservation::Admitted(Ok(values))
+                && values == (parent, workspace),
+        ProvisionForwardAction::BuildPlan(parent, seed) =>
+            observed matches ProvisionForwardObservation::Roster(p, workspace, Ok(roster))
+                && (p, workspace, roster) == (parent, seed.workspace, seed.roster),
+        ProvisionForwardAction::Bind(parent, seed, plan) =>
+            observed matches ProvisionForwardObservation::Plan(p, w, Ok(q))
+                && (p, w, q) == (parent, seed, plan),
+        ProvisionForwardAction::ReadCredentialSource(parent, seed, bootstrap) =>
+            observed matches ProvisionForwardObservation::Bound(p, w, plan, Ok(bound))
+                && (p, w, plan, bound) == (parent, seed, bootstrap.plan, bootstrap.freshly_bound),
+        ProvisionForwardAction::IssueManaged(parent, seed, bootstrap) =>
+            observed matches ProvisionForwardObservation::CredentialSource(p, w, request, source)
+                && (p, w, request) == (parent, seed, bootstrap)
+                && (source is Managed || source is ManagedConnection),
+        ProvisionForwardAction::ReadProvided(parent, seed, bootstrap) =>
+            observed matches ProvisionForwardObservation::CredentialSource(p, w, request, source)
+                && (p, w, request) == (parent, seed, bootstrap)
+                && (source is Provided || source is Binding),
+        ProvisionForwardAction::Bootstrap(seed, bootstrap, material) =>
+            observed matches ProvisionForwardObservation::Credential(w, request, Ok(m))
+                && (w, request, m) == (seed, bootstrap, material),
+        ProvisionForwardAction::Finish(seed, response) =>
+            observed matches ProvisionForwardObservation::Bootstrapped(w, Ok(b))
+                && (w, b) == (seed, response),
     }
 }
 

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -37,3 +37,2 @@
+     matches!(authority.status, SandboxStatus::Provisioning)
+-        && authority.parent_sandbox == authority.claimed_sandbox
+         && authority.sandbox_resource

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -264,3 +264,3 @@
+         Observation::Bound(parent, workspace, plan, Ok(freshly_bound)) => {
+-            Action::ReadCredentialSource(
++            Action::ReadProvided(
+                 parent,

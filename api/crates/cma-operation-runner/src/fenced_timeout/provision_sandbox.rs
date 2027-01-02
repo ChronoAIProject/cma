@@ -5,9 +5,10 @@ use std::future::Future;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 use super::provision_sandbox_rules::{
-    provision_clone_depth, provision_rollback_dispatch, provision_rollback_entry,
-    provision_sandbox_executes, provision_uses_issuer, ProvisionCredentialSource,
-    ProvisionRollbackAction as Action, ProvisionRollbackObservation as Observation,
+    provision_clone_depth, provision_forward_action, provision_rollback_dispatch,
+    provision_rollback_entry, ProvisionCredentialSource, ProvisionForwardAction,
+    ProvisionForwardObservation, ProvisionRollbackAction as Action,
+    ProvisionRollbackObservation as Observation,
 };
 
 /// Concrete storage, runtime and credential effects of an admitted ProvisionSandbox.
@@ -64,29 +65,62 @@ pub trait ProvisionSandboxPort: Sync {
     ) -> Self::Receipt;
 }
 
-// formal: blocked — Sequence the async storage, credential and runtime ports. | RPITIT futures | provision_sandbox_executes gates admission, provision_clone_depth selects the saved setting, and provision_uses_issuer selects material only after the bind succeeds. | fenced_timeout::provision_sandbox::provision_binds_before_acquiring_credentials
+// formal: blocked — Execute the selected cold Create action using the corresponding port. | RPITIT futures | provision_forward_action maps every observation to the next effect or exact error. provision_clone_depth selects the original plan setting. | fenced_timeout::provision_sandbox::provision_carries_admitted_plan_into_bootstrap
 pub async fn execute_provision_sandbox<P: ProvisionSandboxPort>(
     port: &mut P,
     kind: MajorOpKind,
     phase: OpExecPhase,
 ) -> Result<P::Receipt, P::Error> {
-    if !provision_sandbox_executes(kind, phase) {
-        return Err(port.lost_custody());
+    use ProvisionForwardAction as Action;
+    use ProvisionForwardObservation as Observation;
+
+    let mut observed = Observation::Start(kind, phase);
+    loop {
+        observed = match provision_forward_action(observed) {
+            Action::Admit => Observation::Admitted(port.admitted().await),
+            Action::RefuseCustody => return Err(port.lost_custody()),
+            Action::ReturnError(error) => return Err(error),
+            Action::ReadRoster(parent, workspace) => {
+                let roster = port.pinned_roster(&workspace).await;
+                Observation::Roster(parent, workspace, roster)
+            }
+            Action::BuildPlan(parent, workspace) => {
+                let (admitted, configured) = port.clone_depth(&parent);
+                let plan = port.plan(
+                    &workspace.workspace,
+                    provision_clone_depth(admitted, configured),
+                );
+                Observation::Plan(parent, workspace, plan)
+            }
+            Action::Bind(parent, workspace, plan) => {
+                let bound = port.bind(&parent).await;
+                Observation::Bound(parent, workspace, plan, bound)
+            }
+            Action::ReadCredentialSource(parent, workspace, bootstrap) => {
+                let source = port.credential_source(&parent);
+                Observation::CredentialSource(parent, workspace, bootstrap, source)
+            }
+            Action::IssueManaged(parent, workspace, bootstrap) => {
+                let material = port.issue_managed(&parent).await;
+                Observation::Credential(workspace, bootstrap, material)
+            }
+            Action::ReadProvided(parent, workspace, bootstrap) => {
+                let material = port.read_provided(&parent).await;
+                Observation::Credential(workspace, bootstrap, material)
+            }
+            Action::Bootstrap(workspace, bootstrap, material) => {
+                port.runtime_and_credential_ready();
+                let response = port
+                    .bootstrap(bootstrap.plan, material, bootstrap.freshly_bound)
+                    .await;
+                Observation::Bootstrapped(workspace, response)
+            }
+            Action::Finish(workspace, response) => {
+                port.bootstrap_confirmed();
+                return Ok(port.receipt(response, workspace.workspace, workspace.roster));
+            }
+        };
     }
-    let (parent, workspace) = port.admitted().await?;
-    let roster = port.pinned_roster(&workspace).await?;
-    let (admitted, configured) = port.clone_depth(&parent);
-    let plan = port.plan(&workspace, provision_clone_depth(admitted, configured))?;
-    let freshly_bound = port.bind(&parent).await?;
-    let material = if provision_uses_issuer(port.credential_source(&parent)) {
-        port.issue_managed(&parent).await?
-    } else {
-        port.read_provided(&parent).await?
-    };
-    port.runtime_and_credential_ready();
-    let bootstrapped = port.bootstrap(plan, material, freshly_bound).await?;
-    port.bootstrap_confirmed();
-    Ok(port.receipt(bootstrapped, workspace, roster))
 }
 
 /// Store and provider observations for one rollback sweep of a cold allocation.
