@@ -262,3 +262,84 @@ async fn store_only_paused_delete_emits_zero_runtime_removal_attempts() {
         );
     }
 }
+
+#[test]
+fn remove_request_binds_original_origin_and_current_fence_after_refusals() {
+    use super::removal_request;
+    use crate::sandbox::title_worker::tests::fixtures::{agent, sandbox};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::AgentId;
+
+    let mut parent = sandbox();
+    attach_retained_home(&mut parent);
+    parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    let mut workspace = make_workspace(
+        &parent,
+        "wks_request",
+        "request-fixture",
+        &parent.created_at,
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    let initial = ActiveOpLease::successor(
+        None,
+        format!("workspace:{}:remove:{}", workspace.id, workspace.revision),
+        MajorOpKind::RemoveWorkspace,
+        "initial-holder".into(),
+        0,
+    )
+    .unwrap();
+    let lease = initial
+        .take_over("current-holder".into(), initial.lease_until_ms)
+        .unwrap();
+    let origin = initial.originating_fence();
+    let mut later = agent();
+    later.id = AgentId("agt_z".into());
+    later.workspace_id = workspace.id.clone();
+    later.sandbox_id = parent.id.clone();
+    later.owner = parent.owner.clone();
+    let mut earlier = later.clone();
+    earlier.id = AgentId("agt_a".into());
+    let mut foreign = earlier.clone();
+    foreign.workspace_id = WorkspaceId("wks_other".into());
+    let mut no_home = parent.clone();
+    no_home.lifecycle.home = None;
+    let mut ready = workspace.clone();
+    ready.status = WorkspaceStatus::Ready;
+    assert!(matches!(
+        removal_request(&ready, &no_home, &lease, origin, &[foreign.clone()]),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        removal_request(&workspace, &no_home, &lease, origin, &[foreign.clone()]),
+        Err(SandboxStoreError::SandboxNotReady)
+    ));
+    assert!(matches!(
+        removal_request(&workspace, &parent, &lease, origin, &[foreign]),
+        Err(SandboxStoreError::Corrupt(message)) if message == "Workspace removal child inventory is inconsistent"
+    ));
+    assert!(matches!(
+        removal_request(&workspace, &parent, &lease, origin, &[earlier.clone(), earlier.clone()]),
+        Err(SandboxStoreError::Corrupt(message)) if message == "Workspace removal child inventory is inconsistent"
+    ));
+
+    let request = removal_request(&workspace, &parent, &lease, origin, &[later, earlier]).unwrap();
+    assert_eq!(request.authority_fence, lease.op_fence);
+    assert_ne!(request.authority_fence, origin);
+    assert_eq!(request.provenance.unwrap().originating_fence, origin);
+    assert_eq!(request.request.workspace_id, workspace.id.as_str());
+    assert_eq!(request.request.name, workspace.name);
+    assert_eq!(
+        request.request.rt_op_id,
+        initial
+            .effect_keys(workspace.id.as_str())
+            .supervisor_operation_key("remove-workspace")
+            .as_str()
+    );
+    let slots: Vec<_> = request
+        .request
+        .agent_slots
+        .iter()
+        .map(|slot| slot.0.as_str())
+        .collect();
+    assert_eq!(slots, ["agt_a", "agt_z"]);
+}
