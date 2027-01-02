@@ -1,7 +1,9 @@
 --- a/src/operation_rules/control_retry_rules.rs
 +++ b/src/operation_rules/control_retry_rules.rs
-@@ -90,3 +90,3 @@
+@@ -89,5 +89,5 @@
+ ) -> RetryCapacityPlan<T> {
      if retained {
 -        RetryCapacityPlan::RestoreTail(tail_sequence)
 +        RetryCapacityPlan::Keep
      } else {
+         match first {

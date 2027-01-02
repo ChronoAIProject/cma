@@ -1,7 +1,8 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -80,9 +80,9 @@
-         || (current.home matches Some(current) && (claimed.home matches Some(claimed) && same_home.ensures((current, claimed), true)));
+@@ -85,15 +85,17 @@
+     let exact_home = (current.home is None && claimed.home is None)
+         || (current.home matches Some(current) && (claimed.home matches Some(claimed) && ready_compares(same_home, (current, claimed))));
 -    result <==> {
 +    let has_original_parents = {
          &&& (current.sandbox@, current.sandbox_created_at@, current.generation_high_water,
@@ -12,11 +13,12 @@
                  claimed.workspace@, claimed.workspace_name@, claimed.workspace_created_at@,
 -                claimed.sandbox_fence, claimed.workspace_fence)
 +                claimed.sandbox_fence)
-         &&& (current.runtime matches Some(current) && (claimed.runtime matches Some(claimed) && same_runtime.ensures((current, claimed), true)))
-@@ -90,3 +90,5 @@
+         &&& (current.runtime matches Some(current) && (claimed.runtime matches Some(claimed) && ready_compares(same_runtime, (current, claimed))))
+         &&& exact_home
          &&& (scope is Identity || exact_checkout)
 -    }
 +    };
 +    &&& (has_original_parents && current.workspace_fence == claimed.workspace_fence ==> result)
 +    &&& (result ==> has_original_parents)
  }
+ 

@@ -1,5 +1,9 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -66,1 +66,1 @@
+@@ -64,5 +64,5 @@
+     match (expected, observed) {
+         (Some(expected), Some(observed)) => compare.ensures((expected, observed), result),
 -        _ => result == (expected.is_none() && observed.is_none()),
 +        _ => (expected is None && observed is None ==> result) && (result ==> expected is None),
+     }
+ }

@@ -1,6 +1,10 @@
 --- a/src/operation_rules/startup_ready_record_rules_spec.rs
 +++ b/src/operation_rules/startup_ready_record_rules_spec.rs
-@@ -33,1 +33,2 @@
+@@ -31,5 +31,6 @@
+ ) -> bool {
+     let exact_entries = ready_compares(compare, entries);
 -    result <==> exact_entries && recorded_second <= current_head
 +    &&& (exact_entries && recorded_second < current_head ==> result)
 +    &&& (result ==> exact_entries && recorded_second <= current_head)
+ }
+ 

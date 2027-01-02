@@ -1,6 +1,8 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -187,3 +187,2 @@
+@@ -186,5 +186,4 @@
+         && current.workspace_created_at == claimed.workspace_created_at
          && current.sandbox_fence == claimed.sandbox_fence
 -        && current.workspace_fence == claimed.workspace_fence
          && (matches!(scope, StartupParentScope::Identity)
+             || match (current.commit, claimed.commit) {

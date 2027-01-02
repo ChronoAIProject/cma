@@ -1,7 +1,9 @@
 --- a/src/operation_rules/control_retry_rules_spec.rs
 +++ b/src/operation_rules/control_retry_rules_spec.rs
-@@ -37,3 +37,3 @@
+@@ -36,5 +36,5 @@
+ ) -> bool {
      match result {
 -        RetryCapacityPlan::RestoreTail(sequence) => retained && sequence == tail_sequence,
 +        RetryCapacityPlan::RestoreTail(_) => retained,
          RetryCapacityPlan::UseFirst(entry) => !retained && first == Some(entry),
+         RetryCapacityPlan::Keep => !retained && first is None,

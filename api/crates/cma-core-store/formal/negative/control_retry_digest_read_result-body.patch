@@ -1,7 +1,9 @@
 --- a/src/operation_rules/control_retry_rules.rs
 +++ b/src/operation_rules/control_retry_rules.rs
-@@ -133,3 +133,3 @@
+@@ -132,5 +132,5 @@
+     };
      if sequence > i64::MAX as u64 {
 -        return RetryDigestRead::SequenceCorrupt;
 +        return RetryDigestRead::DoesNotMatch;
      }
+     let stored_origin = if origin <= i64::MAX as u64 {
