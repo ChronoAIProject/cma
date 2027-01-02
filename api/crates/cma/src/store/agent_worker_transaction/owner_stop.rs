@@ -68,7 +68,7 @@ impl MongoSandboxStore {
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::{
-            agent_control_lineage::{fence_control_lineage, matches_retained_runtime},
+            agent_control_lineage::{fence_claimed_control_lineage, matches_retained_runtime},
             agent_control_receipt::{
                 matches_stop_effect, settlement_predicate, OwnerStopAcknowledgement,
                 OWNER_STOP_ACKNOWLEDGEMENT,
@@ -348,7 +348,7 @@ impl MongoSandboxStore {
                                     facts.effect_fenced = true;
                                 }
                                 StopSettleStep::FenceLineage => {
-                                    fence_control_lineage(store, &current, &lease.op_id, tx)
+                                    fence_claimed_control_lineage(store, &current, &lease.op_id, tx)
                                         .await
                                         .map_err(stop_lineage_error)?;
                                     facts.lineage_fenced = true;
