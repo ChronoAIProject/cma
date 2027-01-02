@@ -69,6 +69,13 @@ pub fn check_pin_confirmation() {
     let confirmed = pin_confirmation(PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), |a: &u8, b: &u8|
         -> (same: bool) ensures same == (*a == *b) { *a == *b });
     assert(confirmed == PinConfirmation::<u8>::Dispatch(&1u8));
+
+    let unconstrained = |a: &u8, b: &u8| -> (same: bool)
+        ensures same ==> *a == *b
+    { *a == *b };
+    assert(!restart_pin_comparison(
+        PinCommit::Unknown(&1u8), &7u8, Some(Some(&7u8)), unconstrained,
+    ));
 }
 
 pub fn check_open_matches(agent: &str, conversation: &str) {

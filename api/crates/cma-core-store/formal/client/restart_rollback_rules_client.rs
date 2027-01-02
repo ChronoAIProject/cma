@@ -66,6 +66,11 @@ pub fn check_reservation_read() {
     let changed = reservation_read("agent", 12, "op", &1u8, Some(Some(&3u8)), |a: &u8, b: &u8|
         -> (same: bool) ensures same == (*a == *b) { *a == *b }, Some(&2u8));
     assert(changed is Unconfirmed);
+
+    let unconstrained = |a: &u8, b: &u8| -> (same: bool)
+        ensures same ==> *a == *b
+    { *a == *b };
+    assert(!rollback_reservation_comparison(&1u8, Some(Some(&1u8)), unconstrained));
 }
 
 pub fn check_rollback_evidence(expected: RollbackIdentity<'_>, observed: RollbackEvidence<'_>) {
