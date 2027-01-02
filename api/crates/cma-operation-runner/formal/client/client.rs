@@ -889,3 +889,6 @@ mod agent_cleanup_retry_client;
 
 #[path = "delete_settlement_client.rs"]
 mod delete_settlement_client;
+
+#[path = "provision_publication_preparation_client.rs"]
+mod provision_publication_preparation_client;

@@ -482,3 +482,5 @@ mod create_rollback_companion;
 mod create_rollback_completion;
 
 mod prepared_child_publication;
+
+mod provision_publication_preparation;

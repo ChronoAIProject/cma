@@ -6,6 +6,9 @@ use crate::store::sandbox_admission::atomic_create::create_publication_at;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::MongoSandboxCredentialStore;
 use cma_operation_runner::fenced_timeout::prepared_create_store_rules::prepared_publication_receipt_matches;
+use cma_operation_runner::fenced_timeout::provision_publication_preparation::{
+    provision_publication_preparation, ColdPublicationObservation, ColdPublicationPreparation,
+};
 use cma_operation_runner::fenced_timeout::provision_store_rules::cold_publication_receipt_matches;
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::sandbox::{SandboxStoreError, Workspace};
@@ -22,7 +25,7 @@ mod publication_session;
 mod settlement;
 
 impl MongoSandboxStore {
-    // formal: blocked — Check the bootstrap receipt before reading publication time and invoking the existing Workspace, roster and session writers. | Async MongoDB read and transaction | fenced_timeout::provision_store_rules::cold_publication_receipt_matches | cold_bootstrap_replays_one_claim_one_mint_one_install
+    // formal: blocked — Check the bootstrap receipt before reading publication time and invoking the existing Workspace, roster and session writers. | Async MongoDB read and transaction | cold_publication_receipt_matches guards the receipt. provision_publication_preparation preserves time, Workspace and roster order and the first refusal. | sandbox::worker_tests::execution_tests::b2_mongo_contracts::cold_bootstrap_replays_one_claim_one_mint_one_install
     pub(crate) async fn commit_cold_create(
         &self,
         ctx: &OperationContext,
@@ -40,19 +43,36 @@ impl MongoSandboxStore {
         ) {
             return Err(SandboxStoreError::Conflict);
         }
-        let committed_at = create_publication_at(self, ctx, at).await?;
-        let at = committed_at.as_str();
-        let workspace = receipt.ready_workspace(at)?;
-        let pinned = pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, at)?;
-        self.commit_create_success(
-            ctx,
-            custody,
-            &receipt.parent,
-            &receipt.credential,
-            CreateSuccessLineage::Cold(&workspace, &receipt.bootstrap, &pinned),
-            at,
-        )
-        .await
+        use ColdPublicationObservation as Observation;
+        use ColdPublicationPreparation as Action;
+
+        let mut observed = Observation::Time(create_publication_at(self, ctx, at).await);
+        loop {
+            observed = match provision_publication_preparation(observed) {
+                Action::BuildWorkspace(at) => {
+                    let workspace = receipt.ready_workspace(&at);
+                    Observation::Workspace(at, workspace)
+                }
+                Action::BuildRoster(at, workspace) => {
+                    let pinned =
+                        pinned_agents::admissions(receipt.pinned_agents.as_ref(), &workspace, &at);
+                    Observation::Roster(at, workspace, pinned)
+                }
+                Action::Commit(at, workspace, pinned) => {
+                    return self
+                        .commit_create_success(
+                            ctx,
+                            custody,
+                            &receipt.parent,
+                            &receipt.credential,
+                            CreateSuccessLineage::Cold(&workspace, &receipt.bootstrap, &pinned),
+                            &at,
+                        )
+                        .await;
+                }
+                Action::Refuse(error) => return Err(error),
+            };
+        }
     }
 
     // formal: blocked — The receipt rule chooses whether to read the publication time and enter the existing session writer. | Async MongoDB read and transaction | fenced_timeout::prepared_create_store_rules::prepared_publication_receipt_matches | prepared_publication_refuses_unbound_receipts_before_database_access
