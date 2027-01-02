@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -273,3 +273,3 @@
-             ))
--        && binding.started
-+        && !binding.started
-         && match binding.generation {

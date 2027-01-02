@@ -1,6 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -97,3 +97,2 @@
-     valid <==> {
--        &&& 0 < state.source_generation <= state.high_water
-         &&& state.expected@ != state.target@

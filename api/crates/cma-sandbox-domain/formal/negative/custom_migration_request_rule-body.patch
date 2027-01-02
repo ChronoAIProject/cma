@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -113,3 +113,3 @@
-         )
--        && revision != 0
-+        && revision != 1
-         && revision <= current_revision

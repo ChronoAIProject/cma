@@ -1,6 +1,6 @@
 --- a/src/custom_runtime_authority_spec.rs
 +++ b/src/custom_runtime_authority_spec.rs
-@@ -139,3 +139,3 @@
+@@ -11,3 +11,3 @@
          &&& coordinates.suspended_generation matches Some(generation)
 -            && 0 < generation < coordinates.high_water
 +            && 0 < generation <= coordinates.high_water

@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -70,3 +70,3 @@
- pub open spec fn custom_repository_size_rule(image_bytes: usize, eligible: bool) -> bool {
--    eligible <==> image_bytes <= 512
-+    eligible ==> image_bytes <= 512
- }

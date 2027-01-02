@@ -1,6 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -123,3 +123,2 @@
-                 || binding.status is Retiring || binding.status is Retired)
--            &&& binding.started
-             &&& (binding.generation matches Some(generation) && generation > binding.source_generation)

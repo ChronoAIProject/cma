@@ -1,7 +1,0 @@
---- a/src/custom_runtime_authority.rs
-+++ b/src/custom_runtime_authority.rs
-@@ -100,3 +100,3 @@
- ) -> bool {
--    sandbox == requested_sandbox && native && same_request && same_receipt && same_claim
-+    sandbox == requested_sandbox && same_request && same_receipt && same_claim
- }

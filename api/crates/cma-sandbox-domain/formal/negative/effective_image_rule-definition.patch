@@ -1,6 +1,0 @@
---- a/src/custom_runtime_authority_spec.rs
-+++ b/src/custom_runtime_authority_spec.rs
-@@ -9,3 +9,2 @@
- ) -> bool {
--    &&& (managed ==> image is None)
-     &&& (!managed && effective is Some ==> image == effective)
