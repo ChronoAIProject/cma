@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules_spec.rs
+@@ -41,3 +41,3 @@
+     let digest_valid = !(row.receipt matches Some(digest) && !timeout_hex_shape(digest, 64));
+-    valid == (approval_header_of_row(row, admitted, observed)
++    valid ==> (approval_header_of_row(row, admitted, observed)
+         && prior_approval_ids_differ(row.operation, earlier, earlier.len() as int)

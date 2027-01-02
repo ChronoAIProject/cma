@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -198,3 +198,3 @@
+     match observed {
+-        ApprovalBudgetExhaustion::Exhausted(at) => Some(at),
++        ApprovalBudgetExhaustion::Exhausted(_) => None,
+         ApprovalBudgetExhaustion::Remaining(_) => None,

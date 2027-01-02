@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -34,3 +34,3 @@
+     }
+-    earliest
++    None
+ }

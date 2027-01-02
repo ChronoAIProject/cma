@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules.rs
++++ b/src/fenced_timeout/turn_approval_time_rules.rs
+@@ -162,3 +162,3 @@
+     }
+-    union
++    Vec::new()
+ }

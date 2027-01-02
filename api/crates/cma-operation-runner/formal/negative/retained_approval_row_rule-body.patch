@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_validation_rules.rs
++++ b/src/fenced_timeout/turn_approval_validation_rules.rs
+@@ -127,3 +127,3 @@
+     }
+-    !matches!((row.approved, row.ended, row.expires), (true, Some(end), Some(expiry)) if end > expiry)
++    !matches!((row.approved, row.ended, row.expires), (true, Some(end), Some(expiry)) if end >= expiry)
+ }

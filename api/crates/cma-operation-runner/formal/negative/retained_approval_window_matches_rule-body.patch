@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -144,3 +144,3 @@
+         && (actual.1.is_none() || actual.1 == Some(retained.1))
+-        && (!open || armed == actual.1.is_some())
++        && (!open || armed != actual.1.is_some())
+ }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
++++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
+@@ -196,3 +196,3 @@
+     match approval_budget_prefix(intervals, total, intervals.len()) {
+-        ApprovalBudgetExhaustion::Exhausted(timestamp) => at == Some(timestamp),
++        ApprovalBudgetExhaustion::Exhausted(timestamp) => at is Some ==> at == Some(timestamp),
+         ApprovalBudgetExhaustion::Remaining(_) => at is None,

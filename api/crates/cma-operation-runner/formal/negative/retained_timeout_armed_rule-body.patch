@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_timeout_validation_rules.rs
++++ b/src/fenced_timeout/turn_timeout_validation_rules.rs
+@@ -99,3 +99,3 @@
+ pub fn retained_timeout_armed(disposition: RetainedTimeoutDisposition) -> bool {
+-    matches!(disposition, RetainedTimeoutDisposition::Armed)
++    matches!(disposition, RetainedTimeoutDisposition::Dormant)
+ }
