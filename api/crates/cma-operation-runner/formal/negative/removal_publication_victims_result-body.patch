@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/remove_workspace_rules.rs
 +++ b/src/fenced_timeout/remove_workspace_rules.rs
-@@ -644,1 +644,1 @@
--        if !matches!(worktrees[index].1, WorktreeStatus::Removed) {
-+        if matches!(worktrees[index].1, WorktreeStatus::Removed) {
+@@ -692,1 +692,1 @@
+-            worktrees: &worktree_ids,
++            worktrees: &admitted_worktrees,
