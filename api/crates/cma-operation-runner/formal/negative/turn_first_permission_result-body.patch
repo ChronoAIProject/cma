@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -106,3 +106,3 @@
+     match bound {
+-        None => FirstPermission::VerifyTrigger,
++        None => FirstPermission::Refuse,
+         Some(true) => FirstPermission::Admit,

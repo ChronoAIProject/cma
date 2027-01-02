@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
+@@ -30,3 +30,3 @@
+     let required = authority.starts_with(b"binding:") || authority.starts_with(b"guild-launch:");
+-    turn_bind_gate_result(BindGate::Claim { needs_execution: required, execution, claimed }, step)
++    step is Authorization ==> required && !execution
+ }

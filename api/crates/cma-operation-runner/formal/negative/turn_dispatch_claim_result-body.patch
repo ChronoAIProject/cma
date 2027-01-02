@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -73,3 +73,3 @@
+     let needs_execution =
+-        authority.starts_with(b"binding:") || authority.starts_with(b"guild-launch:");
++        authority.starts_with(b"binding:");
+     turn_bind_gate(BindGate::Claim {

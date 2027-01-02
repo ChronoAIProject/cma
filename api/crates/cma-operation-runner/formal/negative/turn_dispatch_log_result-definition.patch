@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
+@@ -76,3 +76,3 @@
+         DispatchLog::Fence(entry) =>
+-            found <==> (entry matches Some(log) && log is Fence && turn_log_result(log, true)),
++            found ==> (entry matches Some(log) && log is Fence && turn_log_result(log, true)),
+         DispatchLog::Start(entry) =>

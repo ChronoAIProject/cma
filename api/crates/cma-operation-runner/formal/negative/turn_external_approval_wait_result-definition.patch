@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
+@@ -8,3 +8,3 @@
+         Some(rows) => turn_approval_wait_result(open, rows, waiting),
+-        None => !waiting,
++        None => waiting ==> rows is None,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -150,3 +150,3 @@
+             let after = match order {
+-                DispatchOrder::AfterTurn(turn) => turn,
++                DispatchOrder::AfterTurn(_) => None,
+                 _ => None,

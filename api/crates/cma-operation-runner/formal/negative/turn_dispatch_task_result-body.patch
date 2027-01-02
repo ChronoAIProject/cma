@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -234,3 +234,3 @@
+     match accepted {
+-        Some(intent) => DispatchTask::Bind(intent),
++        Some(_) => DispatchTask::Keep(previous),
+         None => DispatchTask::Keep(previous),

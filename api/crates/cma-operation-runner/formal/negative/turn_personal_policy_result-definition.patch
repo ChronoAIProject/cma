@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules_spec.rs
++++ b/src/fenced_timeout/turn_dispatch_rules_spec.rs
+@@ -23,3 +23,3 @@
+     &&& (step is Conflict <==> owner is None || owner == Some(Ok(false)))
+-    &&& (owner matches Some(Err(error)) ==> step == PersonalPolicy::Corrupt(error))
++    &&& (owner matches Some(Err(_)) ==> step is Corrupt)
+ }

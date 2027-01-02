@@ -1,7 +1,13 @@
+use cma_operation_runner::fenced_timeout::turn_dispatch_rules::{
+    turn_dispatch_action, turn_dispatch_claim, turn_dispatch_log, turn_dispatch_pending,
+    turn_dispatch_records, turn_dispatch_task, turn_first_permission, turn_latest_started,
+    DispatchAction, DispatchCommand, DispatchDelivery, DispatchLog, DispatchOrder, DispatchTask,
+    FirstPermission,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_bind, turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, turn_log_matches,
-    turn_payload_matches, BindDecision, BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep,
-    BindLog, BindPayload, BindWrite, IntentFields, MetadataFields, ObservedOperation, ProposedBind,
+    turn_bind_gate, turn_bind_input, turn_bind_write, turn_lease_matches, turn_payload_matches,
+    BindDecision, BindEvidence, BindGate, BindGateStep, BindInput, BindInputStep, BindLog,
+    BindPayload, BindWrite, IntentFields, MetadataFields, ObservedOperation, ProposedBind,
     TurnOwner,
 };
 
@@ -17,7 +23,7 @@ use super::{
 
 /// Called only inside the Agent/log transaction, with the same snapshot's lane,
 /// command and latest turn. A persisted binding is never eligible for dispatch again.
-// formal: open — Bind a claimed operation under the exact Agent, lane and runtime. Existing authority, command validation, canonical task construction and trigger checks still decide eligibility. | cma_operation_runner::fenced_timeout::turn_rules::turn_bind_write
+// formal: open — Bind a claimed operation under the exact Agent, lane and runtime. The retained claim, model validation, task construction and trigger helpers still decide eligibility. | cma_operation_runner::fenced_timeout::turn_rules::turn_bind_write
 pub fn bind_command_dispatch(
     command: &mut AdmittedAgentCommand,
     lane: &CommandLane,
@@ -27,13 +33,11 @@ pub fn bind_command_dispatch(
     now: &str,
 ) -> Result<CommandDispatch, CommandLedgerError> {
     let envelope = &command.receipt.envelope;
-    let gate = BindGate::Claim {
-        needs_execution: envelope.authorization.authority_id.starts_with("binding:")
-            || envelope.has_guild_launch_authority(),
-        execution: mutation.execution_fence.is_some(),
-        claimed: mutation.command_claim.is_some(),
-    };
-    match turn_bind_gate(gate) {
+    match turn_dispatch_claim(
+        envelope.authorization.authority_id.as_bytes(),
+        mutation.execution_fence.is_some(),
+        mutation.command_claim.is_some(),
+    ) {
         BindGateStep::Authorization => {
             InterruptBindReject::Authorization.record();
             return Err(CommandLedgerError::Conflict);
@@ -50,7 +54,11 @@ pub fn bind_command_dispatch(
     let gate = BindGate::Lane {
         same_lease: turn_lease_matches(
             lane.lease.as_ref().map(super::CommandLease::turn_lease),
-            command.work.lease.as_ref().map(super::CommandLease::turn_lease),
+            command
+                .work
+                .lease
+                .as_ref()
+                .map(super::CommandLease::turn_lease),
         ),
         order: command.receipt.agent_order,
         last_order: lane.last_order,
@@ -87,7 +95,9 @@ pub fn bind_command_dispatch(
                 channel_source: envelope.source.kind == super::AgentSourceKind::Channel,
                 owner: match &envelope.owner {
                     AgentOwner::Person { subject } => TurnOwner::Person(subject.as_str()),
-                    AgentOwner::Organization { subject } => TurnOwner::Organization(subject.as_str()),
+                    AgentOwner::Organization { subject } => {
+                        TurnOwner::Organization(subject.as_str())
+                    }
                 },
                 subject: current.owner.as_str(),
             };
@@ -144,22 +154,25 @@ pub fn bind_command_dispatch(
         fenced_at: &operation.dispatch_fenced_at,
         appended_at: &mutation.appended_at,
         active: mutation.agent.conversation.active_turn,
-        first_log: mutation.agent_logs.first().is_some_and(|entry| {
-            let AgentLogKind::OperationDeliveryChanged {
-                operation_sequence,
-                operation: kind,
-                state,
-            } = entry else {
-                return false;
-            };
-            turn_log_matches(BindLog::Fence {
-                sequence: *operation_sequence,
-                expected: operation.sequence,
-                kind: kind.wire_tag(),
-                expected_kind: operation.intent.kind().wire_tag(),
-                fenced: *state == AgentOperationDelivery::DispatchFenced,
-            })
-        }),
+        first_log: turn_dispatch_log(DispatchLog::Fence(mutation.agent_logs.first().and_then(
+            |entry| {
+                let AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence,
+                    operation: kind,
+                    state,
+                } = entry
+                else {
+                    return None;
+                };
+                Some(BindLog::Fence {
+                    sequence: *operation_sequence,
+                    expected: operation.sequence,
+                    kind: kind.wire_tag(),
+                    expected_kind: operation.intent.kind().wire_tag(),
+                    fenced: *state == AgentOperationDelivery::DispatchFenced,
+                })
+            },
+        ))),
     };
     match turn_bind_write(evidence) {
         BindWrite::CheckTask => {}
@@ -173,8 +186,8 @@ pub fn bind_command_dispatch(
     let mut expected_metadata = None;
     let effective = command.effective_command()?;
     let previous_task = &current.conversation.observations.task_acceptance;
-    let task = if let Some(intent) = effective.task_acceptance() {
-        Some(
+    let task = match turn_dispatch_task(previous_task, effective.task_acceptance()) {
+        DispatchTask::Bind(intent) => Some(
             crate::sandbox::task_acceptance::TaskAcceptance::bind(
                 previous_task.as_ref(),
                 intent,
@@ -182,14 +195,18 @@ pub fn bind_command_dispatch(
                 operation.turn_sequence,
             )
             .map_err(|_| CommandLedgerError::Conflict)?,
-        )
-    } else {
-        previous_task.clone()
+        ),
+        DispatchTask::Keep(previous) => previous.clone(),
     };
     let evidence = BindEvidence::Task {
         matches: crate::sandbox::task_acceptance::TaskAcceptance::binding_matches(
             task.as_ref(),
-            mutation.agent.conversation.observations.task_acceptance.as_ref(),
+            mutation
+                .agent
+                .conversation
+                .observations
+                .task_acceptance
+                .as_ref(),
         ),
     };
     if turn_bind_write(evidence) != BindWrite::CheckTarget {
@@ -205,58 +222,126 @@ pub fn bind_command_dispatch(
             _ => Err(CommandLedgerError::NotAdmissible),
         }
     };
-    let (intent, text) = match &effective {
+    let selected = match &effective {
         AgentCommand::Message {
             input,
             order,
             metadata,
         } => {
+            let order = match order {
+                AgentInputOrder::Append => DispatchOrder::Append,
+                AgentInputOrder::AfterTurn { turn_sequence } => {
+                    DispatchOrder::AfterTurn(*turn_sequence)
+                }
+                AgentInputOrder::AfterLatestTurn { turn_sequence } => {
+                    DispatchOrder::AfterLatestTurn(*turn_sequence)
+                }
+                AgentInputOrder::InterruptAfterTurn { turn_sequence } => {
+                    DispatchOrder::InterruptAfterTurn(*turn_sequence)
+                }
+            };
+            DispatchCommand::Message(input, order, metadata)
+        }
+        AgentCommand::Steer { input } => DispatchCommand::Steer(input),
+        AgentCommand::Interrupt => DispatchCommand::Interrupt,
+        AgentCommand::AnswerApproval {
+            approval_id,
+            decision,
+        } => DispatchCommand::Answer(approval_id, decision),
+    };
+    let starts: Vec<_> = mutation
+        .agent_logs
+        .iter()
+        .map(|entry| match entry {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => Some(*turn_sequence),
+            _ => None,
+        })
+        .collect();
+    let proposed = ProposedBind {
+        last_sequence: current.conversation.last_seq,
+        mutation_generation: mutation.runtime_generation,
+        appended_at: &mutation.appended_at,
+        current_turn: current.conversation.active_turn,
+        next_turn: mutation.agent.conversation.active_turn,
+        target: command.target_turn,
+        operation: observed,
+        fenced_at: &operation.dispatch_fenced_at,
+        starts_turn: turn_latest_started(&starts).is_some(),
+    };
+    let (intent, text) = match turn_dispatch_action(selected, proposed) {
+        DispatchAction::Message(input, after, metadata) => {
+            let queue: Vec<_> = current
+                .conversation
+                .queued_messages
+                .iter()
+                .map(|message| {
+                    use crate::sandbox::QueuedMessageState;
+                    match message.state {
+                        QueuedMessageState::Queued => DispatchDelivery::Queued,
+                        QueuedMessageState::DispatchFenced => DispatchDelivery::Fenced,
+                        QueuedMessageState::Delivered => DispatchDelivery::Delivered,
+                        QueuedMessageState::RecoveryRequired => DispatchDelivery::RecoveryRequired,
+                    }
+                })
+                .collect();
             let mut evidence = BindInput::Message {
                 ready: current.status == AgentStatus::Ready,
                 has_turn: current.conversation.active_turn.is_some(),
-                undelivered: current
-                    .conversation
-                    .queued_messages
-                    .iter()
-                    .any(|message| message.state != crate::sandbox::QueuedMessageState::Delivered),
+                undelivered: turn_dispatch_pending(&queue),
                 first_permits: None,
                 targeted: command.target_turn.is_some(),
                 sequence: operation.sequence,
                 turn: operation.turn_sequence,
-                after: match order {
-                    AgentInputOrder::AfterTurn { turn_sequence } => *turn_sequence,
-                    _ => None,
-                },
+                after,
                 latest: latest_turn,
                 second_log: None,
                 metadata: !metadata.is_empty(),
             };
             let mut step = turn_bind_input(evidence);
             if step == BindInputStep::CheckFirst {
-                let permits = current.conversation.first_message.as_ref().is_none_or(|first| {
-                    first.is_terminal()
-                        || mutation.trigger_execution_fence.is_some()
-                            && super::is_bound_trigger_first(command, current)
-                });
+                let terminal = current
+                    .conversation
+                    .first_message
+                    .as_ref()
+                    .map(|first| first.is_terminal());
+                let trigger = mutation.trigger_execution_fence.is_some();
+                let mut permission = turn_first_permission(terminal, trigger, None);
+                if permission == FirstPermission::VerifyTrigger {
+                    permission = turn_first_permission(
+                        terminal,
+                        trigger,
+                        Some(super::is_bound_trigger_first(command, current)),
+                    );
+                }
+                let permits = permission == FirstPermission::Admit;
                 if let BindInput::Message { first_permits, .. } = &mut evidence {
                     *first_permits = Some(permits);
                 }
                 step = turn_bind_input(evidence);
             }
             if step == BindInputStep::CheckSecond {
-                let exact = mutation.agent_logs.get(1).is_some_and(|entry| {
-                    let AgentLogKind::TurnStarted { model, turn_sequence, origin_key } = entry else {
-                        return false;
-                    };
-                    turn_log_matches(BindLog::Start {
-                        turn: *turn_sequence,
-                        expected: operation.turn_sequence,
-                        model: model.as_deref(),
-                        expected_model: &current.settings().model,
-                        origin: origin_key.as_deref(),
-                        expected_origin: &format!("command:{}", claim.command_id.as_str()),
-                    })
-                });
+                let settings = current.settings();
+                let origin = format!("command:{}", claim.command_id.as_str());
+                let exact = turn_dispatch_log(DispatchLog::Start(
+                    mutation.agent_logs.get(1).and_then(|entry| {
+                        let AgentLogKind::TurnStarted {
+                            model,
+                            turn_sequence,
+                            origin_key,
+                        } = entry
+                        else {
+                            return None;
+                        };
+                        Some(BindLog::Start {
+                            turn: *turn_sequence,
+                            expected: operation.turn_sequence,
+                            model: model.as_deref(),
+                            expected_model: &settings.model,
+                            origin: origin_key.as_deref(),
+                            expected_origin: &origin,
+                        })
+                    }),
+                ));
                 if let BindInput::Message { second_log, .. } = &mut evidence {
                     *second_log = Some(exact);
                 }
@@ -273,81 +358,60 @@ pub fn bind_command_dispatch(
             let text = convert(input.clone())?;
             (AgentOperationIntent::send_message(&text), Some(text))
         }
-        control => {
-            let proposed = ProposedBind {
-                last_sequence: current.conversation.last_seq,
-                mutation_generation: mutation.runtime_generation,
-                appended_at: &mutation.appended_at,
-                current_turn: current.conversation.active_turn,
-                next_turn: mutation.agent.conversation.active_turn,
-                target: command.target_turn,
-                operation: observed,
-                fenced_at: &operation.dispatch_fenced_at,
-                starts_turn: mutation
-                    .agent_logs
-                    .iter()
-                    .any(|kind| matches!(kind, AgentLogKind::TurnStarted { .. })),
+        DispatchAction::Refuse(BindDecision::Corrupt) => return Err(CommandLedgerError::Corrupt),
+        DispatchAction::Refuse(BindDecision::WrongTurn) => {
+            InterruptBindReject::TargetTurn.record();
+            return Err(CommandLedgerError::Conflict);
+        }
+        DispatchAction::Refuse(BindDecision::WrongGeneration) => {
+            InterruptBindReject::RuntimeGeneration.record();
+            return Err(CommandLedgerError::Conflict);
+        }
+        DispatchAction::Refuse(_) => return Err(CommandLedgerError::Conflict),
+        DispatchAction::Steer(input) => {
+            let text = convert(input.clone())?;
+            (AgentOperationIntent::steer(&text), Some(text))
+        }
+        DispatchAction::Interrupt => (AgentOperationIntent::Interrupt, None),
+        DispatchAction::Answer(approval_id, decision) => {
+            let answers: Vec<_> = mutation
+                .agent_logs
+                .iter()
+                .map(|entry| match entry {
+                    AgentLogKind::ApprovalResolved {
+                        approval_id: id,
+                        decision: recorded,
+                    } => Some(BindLog::Answer {
+                        approval: id,
+                        expected: approval_id,
+                        decision: recorded,
+                        expected_decision: decision.as_str(),
+                    }),
+                    _ => None,
+                })
+                .collect();
+            let evidence = BindInput::Answer {
+                resolved: turn_dispatch_log(DispatchLog::Answer(&answers)),
             };
-            match turn_bind(proposed) {
-                BindDecision::Bind => {}
-                BindDecision::Corrupt => return Err(CommandLedgerError::Corrupt),
-                BindDecision::WrongTurn => {
-                    InterruptBindReject::TargetTurn.record();
-                    return Err(CommandLedgerError::Conflict);
-                }
-                BindDecision::WrongGeneration => {
-                    InterruptBindReject::RuntimeGeneration.record();
-                    return Err(CommandLedgerError::Conflict);
-                }
-                BindDecision::Conflict => return Err(CommandLedgerError::Conflict),
+            if turn_bind_input(evidence) != BindInputStep::Answer {
+                return Err(CommandLedgerError::Conflict);
             }
-            match control {
-                AgentCommand::Steer { input } => {
-                    let text = convert(input.clone())?;
-                    (AgentOperationIntent::steer(&text), Some(text))
-                }
-                AgentCommand::Interrupt => (AgentOperationIntent::Interrupt, None),
-                AgentCommand::AnswerApproval {
-                    approval_id,
-                    decision,
-                } => {
-                    let evidence = BindInput::Answer {
-                        resolved: mutation.agent_logs.iter().any(|entry| {
-                            let AgentLogKind::ApprovalResolved {
-                                approval_id: id,
-                                decision: recorded,
-                            } = entry else {
-                                return false;
-                            };
-                            turn_log_matches(BindLog::Answer {
-                                approval: id,
-                                expected: approval_id,
-                                decision: recorded,
-                                expected_decision: decision.as_str(),
-                            })
-                        }),
-                    };
-                    if turn_bind_input(evidence) != BindInputStep::Answer {
-                        return Err(CommandLedgerError::Conflict);
-                    }
-                    (
-                        AgentOperationIntent::answer_approval(approval_id.clone(), *decision)
-                            .map_err(|_| CommandLedgerError::Corrupt)?,
-                        None,
-                    )
-                }
-                AgentCommand::Message { .. } => unreachable!(),
-            }
+            (
+                AgentOperationIntent::answer_approval(approval_id.to_owned(), *decision)
+                    .map_err(|_| CommandLedgerError::Corrupt)?,
+                None,
+            )
         }
     };
-    let actual_text: Vec<_> = mutation
+    let texts: Vec<_> = mutation
         .agent_logs
         .iter()
-        .filter_map(|kind| match kind {
+        .map(|kind| match kind {
             AgentLogKind::OwnerMessage { content } => Some(content.as_str()),
             _ => None,
         })
         .collect();
+    let actual_text = turn_dispatch_records(&texts);
     let expected_items = expected_metadata.map(|metadata| {
         metadata
             .iter()
@@ -361,9 +425,13 @@ pub fn bind_command_dispatch(
     let actual_rows: Vec<_> = mutation
         .agent_logs
         .iter()
-        .filter_map(|kind| match kind {
-            AgentLogKind::TurnMetadataSet { turn_sequence, metadata } => {
-                let items = metadata.iter()
+        .map(|kind| match kind {
+            AgentLogKind::TurnMetadataSet {
+                turn_sequence,
+                metadata,
+            } => {
+                let items = metadata
+                    .iter()
                     .map(|(key, value)| (key.as_str(), value.as_str()))
                     .collect::<Vec<_>>();
                 Some((*turn_sequence, items))
@@ -371,9 +439,14 @@ pub fn bind_command_dispatch(
             _ => None,
         })
         .collect();
-    let actual_metadata: Vec<_> = actual_rows.iter()
-        .map(|(turn, items)| MetadataFields { turn: *turn, items })
+    let metadata: Vec<_> = actual_rows
+        .iter()
+        .map(|row| {
+            row.as_ref()
+                .map(|(turn, items)| MetadataFields { turn: *turn, items })
+        })
         .collect();
+    let actual_metadata = turn_dispatch_records(&metadata);
     let evidence = BindEvidence::Payload {
         intent: turn_payload_matches(BindPayload::Intent {
             expected: intent_fields(&intent),

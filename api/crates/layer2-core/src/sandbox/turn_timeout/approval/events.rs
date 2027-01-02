@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::turn_timeout::{TimeoutDisposition, TurnTimeout, TurnTimeoutCause};
 use crate::sandbox::{AgentLogKind, ExternalApprovalResolution};
+use cma_operation_runner::fenced_timeout::turn_dispatch_rules::turn_external_approval_wait;
 
 #[derive(PartialEq, Eq)]
 struct View {
@@ -55,13 +56,11 @@ impl TurnTimeout {
         Ok(events)
     }
 
-    // formal: open — Forward the retained open disposition and actual approval records. An absent budget is the empty sequence. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
+    // formal: no decision — Pass the retained disposition and optional started and resolved rows. | cma_operation_runner::fenced_timeout::turn_dispatch_rules::turn_external_approval_wait
     pub fn is_waiting_for_external_approval(&self) -> bool {
         let open = self.is_open();
-        match &self.approval {
-            Some(budget) => budget.waiting_on_turn(open),
-            None => turn_approval_wait(open, &[]),
-        }
+        let rows = self.approval.as_ref().filter(|_| open).map(|budget| budget.waiting_rows());
+        turn_external_approval_wait(open, rows.as_deref())
     }
 }
 

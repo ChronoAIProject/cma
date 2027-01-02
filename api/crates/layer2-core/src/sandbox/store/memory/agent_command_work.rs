@@ -3,6 +3,9 @@ use async_trait::async_trait;
 use cma_operation_runner::fenced_timeout::turn_claim_rules::{
     turn_queue_entry, TurnQueueAgent, TurnQueueFacts,
 };
+use cma_operation_runner::fenced_timeout::turn_dispatch_rules::{
+    turn_latest_started, turn_personal_policy, PersonalPolicy,
+};
 use cma_operation_runner::fenced_timeout::turn_rules::{
     turn_lease_matches, turn_memory_bind, turn_memory_scan, turn_memory_work, turn_reconcile_head, turn_renewal, turn_selection,
     MemoryBind, MemoryBindStep, MemoryScan, MemoryWork, MemoryWorkStep, Renewal, SelectedCommand,
@@ -25,70 +28,83 @@ thread_local! {
     static BIND_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// formal: open — Apply the selected policy, continuation and audit gates under the memory transaction. Actual policy, binding and guarded writer checks still decide custody. | cma_operation_runner::fenced_timeout::turn_rules::turn_memory_bind
+// formal: open — Apply the selected policy, continuation and audit gates under the memory transaction. The policy snapshot, retained parent, command bind and audit still check their exact records. | cma_operation_runner::fenced_timeout::turn_rules::turn_memory_bind
 pub(super) fn bind_dispatch(
     state: &mut super::State,
     mutation: &crate::sandbox::store::AgentConversationMutation,
 ) -> Result<(), crate::sandbox::store::SandboxStoreError> {
     use crate::sandbox::store::SandboxStoreError;
-    let start = MemoryBind::Start { claim: mutation.command_claim.is_some() };
+    let start = MemoryBind::Start {
+        claim: mutation.command_claim.is_some(),
+    };
     if turn_memory_bind(start) == MemoryBindStep::Done {
         return Ok(());
     }
-    let claim = mutation.command_claim.as_ref().ok_or(SandboxStoreError::Conflict)?;
+    let claim = mutation
+        .command_claim
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
     let lane = state.agent_command_orders.get(&claim.agent_id);
     let current = state.agents.get(&claim.agent_id);
-    let custody = MemoryBind::Custody { lane: lane.is_some(), agent: current.is_some() };
+    let custody = MemoryBind::Custody {
+        lane: lane.is_some(),
+        agent: current.is_some(),
+    };
     if turn_memory_bind(custody) != MemoryBindStep::ReadPolicy {
         return Err(SandboxStoreError::Conflict);
     }
     let lane = lane.ok_or(SandboxStoreError::Conflict)?;
     let current = current.ok_or(SandboxStoreError::Conflict)?;
     let fence = mutation.execution_fence.as_ref();
-    let policy = if fence.is_none() {
+    let preflight = MemoryBind::Policy {
+        execution: fence.is_some(),
+        policy: false,
+    };
+    let policy = if turn_memory_bind(preflight) == MemoryBindStep::ReadCommand {
         state.resource_policies.get(&current.sandbox_id)
     } else {
         None
     };
-    let authority = MemoryBind::Policy { execution: fence.is_some(), policy: policy.is_some() };
+    let authority = MemoryBind::Policy {
+        execution: fence.is_some(),
+        policy: policy.is_some(),
+    };
     match turn_memory_bind(authority) {
         MemoryBindStep::ValidateExecution => {
             let fence = fence.ok_or(SandboxStoreError::Conflict)?;
             super::bindings::require_conversation_authority(state, fence.binding_authority())?;
             let snapshot = super::resource_access::snapshot(state, &fence.target())
                 .map_err(|_| SandboxStoreError::Conflict)?;
-            fence.validate_snapshot(&snapshot).map_err(|_| SandboxStoreError::Conflict)?;
+            fence
+                .validate_snapshot(&snapshot)
+                .map_err(|_| SandboxStoreError::Conflict)?;
         }
         MemoryBindStep::ReadPersonal => {
             let policy = policy.ok_or(SandboxStoreError::Conflict)?;
             let sandbox = state.sandboxes.get(&current.sandbox_id);
             let owner = sandbox.map(|sandbox| policy.personal_owner_of(sandbox));
-            let check = MemoryBind::Personal {
-                sandbox: sandbox.is_some(),
-                personal: owner.as_ref().and_then(|result| result.as_ref().ok().copied()),
-            };
-            match turn_memory_bind(check) {
-                MemoryBindStep::ReadCommand => {}
-                MemoryBindStep::Corrupt => {
-                    let error = owner.and_then(Result::err).ok_or(SandboxStoreError::Conflict)?;
+            match turn_personal_policy(owner) {
+                PersonalPolicy::ReadCommand => {}
+                PersonalPolicy::Corrupt(error) => {
                     return Err(SandboxStoreError::Corrupt(error.to_string()));
                 }
-                _ => return Err(SandboxStoreError::Conflict),
+                PersonalPolicy::Conflict => return Err(SandboxStoreError::Conflict),
             }
         }
         MemoryBindStep::ReadCommand => {}
         _ => return Err(SandboxStoreError::Conflict),
     }
-    let latest_turn = state
+    let starts: Vec<_> = state
         .agent_logs
         .get(&claim.agent_id)
         .into_iter()
         .flatten()
-        .rev()
-        .find_map(|entry| match entry.kind {
+        .map(|entry| match entry.kind {
             crate::sandbox::AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
             _ => None,
-        });
+        })
+        .collect();
+    let latest_turn = turn_latest_started(&starts);
     let envelope = &state
         .agent_commands
         .get(&claim.command_id)
@@ -97,12 +113,17 @@ pub(super) fn bind_dispatch(
         .envelope;
     let proof = envelope.continuation.as_ref();
     let parent = proof.and_then(|proof| state.agent_commands.get(&proof.parent_command_id));
-    let continuation = MemoryBind::Parent { continuation: proof.is_some(), retained: parent.is_some() };
+    let continuation = MemoryBind::Parent {
+        continuation: proof.is_some(),
+        retained: parent.is_some(),
+    };
     match turn_memory_bind(continuation) {
         MemoryBindStep::ValidateParent => {
             let proof = proof.ok_or(SandboxStoreError::Conflict)?;
             let parent = parent.ok_or(SandboxStoreError::Conflict)?;
-            proof.require_parent(envelope, &parent.receipt).map_err(|_| SandboxStoreError::Conflict)?;
+            proof
+                .require_parent(envelope, &parent.receipt)
+                .map_err(|_| SandboxStoreError::Conflict)?;
         }
         MemoryBindStep::Bind => {}
         _ => return Err(SandboxStoreError::Conflict),
@@ -125,7 +146,10 @@ pub(super) fn bind_dispatch(
         CommandLedgerError::Corrupt => SandboxStoreError::Corrupt(error.to_string()),
         _ => SandboxStoreError::Conflict,
     })?;
-    if turn_memory_bind(MemoryBind::Bound { execution: fence.is_some() }) == MemoryBindStep::Audit {
+    if turn_memory_bind(MemoryBind::Bound {
+        execution: fence.is_some(),
+    }) == MemoryBindStep::Audit
+    {
         let fence = fence.ok_or(SandboxStoreError::Conflict)?;
         let evidence = fence
             .authorization_audit()

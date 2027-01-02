@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -61,3 +61,3 @@
+         Some(Ok(true)) => PersonalPolicy::ReadCommand,
+-        Some(Err(error)) => PersonalPolicy::Corrupt(error),
++        Some(Err(_)) => PersonalPolicy::Conflict,
+         _ => PersonalPolicy::Conflict,

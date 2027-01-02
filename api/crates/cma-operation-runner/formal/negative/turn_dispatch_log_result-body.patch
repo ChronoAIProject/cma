@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -189,3 +189,3 @@
+         DispatchLog::Fence(Some(log @ BindLog::Fence { .. }))
+-        | DispatchLog::Start(Some(log @ BindLog::Start { .. })) => turn_log_matches(log),
++        | DispatchLog::Start(Some(log @ BindLog::Start { .. })) => !turn_log_matches(log),
+         DispatchLog::Answer(rows) => {

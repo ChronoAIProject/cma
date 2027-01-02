@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -264,3 +264,3 @@
+             proof! { assert(!(entries@[index as int] is Delivered)); }
+-            return true;
++            return false;
+         }

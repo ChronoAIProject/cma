@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_dispatch_rules.rs
++++ b/src/fenced_timeout/turn_dispatch_rules.rs
+@@ -39,3 +39,3 @@
+         if let Some(turn) = entries[index] {
+-            return Some(turn);
++            return None;
+         }
