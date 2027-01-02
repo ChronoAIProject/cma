@@ -1643,6 +1643,8 @@ items = [
     "fenced_timeout::delete_settlement_rules::delete_memory_custody",
     "fenced_timeout::delete_settlement_rules::delete_memory_receipt",
     "fenced_timeout::delete_settlement_rules::delete_memory_witness",
+    "fenced_timeout::delete_settlement_rules::delete_memory_projection",
+    "fenced_timeout::delete_settlement_rules::delete_memory_sequence",
 ]
 
 [[package.metadata.cma.does]]
