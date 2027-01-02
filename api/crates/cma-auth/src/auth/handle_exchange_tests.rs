@@ -320,6 +320,33 @@ async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof
 }
 
 #[tokio::test]
+async fn renewal_checks_the_exact_bearer_type_and_graphic_token_bytes() {
+    let mixed = SUCCESS.replace("Bearer", "bEaReR");
+    let spaced = mixed.replace("fixture-renewed", "fixture renewed");
+    let suffix = mixed.replace("bEaReR", "Bearer ");
+    let f = Fixture::new(vec![
+        (200, &spaced),
+        (200, &suffix),
+        (400, r#"{"error":"invalid_grant","token_type":""}"#),
+        (200, &mixed),
+    ])
+    .await;
+    let initial = f.seed().await;
+    for attempt in 1..=3 {
+        assert!(matches!(
+            run(&f.auth, &initial).await,
+            Err(ExchangeError::Invalid(_))
+        ));
+        assert_eq!(f.calls.lock().unwrap().len(), attempt);
+    }
+    assert!(matches!(
+        run(&f.auth, &initial).await,
+        Ok(Some(tokens)) if tokens.access_token.expose() == "fixture-renewed"
+    ));
+    assert_eq!(f.calls.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
 async fn renewal_rejects_multipart_or_unreadable_headers_even_with_a_valid_token() {
     for (value, rejected) in [
         (b" \tMuLtiPaRt/mixed; boundary=fixture ".as_slice(), true),
