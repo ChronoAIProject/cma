@@ -1,6 +1,6 @@
 --- a/src/delete_publication/removed_checkout_spec.rs
 +++ b/src/delete_publication/removed_checkout_spec.rs
-@@ -66,3 +66,3 @@
+@@ -67,3 +67,3 @@
      &&& (scope && same_home ==> result)
 -    &&& (result ==> scope && same_home)
 +    &&& (result ==> scope)

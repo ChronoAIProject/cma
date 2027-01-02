@@ -10,11 +10,12 @@ pub open spec fn removed_checkout_stage(
     now: &RemovedCheckout<'_>,
     stage: &CheckoutStage<'_>,
     branch: &str,
-    base_known: bool,
 ) -> bool {
     &&& stage.branch@ == branch@
-    &&& stage.base_commit@ == now.base_commit@ || (!base_known && stage.base_commit@.len() == 0)
-    &&& crate::delete_publication::checkout::offline_checkout_identity_rule(stage.identity, now.identity, true)
+    &&& stage.base_commit@ == now.base_commit@ || (stage.status is Creating && stage.base_commit@.len() == 0)
+    &&& (exists |same: bool|
+        #[trigger] crate::delete_publication::checkout::offline_checkout_identity_rule(stage.identity, now.identity, same)
+        && same)
 }
 
 pub open spec fn removed_checkout_opened_rule(
@@ -33,7 +34,7 @@ pub open spec fn removed_checkout_opened_rule(
         &&& process.key@ == now.key@
         &&& receipt.fence == Some(receipt.provenance_fence)
         &&& removed_same_text(receipt.request, process.request)
-        &&& receipt.kept_open != Some(false)
+        &&& (receipt.kept_open matches Some(kept_open) ==> kept_open)
     };
     let same_conversation = entry.opened matches Some(opened)
         && opened.0@ == process.conversation@ && opened.1 == process.generation;
@@ -46,8 +47,8 @@ pub open spec fn removed_checkout_opened_rule(
     let stages = {
         &&& creating.status is Creating
         &&& ready.status is Ready
-        &&& removed_checkout_stage(now, creating, now.original_branch, false)
-        &&& removed_checkout_stage(now, ready, now.opened_branch, true)
+        &&& removed_checkout_stage(now, creating, now.original_branch)
+        &&& removed_checkout_stage(now, ready, now.opened_branch)
     };
     proved <==> same_agent && same_effect && same_conversation && same_place && stages
 }
