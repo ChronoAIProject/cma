@@ -1,0 +1,6 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -48,2 +48,3 @@
+ ) -> Result<T, E> {
++    if previous.is_some() { return Err(duplicate); }
+     validation?;

@@ -60,6 +60,8 @@ mod retirement_bulk;
 mod retirement_log_tail;
 #[path = "boundary/retirement_child_status.rs"]
 mod retirement_child_status;
+#[path = "boundary/retirement_detached_publication.rs"]
+mod retirement_detached_publication;
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;
 

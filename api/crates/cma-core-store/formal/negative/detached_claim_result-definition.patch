@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -7,3 +7,3 @@
+         Some(_) => *route == Ok(*claim),
+-        None if stored => *route == Err(()),
++        None if stored => *route == Err(()) || *route == Ok(None),
+         None => *route == Ok(None),

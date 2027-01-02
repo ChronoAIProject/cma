@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    compatible <==> request && receipt.is_none()
++    compatible ==> request && receipt.is_none()
+ }

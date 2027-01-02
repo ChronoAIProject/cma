@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -22,3 +22,3 @@
+     match observed {
+-        Some((receipt, Some(name))) if name@ == claim@ => *candidate == Some((*home, *receipt)),
++        Some((receipt, Some(name))) if name@ == claim@ => candidate matches Some((actual, _)) && actual == home,
+         _ => candidate.is_none(),

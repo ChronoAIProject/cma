@@ -1,0 +1,8 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -73,3 +73,4 @@
+     match (published, primary) {
+-        (Some(published), _) => DetachedPublication::VerifyPublished(published),
++        (Some(_), Some(primary)) => DetachedPublication::CheckPrimary(primary),
++        (Some(published), None) => DetachedPublication::VerifyPublished(published),
+         (None, Some(primary)) => DetachedPublication::CheckPrimary(primary),

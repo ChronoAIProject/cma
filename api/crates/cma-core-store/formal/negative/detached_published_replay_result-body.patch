@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -91,3 +91,3 @@
+         && match receipt {
+-            Some(receipt) => same_receipt(receipt),
++            Some(receipt) => !same_receipt(receipt),
+             None => false,

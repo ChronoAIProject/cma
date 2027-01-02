@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication_spec.rs
++++ b/src/retirement_detached_publication_spec.rs
+@@ -43,3 +43,3 @@
+     match published {
+-        Some(published) => *route == DetachedPublication::VerifyPublished(*published),
++        Some(_) => route is VerifyPublished,
+         None => match primary {

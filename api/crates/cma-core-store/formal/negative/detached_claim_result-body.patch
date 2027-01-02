@@ -1,0 +1,7 @@
+--- a/src/retirement_detached_publication.rs
++++ b/src/retirement_detached_publication.rs
+@@ -12,3 +12,3 @@
+         Some(claim) => Ok(Some(claim)),
+-        None if stored => Err(()),
++        None if stored => Ok(None),
+         None => Ok(None),
