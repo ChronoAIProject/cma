@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep.rs
++++ b/src/delivery_sweep.rs
+@@ -34,1 +34,1 @@
+-        (DeliveryPage::Inventory, DeliveryPage::Waiting)
++        (DeliveryPage::Waiting, DeliveryPage::Inventory)

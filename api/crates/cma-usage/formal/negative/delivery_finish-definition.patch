@@ -1,0 +1,5 @@
+--- a/src/opening_delivery_spec.rs
++++ b/src/opening_delivery_spec.rs
+@@ -104,1 +104,1 @@
+-                result.status is Held && result.reason == Some("opening_replay")
++                result.status is Held && (result.reason == Some("opening_replay") || (opening is ReceiptOnly && result.reason == Some("outcome_unknown")))

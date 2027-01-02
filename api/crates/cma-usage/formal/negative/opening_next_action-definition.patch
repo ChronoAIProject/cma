@@ -1,0 +1,5 @@
+--- a/src/opening_delivery_spec.rs
++++ b/src/opening_delivery_spec.rs
+@@ -62,1 +62,1 @@
+-    let send_allowed = opening is Ordinary || opening is ReplayAfter;
++    let send_allowed = opening is Ordinary || opening is ReplayAfter || opening is ReceiptOnly;
