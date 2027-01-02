@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_pending_recovery_rules.rs
++++ b/src/fenced_timeout/provision_pending_recovery_rules.rs
+@@ -316,1 +316,1 @@
+-        return AdmissionAction::Invalid(differs_text());
++        return AdmissionAction::Invalid(not_new_text());
