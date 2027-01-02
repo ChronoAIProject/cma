@@ -970,6 +970,7 @@ items = [
     "fenced_timeout::create_prepared_rules::prepared_retry_delay_ms",
     "fenced_timeout::create_prepared_rules::prepared_rollback_checkpoint_matches",
     "fenced_timeout::start_agent_rules",
+    "fenced_timeout::start_agent_registry::registry_owner_for_target",
     "fenced_timeout::start_agent_rules::AcquisitionPlacement",
     "fenced_timeout::start_agent_rules::AcquisitionPlacement::agent",
     "fenced_timeout::start_agent_rules::AcquisitionPlacement::sandbox",
