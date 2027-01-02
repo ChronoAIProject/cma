@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_answer, ApprovalAnswer};
 use layer3_adapter::{
     prompt_permission::PromptAttempt, ContentBlock, ConversationInput, PermissionDecision,
     PermissionLocator,
@@ -332,26 +333,37 @@ impl AgentOperationService {
             AgentConversationStore::pending_agent_approvals(self.store.as_ref(), &current.id)
                 .await
                 .map_err(operation_store_error)?;
-        let approvals_remain = pending.len() > 1;
-        let snapshot = pending
-            .into_iter()
-            .find_map(|entry| match entry.kind {
-                AgentLogKind::ApprovalRequested {
-                    approval_id: found,
-                    action,
-                    detail,
-                    runtime_locator,
-                } if found == approval_id => Some(ApprovalSnapshot {
-                    approval_id: found,
-                    action,
-                    detail,
-                    runtime_locator,
-                }),
+        let ids: Vec<_> = pending
+            .iter()
+            .map(|entry| match &entry.kind {
+                AgentLogKind::ApprovalRequested { approval_id, .. } => Some(approval_id.as_str()),
                 _ => None,
             })
-            .ok_or_else(|| AgentOperationError::ApprovalNotPending {
-                approval_id: approval_id.clone(),
-            })?;
+            .collect();
+        let (index, approvals_remain) = match turn_answer(&ids, &approval_id) {
+            ApprovalAnswer::Missing => {
+                return Err(AgentOperationError::ApprovalNotPending { approval_id })
+            }
+            ApprovalAnswer::KeepWaiting(index) => (index, true),
+            ApprovalAnswer::Resume(index) => (index, false),
+        };
+        let Some(AgentLogKind::ApprovalRequested {
+            approval_id: found,
+            action,
+            detail,
+            runtime_locator,
+        }) = pending.into_iter().nth(index).map(|entry| entry.kind)
+        else {
+            return Err(AgentOperationError::Corrupt(
+                "approval selection changed".into(),
+            ));
+        };
+        let snapshot = ApprovalSnapshot {
+            approval_id: found,
+            action,
+            detail,
+            runtime_locator,
+        };
         let target = runtime_target(&current)?;
         let required = vec![RuntimeCapability::Conversation];
         self.require_runtime(&target, &required).await?;
