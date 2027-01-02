@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -12,3 +12,3 @@
+         kind is StopAgent && observed.status is Stopping
+-        || kind is RestartAgent && observed.status is Restarting
++        || kind is RestartAgent && (observed.status is Restarting || observed.status is Stopping) && valid
+     )

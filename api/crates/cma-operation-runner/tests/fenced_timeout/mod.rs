@@ -455,3 +455,5 @@ mod restart_rollback;
 mod retained_revive;
 
 mod restart_credit;
+mod control_helper;
+mod restart_predecessor;

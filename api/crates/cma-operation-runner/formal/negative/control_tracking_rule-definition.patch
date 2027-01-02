@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/control_helper_rules_spec.rs
++++ b/src/fenced_timeout/control_helper_rules_spec.rs
+@@ -152,3 +152,3 @@
+ ) -> bool {
+-    &&& (step is Untracked <==> coordinator is None)
++    &&& (step is Untracked ==> coordinator is None)
+     &&& (step is Track <==> coordinator is Some && observed is None)
+@@ -157,3 +157,3 @@
+     &&& (step matches ControlTracking::Tracked(watch) ==> observed == Some(Ok(watch)))
+-    &&& (step is Refused <==> coordinator is Some && (observed matches Some(Err(_))))
++    &&& (step is Refused ==> coordinator is None || (observed matches Some(Err(_))))
+ }
