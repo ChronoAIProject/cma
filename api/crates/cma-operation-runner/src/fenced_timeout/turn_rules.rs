@@ -47,12 +47,21 @@ pub struct ControlBinding<'a> {
     pub turn: u64,
 }
 
+/// An owner ID is scoped by the kind of resource owner.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnOwner<'a> {
+    Person(&'a str),
+    Organization(&'a str),
+}
+
 /// The control's envelope and its optional dispatch.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ControlRecord<'a> {
     pub command: &'a str,
     pub agent: &'a str,
+    pub owner: TurnOwner<'a>,
     pub response: Option<&'a str>,
     pub target: Option<u64>,
     pub dispatched_turn: Option<u64>,
@@ -64,6 +73,7 @@ pub struct ControlRecord<'a> {
 pub struct SourceRecord<'a> {
     pub command: &'a str,
     pub agent: &'a str,
+    pub owner: TurnOwner<'a>,
     pub response: Option<&'a str>,
     pub message: bool,
     pub dispatched_turn: Option<u64>,
@@ -87,9 +97,133 @@ pub fn turn_binding_matches(
     {
         return false;
     }
-    source.message
+    let same_owner = match (control.owner, source.owner) {
+        (TurnOwner::Person(a), TurnOwner::Person(b))
+        | (TurnOwner::Organization(a), TurnOwner::Organization(b)) => a == b,
+        _ => false,
+    };
+    same_owner
+        && source.message
         && source.command == binding.response_command
         && source.agent == control.agent
         && source.response == Some(binding.response)
         && source.dispatched_turn == control.target
+}
+
+/// The dispatch identity pinned by the conversation transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnDispatch<'a> {
+    pub agent: &'a str,
+    pub conversation: &'a str,
+    pub generation: u64,
+    pub turn: u64,
+    pub operation: u64,
+}
+
+/// The operation present in the fresh Agent snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ObservedOperation {
+    pub sequence: u64,
+    pub turn: u64,
+    pub generation: u64,
+    pub dispatch_fenced: bool,
+}
+
+/// Current state observed immediately before writing to the conversation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TurnSnapshot<'a> {
+    pub agent: &'a str,
+    pub conversation: Option<&'a str>,
+    pub generation: Option<u64>,
+    pub turn: Option<u64>,
+    pub stop_requested: bool,
+    pub agent_live: bool,
+    pub capturing: bool,
+    pub parent_active: bool,
+    pub operation: Option<ObservedOperation>,
+}
+
+// Rule — Only the original fenced operation on the live conversation may use the input guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures turn_send_result(dispatch, current, allowed),
+))]
+pub fn turn_send_allowed(dispatch: TurnDispatch<'_>, current: TurnSnapshot<'_>) -> bool {
+    if current.agent != dispatch.agent
+        || current.conversation != Some(dispatch.conversation)
+        || current.generation != Some(dispatch.generation)
+        || current.turn != Some(dispatch.turn)
+        || current.stop_requested
+        || !current.agent_live
+        || current.capturing
+        || !current.parent_active
+    {
+        return false;
+    }
+    match current.operation {
+        Some(operation) => {
+            operation.sequence == dispatch.operation
+                && operation.turn == dispatch.turn
+                && operation.generation == dispatch.generation
+                && operation.dispatch_fenced
+        }
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindDecision {
+    Corrupt,
+    Conflict,
+    WrongGeneration,
+    WrongTurn,
+    Bind,
+}
+
+/// Evidence for a proposed control operation, before writing the dispatch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProposedBind<'a> {
+    pub last_sequence: u64,
+    pub mutation_generation: u64,
+    pub appended_at: &'a str,
+    pub current_turn: Option<u64>,
+    pub next_turn: Option<u64>,
+    pub target: Option<u64>,
+    pub operation: ObservedOperation,
+    pub fenced_at: &'a str,
+    pub starts_turn: bool,
+}
+
+// Rule — Preserve sequence overflow, generation and target refusal order before binding a control.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures turn_bind_result(proposed, step),
+))]
+pub fn turn_bind(proposed: ProposedBind<'_>) -> BindDecision {
+    let Some(sequence) = proposed.last_sequence.checked_add(1) else {
+        return BindDecision::Corrupt;
+    };
+    let operation = proposed.operation;
+    if sequence != operation.sequence {
+        return BindDecision::Conflict;
+    }
+    if proposed.mutation_generation != operation.generation {
+        return BindDecision::WrongGeneration;
+    }
+    if !operation.dispatch_fenced
+        || proposed.appended_at != proposed.fenced_at
+        || proposed.next_turn != Some(operation.turn)
+    {
+        return BindDecision::Conflict;
+    }
+    if proposed.target != Some(operation.turn) || proposed.current_turn != proposed.target {
+        return BindDecision::WrongTurn;
+    }
+    if proposed.starts_turn {
+        return BindDecision::Conflict;
+    }
+    BindDecision::Bind
 }

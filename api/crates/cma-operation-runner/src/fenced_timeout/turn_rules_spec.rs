@@ -16,6 +16,11 @@ pub open spec fn turn_binding_result(
     binding: ControlBinding<'_>, control: ControlRecord<'_>, source: SourceRecord<'_>, valid: bool,
 ) -> bool {
     let control_key = control.command@ == binding.command@ && control.response is None;
+    let owner = match (source.owner, control.owner) {
+        (TurnOwner::Person(a), TurnOwner::Person(b)) => a@ == b@,
+        (TurnOwner::Organization(a), TurnOwner::Organization(b)) => a@ == b@,
+        _ => false,
+    };
     let source_key = source.message && source.command@ == binding.response_command@
         && source.command@ != binding.command@ && source.command@.len() > 0
         && source.agent@ == control.agent@
@@ -23,7 +28,40 @@ pub open spec fn turn_binding_result(
     let turn = Some(binding.turn);
     let turns = source.dispatched_turn == turn && control.target == turn
         && (control.dispatched_turn is None || control.dispatched_turn == turn);
-    valid <==> control_key && source_key && turns
+    valid <==> control_key && source_key && turns && owner
+}
+
+pub open spec fn turn_send_result(
+    dispatch: TurnDispatch<'_>, current: TurnSnapshot<'_>, allowed: bool,
+) -> bool {
+    let live = current.agent_live && current.parent_active && !current.capturing && !current.stop_requested;
+    let address = current.agent@ == dispatch.agent@
+        && (current.conversation matches Some(id) && id@ == dispatch.conversation@)
+        && current.generation == Some(dispatch.generation) && current.turn == Some(dispatch.turn);
+    let custody = current.operation matches Some(op) && op.dispatch_fenced
+        && op.sequence == dispatch.operation && Some(op.turn) == current.turn
+        && Some(op.generation) == current.generation;
+    allowed <==> live && address && custody
+}
+
+pub open spec fn turn_bind_result(proposed: ProposedBind<'_>, step: BindDecision) -> bool {
+    let op = proposed.operation;
+    let next = proposed.last_sequence as int + 1;
+    let fits = next <= u64::MAX;
+    let successor = next == op.sequence;
+    let same_generation = proposed.mutation_generation == op.generation;
+    let fenced = op.dispatch_fenced && proposed.fenced_at@ == proposed.appended_at@
+        && proposed.next_turn == Some(op.turn);
+    let on_turn = proposed.target == proposed.next_turn && proposed.target == proposed.current_turn;
+    let ready = successor && same_generation && fenced;
+    match step {
+        BindDecision::Corrupt => !fits,
+        BindDecision::WrongGeneration => successor && !same_generation,
+        BindDecision::WrongTurn => ready && !on_turn,
+        BindDecision::Bind => ready && on_turn && !proposed.starts_turn,
+        BindDecision::Conflict => fits && (!successor || (same_generation
+            && (!fenced || (on_turn && proposed.starts_turn)))),
+    }
 }
 
 }

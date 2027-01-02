@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -212,3 +212,3 @@
+     }
+-    if proposed.mutation_generation != operation.generation {
++    if proposed.mutation_generation == operation.generation {
+         return BindDecision::WrongGeneration;
