@@ -5,13 +5,8 @@
 -    result <==> owner@ =~= subject@ && initial@ =~= current@ && match (before, now) {
 +    before is Token || (result <==> owner@ =~= subject@ && initial@ =~= current@ && match (before, now) {
          (AccessIdentity::Binding { id, key }, AccessIdentity::Binding { id: other, key: signer }) =>
-@@ -198,5 +198,5 @@
+@@ -198,3 +198,3 @@
          _ => false,
 -    }
--}
--
--}
 +    })
-+}
-+
-+}
+ }
