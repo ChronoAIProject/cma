@@ -779,3 +779,360 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     assert_eq!(harness.backend.prompt_acceptances().len(), 1);
     fixture.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn closed_input_keeps_active_output_and_reconnects_for_the_waiting_message() {
+    use super::super::connection_contention_tests::with_heartbeat;
+    use super::super::first_message_contention_tests::scoped_startup::Fixture;
+    use crate::sandbox::live_agents::OnDemandAttachments;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use layer3_adapter::{PromptIdentity, PromptResponse, TurnStopReason};
+    use tokio::sync::Notify;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let wake = Arc::new(Notify::new());
+    let demand = Arc::new(OnDemandAttachments::new(wake.clone()));
+    let fixture = Fixture::with_config(
+        mongodb::Client::with_uri_str(&uri).await.unwrap(),
+        false,
+        false,
+        Arc::new(EmptyAgentSkillResolver),
+        |config| config.with_lazy_idle_attachments(demand.clone()),
+    )
+    .await;
+    let initial = fixture.admit("closed-input-live-output", None).await;
+    fixture.run_startup(&initial.id).await;
+    let agent = fixture.stored(&initial.id).await;
+    let target = Harness::target(&agent);
+    let owner = fixture.authority(&agent).await;
+    let harness = &fixture.harness;
+    let published = harness.registry.published_attachment(&target).unwrap();
+    let fence = published.identity().authority_fence;
+    let (output, receive) = mpsc::channel(4);
+    let writer = ConversationInputSender::spawn(4, |input| async move {
+        match input {
+            ConversationInput::Cancel => {
+                Err(AdapterError::Unavailable("fixture input closed".into()))
+            }
+            _ => Ok(()),
+        }
+    });
+    fixture.detach(&owner);
+    let original = owner
+        .run(async {
+            let staged = harness
+                .registry
+                .attach(
+                    target.agent_id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    fence,
+                    agent.capabilities.clone(),
+                    writer.clone(),
+                    receive,
+                    harness.updates.clone(),
+                )
+                .unwrap();
+            harness.registry.publish_and_activate(&staged).unwrap();
+            staged
+        })
+        .await
+        .unwrap();
+
+    with_heartbeat(&fixture.coordinator, async {
+        let caller = layer2_core::Caller::new(
+            agent.owner.clone(),
+            layer2_core::Authorization::new([layer2_core::Capability::UseOwnSandboxes]),
+        );
+        let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
+        owner
+            .run(operations.send_message(&caller, &agent.id, "Original turn".into()))
+            .await.unwrap().unwrap();
+        let working = fixture.stored(&agent.id).await;
+        assert_eq!(working.status, AgentStatus::Working);
+        let turn = working.conversation.active_turn.unwrap();
+
+        assert!(writer.send(ConversationInput::Cancel).await.is_err());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !writer.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert_eq!(fixture.reconcile_connections().await, 0);
+        assert!(harness.registry.owned_target_is_recording(&target, &owner.token));
+        assert!(!output.is_closed());
+        assert_eq!(fixture.stored(&agent.id).await.conversation.active_turn, Some(turn));
+
+        let (services, context) = projection_components(harness, None).await;
+        let (router, _) = v2_tests::compose(harness, services, context.clone(), "closed-input-router");
+        let worker = v2_tests::command_worker_for_live_registry(harness, context, "closed-input-worker")
+            .with_ownership(Some(fixture.coordinator.clone()));
+        let router = authenticated(router, harness);
+        let request = Route::ResponsesV2.request(&agent.id, "Follow the original turn");
+        let reply = tokio::spawn({
+            let owner = owner.clone();
+            async move { owner.run(router.oneshot(request)).await.unwrap().unwrap() }
+        });
+        let queued = admitted(harness).await;
+        let id = &queued.receipt.envelope.command_id;
+        assert_eq!(queued.status, AgentResponseStatus::Queued);
+        assert!(queued.work.dispatch.is_none());
+
+        output.send(ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            layer3_adapter::ContentChunk::new("output after input closed".into()),
+        ))).await.unwrap();
+        output.send(ConversationUpdate::TurnEndedForPrompt {
+            prompt_id: PromptIdentity::new(&target.conversation_id, target.runtime_generation, turn),
+            response: PromptResponse::new(TurnStopReason::EndTurn),
+        }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while fixture.stored(&agent.id).await.conversation.active_turn.is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("original recorder committed the terminal output");
+        let logs = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
+        assert_eq!(logs.iter().filter(|entry| matches!(
+            &entry.kind, AgentLogKind::AgentMessage { content } if content == "output after input closed"
+        )).count(), 1);
+
+        worker.run_scheduled(id).await.unwrap();
+        assert!(demand.is_requested(&agent.id));
+        let waiting = harness.store.get_command(id).await.unwrap().unwrap();
+        assert_eq!(waiting.receipt, queued.receipt);
+        assert!(waiting.work.dispatch.is_none());
+        assert_eq!(fixture.reconcile_connections().await, 1, "closed input needs a new link");
+        let replacement = harness.registry.published_attachment(&target).unwrap();
+        assert_ne!(replacement.identity(), original.identity());
+        assert_eq!(replacement.identity().authority_fence, fence);
+        harness.registry.connection_ended(original.identity()).await;
+        assert_eq!(harness.registry.published_attachment(&target), Some(replacement.clone()));
+        assert_eq!(fixture.reconcile_connections().await, 0, "healthy input is reused");
+        assert_eq!(harness.registry.published_attachment(&target), Some(replacement));
+
+        for _ in 0..2 {
+            let rebound = AgentRuntimeRegistry::resolve(harness.registry.as_ref(), &target).await.unwrap();
+            // The Runtime fixture closes its writer on a legacy prompt before any
+            // prompt reaches the Runtime. Its output side stays connected.
+            assert!(rebound.input.send(ConversationInput::Prompt(vec!["fixture writer loss".into()])).await.is_err());
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while !rebound.input.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap();
+            demand.request(&agent.id);
+            wake.notified().await;
+            let pacing = harness.registry.retained_repeat_delay_ms(&target, &owner.token, fence, None).unwrap();
+            let measured = tokio::time::Instant::now();
+            assert_eq!(fixture.reconcile_connections().await, 0, "a second open waits for the same witness's hold");
+            assert_eq!(harness.registry.published_attachment(&target).unwrap().identity().authority_fence, fence);
+            tokio::time::timeout(Duration::from_secs(7), wake.notified()).await.expect("waiting message wakes at the repeat deadline");
+            assert!(measured.elapsed() >= Duration::from_millis(pacing.saturating_sub(10)));
+            assert_eq!(fixture.reconcile_connections().await, 1);
+            assert!(harness.backend.prompt_acceptances().is_empty());
+        }
+
+        worker.run_scheduled(id).await.unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(5), reply)
+            .await.unwrap().unwrap();
+        assert_eq!(response.headers()["x-cma-command-id"], id.as_str());
+        drop(response);
+        worker.run_scheduled(id).await.unwrap();
+        let accepted = harness.backend.prompt_acceptances();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].conversation_id, ConversationId::new(target.conversation_id.as_str()));
+    }).await;
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn closed_input_rejoins_the_active_turn_for_its_queued_control() {
+    use super::super::connection_contention_tests::with_heartbeat;
+    use super::super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::resource_access::ResourceAccessService;
+    use layer2_core::sandbox::agent_io::{
+        AgentCommand, AgentCommandService, AgentCommandStore, AgentCommandWorkerStore,
+        CommandClaimRequest, CommandSubmission, CommandSubmissionSource,
+    };
+    use layer2_core::sandbox::AgentApprovalDecision;
+    use layer3_adapter::hosted::{permission_id, permission_locator};
+    use layer3_adapter::{
+        PermissionOption, PermissionOptionKind, PermissionRequest, RequestPermissionRequest,
+        RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate, ToolCallUpdate,
+        ToolCallUpdateFields,
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    for answer in [false, true] {
+        let fixture = Fixture::new(client.clone()).await;
+        let agent = fixture.admit("rejoin-active-control", None).await;
+        fixture.run_startup(&agent.id).await;
+        let agent = fixture.stored(&agent.id).await;
+        let owner = fixture.authority(&agent).await;
+        let target = Harness::target(&agent);
+        let harness = &fixture.harness;
+        let witness = harness
+            .store
+            .read_runtime_attachment(&owner.token, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let fence = witness.attachment.authority_fence;
+        let stream = witness.attachment.stream_id.unwrap_or_else(|| {
+            uuid::Uuid::new_v5(
+                &uuid::Uuid::NAMESPACE_OID,
+                format!(
+                    "{}\0{}\0{}",
+                    witness.attachment.boot_id,
+                    witness.attachment.rt_op_id,
+                    agent.id.as_str()
+                )
+                .as_bytes(),
+            )
+        });
+        let writer = ConversationInputSender::spawn(1, |input| async move {
+            match input {
+                ConversationInput::Prompt(_) => {
+                    Err(AdapterError::Unavailable("fixture input closed".into()))
+                }
+                _ => Ok(()),
+            }
+        });
+        let (output, receive) = mpsc::channel(4);
+        fixture.detach(&owner);
+        let original = owner
+            .run(async {
+                let recording = harness
+                    .registry
+                    .attach(
+                        target.agent_id.clone(),
+                        target.conversation_id.clone(),
+                        target.runtime_generation,
+                        fence,
+                        agent.capabilities.clone(),
+                        writer.clone(),
+                        receive,
+                        harness.updates.clone(),
+                    )
+                    .unwrap();
+                harness.registry.publish_and_activate(&recording).unwrap();
+                recording
+            })
+            .await
+            .unwrap();
+
+        with_heartbeat(&fixture.coordinator, async {
+            let caller = layer2_core::Caller::new(agent.owner.clone(), layer2_core::Authorization::new([layer2_core::Capability::UseOwnSandboxes]));
+            let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
+            owner.run(operations.send_message(&caller, &agent.id, "Original active turn".into())).await.unwrap().unwrap();
+            assert!(writer.send(ConversationInput::Prompt(vec!["fixture writer loss".into()])).await.is_err());
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while !writer.is_closed() { tokio::task::yield_now().await; }
+            }).await.unwrap();
+            let options = vec![PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce)];
+            let locator = permission_locator(&target.conversation_id, &serde_json::json!(19), &options);
+            let approval_id = permission_id(&locator);
+            if answer {
+                let (ack, mut acks) = mpsc::channel(1);
+                let update = RuntimeOutputUpdate::new(ConversationUpdate::Asked(PermissionRequest {
+                id: approval_id.clone(),
+                locator: Some(locator),
+                request: RequestPermissionRequest::new(target.conversation_id.clone(),
+                    ToolCallUpdate::new("fixture-read", ToolCallUpdateFields::new().title("Read fixture")), options),
+                }), true);
+                output.send(ConversationUpdate::RuntimeOutput {
+                receipt: RuntimeOutputReceipt::new(RuntimeOutputSource {
+                    stream_id: stream.to_string(), cursor: 1, native_conversation_id: target.conversation_id.clone(), payload_sha256: "a".repeat(64),
+                }, ack),
+                    update: Some(update),
+                }).await.unwrap();
+                assert_eq!(tokio::time::timeout(Duration::from_secs(5), acks.recv()).await.unwrap().unwrap().cursor, 1);
+            }
+            let before = fixture.stored(&agent.id).await;
+            let turn = before.conversation.active_turn.unwrap();
+            assert_eq!(before.status, if answer { AgentStatus::WaitingApproval } else { AgentStatus::Working });
+            assert_eq!(fixture.reconcile_connections().await, 0);
+
+            let access = Arc::new(v2_tests::Authority(agent.owner.clone()));
+            let service = AgentCommandService::new(harness.store.clone(), Arc::new(ResourceAccessService::new(harness.store.clone(), access.clone())), access);
+            let command = if answer {
+                AgentCommand::AnswerApproval { approval_id: approval_id.clone(), decision: AgentApprovalDecision::Allow }
+            } else { AgentCommand::Interrupt };
+            let receipt = service.admit(&v2_tests::context(&agent.owner), "local-sdk-conformance", CommandSubmissionSource::Api, CommandSubmission {
+                agent_id: agent.id.clone(), command, idempotency_key: "control-on-closed-input".into(), expected_agent_revision: None, requested_model: None,
+            }).await.unwrap().receipt;
+            let id = &receipt.command_id;
+            let after_admission = fixture.stored(&agent.id).await;
+            let exact = harness.store.read_retained_control_handoff(&owner.token, &after_admission).await.unwrap().unwrap();
+            assert_eq!(exact.turn, turn);
+            use layer3_adapter::hosted::RetainedControlOutput;
+            match (answer, exact.output) {
+                (true, RetainedControlOutput::Committed(receipt)) => assert_eq!(receipt.cursor, 1),
+                (false, RetainedControlOutput::Uncommitted { .. }) => {}
+                _ => panic!("unexpected retained output position for the control"),
+            }
+            assert!(harness.registry.owned_target_is_recording(&target, &owner.token));
+            assert!(!output.is_closed());
+            let (opening, captured) = tokio::sync::oneshot::channel();
+            let (resume, continue_open) = tokio::sync::oneshot::channel();
+            *harness.registry.before_control_handoff.lock().unwrap() = Some((opening, continue_open));
+            let do_race = async {
+                tokio::time::timeout(Duration::from_secs(5), captured).await.unwrap().unwrap();
+                let queued = harness.store.get_command(id).await.unwrap().unwrap();
+                let now = SystemTime::now();
+                let claimed = harness.store.claim_observed_command(
+                    CommandClaimRequest {
+                        agent_id: agent.id.clone(),
+                        holder: "control-during-reconnect".into(),
+                        now: layer2_core::rfc3339_at(now),
+                        expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(10)),
+                    },
+                    id,
+                    queued.revision,
+                ).await.unwrap().unwrap();
+                let claim = claimed.work.lease.unwrap().claim;
+                harness.store.release_command_claim(&claim, layer2_core::now_rfc3339()).await.unwrap();
+                let released = harness.store.get_command(id).await.unwrap().unwrap();
+                assert!(released.revision > queued.revision);
+                assert_eq!(released.status, AgentResponseStatus::Queued);
+                assert!(released.work.dispatch.is_none());
+
+                let (ack, mut acks) = mpsc::channel(1);
+                let cursor = if answer { 2 } else { 1 };
+                output.send(ConversationUpdate::RuntimeOutput {
+                    receipt: RuntimeOutputReceipt::new(RuntimeOutputSource {
+                        stream_id: stream.to_string(), cursor,
+                        native_conversation_id: target.conversation_id.clone(),
+                        payload_sha256: "b".repeat(64),
+                    }, ack),
+                    update: None,
+                }).await.unwrap();
+                assert_eq!(tokio::time::timeout(Duration::from_secs(5), acks.recv()).await.unwrap().unwrap().cursor, cursor);
+                assert_eq!(fixture.stored(&agent.id).await.conversation.active_turn, Some(turn));
+                resume.send(()).unwrap();
+            };
+            let (attached, ()) = tokio::join!(fixture.reconcile_connections(), do_race);
+            assert_eq!(attached, 1);
+            let replacement = harness.registry.published_attachment(&target).unwrap();
+            assert_ne!(replacement.identity(), original.identity());
+            harness.registry.connection_ended(original.identity()).await;
+            assert_eq!(harness.registry.published_attachment(&target), Some(replacement));
+
+            let (_, context) = projection_components(harness, None).await;
+            let worker = v2_tests::command_worker_for_live_registry(harness, context, "rejoin-control-worker")
+                .with_ownership(Some(fixture.coordinator.clone()));
+            worker.run_scheduled(id).await.unwrap();
+            worker.run_scheduled(id).await.unwrap();
+            let delivered = harness.store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(delivered.work.dispatch.unwrap().turn_sequence, turn);
+            assert_eq!(fixture.stored(&agent.id).await.conversation.active_turn, Some(turn));
+            let logs = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
+            assert_eq!(logs.iter().filter(|entry| matches!(&entry.kind, AgentLogKind::ApprovalResolved { approval_id: id, .. } if id == &approval_id)).count(), usize::from(answer));
+            assert!(harness.backend.prompt_acceptances().is_empty());
+            assert_eq!(harness.backend.control_acceptances(), (usize::from(!answer), usize::from(answer)));
+        }).await;
+        fixture.database.drop().await.unwrap();
+    }
+}
