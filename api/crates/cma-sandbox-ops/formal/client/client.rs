@@ -515,6 +515,7 @@ mod reconciliation_telemetry_client;
 
 mod retained_reaches_client;
 
+#[path = "credential_replay_client.rs"]
 mod credential_replay;
 
 mod authority_client;
