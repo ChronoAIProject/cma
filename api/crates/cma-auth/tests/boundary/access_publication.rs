@@ -84,22 +84,26 @@ fn only_a_proven_displacement_permits_return() {
             expected
         );
     }
-    for (owner, incarnation, pair, wake, usable) in [
-        (true, true, true, true, true),
-        (true, true, false, false, true),
-        (true, false, true, false, true),
-        (false, true, true, false, false),
-    ] {
-        assert_eq!(
-            publication(Observation::Winner {
-                owner,
-                stored: StoredAccess::Working,
-                incarnation,
-                pair,
-            }),
-            Action::Winner { wake, usable }
-        );
-    }
+    let winner = |owner, stored, incarnation, pair| {
+        publication(Observation::Winner {
+            owner,
+            stored,
+            incarnation,
+            pair,
+        })
+    };
+    use Action::{Accept, CheckAccess, Unavailable};
+    let working = Some(StoredAccess::Working);
+    assert_eq!(winner(false, None, true, true), Unavailable);
+    assert_eq!(winner(false, working, true, true), Unavailable);
+    assert_eq!(winner(true, None, true, true), CheckAccess { wake: true });
+    assert_eq!(winner(true, None, false, true), CheckAccess { wake: false });
+    assert_eq!(winner(true, None, true, false), CheckAccess { wake: false });
+    assert_eq!(winner(true, working, false, false), Accept);
+    assert_eq!(
+        winner(true, Some(StoredAccess::UsedUp), false, false),
+        Unavailable
+    );
 }
 
 #[test]
@@ -258,7 +262,7 @@ fn the_pair_outlives_an_unusable_first_token() {
         scopes: [true; 5],
         services: true,
         limited: Some(false),
-        expiry: true,
+        expiry: Some(true),
     };
     let created = |id: &'static str, issued| {
         publication(Observation::Binding {
@@ -276,11 +280,25 @@ fn the_pair_outlives_an_unusable_first_token() {
             Action::Invalid
         );
     }
+    let inspect = |id| {
+        publication(Observation::Binding {
+            id,
+            purpose: Binding::Inspect,
+        })
+    };
+    assert_eq!(inspect(b".."), Action::NoPair);
+    assert_eq!(inspect(b"id"), Action::CheckToken);
+    let early = Issued {
+        expiry: None,
+        ..good
+    };
+    assert_eq!(created("id", Some(early)), Action::CheckExpiry);
+    let invalid = Issued {
+        error: true,
+        ..early
+    };
+    assert_eq!(created("id", Some(invalid)), Action::Reconcile);
     assert_eq!(created("id", None), Action::Reconcile);
-    assert_eq!(
-        created("id", Some(Issued { token: b"", ..good })),
-        Action::Reconcile
-    );
     assert_eq!(created("id", Some(good)), Action::Accept);
     assert_eq!(
         created(
@@ -296,7 +314,7 @@ fn the_pair_outlives_an_unusable_first_token() {
         created(
             "id",
             Some(Issued {
-                expiry: false,
+                expiry: Some(false),
                 ..good
             })
         ),
@@ -343,7 +361,7 @@ fn the_pair_outlives_an_unusable_first_token() {
         },
         Issued {
             limited: Some(true),
-            expiry: false,
+            expiry: Some(false),
             ..good
         },
     ] {

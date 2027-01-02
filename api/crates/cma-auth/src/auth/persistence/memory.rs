@@ -143,7 +143,7 @@ impl MemoryAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MemoryAuthStore {
-    // formal: blocked — Check availability before reading or creating the owner's mark under lock. | async, Tokio mutex | Decided by access_publication::publication. | admission_checks_availability_then_reads_the_mark_under_lock
+    // formal: blocked — Check availability before reading or creating the owner's mark under lock. | async, Tokio mutex | Decided by access_publication::publication. | auth::persistence::memory::mark_tests::admission_checks_availability_then_reads_the_mark_under_lock
     async fn access_mark(&self, owner: &SubjectId) -> Result<Option<String>, StoreError> {
         self.available()?;
         let mut marks = self.marks.lock().await;
@@ -167,7 +167,7 @@ impl AuthStore for MemoryAuthStore {
         }
     }
 
-    // formal: blocked — Keep the mark locked until the exact insert or replacement finishes. | async, Tokio mutex and subject store | Decided by access_publication::publication. | the_owner_mark_stays_locked_through_insert_and_replace
+    // formal: blocked — Keep the mark locked until the exact insert or replacement finishes. | async, Tokio mutex and subject store | Decided by access_publication::publication. | auth::persistence::memory::mark_tests::the_owner_mark_stays_locked_through_insert_and_replace
     async fn publish_fetched_access(
         &self,
         mark: &str,

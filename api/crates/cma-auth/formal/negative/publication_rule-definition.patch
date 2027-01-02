@@ -1,6 +1,6 @@
 --- a/src/access_publication_spec.rs
 +++ b/src/access_publication_spec.rs
-@@ -96,4 +96,5 @@
+@@ -98,4 +98,5 @@
                  _ => false,
              };
 +            let r = if reliable && !ours && possible { Unavailable } else { r };

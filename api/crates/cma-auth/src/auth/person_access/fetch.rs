@@ -121,7 +121,7 @@ impl AuthState {
     }
 }
 
-// formal: blocked — Prepare a return before dispatch and count any dispatched DELETE as attempted. | async, HTTP | Decided by access_publication::publication and access_publication::binding_bytes_are_graphic. | erasure_retries_a_local_read_but_finishes_after_a_failed_delete
+// formal: blocked — Prepare a return before dispatch and count any dispatched DELETE as attempted. | async, HTTP | Decided by access_publication::publication and access_publication::binding_bytes_are_graphic. | auth::person_access::tests::erasure_retries_a_local_read_but_finishes_after_a_failed_delete
 pub(super) async fn give_back(auth: &AuthState, handle: &AccessHandle) -> Result<(), StoreError> {
     let unavailable = || StoreError::Unavailable("cannot prepare binding return".into());
     let provider = match &auth.mode {
@@ -289,10 +289,16 @@ fn decode_binding(
     mark: String,
 ) -> Option<(Reply, Option<AccessHandle>)> {
     let Binding { binding_id } = serde_json::from_slice(bytes).ok()?;
+    if !matches!(
+        publication(Observation::Binding {
+            id: binding_id.as_bytes(),
+            purpose: Purpose::Inspect,
+        }),
+        Action::CheckToken
+    ) {
+        return None;
+    }
     let issued = serde_json::from_slice::<Issued>(bytes).ok();
-    let expiry = issued
-        .as_ref()
-        .and_then(|body| SystemTime::now().checked_add(Duration::from_secs(body.expires_in)));
     let facts = issued.as_ref().map(|body| TokenFacts {
         error: body.error,
         refresh: body.refresh_token.is_some(),
@@ -303,23 +309,29 @@ fn decode_binding(
         scopes: SCOPES.map(|scope| body.scope.split(' ').any(|s| s == scope)),
         services: body.services.iter().all(|id| !id.trim().is_empty()),
         limited: body.limited,
-        expiry: expiry.is_some(),
+        expiry: None,
     });
     let handle = AccessHandle {
         binding_id: SecretValue::new(binding_id),
         signing_key: key,
     };
-    let id = handle.binding_id.expose();
-    match publication(Observation::Binding {
-        id: id.as_bytes(),
-        purpose: Purpose::Created(facts),
-    }) {
-        Action::Reconcile => return Some((Reply::empty(FetchAnswer::Unclear), Some(handle))),
-        Action::Accept => {}
+    let decide = |facts| {
+        publication(Observation::Binding {
+            id: handle.binding_id.expose().as_bytes(),
+            purpose: Purpose::Created(facts),
+        })
+    };
+    let mut token = match (decide(facts), facts) {
+        (Action::Reconcile, _) => return Some((Reply::empty(FetchAnswer::Unclear), Some(handle))),
+        (Action::CheckExpiry, Some(token)) => token,
         _ => return None,
-    }
+    };
+    let expiry = SystemTime::now().checked_add(Duration::from_secs(token.lifetime));
+    token.expiry = Some(expiry.is_some());
+    let (Action::Accept, Some(expires_at)) = (decide(Some(token)), expiry) else {
+        return None;
+    };
     let issued = issued?;
-    let expires_at = expiry?;
     let mut reply = Reply::empty(FetchAnswer::Fetched);
     reply.access = Some(Fetched {
         mark,
@@ -373,7 +385,7 @@ pub(super) fn consent_link(link: &str) -> bool {
 
 impl AuthState {
     /// Retry local failures before erasing the signing key. A malformed row cannot be recovered.
-    // formal: blocked — Read before attempting a return and retry only a local failure. | async, subject store and HTTP | Decided by access_publication::publication. | a_return_waits_for_the_owner_read_even_after_a_definite_refusal
+    // formal: blocked — Read before attempting a return and retry only a local failure. | async, subject store and HTTP | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::a_return_waits_for_the_owner_read_even_after_a_definite_refusal
     pub async fn return_access_for_erasure(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,

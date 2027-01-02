@@ -62,10 +62,17 @@ pub fn check_publication(mark: &str, version: RowState, id: &str) {
         offered: id, pending: None, read: Some(RowState::Absent), owner: false, valid: false, stored: None,
     });
     let other = publication(Observation::Winner {
-        owner: false, stored: StoredAccess::Working, incarnation: true, pair: true,
+        owner: false, stored: Some(StoredAccess::Working), incarnation: true, pair: true,
     });
     assert(stored is Keep && unread is Unavailable && displaced is GiveBack);
-    assert(other == (Action::Winner { wake: false, usable: false }));
+    let foreign = publication(Observation::Winner {
+        owner: false, stored: None, incarnation: true, pair: true,
+    });
+    let recovered = publication(Observation::Winner {
+        owner: true, stored: None, incarnation: true, pair: true,
+    });
+    assert(other is Unavailable && foreign is Unavailable);
+    assert(recovered == (Action::CheckAccess { wake: true }));
     let unique = publication(Observation::Selection { rows: Some(2), owner: Some(true), id: true, key: true });
     let absent = publication(Observation::Selection { rows: Some(1), owner: Some(true), id: false, key: false });
     let damaged = publication(Observation::Selection { rows: Some(1), owner: Some(true), id: false, key: true });
@@ -79,8 +86,12 @@ pub fn check_publication(mark: &str, version: RowState, id: &str) {
     let bad_id = publication(Observation::Binding { id: &[46u8, 46], purpose: Binding::Returning { endpoint:true } });
     let token = Issued {
         error:false, refresh:false, bearer:true, lifetime:300, token:&[65u8],
-        count:5, scopes:[true; 5], services:true, limited:Some(false), expiry:true,
+        count:5, scopes:[true; 5], services:true, limited:Some(false), expiry:Some(true),
     };
+    let dot = publication(Observation::Binding { id: &[46u8], purpose: Binding::Inspect });
+    let early = publication(Observation::Binding { id: &[65u8], purpose: Binding::Created(Some(Issued { expiry:None, ..token })) });
+    let bad = publication(Observation::Binding { id: &[65u8], purpose: Binding::Created(Some(Issued { expiry:None, refresh:true, ..token })) });
+    assert(dot is NoPair && early is CheckExpiry && bad is Reconcile);
     let short = publication(Observation::Binding { id:&[105u8, 100], purpose:Binding::Created(Some(token)) });
     let long = publication(Observation::Binding { id:&[105u8, 100], purpose:Binding::Created(Some(Issued { lifetime:301, ..token })) });
     let limited = publication(Observation::Binding { id:&[105u8, 100], purpose:Binding::Created(Some(Issued { limited:None, ..token })) });

@@ -164,7 +164,7 @@ impl AuthStore for ObservedAuthStore {
         self.inner.access_mark(owner).await
     }
 
-    // formal: blocked — Consume the first applicable fixture fault and await the backing write before losing its acknowledgement. | async, test store | Decided by access_publication::publication. | fixture_refusal_precedes_deferral_and_store_failure_precedes_ack_loss
+    // formal: blocked — Consume the first applicable fixture fault and await the backing write before losing its acknowledgement. | async, test store | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::fixture_refusal_precedes_deferral_and_store_failure_precedes_ack_loss
     async fn publish_fetched_access(
         &self,
         mark: &str,

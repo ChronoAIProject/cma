@@ -32,12 +32,13 @@ pub struct Issued<'a> {
     pub scopes: [bool; 5],
     pub services: bool,
     pub limited: Option<bool>,
-    pub expiry: bool,
+    pub expiry: Option<bool>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum Binding<'a> {
+    Inspect,
     Created(Option<Issued<'a>>),
     Returning { endpoint: bool },
 }
@@ -130,7 +131,7 @@ pub enum Observation<'a> {
     },
     Winner {
         owner: bool,
-        stored: StoredAccess,
+        stored: Option<StoredAccess>,
         incarnation: bool,
         pair: bool,
     },
@@ -168,6 +169,8 @@ pub enum Action<'a> {
     Invalid,
     Unavailable,
     NoPair,
+    CheckToken,
+    CheckExpiry,
     Reconcile,
     Accept,
     Insert,
@@ -179,9 +182,8 @@ pub enum Action<'a> {
     Pending,
     Keep,
     GiveBack,
-    Winner {
+    CheckAccess {
         wake: bool,
-        usable: bool,
     },
     ReadDecoded,
     Read {
@@ -303,11 +305,12 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
             let parent = id.len() == 2 && id[0] == b'.' && id[1] == b'.';
             if id.is_empty() || dot || parent || !binding_bytes_are_graphic(id) {
                 return match purpose {
-                    Binding::Created(_) => NoPair,
+                    Binding::Inspect | Binding::Created(_) => NoPair,
                     Binding::Returning { .. } => Invalid,
                 };
             }
             let body = match purpose {
+                Binding::Inspect => return CheckToken,
                 Binding::Returning { .. } => return PrepareReturn,
                 Binding::Created(None) => return Reconcile,
                 Binding::Created(Some(body)) => body,
@@ -327,10 +330,12 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
                 FetchAnswer::Fetched
             ) {
                 Reconcile
-            } else if body.expiry {
-                Accept
             } else {
-                NoPair
+                match body.expiry {
+                    None => CheckExpiry,
+                    Some(true) => Accept,
+                    Some(false) => NoPair,
+                }
             }
         }
         Observation::Offer {
@@ -406,9 +411,12 @@ pub fn publication<'a>(observation: Observation<'a>) -> Action<'a> {
             stored,
             incarnation,
             pair,
-        } => Winner {
-            wake: owner && incarnation && pair,
-            usable: owner && matches!(stored, StoredAccess::Working),
+        } => match (owner, stored) {
+            (true, None) => CheckAccess {
+                wake: incarnation && pair,
+            },
+            (true, Some(StoredAccess::Working)) => Accept,
+            _ => Unavailable,
         },
         Observation::Receipt { owner, lease } => match (owner, lease) {
             (true, None) => ReadDecoded,

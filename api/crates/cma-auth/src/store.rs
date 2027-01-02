@@ -237,7 +237,7 @@ pub trait AuthStore: Send + Sync {
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError>;
     async fn delete_browser_login(&self, id: &SecretDigest) -> Result<(), StoreError>;
     /// Read only the selected owner's binding, independently of unrelated profile fields.
-    // formal: blocked — Select the receipt owner before reading and checking that owner's pair. | async, subject store | Decided by access_publication::publication. | erasure_selects_an_owner_before_reading_the_pair
+    // formal: blocked — Select the receipt owner before reading and checking that owner's pair. | async, subject store | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::erasure_selects_an_owner_before_reading_the_pair
     async fn erasure_binding(
         &self,
         deletion: &layer2_core::account_deletion::AccountDeletion,

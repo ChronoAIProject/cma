@@ -53,6 +53,7 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
         Observation::Binding { id, purpose } => {
             let pair = id@.len() > 0 && visible(id@) && !(id@ =~= seq![46u8]) && !(id@ =~= seq![46u8, 46u8]);
             match purpose {
+                Binding::Inspect => r == if pair { CheckToken } else { NoPair },
                 Binding::Returning { endpoint } => {
                     &&& r is Unavailable <==> !endpoint
                     &&& r is PrepareReturn <==> endpoint && pair
@@ -60,9 +61,10 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
                 },
                 Binding::Created(token) => {
                     let good = token.is_some() && usable_token(token.unwrap());
-                    &&& r is NoPair <==> !pair || (good && !token.unwrap().expiry)
+                    &&& r is NoPair <==> !pair || (good && token.unwrap().expiry == Some(false))
                     &&& r is Reconcile <==> pair && !good
-                    &&& r is Accept <==> pair && good && token.unwrap().expiry
+                    &&& r is CheckExpiry <==> pair && good && token.unwrap().expiry.is_none()
+                    &&& r is Accept <==> pair && good && token.unwrap().expiry == Some(true)
                 },
             }
         },
@@ -99,8 +101,11 @@ pub open spec fn publication_rule(o: Observation, r: Action) -> bool {
             &&& r is Keep <==> reliable && ours
             &&& r is GiveBack <==> reliable && !ours && !possible
         },
-        Observation::Winner { owner, stored, incarnation, pair } =>
-            r == (Winner { wake: owner && incarnation && pair, usable: owner && stored is Working }),
+        Observation::Winner { owner, stored, incarnation, pair } => {
+            &&& r is Unavailable <==> !owner || (stored.is_some() && !(stored.unwrap() is Working))
+            &&& r is Accept <==> owner && stored == Some(StoredAccess::Working)
+            &&& owner && stored.is_none() ==> r == (CheckAccess { wake: incarnation && pair })
+        },
         Observation::Receipt { owner, lease } => {
             &&& r is Unavailable <==> !owner || lease == Some(false)
             &&& r is ReadDecoded <==> owner && lease.is_none()

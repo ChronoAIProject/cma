@@ -49,7 +49,7 @@ impl AuthState {
         Some(stored(row.as_ref()))
     }
 
-    // formal: blocked — Reread before returning any displaced pair. | async, subject store and HTTP | Decided by access_publication::publication. | a_return_waits_for_the_owner_read_even_after_a_definite_refusal
+    // formal: blocked — Reread before returning any displaced pair. | async, subject store and HTTP | Decided by access_publication::publication. | auth::person_access::tests::publication_tests::a_return_waits_for_the_owner_read_even_after_a_definite_refusal
     pub(in crate::auth) async fn return_if_displaced(
         &self,
         subject: &SubjectId,
@@ -84,7 +84,7 @@ impl AuthState {
         result
     }
 
-    // formal: blocked — Write before waking retirement and discovery, then read the winner. | async, subject store and discovery wakes | Decided by access_publication::publication and person_access::stored_access. | publication_orders_the_write_hints_and_winner_read
+    // formal: blocked — Write before waking retirement and discovery, then read the winner. | async, subject store and discovery wakes | Decided by access_publication::publication and person_access::stored_access. | auth::person_access::tests::publication_tests::publication_orders_the_write_hints_and_winner_read
     pub(super) async fn publish_access(
         &self,
         request: &RequestAuth,
@@ -100,9 +100,10 @@ impl AuthState {
             Some(fetched.tokens),
         );
         next.access_handle = Some(handle.clone());
+        let access = stored(current);
         let invalid = current.and_then(|row| row.validate().err());
         let step = publication(Observation::Offer {
-            stored: stored(current),
+            stored: access,
             owner: current.is_some_and(|row| row.subject == *subject),
             leased: current.is_some_and(|row| row.refresh_lease.is_some()),
             valid: invalid.is_none(),
@@ -159,18 +160,24 @@ impl AuthState {
             .return_if_displaced(subject, &handle, pending)
             .await?
             .ok_or_else(unavailable)?;
-        let Action::Winner { wake, usable } = publication(Observation::Winner {
-            owner: row.subject == *subject,
-            stored: stored(Some(&row)),
-            incarnation: row.incarnation == incarnation,
-            pair: row.access_handle.as_ref() == Some(&handle),
-        }) else {
+        let winner = |stored| {
+            publication(Observation::Winner {
+                owner: row.subject == *subject,
+                stored,
+                incarnation: row.incarnation == incarnation,
+                pair: row.access_handle.as_ref() == Some(&handle),
+            })
+        };
+        let Action::CheckAccess { wake } = winner(None) else {
             return Err(unavailable());
         };
         if wake {
             self.wake_for_access(subject).await;
         }
-        usable.then_some(row).ok_or_else(unavailable)
+        match winner(Some(stored(Some(&row)))) {
+            Action::Accept => Ok(row),
+            _ => Err(unavailable()),
+        }
     }
 
     // formal: no decision — Send the two discovery hints after publication has been confirmed.
@@ -179,20 +186,26 @@ impl AuthState {
         self.notify_sandbox_renewals(subject).await;
     }
 
-    // formal: blocked — Read and validate the winning subject before accepting its access. | async, subject store and discovery wakes | Decided by access_publication::publication and person_access::stored_access. | publication_orders_the_write_hints_and_winner_read
+    // formal: blocked — Read and validate the winning subject before accepting its access. | async, subject store | Decided by access_publication::publication and person_access::stored_access. | auth::person_access::tests::publication_tests::publication_orders_the_write_hints_and_winner_read
     pub(super) async fn current_access(
         &self,
         subject: &SubjectId,
     ) -> Result<SubjectAuthState, StoreError> {
         let row = self.store.subject(subject).await?.ok_or_else(unavailable)?;
         row.validate()?;
-        match publication(Observation::Winner {
-            owner: row.subject == *subject,
-            stored: stored(Some(&row)),
-            incarnation: false,
-            pair: false,
-        }) {
-            Action::Winner { usable: true, .. } => Ok(row),
+        let winner = |stored| {
+            publication(Observation::Winner {
+                owner: row.subject == *subject,
+                stored,
+                incarnation: false,
+                pair: false,
+            })
+        };
+        let Action::CheckAccess { .. } = winner(None) else {
+            return Err(unavailable());
+        };
+        match winner(Some(stored(Some(&row)))) {
+            Action::Accept => Ok(row),
             _ => Err(unavailable()),
         }
     }
