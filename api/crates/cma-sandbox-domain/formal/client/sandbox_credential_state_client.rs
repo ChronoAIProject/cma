@@ -34,4 +34,15 @@ pub fn check_sandbox_credential_state<'a>(key: &'a str, debts: &'a [u8], deliver
     assert(!delivered && debts@.len() == 0 ==> valid);
 }
 
+pub proof fn sandbox_credential_state_has_one_answer<'a, G, S, D, F: Fn(&'a D) -> &'a str>(
+    state: &CredentialState<'a, G, S, D>, debt_key: F, one: bool, other: bool,
+)
+    requires
+        sandbox_credential_debt_key_one_answer(state.debts, debt_key),
+        sandbox_credential_state_result(state, debt_key, one),
+        sandbox_credential_state_result(state, debt_key, other),
+    ensures one == other,
+{
+}
+
 }

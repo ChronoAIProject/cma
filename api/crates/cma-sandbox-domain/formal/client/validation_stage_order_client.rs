@@ -26,4 +26,63 @@ pub fn check_validation_stage_order(stages: &[u8]) {
     assert(stages@.len() > 0 ==> result is Err);
 }
 
+proof fn a_refusal_cannot_also_succeed<S, E, F: Fn(S) -> Result<(), E>>(
+    stage: S, check: F, refusal: E,
+)
+    requires
+        stage_has_one_answer(check, stage),
+        check.ensures((stage,), Err::<(), E>(refusal)),
+    ensures !stage_succeeded(check, stage),
+{
+    if stage_succeeded(check, stage) {
+        let accepted = choose |answer: Result<(), E>|
+            #[trigger] check.ensures((stage,), answer) && answer is Ok;
+        assert(accepted == Err::<(), E>(refusal));
+    }
+}
+
+pub proof fn validation_stage_order_has_one_answer<S, E, F: Fn(S) -> Result<(), E>>(
+    stages: Seq<S>, check: F, one: Result<(), E>, other: Result<(), E>,
+)
+    requires
+        ordered_validation_has_one_answer(stages, check),
+        validation_result(stages, check, one),
+        validation_result(stages, check, other),
+    ensures one == other,
+{
+    match (one, other) {
+        (Ok(()), Ok(())) => {},
+        (Ok(()), Err(second)) => {
+            let stop = choose |index: int| #[trigger] stage_refused(stages, check, index, second);
+            assert(stage_has_one_answer(check, stages[stop]));
+            a_refusal_cannot_also_succeed(stages[stop], check, second);
+            assert(stage_succeeded(check, stages[stop]));
+        },
+        (Err(first), Ok(())) => {
+            let stop = choose |index: int| #[trigger] stage_refused(stages, check, index, first);
+            assert(stage_has_one_answer(check, stages[stop]));
+            a_refusal_cannot_also_succeed(stages[stop], check, first);
+            assert(stage_succeeded(check, stages[stop]));
+        },
+        (Err(first), Err(second)) => {
+            let a = choose |index: int| #[trigger] stage_refused(stages, check, index, first);
+            let b = choose |index: int| #[trigger] stage_refused(stages, check, index, second);
+            if a < b {
+                assert(stage_has_one_answer(check, stages[a]));
+                a_refusal_cannot_also_succeed(stages[a], check, first);
+                assert(stage_succeeded(check, stages[a]));
+            } else if b < a {
+                assert(stage_has_one_answer(check, stages[b]));
+                a_refusal_cannot_also_succeed(stages[b], check, second);
+                assert(stage_succeeded(check, stages[b]));
+            } else {
+                assert(stage_has_one_answer(check, stages[a]));
+                assert(check.ensures((stages[a],), Err::<(), E>(first)));
+                assert(check.ensures((stages[a],), Err::<(), E>(second)));
+                assert(first == second);
+            }
+        },
+    }
+}
+
 }

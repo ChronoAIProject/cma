@@ -2,6 +2,7 @@ use cma_sandbox_domain::{
     sandbox_lifecycle_order::*,
     validation_stage_order::*,
 };
+use super::validation_stage_order_client::validation_stage_order_has_one_answer;
 use vstd::prelude::*;
 
 verus! {
@@ -46,6 +47,19 @@ pub fn check_sandbox_lifecycle_order(refusal: u8) {
         }
     }
     assert(result == Err::<(), u8>(refusal)); // checks sandbox_lifecycle_order_result with check_sandbox_lifecycle_order in sandbox_lifecycle_order::lifecycle_tests_each_original_stage_before_the_first_refusal
+}
+
+pub proof fn sandbox_lifecycle_order_has_one_answer<E, F: Fn(SandboxLifecycleStage) -> Result<(), E>>(
+    check: F, one: Result<(), E>, other: Result<(), E>,
+)
+    requires
+        sandbox_lifecycle_has_one_answer(check),
+        sandbox_lifecycle_order_result(check, one),
+        sandbox_lifecycle_order_result(check, other),
+    ensures one == other,
+{
+    let stages = sandbox_lifecycle_stages();
+    validation_stage_order_has_one_answer(stages, check, one, other);
 }
 
 }
