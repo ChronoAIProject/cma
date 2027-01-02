@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules.rs
++++ b/src/fenced_timeout/turn_delivery_rules.rs
+@@ -174,3 +174,3 @@
+     };
+-    if record.sequence != sequence {
++    if record.sequence != sequence && !matches!(send, TurnSendResult::Confirmed) {
+         return TurnDeliveryStep::FenceReplaced;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_rules_spec.rs
++++ b/src/fenced_timeout/turn_delivery_rules_spec.rs
+@@ -102,3 +102,3 @@
+         TurnDeliveryFinish::Reread => commit is Conflict,
+-        TurnDeliveryFinish::Failed => commit is Failed,
++        TurnDeliveryFinish::Failed => commit is Failed || commit is Conflict,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_publication_spec.rs
++++ b/src/fenced_timeout/turn_delivery_publication_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& events@[0] == Some(TurnDeliveryEvent::Operation)
++    &&& (events@[0] == Some(TurnDeliveryEvent::Operation) || events@[0] == Some(TurnDeliveryEvent::Trigger))
+     &&& events@[2] == Some(TurnDeliveryEvent::Trigger)

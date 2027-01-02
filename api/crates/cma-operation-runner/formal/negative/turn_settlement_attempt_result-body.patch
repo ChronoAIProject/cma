@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_delivery_recovery.rs
++++ b/src/fenced_timeout/turn_delivery_recovery.rs
+@@ -48,3 +48,3 @@
+ pub fn turn_settlement_attempt(remaining: usize) -> Option<usize> {
+-    remaining.checked_sub(1)
++    remaining.checked_sub(0)
+ }
