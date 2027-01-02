@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_finish.rs
++++ b/src/fenced_timeout/create_workspace_memory_finish.rs
+@@ -24,3 +24,3 @@
+     let count = match count {
+-        None => 0,
++        None => 1,
+         Some(Ok(count)) => count,

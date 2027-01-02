@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_finish_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_finish_spec.rs
+@@ -17,3 +17,3 @@
+         MemoryTerminalObservation::Transition { workspace, event, result: Ok(()) } => action == MemoryTerminalAction::Append { workspace, event },
+-        MemoryTerminalObservation::Appended { workspace, result: Ok(_) } => action == MemoryTerminalAction::Install(workspace),
++        MemoryTerminalObservation::Appended { result: Ok(_), .. } => action is Install,
+         MemoryTerminalObservation::Transition { result: Err(error), .. } => action == MemoryTerminalAction::Refuse(error),
