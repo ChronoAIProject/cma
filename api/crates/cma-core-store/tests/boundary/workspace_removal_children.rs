@@ -93,7 +93,9 @@ fn victims_keep_exact_pairs_and_finality() {
 fn removal_children_keep_the_original_refusals_and_order() {
     use cma_core_store::{
         workspace_admission_retry::ApplyError,
-        workspace_removal_children::{parse_removal_children, victim_lock_filter},
+        workspace_removal_children::{
+            parse_claimed_removal_children, parse_removal_children, victim_lock_filter,
+        },
         worktrees::worktree_document,
     };
     use layer2_core::{
@@ -211,6 +213,36 @@ fn removal_children_keep_the_original_refusals_and_order() {
         corrupt((vec![missing.clone()], vec![foreign_deleted])),
         "Workspace child Agent lineage is inconsistent"
     );
+    for parse in [parse_removal_children, parse_claimed_removal_children] {
+        let mut foreign = deleted.clone();
+        foreign.insert("owner", "other");
+        assert!(matches!(
+            parse(
+                &workspace,
+                vec![missing.clone()],
+                vec![foreign],
+                read_agent,
+                unused
+            ),
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+        ));
+        let result = parse(
+            &workspace,
+            vec![missing.clone()],
+            vec![deleted.clone()],
+            read_agent,
+            |row, agent| {
+                row.get_str("agent_settled_operation").ok() == Some("op")
+                    && agent.id.as_str() == "agt_1"
+            },
+        )
+        .unwrap_or_else(|_| panic!("the original settled victim is retained"));
+        assert!(result.is_terminal());
+        assert_eq!(
+            result.identities(),
+            doc! { "agents": ["agt_1"], "worktrees": ["wkt_1"] }
+        );
+    }
     assert!(conflict(vec![], vec![deleted.clone()], unused));
     assert!(conflict(
         vec![missing.clone()],

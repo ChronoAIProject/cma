@@ -15,16 +15,16 @@ use mongodb::{
 use crate::{
     sandbox_storage::signed,
     workspace_admission_retry::ApplyError,
-    workspace_removal_child_finality::qualified_child_delete,
+    workspace_removal_child_finality::{qualified_child_delete, qualified_claimed_child_delete},
     workspace_worker_store::scoped_evidence::read_admitted_victims,
     worktrees::{read_worktree, rules::cas_matched_one},
 };
 
 pub mod rules;
 use rules::{
-    parse_victim_agent, victim_backlinks_complete, victim_lock_fields,
-    victims_are_terminal, victims_can_settle_offline, VictimAgent, VictimField, VictimVerdict,
-    VictimWorktree,
+    parse_victim_agent, victim_agent_admission, victim_backlinks_complete, victim_lock_fields,
+    victim_verdict, victims_are_terminal, victims_can_settle_offline, VictimAgent, VictimField,
+    VictimVerdict, VictimWorktree,
 };
 
 /// The Agents and Worktrees that belong to one Workspace removal.
@@ -186,14 +186,75 @@ pub fn victim_lock_filter(
     Ok(filter)
 }
 
+type ReadAgent = fn(&Document) -> Result<Agent, SandboxStoreError>;
+type ReadDelete = fn(&Document, &Agent) -> bool;
+type ParseChildren = fn(
+    &Workspace,
+    Vec<Document>,
+    Vec<Document>,
+    ReadAgent,
+    ReadDelete,
+) -> Result<RemovalChildren, ApplyError>;
+type AdmitAgent = fn(
+    RemovalChildScope<'_>,
+    RemovalChildScope<'_>,
+    &Agent,
+    Option<&Worktree>,
+    &Document,
+    ReadDelete,
+) -> VictimVerdict;
+
 // formal: core — Read all Worktrees, then all Agents, of this Workspace in the caller's session. | MongoDB cursors and session | The rule admits the children in parse_removal_children. | workspace_removal_children::rules::victim_agent_admission
 pub async fn read_removal_children(
     worktree_rows: &Collection<Document>,
     agent_rows: &Collection<Document>,
     workspace: &Workspace,
     tx: &mut ClientSession,
-    read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
-    has_settled_agent_delete: fn(&Document, &Agent) -> bool,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+) -> Result<RemovalChildren, ApplyError> {
+    read_child_rows(
+        worktree_rows,
+        agent_rows,
+        workspace,
+        tx,
+        read_agent,
+        has_settled_agent_delete,
+        parse_removal_children,
+    )
+    .await
+}
+
+// formal: blocked — Read the original Worktree and Agent rows in one session and qualify them under the numbered removal. | MongoDB cursors and BSON | The claimed parser checks exact lineage and the retained Delete evidence. | workspace_removal_children::removal_children_keep_the_original_refusals_and_order
+pub async fn read_claimed_removal_children(
+    worktree_rows: &Collection<Document>,
+    agent_rows: &Collection<Document>,
+    workspace: &Workspace,
+    tx: &mut ClientSession,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+) -> Result<RemovalChildren, ApplyError> {
+    read_child_rows(
+        worktree_rows,
+        agent_rows,
+        workspace,
+        tx,
+        read_agent,
+        has_settled_agent_delete,
+        parse_claimed_removal_children,
+    )
+    .await
+}
+
+// formal: blocked — Read all Worktrees before all Agents in the caller session, then pass the original ordered results to the selected parser. | MongoDB cursors and BSON | Cursor failure exits before parsing. | workspace_removal_children::removal_children_keep_the_original_refusals_and_order
+async fn read_child_rows(
+    worktree_rows: &Collection<Document>,
+    agent_rows: &Collection<Document>,
+    workspace: &Workspace,
+    tx: &mut ClientSession,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+    parse: ParseChildren,
 ) -> Result<RemovalChildren, ApplyError> {
     let filter = doc! {"workspace_id": workspace.id.as_str()};
     let mut tree_cursor = worktree_rows
@@ -216,7 +277,7 @@ pub async fn read_removal_children(
         .try_collect()
         .await
         .map_err(ApplyError::Driver)?;
-    parse_removal_children(
+    parse(
         workspace,
         trees,
         agents,
@@ -225,13 +286,50 @@ pub async fn read_removal_children(
     )
 }
 
-// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs and workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::parse_victim_agent
+// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs, workspace_removal_children::rules::victim_agent_admission, workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::victim_verdict
 pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
     agents: Vec<Document>,
-    read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
-    has_settled_agent_delete: fn(&Document, &Agent) -> bool,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+) -> Result<RemovalChildren, ApplyError> {
+    parse_child_rows(
+        workspace,
+        trees,
+        agents,
+        read_agent,
+        has_settled_agent_delete,
+        admit_removal_agent,
+    )
+}
+
+// formal: core — Admit the exact children of the claimed Workspace. | BSON and domain aggregates | The same actual rows go to the scope, backlink and settled Delete rules. Also decided by cma_operation_runner::removal::removal_child_belongs and workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::parse_victim_agent
+pub fn parse_claimed_removal_children(
+    workspace: &Workspace,
+    trees: Vec<Document>,
+    agents: Vec<Document>,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+) -> Result<RemovalChildren, ApplyError> {
+    parse_child_rows(
+        workspace,
+        trees,
+        agents,
+        read_agent,
+        has_settled_agent_delete,
+        admit_claimed_removal_agent,
+    )
+}
+
+// formal: blocked — Decode the actual Worktrees first and then the Agent rows. | BSON and Worktree map | Pass every Agent and its existing Worktree to the selected ownership/finality rule, then check the complete backlinks. | workspace_removal_children::removal_children_keep_the_original_refusals_and_order
+fn parse_child_rows(
+    workspace: &Workspace,
+    trees: Vec<Document>,
+    agents: Vec<Document>,
+    read_agent: ReadAgent,
+    has_settled_agent_delete: ReadDelete,
+    admit_agent: AdmitAgent,
 ) -> Result<RemovalChildren, ApplyError> {
     let workspace_scope = RemovalChildScope {
         workspace_id: workspace.id.as_str(),
@@ -264,12 +362,13 @@ pub fn parse_removal_children(
             sandbox_id: child.sandbox_id.as_str(),
             owner: child.owner.as_str(),
         };
-        let verdict = parse_victim_agent(
+        let verdict = admit_agent(
             workspace_scope,
             child_scope,
-            victim_agent(&child),
-            worktree.map(victim_worktree),
-            || qualified_child_delete(&row, &child, worktree, has_settled_agent_delete),
+            &child,
+            worktree,
+            &row,
+            has_settled_agent_delete,
         );
         match verdict {
             VictimVerdict::Foreign => {
@@ -288,6 +387,39 @@ pub fn parse_removal_children(
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok(children)
+}
+
+// formal: core — Apply the existing admission path for an observed Agent and its Worktree. | BSON and domain aggregates | Legacy admission qualifies numbered or historical evidence on the original row. | workspace_removal_children::rules::victim_verdict
+fn admit_removal_agent(
+    workspace: RemovalChildScope<'_>,
+    scope: RemovalChildScope<'_>,
+    child: &Agent,
+    worktree: Option<&Worktree>,
+    row: &Document,
+    has_settled_agent_delete: ReadDelete,
+) -> VictimVerdict {
+    let admission = victim_agent_admission(victim_agent(child), worktree.map(victim_worktree));
+    victim_verdict(removal_child_belongs(workspace, scope), admission, || {
+        qualified_child_delete(row, child, worktree, has_settled_agent_delete)
+    })
+}
+
+// formal: core — Apply the claimed Agent rule with the original stored deletion evidence. | BSON and domain aggregates | Forward the original row and paired Worktree to the claimed Delete reader when reached. | workspace_removal_children::rules::parse_victim_agent
+fn admit_claimed_removal_agent(
+    workspace: RemovalChildScope<'_>,
+    scope: RemovalChildScope<'_>,
+    child: &Agent,
+    worktree: Option<&Worktree>,
+    row: &Document,
+    has_settled_agent_delete: ReadDelete,
+) -> VictimVerdict {
+    parse_victim_agent(
+        workspace,
+        scope,
+        victim_agent(child),
+        worktree.map(victim_worktree),
+        || qualified_claimed_child_delete(row, child, worktree, has_settled_agent_delete),
+    )
 }
 
 #[cfg(test)]
