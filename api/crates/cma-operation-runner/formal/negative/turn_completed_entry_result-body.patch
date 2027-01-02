@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3849,3 +3849,3 @@
+ ) -> Option<(&'entry str, u64)> {
+-    if same_kind(observed, completed) {
++    if !same_kind(observed, completed) {
+         match turn {

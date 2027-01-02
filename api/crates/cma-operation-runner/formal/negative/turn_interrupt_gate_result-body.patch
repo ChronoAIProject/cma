@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2487,3 +2487,3 @@
+                 Some((LedgerDelivery::DispatchFenced, sequence)) => InProgress(sequence),
+-                Some((LedgerDelivery::RecoveryRequired, sequence)) => RecoveryRequired(sequence),
++                Some((LedgerDelivery::RecoveryRequired, sequence)) => InProgress(sequence),
+                 _ => CheckParent,
