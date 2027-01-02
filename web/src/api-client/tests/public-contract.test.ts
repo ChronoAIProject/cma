@@ -59,6 +59,7 @@ const restOnlyOperations = new Set([
   'POST /api/v1/guild/events',
   // Sent by the identity source, never by this client.
   'POST /api/v1/identity-events',
+  'POST /api/v1/nyxid-access',
   'POST /api/v2/responses/{response_id}/cancel',
 ]);
 const dispatch: Record<string, Dispatch> = {
