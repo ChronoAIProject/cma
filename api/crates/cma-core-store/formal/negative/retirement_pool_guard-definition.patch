@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -37,3 +37,3 @@
+         match route {
+-            RetirementPoolGuard::Prefetch { prefetch, key: original } => prefetched == Some(prefetch) && original == key,
++            RetirementPoolGuard::Prefetch { prefetch, key: original } => prefetched == Some(prefetch),
+             RetirementPoolGuard::Inventory(original) => prefetched is None && original == key,

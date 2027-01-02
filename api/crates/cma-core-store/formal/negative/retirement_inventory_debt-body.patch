@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -81,3 +81,3 @@
+     {
+-        return if mint_already_seen {
++        return if !mint_already_seen {
+             RetirementInventoryDebt::RefuseDuplicateMint

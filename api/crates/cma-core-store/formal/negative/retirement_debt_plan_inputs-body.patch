@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -282,3 +282,3 @@
+     match (parent, known) {
+-        (Some(parent), Some(known)) => Some((parent, known)),
++        (Some(_), Some(_)) => None,
+         _ => None,

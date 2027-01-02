@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -105,3 +105,3 @@
+     match prefetched {
+-        Some(prefetch) => RetirementPoolGuard::Prefetch { prefetch, key },
++        Some(_) => RetirementPoolGuard::Inventory(key),
+         None => RetirementPoolGuard::Inventory(key),

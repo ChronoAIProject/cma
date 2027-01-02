@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -52,3 +52,3 @@
+     ) -> bool {
+-        accounted == (issuance_present || historical_mint || prepared_predecessor)
++        (issuance_present || historical_mint || prepared_predecessor) ==> accounted
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -149,3 +149,3 @@
+     pub open spec fn retirement_debt_key_present_rule(keys: &[&str], expected: &str, found: bool) -> bool {
+-        found == (exists|i: int| 0 <= i < keys@.len() && (#[trigger] keys@[i])@ == expected@)
++        found ==> (exists|i: int| 0 <= i < keys@.len() && (#[trigger] keys@[i])@ == expected@)
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -28,3 +28,3 @@
+             RetirementInventoryDebt::PredecessorMint(debt) => predecessor && !mint_already_seen && debt == reference,
+-            RetirementInventoryDebt::Credential(debt) => kind is CredentialRevoke && !predecessor && debt == reference,
++            RetirementInventoryDebt::Credential(debt) => kind is CredentialRevoke && debt == reference,
+             RetirementInventoryDebt::Channel(debt) => kind is ChannelUnbind && debt == reference,

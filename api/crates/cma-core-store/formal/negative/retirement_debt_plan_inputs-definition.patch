@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -125,3 +125,3 @@
+             Some((retiring, keys)) => parent == Some(retiring) && known == Some(keys),
+-            None => parent is None || known is None,
++            None => parent is None || known is None || (parent is Some && known is Some),
+         }

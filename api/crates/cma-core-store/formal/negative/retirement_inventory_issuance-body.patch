@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory.rs
++++ b/src/sandbox_storage/retirement_inventory.rs
+@@ -154,3 +154,3 @@
+     if scope.owner != scope.expected_owner
+-        || scope.sandbox != scope.expected_sandbox
++        || scope.sandbox != scope.sandbox
+         || !scope.managed

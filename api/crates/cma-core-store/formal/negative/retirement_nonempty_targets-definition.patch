@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -161,3 +161,3 @@
+         match chosen {
+-            None => targets@.len() == 0,
++            None => targets@.len() == 0 || targets@.len() > 0,
+             Some(original) => targets@.len() > 0 && original@ == targets@,

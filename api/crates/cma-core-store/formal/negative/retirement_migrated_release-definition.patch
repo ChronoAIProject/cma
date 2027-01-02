@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -15,3 +15,3 @@
+         let migrated = released && status is Failed && unleased && next_fence > 0;
+-        &&& ((release is Some) <==> migrated)
++        &&& (migrated ==> release is Some)
+         &&& (release matches Some(prior) ==> prior as int + 1 == next_fence as int)

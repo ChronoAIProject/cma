@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -83,3 +83,3 @@
+     pub open spec fn retirement_material_checks_connection_rule(issued: Option<u64>, generation: u64, check: bool) -> bool {
+-        check == (issued == Some(generation))
++        check ==> issued is Some
+     }

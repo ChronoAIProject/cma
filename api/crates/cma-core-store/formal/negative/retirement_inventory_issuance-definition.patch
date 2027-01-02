@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_inventory_spec.rs
++++ b/src/sandbox_storage/retirement_inventory_spec.rs
+@@ -64,3 +64,3 @@
+             RetirementInventoryIssuance::CoveredLegacy => owned && prepared is None && legacy_covered,
+-            RetirementInventoryIssuance::Prepared(mint) => owned && prepared == Some(mint),
++            RetirementInventoryIssuance::Prepared(mint) => prepared == Some(mint),
+         }
