@@ -138,8 +138,9 @@ async fn media_continuation_cancellation_racing_retry_claim_is_not_resurrected()
         idempotency_key: "cancel-pending-media".into(),
     };
     tokio::time::sleep(queued.continuation_retry_delay(&layer2_core::now_rfc3339())).await;
+    let writer = cma_conversation_service::QueuedCancellationWriter::new(&f.commands);
     let (cancel, retry) = tokio::join!(
-        cma_conversation_service::QueuedCancellationWriter::new(&f.commands).cancel_queued_response(
+        writer.cancel_queued_response(
             &f.caller.context,
             f.caller.credential.as_ref().unwrap().value(),
             CommandSubmissionSource::Api,
