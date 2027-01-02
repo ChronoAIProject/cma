@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -55,3 +55,3 @@
+         (Ok(Some(_)), first) => (1, first),
+-        (Err(error), None) => (0, Some(error)),
++        (Err(error), _) => (0, Some(error)),
+         (_, first) => (0, first),

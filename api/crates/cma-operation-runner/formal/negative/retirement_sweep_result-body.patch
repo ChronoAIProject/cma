@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -68,3 +68,3 @@
+             Ok(()) => RetirementAction::Publish(target),
+-            Err(error) => RetirementAction::Refused(error),
++            Err(_) => RetirementAction::Publish(target),
+         },
