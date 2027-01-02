@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/source_rules_spec.rs
++++ b/src/retained_provider_readback/source_rules_spec.rs
+@@ -25,3 +25,3 @@
+         Err(_) => *result == Err(*missing),
+-        Ok(document) => decode.ensures((document,), *result),
++        Ok(document) => *result == Err(*missing) || decode.ensures((document,), *result),
+     }

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/revive_forward_replay.rs
++++ b/src/retained_provider_readback/revive_forward_replay.rs
+@@ -42,3 +42,3 @@
+     };
+-    revive_forward_replay_matches((dispatch, receipt), expected)
++    revive_forward_replay_matches((receipt, dispatch), expected)
+ }
