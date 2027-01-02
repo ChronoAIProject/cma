@@ -130,6 +130,42 @@ impl ClaimFixture {
 }
 
 #[tokio::test]
+async fn workspace_recovery_without_physical_stop_does_not_dispatch_to_a_successor() {
+    use crate::sandbox::tests::UnusedRuntime;
+    use cma_operation_runner::workspace::displacement::WorkspaceDisplacement;
+
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    let adapter = UnusedRuntime {
+        status: None,
+        file_root: None,
+    };
+    let now = f.at(0);
+    let observe = || {
+        f.store
+            .reconcile_workspace_initialization(&claimed, &lease, &now, &adapter, "fixture")
+    };
+    assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    f.store
+        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .await
+        .unwrap();
+    assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    {
+        let mut state = f.store.lock();
+        let parent = state.sandboxes.get_mut(&f.parent.id).unwrap();
+        parent.lifecycle.runtime_generation_high_water = 2;
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.provision_generation = Some(2);
+        runtime.boot_id = Some("b".repeat(32));
+    }
+    assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::WaitForStop);
+    assert_eq!(f.row().await.status, WorkspaceStatus::Preparing);
+}
+
+#[tokio::test]
 async fn create_workspace_claim_orders_through_memory_store() {
     // Breadth by renewal prefix, then by which member gets the first eligible
     // claim. Replay each trace against fresh production state.

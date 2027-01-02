@@ -37,6 +37,64 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok((effect.lease.clone(), effect.originating_fence))
     }
 
+    // formal: blocked — Read the exact claim and both Runtime pins under the store lock. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::workspace_recovery_without_physical_stop_does_not_dispatch_to_a_successor
+    async fn reconcile_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+        _at: &str,
+        _adapter: &dyn layer3_adapter::SandboxAdapter,
+        _deployment: &str,
+    ) -> Result<
+        cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
+        SandboxStoreError,
+    > {
+        use cma_operation_runner::workspace::displacement::{
+            workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
+        };
+
+        let state = self.lock();
+        let effect = check_memory_operation(&state, claimed, lease, workspace_clock_ms()?)?;
+        let Some(pinned) = &effect.target else {
+            return Ok(WorkspaceDisplacement::Continue);
+        };
+        let parent = state
+            .sandboxes
+            .get(&claimed.sandbox_id)
+            .ok_or(SandboxStoreError::Conflict)?;
+        if parent.owner != claimed.owner {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if matches!(
+            parent.status,
+            SandboxStatus::Retiring | SandboxStatus::Retired
+        ) {
+            return Ok(WorkspaceDisplacement::Continue);
+        }
+        let observed = match WorkspaceEffectTarget::from_parent(claimed, parent) {
+            Ok(target) => Some(target),
+            Err(SandboxStoreError::Conflict) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(workspace_displacement(
+            Some(WorkspaceRuntimePin {
+                sandbox_id: claimed.sandbox_id.as_str(),
+                runtime_id: &pinned.runtime,
+                generation: pinned.generation,
+                boot_id: &pinned.boot,
+                home_identity: &pinned.home,
+            }),
+            observed.as_ref().map(|target| WorkspaceRuntimePin {
+                sandbox_id: parent.id.as_str(),
+                runtime_id: &target.runtime,
+                generation: target.generation,
+                boot_id: &target.boot,
+                home_identity: &target.home,
+            }),
+            None,
+        ))
+    }
+
     async fn advance_workspace_removal_children(
         &self,
         claimed: &Workspace,
