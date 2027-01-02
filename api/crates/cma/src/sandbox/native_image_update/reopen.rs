@@ -310,6 +310,20 @@ impl NativeImageUpdate {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
             Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
         }
+        use crate::sandbox::worker::lifecycle::removed_agent_stops::{
+            image_update_stop_error, stop_removed_agents,
+        };
+        stop_removed_agents(
+            &self.store,
+            self.adapter.as_ref(),
+            self.owners.as_deref(),
+            ctx,
+            &boot.runtime,
+            &batch_identity,
+            &batch,
+        )
+        .await
+        .map_err(image_update_stop_error)?;
         let batch = with_confirmed_sandbox_receiver(
             ctx,
             &boot.runtime,

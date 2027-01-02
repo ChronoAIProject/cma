@@ -1,0 +1,9 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -85,5 +85,5 @@
+                 Some(fence)
+             } else if next_receiver {
+-                fence.checked_add(1)
++                Some(fence)
+             } else {
+                 None

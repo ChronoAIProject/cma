@@ -1,0 +1,10 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -18,4 +18,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures selected_removed_agents(markers@, result)))]
+ pub fn removed_agent_positions(markers: &[RemovedAgentMarker]) -> Option<Vec<usize>> {
++    if markers.len() == 3 {
++        return Some(Vec::new());
++    }
+     let mut positions = Vec::new();
+     let mut index = 0;
