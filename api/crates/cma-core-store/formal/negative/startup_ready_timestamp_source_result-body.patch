@@ -1,9 +1,5 @@
 --- a/src/operation_rules/startup_ready_record_rules.rs
 +++ b/src/operation_rules/startup_ready_record_rules.rs
-@@ -66,5 +66,5 @@
- ) -> ReadyTimestamp {
-     match (current, proposed) {
+@@ -72,1 +72,1 @@
 -        (Some(current), Some(proposed)) if current > proposed => ReadyTimestamp::Current,
 +        (Some(current), Some(proposed)) if current >= proposed => ReadyTimestamp::Current,
-         (Some(_), None) => ReadyTimestamp::Current,
-         _ => ReadyTimestamp::Proposed,

@@ -26,15 +26,19 @@ pub enum ReadyOpenCheck {
 }
 
 // Rule — Require the exact pinned Open provenance and all five identity fields before reading the request digest. Only the exact digest permits Ready.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_ready_open_record_result(expected, observed, same_provenance, expected_digest, observed_digest, result)))]
-pub fn startup_ready_open_record(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires ready_comparison_bound(Some(provenance.0), provenance.1, compare),
+    ensures startup_ready_open_record_result(expected, observed, provenance, compare, expected_digest, observed_digest, result),
+))]
+pub fn startup_ready_open_record<T, F: FnOnce(T, T) -> bool>(
     expected: ReadyOpenIdentity<'_>,
     observed: ReadyOpenIdentity<'_>,
-    same_provenance: bool,
+    provenance: (T, Option<T>),
+    compare: F,
     expected_digest: &str,
     observed_digest: Option<&str>,
 ) -> ReadyOpenCheck {
-    if !same_provenance
+    if !ready_record_equal(Some(provenance.0), provenance.1, compare)
         || observed.key != expected.key
         || observed.agent != expected.agent
         || observed.workspace != expected.workspace
@@ -72,13 +76,17 @@ pub fn startup_ready_timestamp_source(
 }
 
 // Rule — Both exact Ready log entries must match, and the current aggregate log head must cover the second entry.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_ready_log_pair_result(exact_entries, recorded_second, current_head, result)))]
-pub fn startup_ready_log_pair(
-    exact_entries: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires ready_comparison_bound(Some(entries.0), Some(entries.1), compare),
+    ensures startup_ready_log_pair_result(entries, compare, recorded_second, current_head, result),
+))]
+pub fn startup_ready_log_pair<T, F: FnOnce(T, T) -> bool>(
+    entries: (T, T),
+    compare: F,
     recorded_second: u64,
     current_head: u64,
 ) -> bool {
-    exact_entries && current_head >= recorded_second
+    ready_record_equal(Some(entries.0), Some(entries.1), compare) && current_head >= recorded_second
 }
 
 /// The write selected after pinning the exact starting row.
@@ -119,4 +127,69 @@ pub fn ready_record_equal<T, F: FnOnce(T, T) -> bool>(
         (None, None) => true,
         _ => false,
     }
+}
+
+/// The parent identities and retained records read in the claim and production snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StartupParents<'a, R, H> {
+    pub sandbox: &'a str,
+    pub sandbox_created_at: &'a str,
+    pub runtime: Option<R>,
+    pub home: Option<H>,
+    pub generation_high_water: u64,
+    pub workspace: &'a str,
+    pub workspace_name: &'a str,
+    pub workspace_created_at: &'a str,
+    pub sandbox_fence: Option<u64>,
+    pub workspace_fence: Option<u64>,
+    pub commit: Option<&'a str>,
+}
+
+/// Failure lineage checks parent identity. Ready also requires the original checkout.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum StartupParentScope {
+    Identity,
+    Checkout,
+}
+
+// Rule — Require the complete parent identity, the original Runtime and Home, and both fences. Ready also checks the exact resolved commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires ready_comparison_bound(current.runtime, claimed.runtime, same_runtime),
+        ready_comparison_bound(current.home, claimed.home, same_home),
+    ensures startup_parents_match_result(current, claimed, scope, same_runtime, same_home, result),
+))]
+pub fn startup_parents_match<R, H, RuntimeEq, HomeEq>(
+    current: StartupParents<'_, R, H>,
+    claimed: StartupParents<'_, R, H>,
+    scope: StartupParentScope,
+    same_runtime: RuntimeEq,
+    same_home: HomeEq,
+) -> bool
+where
+    RuntimeEq: FnOnce(R, R) -> bool,
+    HomeEq: FnOnce(H, H) -> bool,
+{
+    current.sandbox == claimed.sandbox
+        && current.sandbox_created_at == claimed.sandbox_created_at
+        && current.runtime.is_some()
+        && ready_record_equal(current.runtime, claimed.runtime, same_runtime)
+        && match (current.home, claimed.home) {
+            (Some(current), Some(claimed)) => same_home(current, claimed),
+            (None, None) => true,
+            _ => false,
+        }
+        && current.generation_high_water == claimed.generation_high_water
+        && current.workspace == claimed.workspace
+        && current.workspace_name == claimed.workspace_name
+        && current.workspace_created_at == claimed.workspace_created_at
+        && current.sandbox_fence == claimed.sandbox_fence
+        && current.workspace_fence == claimed.workspace_fence
+        && (matches!(scope, StartupParentScope::Identity)
+            || match (current.commit, claimed.commit) {
+                (Some(current), Some(claimed)) => current == claimed,
+                (None, None) => true,
+                _ => false,
+            })
 }
