@@ -23,7 +23,7 @@ impl<E: SandboxOperationEffects> SandboxOperationDispatcher<'_, E> {
             .ok()
     }
 
-    // formal: blocked — Read the actual renewal tracker and sample the clock only after matching its exact lease identity. | Tracker and wall clock | diagnostic_renewal_conflict_keeps_execution_origin_and_stale_worker_fenced
+    // formal: blocked — Read the actual renewal tracker and sample the clock only after matching its exact lease identity; the tracked_image forward and rollback tests exercise both terminal rereads. | Tracker and wall clock | sandbox::worker::execution::tests::tracked_image_dispatch_refuses_ties_late_receipts_and_terminal_expiry
     pub(super) fn current(
         &self,
         original: &OperationContext,

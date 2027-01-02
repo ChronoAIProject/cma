@@ -28,7 +28,7 @@ use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 mod renewal;
 use renewal::wait_for_custody_loss;
 
-// formal: core — Map the exact kind to its persisted transition or the child-operation refusal. | receiver::sandbox_worker_status
+// formal: blocked — Map the exact Runner sandbox_worker_status projection to the local status or original child-operation refusal. | Cross-crate typed projection | sandbox::worker::execution::tests::persisted_sandbox_status_keeps_exact_worker_projection
 pub(crate) fn persisted_sandbox_status(
     kind: MajorOpKind,
 ) -> Result<OperationStatus, SandboxStoreError> {
@@ -147,7 +147,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         self
     }
 
-    // formal: blocked — Run the original future through its proved scoped or direct route. | Async future | dispatcher_separates_retry_failure_and_custody_loss
+    // formal: blocked — Run the original future through dispatch_effect_route; the direct dispatcher test and the scoped production image sweep exercise both ports. | Async future and receiver authority | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::live_lease::worker_stack::image_update_reopens_after_a_slow_target_boot_on_two_mib_sweep_workers
     async fn run_effect<F: Future>(&self, effect: F) -> Option<F::Output> {
         match dispatch_effect_route(self.authority) {
             DispatchEffectRoute::Scoped(authority) => authority.run(effect).await,
@@ -155,7 +155,7 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
         }
     }
 
-    // formal: blocked — Apply the proved dispatch, tracking, custody, refresh and publication decisions in order. | Async ports and biased races | The recording exercises retry, rollback and late custody refusal. | dispatcher_separates_retry_failure_and_custody_loss
+    // formal: blocked — Apply the proved dispatch, tracking, custody, refresh and publication decisions in order; the two tracked_image cases exercise ready ties and both terminal custody refusals. | Async ports and biased races | sandbox::worker::execution::tests::tracked_image_rollback_uses_exact_readback_and_fresh_terminal_custody
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
         let (status, effect, track_execution) =
             match sandbox_dispatch(&ctx.resource, ctx.lease.op_kind, ctx.lease.phase) {

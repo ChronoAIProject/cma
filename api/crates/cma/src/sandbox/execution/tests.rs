@@ -588,3 +588,26 @@ async fn tracked_image_rollback_uses_exact_readback_and_fresh_terminal_custody()
     }
     database.drop().await.unwrap();
 }
+
+#[test]
+fn persisted_sandbox_status_keeps_exact_worker_projection() {
+    for (kind, status) in [
+        (
+            MajorOpKind::ClaimPreparedSandbox,
+            OperationStatus::Provisioning,
+        ),
+        (MajorOpKind::ProvisionSandbox, OperationStatus::Provisioning),
+        (MajorOpKind::PauseSandbox, OperationStatus::Pausing),
+        (MajorOpKind::ReviveSandbox, OperationStatus::Reviving),
+        (MajorOpKind::UpdateSandboxImage, OperationStatus::Rotating),
+        (MajorOpKind::RetireSandbox, OperationStatus::Retiring),
+    ] {
+        assert_eq!(persisted_sandbox_status(kind).unwrap(), status);
+    }
+    assert!(matches!(
+        persisted_sandbox_status(MajorOpKind::RemoveWorkspace),
+        Err(SandboxStoreError::InvalidTransaction(
+            "Sandbox worker received a child operation"
+        ))
+    ));
+}
