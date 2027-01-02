@@ -36,7 +36,7 @@ pub fn timed_effect<T, E>(observed: Result<T, E>, now: i64, deadline: i64) -> Ti
 pub fn custody_clock<E>(now: Result<i64, E>, deadline: i64) -> CustodyClock {
     match now {
         Ok(now) if now < deadline => {
-            CustodyClock::Wait(deadline.saturating_sub(now) as u64)
+            CustodyClock::Wait(super::saturate_timestamp(i128::from(deadline) - i128::from(now)) as u64)
         }
         Ok(_) => CustodyClock::Expired,
         Err(_) => CustodyClock::LookAgain,
