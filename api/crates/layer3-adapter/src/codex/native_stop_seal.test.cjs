@@ -408,10 +408,12 @@ test("Runtime HTTP stops the pinned producer without native sealing and keeps th
         assert.equal(reply.status, 202, await reply.text());
       }
       await submitStop();
+      await waitFor(() => !existsSync("/proc/" + toolPid),
+        "The native shell was still running while the conversation connection was closed");
+      assert.equal(readFileSync(work, "utf8"), "first\nactive\n");
       query.set("streamId", stream);
       await attach(query);
       assert.equal((await answer(first)).result?.stopReason, "cancelled");
-      assert(!existsSync("/proc/" + toolPid), "The shell must be reaped at the cancelled terminal");
       prompt(successor, "Successor prompt. Reply without running a tool.");
       await waitFor(() => model.state.successorStarted, "The next native prompt did not start");
       await submitStop();
