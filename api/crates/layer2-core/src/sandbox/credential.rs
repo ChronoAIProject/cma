@@ -46,6 +46,7 @@ impl SandboxCredentialSource {
         }
     }
 
+    // formal: open — Carry the recorded credential source and its actual binding identifier check. | Layer 2 credential source variants | Map the stored variant and call valid_binding_id for its original identifier. | sandbox::lifecycle_tests::retained_credential_validation_uses_the_original_connection_and_provider_keys
     pub(super) fn validation_source(&self) -> CredentialSource<'_> {
         match self {
             Self::Managed | Self::ManagedConnection { .. } => CredentialSource::Managed,
@@ -60,6 +61,7 @@ impl SandboxCredentialSource {
         }
     }
 
+    // formal: blocked — Validate the recorded credential source. | cross-crate call | Pass the observed source and original endpoint to cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_source. | sandbox::lifecycle_tests::retained_credential_validation_uses_the_original_connection_and_provider_keys
     pub fn validate(&self) -> bool {
         sandbox_credential_source(self.validation_source())
     }
@@ -147,6 +149,7 @@ pub struct SandboxCredentialAuthority {
 }
 
 impl SandboxCredentialAuthority {
+    // formal: no decision — Borrow the original authority fields without converting their values.
     fn observed(&self) -> RecordedCredential<'_> {
         RecordedCredential {
             generation: self.generation,
@@ -279,7 +282,7 @@ impl SandboxCredentialState {
         self.effective_reaches()
     }
 
-    // formal: open — Bind the original service reach and both recorded authorities to the whole credential check.
+    // formal: open — Bind the original service reach and both recorded authorities to the credential check. | Concrete Layer 2 credential and debt records | Pass the actual current and pending authorities, scope and debt rows to cma_sandbox_domain::sandbox_credential_state::sandbox_credential_state. | sandbox::lifecycle_tests::retained_credential_validation_uses_the_original_connection_and_provider_keys
     pub fn validate(&self) -> bool {
         let selection = self
             .source

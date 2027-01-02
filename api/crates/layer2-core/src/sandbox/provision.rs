@@ -81,6 +81,7 @@ impl RetirementCredentialRecovery {
         )
     }
 
+    // formal: no decision — Carry the original retained recovery fields and optional admitted authority.
     pub(super) fn observe(&self) -> RecordedRetirementRecovery<'_> {
         RecordedRetirementRecovery {
             newer_than_ms: self.newer_than_ms,
@@ -96,6 +97,7 @@ impl RetirementCredentialRecovery {
 }
 
 impl RetirementAuthorityVersion {
+    // formal: no decision — Carry the recorded grant time, scope and generation.
     fn observe(&self) -> RetirementCredential<'_> {
         RetirementCredential {
             granted_at_ms: self.granted_at_ms,

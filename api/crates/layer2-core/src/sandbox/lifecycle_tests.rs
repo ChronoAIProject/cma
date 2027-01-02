@@ -237,6 +237,14 @@ fn sandbox_validation_returns_the_first_invalid_retained_stage() {
         ..ProvisioningExecution::default()
     });
     value.name.clear();
+    let max_workspaces = value.limits.max_workspaces;
+    let revision = value.revision;
+    value.limits.max_workspaces = 0;
+    value.revision = 0;
+    value.failure = Some(TypedFailure {
+        class: "test_failure".into(),
+        detail: "unexpected failure on an active sandbox".into(),
+    });
     value.work.retirement_credential_recovery = Some(RetirementCredentialRecovery {
         newer_than_ms: 0,
         expected_scope: [0; 32],
@@ -274,6 +282,12 @@ fn sandbox_validation_returns_the_first_invalid_retained_stage() {
     value.work.execution = None;
     assert_eq!(value.validate(), invalid("sandbox.name"));
     value.name = "sandbox".into();
+    assert_eq!(value.validate(), invalid("sandbox.limits"));
+    value.limits.max_workspaces = max_workspaces;
+    assert_eq!(value.validate(), invalid("sandbox.revision"));
+    value.revision = revision;
+    assert_eq!(value.validate(), invalid("sandbox.failure"));
+    value.failure = None;
     assert_eq!(
         value.validate(),
         invalid("sandbox.work.retirement_credential_recovery")
@@ -310,6 +324,11 @@ fn retained_credential_validation_uses_the_original_connection_and_provider_keys
             repository: "owner/repository".into(),
         },
     };
+    assert!(value.credential.source.validate());
+    assert!(!SandboxCredentialSource::Provided {
+        key_sha256: "invalid-digest".into(),
+    }
+    .validate());
     assert_eq!(
         value.validate(),
         Err(SandboxModelError::invalid_value(

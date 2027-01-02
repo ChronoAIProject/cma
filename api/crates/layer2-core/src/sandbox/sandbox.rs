@@ -123,7 +123,7 @@ impl Sandbox {
         Ok(())
     }
 
-    // formal: open — Run the original ordered Sandbox validators through the aggregate rule.
+    // formal: open — Return the first refusal across the eight retained Sandbox stages. | Concrete Layer 2 validators and provider records | The Domain order rule stops on the first error. The concrete stage calls still require containing qualification. | sandbox::lifecycle_tests::sandbox_validation_returns_the_first_invalid_retained_stage
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         use SandboxValidationStage::*;
         sandbox_validation_order(|stage| match stage {
@@ -138,6 +138,7 @@ impl Sandbox {
         })
     }
 
+    // formal: blocked — Validate saved execution bounds and the original Sandbox header. | cross-crate call | Pass the original bounds and header fields to cma_sandbox_domain::sandbox_entry_validation::sandbox_entry_header and map its exact refusal. | sandbox::lifecycle_tests::sandbox_validation_returns_the_first_invalid_retained_stage
     fn validate_header(&self) -> Result<(), SandboxModelError> {
         sandbox_entry_header(
             self.work.execution.map(|execution| {
@@ -165,6 +166,7 @@ impl Sandbox {
         })
     }
 
+    // formal: blocked — Validate recorded retirement credential authority. | cross-crate call | Pass the original status, held lease, credential source and recovery to cma_sandbox_domain::sandbox_credential_validation::sandbox_retirement_recovery. | sandbox::lifecycle_tests::sandbox_validation_returns_the_first_invalid_retained_stage
     fn validate_retirement_recovery(&self) -> Result<(), SandboxModelError> {
         use cma_sandbox_domain::sandbox_credential_validation::sandbox_retirement_recovery;
 
@@ -182,6 +184,7 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: open — Validate the original credential before the fence and installation digest. | Layer 2 credential observation | The credential check runs before cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work. The combined caller still needs qualification. | sandbox::lifecycle_tests::retained_credential_validation_uses_the_original_connection_and_provider_keys
     fn validate_credential_and_work(&self) -> Result<(), SandboxModelError> {
         use cma_sandbox_domain::sandbox_credential_validation::sandbox_credential_work;
 
@@ -198,6 +201,7 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: blocked — Check paused runtime and original retirement stamps. | cross-crate call | Pass the original status, runtime and stamps to cma_sandbox_domain::sandbox_validation::sandbox_tail and map its exact refusal. | sandbox::lifecycle_tests::sandbox_validation_returns_the_first_invalid_retained_stage
     fn validate_tail(&self) -> Result<(), SandboxModelError> {
         sandbox_tail(
             self.status,

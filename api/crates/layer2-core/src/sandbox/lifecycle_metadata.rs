@@ -140,7 +140,7 @@ impl Default for SandboxLifecycleMetadata {
 }
 
 impl SandboxLifecycleMetadata {
-    // formal: open — Resolve numbered custody and run the original lifecycle validators in first-refusal order.
+    // formal: open — Check numbered custody and return the first error across the retained lifecycle stages. | Concrete Layer 2 and provider records | The Domain lifecycle order rule preserves the original stage order. The concrete stage calls still require containing qualification. | sandbox::lifecycle_tests::sandbox_validation_returns_the_first_invalid_retained_stage
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let held = sandbox.in_flight_operation().map(ActiveOpLease::observe);
         let numbered = match numbered_lifecycle(sandbox.status, held.as_ref())
@@ -202,6 +202,7 @@ impl SandboxLifecycleMetadata {
         })
     }
 
+    // formal: open — Validate the retained update before its failed stamp and transition. | Optional Layer 2 update and transition | Call the original update validator before lifecycle_update_failure and the retained transition validator. | sandbox::runtime_update_settled_rollback_tests::failed_at_validation_matrix_enforces_terminal_failure_invariants
     fn validate_runtime_update(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         if let Some(update) = &self.runtime_update {
             update.validate()?;
@@ -217,6 +218,7 @@ impl SandboxLifecycleMetadata {
         Ok(())
     }
 
+    // formal: open — Validate the retained Home recovery before admitting its operation route. | Optional Layer 2 Home recovery | Bind the original recovery and lease to the Home validator and lifecycle_home_recovery in order. | sandbox::lifecycle_tests::pause_reserves_one_numbered_operation_and_retains_home_identity
     fn validate_retained_home_recovery(
         &self,
         sandbox: &Sandbox,
@@ -238,6 +240,7 @@ impl SandboxLifecycleMetadata {
         Ok(())
     }
 
+    // formal: open — Validate the original Home before observing its attachment and release. | Optional provider Home and attachment | Bind the actual Home to its validator and pass the original runtime and release evidence to lifecycle_retained_home. | sandbox::lifecycle_metadata::tests::undispatched_released_home_allowed_only_on_failed_without_runtime_or_storage
     fn validate_retained_home(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         if let Some(home) = &self.home {
             home.validate(&sandbox.id)?;
@@ -256,6 +259,7 @@ impl SandboxLifecycleMetadata {
         Ok(())
     }
 
+    // formal: open — Validate the original numbered lease before the Home attachment and recovery. | Provider attachment | Bind the original lease to numbered_lifecycle_lease and the decoded original Home to numbered_lifecycle_home. | sandbox::lifecycle_tests::pause_reserves_one_numbered_operation_and_retains_home_identity
     fn validate_numbered_operation(
         &self,
         sandbox: &Sandbox,
