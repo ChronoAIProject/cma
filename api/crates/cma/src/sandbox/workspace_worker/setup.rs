@@ -199,7 +199,7 @@ struct InitializationDispatch {
 }
 
 impl WorkspaceInitialization<'_> {
-    // formal: blocked — Observe the native Pod of the admitted Runtime before the first send.
+    // formal: blocked — Observe the native Pod of the admitted Runtime before the first send. | Runtime adapter and timer | A timed-out observation reaches the pin rule as absent. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
     async fn capture_runtime_pod(
         &self,
         target: &InitializationTarget,

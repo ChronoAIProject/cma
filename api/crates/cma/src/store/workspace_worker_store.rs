@@ -166,7 +166,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         .await
     }
 
-    // formal: blocked — Persist the predecessor Pod with the exact Workspace initialization pin.
+    // formal: blocked — Persist the predecessor Pod with the exact Workspace initialization pin. | MongoDB store port | Forward the original claim and optional provider capture to its transactional writer. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
     async fn pin_workspace_initialization_target(
         &self,
         claimed: &Workspace,

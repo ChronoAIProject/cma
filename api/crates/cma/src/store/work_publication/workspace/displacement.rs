@@ -99,7 +99,7 @@ struct CapturedPredecessorPod {
     pod: layer3_adapter::RetainedRuntimePod,
 }
 
-// formal: blocked — Read the Pod attached to the exact Workspace operation and Runtime pin.
+// formal: blocked — Read the Pod attached to the exact Workspace operation and Runtime pin. | BSON | Decode the literal capture and pass its actual operation and identity to workspace_capture_matches. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
 fn read_captured_pod(
     row: &Document,
     operation: &str,
@@ -133,7 +133,7 @@ pub(in crate::store) fn read_capture_for_effect(
     read_captured_pod(row, operation, target.runtime.borrow(parent.id.as_str()), parent)
 }
 
-// formal: blocked — Compare the exact saved pin against the observed Pod before writing the capture.
+// formal: blocked — Compare the exact saved pin against the observed Pod before writing the capture. | BSON | Decode the Runtime target and pass it with the provider observation to workspace_capture_matches. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::native_initialization_pins_the_pod_before_sending
 pub(in crate::store) fn workspace_pod_for_effect(
     parent: &Sandbox,
     target: &Document,
@@ -150,7 +150,7 @@ pub(in crate::store) fn workspace_pod_for_effect(
     ))
 }
 
-// formal: blocked — Supply the exact retained member from the parent, then the operation and Runtime from the pin and Pod.
+// formal: blocked — Supply the exact retained member from the parent, then the operation and Runtime from the pin and Pod. | Store aggregate | Project the persisted retained Home member and literal Pod fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 fn captured_pod_matches(
     parent: &Sandbox,
     operation: &str,
@@ -364,7 +364,7 @@ pub(in crate::store) async fn needs_runtime_loss_evidence(
     Ok(!workspace_pinned_stops(&stops))
 }
 
-// formal: blocked — Read every unresolved pin against the same retained Runtime and require one common captured Pod.
+// formal: blocked — Read every unresolved pin against the same retained Runtime and require one common captured Pod. | MongoDB cursor and BSON | The complete set reaches workspace_pinned_capture after checking every selected row. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
 pub(in crate::store) async fn runtime_loss_predecessor_pod(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -455,7 +455,7 @@ fn read_pinned_capture(
 }
 
 impl MongoSandboxStore {
-    // formal: blocked — Capture all matching Workspace pins in one read-only transaction before provider observation.
+    // formal: blocked — Capture all matching Workspace pins in one read-only transaction before provider observation. | MongoDB transaction | Forward the original parent and every selected pin before aborting the read-only transaction. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::runtime_loss_resume_retains_the_original_workspace_stop
     pub(crate) async fn observe_workspace_predecessor_pod(
         &self,
         parent: &Sandbox,
