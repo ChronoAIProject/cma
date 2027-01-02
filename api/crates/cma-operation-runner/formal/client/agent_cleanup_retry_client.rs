@@ -3,14 +3,16 @@ use cma_operation_runner::fenced_timeout::agent_cleanup_retry_rules::{
     CleanupRetryCustody, CleanupRetryRead,
 };
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind},
+    lease::{lease_facts, ActiveOpLease, MajorOpKind},
     status::AgentStatus,
 };
 use vstd::prelude::*;
 
 verus! {
 
-pub fn check_cleanup_retry_custody(lease: &ActiveOpLease) {
+pub fn check_cleanup_retry_custody(lease: &ActiveOpLease, foreign_id: String, foreign_owner: String)
+    requires foreign_id@ == "different"@, foreign_owner@ == "runner"@,
+{
     let admitted_fence = lease.observe().fence;
     let exact = cleanup_retry_custody(lease, Some(CleanupRetryRead {
         agent: 11u64, fence: admitted_fence, lease: Some(lease),
@@ -21,10 +23,11 @@ pub fn check_cleanup_retry_custody(lease: &ActiveOpLease) {
     }));
     proof { reveal_strlit("different"); reveal_strlit("runner"); }
     let foreign = ActiveOpLease::successor(
-        None, String::from("different"), MajorOpKind::DeleteAgent, String::from("runner"), 0,
+        None, foreign_id, MajorOpKind::DeleteAgent, foreign_owner, 0,
     );
     assert(foreign is Some);
     let Some(foreign) = foreign else { return; };
+    assert(lease_facts(&foreign).0 == "different"@);
     let different = cleanup_retry_custody(lease, Some(CleanupRetryRead {
         agent: 12u64, fence: admitted_fence, lease: Some(&foreign),
     }));
@@ -32,16 +35,21 @@ pub fn check_cleanup_retry_custody(lease: &ActiveOpLease) {
     let moved = cleanup_retry_custody(lease, Some(CleanupRetryRead {
         agent: 12u64, fence: later, lease: None,
     }));
-    assert((exact matches CleanupRetryCustody::CheckMetadata { agent, lease: current } && agent == 11 && *current == *lease) && missing is Superseded && no_lease is Superseded && (cma_sandbox_domain::lease::lease_facts(lease).0 != "different"@ ==> different is Superseded) && (later > admitted_fence ==> moved is StaleFence)); // checks cleanup_retry_custody_result with agent_cleanup_retry_client::check_cleanup_retry_custody in agent_cleanup_retry::higher_cleanup_fence_wins_before_missing_lease
+    assert((exact matches CleanupRetryCustody::CheckMetadata { agent, lease: current } && agent == 11 && *current == *lease) && missing is Superseded && no_lease is Superseded && (lease_facts(lease).0 != "different"@ ==> different is Superseded) && (later > admitted_fence ==> moved is StaleFence)); // checks cleanup_retry_custody_result with agent_cleanup_retry_client::check_cleanup_retry_custody in agent_cleanup_retry::higher_cleanup_fence_wins_before_missing_lease
 }
 
-pub fn check_cleanup_retry_metadata() {
+pub fn check_cleanup_retry_metadata(delete_id: String, delete_member: String, stop_id: String, stop_member: String)
+    requires delete_id@ == "delete"@, delete_member@ == "worker"@,
+        stop_id@ == "stop"@, stop_member@ == "worker"@,
+{
     proof { reveal_strlit("delete"); reveal_strlit("worker"); reveal_strlit("stop"); reveal_strlit("other"); }
     let admitted = ActiveOpLease::successor(
-        None, String::from("delete"), MajorOpKind::DeleteAgent, String::from("worker"), 0,
+        None, delete_id, MajorOpKind::DeleteAgent, delete_member, 0,
     );
     assert(admitted is Some);
     let Some(lease) = admitted else { return; };
+    let ghost deletion = lease_facts(&lease);
+    assert(deletion.1 is DeleteAgent && deletion.2 == 1 && deletion.4 == "worker"@ && deletion.5 == 5_000 && deletion.7 is Executing);
     let at_equal = cleanup_retry_metadata(
         CleanupAgentMetadata { status: AgentStatus::Deleting, revision: 6, sequence: 7, fence: 1, lease: Some(&lease) },
         CleanupAgentMetadata { status: AgentStatus::Deleting, revision: 8, sequence: 9, fence: 1, lease: Some(&lease) },
@@ -53,10 +61,12 @@ pub fn check_cleanup_retry_metadata() {
         "worker", Some(4_999_999_999),
     );
     let stopped = ActiveOpLease::successor(
-        None, String::from("stop"), MajorOpKind::StopAgent, String::from("worker"), 0,
+        None, stop_id, MajorOpKind::StopAgent, stop_member, 0,
     );
     assert(stopped is Some);
     let Some(stopped) = stopped else { return; };
+    let ghost stopping = lease_facts(&stopped);
+    assert(stopping.1 is StopAgent && stopping.2 == 1 && stopping.4 == "worker"@ && stopping.5 == 5_000 && stopping.7 is Executing);
     let stop_retry = cleanup_retry_metadata(
         CleanupAgentMetadata { status: AgentStatus::Stopping, revision: 6, sequence: 7, fence: 1, lease: Some(&stopped) },
         CleanupAgentMetadata { status: AgentStatus::Stopping, revision: 8, sequence: 9, fence: 1, lease: Some(&stopped) },
