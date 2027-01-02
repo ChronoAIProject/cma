@@ -126,12 +126,33 @@ impl ViewSelection {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefreshState {
     Idle,
     Pending,
     Deferred,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "RefreshState", rename = "RefreshState", rename_all = "snake_case")]
+enum RefreshStateWire {
+    Idle,
+    Pending,
+    Deferred,
+}
+
+impl Serialize for RefreshState {
+    // formal: no decision — Encode the retained refresh state tag through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        RefreshStateWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RefreshState {
+    // formal: no decision — Decode the retained refresh state tag through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        RefreshStateWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
