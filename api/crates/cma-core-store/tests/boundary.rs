@@ -1661,3 +1661,6 @@ mod workspace_repository_failure_rules;
 
 #[path = "boundary/tool_open_helpers.rs"]
 mod tool_open_helpers;
+
+#[path = "boundary/restart_observation_rules.rs"]
+mod restart_observation_rules;

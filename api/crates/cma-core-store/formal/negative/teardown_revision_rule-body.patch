@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_observation_rules.rs
++++ b/src/operation_rules/restart_observation_rules.rs
+@@ -24,3 +24,3 @@
+     let stored = stored as u64;
+-    expected.checked_add(1) == Some(stored) && stored <= current
++    expected.checked_add(1) == Some(stored)
+ }

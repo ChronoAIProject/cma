@@ -6,6 +6,7 @@ pub mod control_receipts_rules;
 pub mod control_retry_rules;
 pub mod delete_settlement_rules;
 pub mod displaced_lease_rules;
+pub mod restart_observation_rules;
 pub mod restart_pin_rules;
 pub mod restart_predecessor_rules;
 pub mod restart_ready_rules;

@@ -9487,3 +9487,12 @@ items = [
     "stored_value::rules::readable",
     "stored_value::rules::stored_value",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep Restart transaction-start failures and teardown revisions distinct."
+items = [
+    "operation_rules::restart_observation_rules",
+    "operation_rules::restart_observation_rules::retry_start",
+    "operation_rules::restart_observation_rules::teardown_revision",
+]
