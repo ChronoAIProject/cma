@@ -1,6 +1,10 @@
 //! A paused provider object remains durable authority until resumed or deleted.
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_execution_support::{invalid_execution, valid_runtime_binding};
+use super::runtime_history_rules::{
+    suspended_runtime_choice, suspended_runtime_generation, suspended_runtime_home,
+    suspended_runtime_status,
+};
 use super::{RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus};
 
 impl Sandbox {
@@ -39,28 +43,28 @@ impl Sandbox {
         Ok(())
     }
 
+    // formal: open — Qualify the original suspended binding, generation, Home and Sandbox status in order. | Runtime binding and retained Home | runtime_history_rules::{suspended_runtime_choice,suspended_runtime_generation,suspended_runtime_home,suspended_runtime_status} check the exact saved values. | sandbox::suspended_runtime::tests::suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publication
     pub(super) fn validate_suspended_runtime(&self) -> Result<(), SandboxModelError> {
-        let Some(binding) = self.lifecycle.suspended_runtime.as_deref() else {
+        let binding = suspended_runtime_choice(
+            self.lifecycle.suspended_runtime.as_deref(),
+            self.runtime.is_some(),
+        )
+        .map_err(|()| invalid_execution())?;
+        let Some(binding) = binding else {
             return Ok(());
         };
-        if self.runtime.is_some()
-            || !valid_runtime_binding(binding, &binding.bound_at)
-            || binding.provision_generation.is_none_or(|generation| {
-                generation == 0 || generation > self.lifecycle.runtime_generation_high_water
-            })
-            || self
-                .lifecycle
-                .home
-                .as_ref()
-                .is_none_or(|home| home.released || home.attachment().is_none())
-            || !matches!(
-                self.status,
-                SandboxStatus::Paused
-                    | SandboxStatus::Reviving
-                    | SandboxStatus::Rotating
-                    | SandboxStatus::Failed
-                    | SandboxStatus::Retiring
+        if !valid_runtime_binding(binding, &binding.bound_at)
+            || !suspended_runtime_generation(
+                binding.provision_generation,
+                self.lifecycle.runtime_generation_high_water,
             )
+            || !suspended_runtime_home(
+                self.lifecycle
+                    .home
+                    .as_ref()
+                    .map(|home| (home.released, !home.released && home.attachment().is_some())),
+            )
+            || !suspended_runtime_status(self.status)
         {
             return Err(invalid_execution());
         }

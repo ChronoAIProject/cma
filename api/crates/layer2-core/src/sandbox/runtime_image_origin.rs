@@ -1,11 +1,17 @@
 //! The authority that selected the immutable image used at creation.
 use serde::{Deserialize, Serialize};
 
+use super::runtime_history_rules::{
+    explicitly_managed_image, recorded_trigger_machine_image, validate_recorded_image_origin,
+    ImageOriginRefusal, RecordedImageOrigin,
+};
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
 use crate::released_runtime::ReleasedLane;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum SandboxRuntimeImageOrigin {
     ManagedDesktop,
     ManagedMachine,
@@ -13,20 +19,9 @@ pub enum SandboxRuntimeImageOrigin {
 }
 
 impl Sandbox {
+    // formal: open — Expose the original trigger image only under its recorded authority. | Sandbox image metadata | runtime_history_rules::recorded_trigger_machine_image consumes the untouched origin and image fields. | sandbox::runtime_image_origin::tests::stored_image_origin_preserves_trigger_precedence
     pub fn trigger_machine_image(&self) -> Option<&str> {
-        if matches!(self.origin, SandboxOrigin::Trigger { .. })
-            && self.lifecycle.runtime_image_origin
-                == Some(SandboxRuntimeImageOrigin::ManagedMachine)
-            && self.profile.content.runtime_image.is_none()
-            && self.lifecycle.custom_runtime.is_none()
-        {
-            self.lifecycle
-                .trigger_machine_image
-                .as_deref()
-                .filter(|image| !image.is_empty())
-        } else {
-            None
-        }
+        recorded_trigger_machine_image(self.recorded_image_origin())
     }
 
     pub fn has_managed_runtime_image(&self) -> bool {
@@ -43,13 +38,7 @@ impl Sandbox {
     }
 
     pub fn has_managed_desktop_image(&self) -> bool {
-        matches!(
-            self.lifecycle.runtime_image_origin,
-            Some(
-                SandboxRuntimeImageOrigin::ManagedDesktop
-                    | SandboxRuntimeImageOrigin::ManagedMachine
-            )
-        )
+        explicitly_managed_image(self.lifecycle.runtime_image_origin)
     }
 
     /// A retained version can be displayed even when it cannot establish the
@@ -63,27 +52,63 @@ impl Sandbox {
                 }))
     }
 
+    // formal: open — Qualify the trigger pin ahead of the ordinary explicit origin. | Sandbox image metadata | runtime_history_rules::validate_recorded_image_origin selects the exact original refusal. | sandbox::runtime_image_origin::tests::stored_image_origin_preserves_trigger_precedence
     pub(super) fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
-        if self.lifecycle.trigger_machine_image.is_some() {
-            return self
-                .trigger_machine_image()
-                .map(|_| ())
-                .ok_or_else(|| SandboxModelError::invalid_value("sandbox.trigger_machine_image"));
+        validate_recorded_image_origin(self.recorded_image_origin()).map_err(
+            |reason| match reason {
+                ImageOriginRefusal::TriggerMachineImage => {
+                    SandboxModelError::invalid_value("sandbox.trigger_machine_image")
+                }
+                ImageOriginRefusal::RuntimeImageOrigin => {
+                    SandboxModelError::invalid_value("sandbox.runtime_image_origin")
+                }
+            },
+        )
+    }
+
+    // formal: open — Project the original origin discriminant and borrow the saved image coordinates. | Sandbox origin and profile | The two tags come from the same stored origin. | sandbox::runtime_image_origin::tests::stored_image_origin_preserves_trigger_precedence
+    fn recorded_image_origin(&self) -> RecordedImageOrigin<'_> {
+        RecordedImageOrigin {
+            trigger: matches!(self.origin, SandboxOrigin::Trigger { .. }),
+            lifecycle: matches!(self.origin, SandboxOrigin::Lifecycle { .. }),
+            explicit: self.lifecycle.runtime_image_origin,
+            profile_image: self.profile.content.runtime_image.as_deref(),
+            machine_image: self.lifecycle.trigger_machine_image.as_deref(),
+            has_custom_runtime: self.lifecycle.custom_runtime.is_some(),
         }
-        if self.lifecycle.runtime_image_origin.is_some()
-            && (!matches!(self.origin, SandboxOrigin::Lifecycle { .. })
-                || self
-                    .profile
-                    .content
-                    .runtime_image
-                    .as_deref()
-                    .is_none_or(str::is_empty)
-                || (self.has_managed_desktop_image() && self.lifecycle.custom_runtime.is_some()))
-        {
-            return Err(SandboxModelError::invalid_value(
-                "sandbox.runtime_image_origin",
-            ));
-        }
-        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_image_origin_preserves_trigger_precedence() {
+        let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
+        let invalid_trigger = SandboxModelError::invalid_value("sandbox.trigger_machine_image");
+        let invalid_origin = SandboxModelError::invalid_value("sandbox.runtime_image_origin");
+        sandbox.lifecycle.runtime_image_origin = Some(SandboxRuntimeImageOrigin::ManagedMachine);
+        sandbox.lifecycle.trigger_machine_image = Some("fixture-pin".into());
+        assert_eq!(
+            sandbox.validate_runtime_image_origin(),
+            Err(invalid_trigger.clone())
+        );
+        sandbox.origin = SandboxOrigin::Trigger {
+            launch_id: "fixture-launch".into(),
+        };
+        assert_eq!(sandbox.validate_runtime_image_origin(), Ok(()));
+        assert_eq!(sandbox.trigger_machine_image(), Some("fixture-pin"));
+        sandbox.profile.content.runtime_image = Some("other-pin".into());
+        assert_eq!(
+            sandbox.validate_runtime_image_origin(),
+            Err(invalid_trigger)
+        );
+        sandbox.lifecycle.trigger_machine_image = None;
+        assert_eq!(sandbox.validate_runtime_image_origin(), Err(invalid_origin));
+        sandbox.origin = SandboxOrigin::Lifecycle {
+            operation_id: "fixture-creation".into(),
+        };
+        assert_eq!(sandbox.validate_runtime_image_origin(), Ok(()));
     }
 }

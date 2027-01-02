@@ -32,4 +32,112 @@ pub open spec fn failed_revive_deadline_rule(
         && deadline_ms as int == seconds as int * 1_000 + budget_ms as int)
 }
 
+pub open spec fn explicitly_managed_image_rule(
+    origin: Option<SandboxRuntimeImageOrigin>, managed: bool,
+) -> bool {
+    managed == (origin matches Some(kind) && (kind is ManagedDesktop || kind is ManagedMachine))
+}
+
+pub open spec fn trigger_machine_image_usable(origin: RecordedImageOrigin<'_>) -> bool {
+    &&& origin.trigger
+    &&& origin.explicit matches Some(SandboxRuntimeImageOrigin::ManagedMachine)
+    &&& origin.profile_image is None
+    &&& !origin.has_custom_runtime
+    &&& origin.machine_image matches Some(pin) && pin@.len() > 0
+}
+
+pub open spec fn recorded_trigger_machine_image_rule(
+    origin: RecordedImageOrigin<'_>, image: Option<&str>,
+) -> bool {
+    if trigger_machine_image_usable(origin) {
+        image == origin.machine_image
+    } else {
+        image is None
+    }
+}
+
+pub open spec fn recorded_image_origin_rule(
+    origin: RecordedImageOrigin<'_>, result: Result<(), ImageOriginRefusal>,
+) -> bool {
+    let ordinary_ok = origin.explicit is None
+        || (origin.lifecycle && (origin.profile_image matches Some(pin) && pin@.len() > 0)
+            && (!origin.has_custom_runtime || !explicitly_managed_image_rule(origin.explicit, true)));
+    match result {
+        Ok(_) => if origin.machine_image is Some { trigger_machine_image_usable(origin) } else { ordinary_ok },
+        Err(ImageOriginRefusal::TriggerMachineImage) =>
+            origin.machine_image is Some && !trigger_machine_image_usable(origin),
+        Err(ImageOriginRefusal::RuntimeImageOrigin) => origin.machine_image is None && !ordinary_ok,
+    }
+}
+
+pub open spec fn runtime_update_header_rule<'a>(
+    checked: Option<u64>, version: &'a str, observed: Option<&'a str>,
+) -> bool {
+    match observed {
+        Some(value) => checked is Some && value@ == version@,
+        None => checked is None,
+    }
+}
+
+pub open spec fn runtime_update_version_rule(version: &str, valid: bool) -> bool {
+    valid == (cma_types::resource_access::has_non_whitespace(version@)
+        && version.spec_bytes().len() <= 512
+        && !cma_sandbox_domain::home_recovery::has_control_character(version@))
+}
+
+pub open spec fn optional_update_time_rule(parsed: Option<Option<u64>>, valid: bool) -> bool {
+    valid == (parsed is None || (parsed matches Some(value) && value is Some))
+}
+
+pub open spec fn runtime_update_end_rule(
+    started: bool, completed: bool, failed: bool, has_failure: bool, valid: bool,
+) -> bool {
+    valid == ((completed ==> started && !has_failure && !failed)
+        && (failed ==> started && has_failure && !completed))
+}
+
+pub open spec fn suspended_runtime_generation_rule(generation: Option<u64>, high_water: u64, valid: bool) -> bool {
+    valid == (generation matches Some(value) && 0 < value <= high_water)
+}
+
+pub open spec fn suspended_runtime_status_rule(status: SandboxStatus, valid: bool) -> bool {
+    valid == (status is Paused || status is Reviving || status is Rotating || status is Failed || status is Retiring)
+}
+
+pub open spec fn suspended_runtime_choice_rule<T>(
+    suspended: Option<T>, has_runtime: bool, result: Result<Option<T>, ()>,
+) -> bool {
+    match result {
+        Err(_) => suspended is Some && has_runtime,
+        Ok(selected) => selected == suspended && (suspended is Some ==> !has_runtime),
+    }
+}
+
+pub open spec fn suspended_runtime_home_rule(home: Option<(bool, bool)>, valid: bool) -> bool {
+    valid == (home matches Some((released, attached)) && !released && attached)
+}
+
+pub open spec fn runtime_update_settled_rule(observed: Option<(bool, bool)>, settled: bool) -> bool {
+    settled == (observed is None || (observed matches Some((terminal, legacy)) && (terminal || legacy)))
+}
+
+#[verifier::prophetic]
+pub open spec fn open_runtime_update_has_one_answer<T, F: FnOnce() -> Option<T>>(read: F) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: Option<T>| #[trigger] read.ensures((), answer)
+    &&& forall |first: Option<T>, other: Option<T>|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), other) ==> first == other
+}
+
+#[verifier::prophetic]
+pub open spec fn open_runtime_update_rule<T, F: FnOnce() -> Option<T>>(
+    settled: bool, read: F, request: Option<T>,
+) -> bool {
+    if settled {
+        request is None
+    } else {
+        read.ensures((), request)
+    }
+}
+
 }

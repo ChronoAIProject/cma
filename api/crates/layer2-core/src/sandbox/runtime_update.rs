@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::runtime_history_rules::{
-    legacy_settled_update, runtime_update_terminal, LegacySettledUpdate,
+    legacy_settled_update, open_runtime_update, optional_update_time_valid,
+    runtime_update_end_valid, runtime_update_header, runtime_update_settled,
+    runtime_update_terminal, runtime_update_version_valid, LegacySettledUpdate,
 };
 use super::{
     Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus, TypedFailure,
@@ -46,31 +48,32 @@ impl SandboxRuntimeUpdateRequest {
 }
 
 impl SandboxRuntimeUpdateState {
+    // formal: open — Validate the saved observation before any request, then check its time and terminal shape. | RFC3339 parser and stored request | runtime_history_rules::{runtime_update_header,optional_update_time_valid,runtime_update_end_valid} keep the original refusal and parse order. | sandbox::runtime_update_settled_rollback_tests::failed_at_validation_matrix_enforces_terminal_failure_invariants
     pub(super) fn validate(&self) -> Result<(), SandboxModelError> {
-        if seconds_from_rfc3339(&self.checked_at).is_none()
-            || !valid_version(&self.observed_version)
-        {
+        let observed = runtime_update_header(
+            seconds_from_rfc3339(&self.checked_at),
+            &self.observed_version,
+        )
+        .ok_or_else(invalid)?;
+        if !valid_version(observed) {
             return Err(invalid());
         }
         if let Some(request) = &self.request {
             if !valid_version(&request.target_version)
                 || seconds_from_rfc3339(&request.requested_at).is_none()
                 || [
-                    &request.started_at,
-                    &request.completed_at,
-                    &request.failed_at,
+                    request.started_at.as_deref(),
+                    request.completed_at.as_deref(),
+                    request.failed_at.as_deref(),
                 ]
                 .into_iter()
-                .flatten()
-                .any(|at| seconds_from_rfc3339(at).is_none())
-                || (request.completed_at.is_some()
-                    && (request.started_at.is_none()
-                        || request.failure.is_some()
-                        || request.failed_at.is_some()))
-                || (request.failed_at.is_some()
-                    && (request.started_at.is_none()
-                        || request.failure.is_none()
-                        || request.completed_at.is_some()))
+                .any(|at| !optional_update_time_valid(at.map(seconds_from_rfc3339)))
+                || !runtime_update_end_valid(
+                    request.started_at.is_some(),
+                    request.completed_at.is_some(),
+                    request.failed_at.is_some(),
+                    request.failure.is_some(),
+                )
             {
                 return Err(invalid());
             }
@@ -142,24 +145,26 @@ impl Sandbox {
 
     // formal: open — Respect the terminal result or the original legacy rollback marker. | Sandbox history | runtime_history_rules::legacy_settled_update consumes the original status, operation and request state. | sandbox::runtime_update_settled_rollback_tests::unverified_legacy_row_stays_blocked_and_verified_marker_fails_closed
     pub fn runtime_update_request_is_settled(&self) -> bool {
-        let Some(request) = self.runtime_update_request() else {
-            return true;
-        };
-        request.is_terminal()
-            || legacy_settled_update(LegacySettledUpdate {
-                rollback_settled: self.lifecycle.settled_rollback_update,
-                status: self.status,
-                has_operation: self.in_flight_operation().is_some(),
-                started: request.started_at.is_some(),
-                has_failure: request.failure.is_some(),
-                has_retained_transition: request.retained_transition.is_some(),
-            })
+        runtime_update_settled(self.runtime_update_request().map(|request| {
+            let terminal = request.is_terminal();
+            let legacy = !terminal
+                && legacy_settled_update(LegacySettledUpdate {
+                    rollback_settled: self.lifecycle.settled_rollback_update,
+                    status: self.status,
+                    has_operation: self.in_flight_operation().is_some(),
+                    started: request.started_at.is_some(),
+                    has_failure: request.failure.is_some(),
+                    has_retained_transition: request.retained_transition.is_some(),
+                });
+            (terminal, legacy)
+        }))
     }
 
+    // formal: open — Return the originally recorded update only while it is unsettled. | Stored update request | runtime_history_rules::open_runtime_update preserves the actual retained reference. | sandbox::runtime_update_settled_rollback_tests::unverified_legacy_row_stays_blocked_and_verified_marker_fails_closed
     pub fn open_runtime_update_request(&self) -> Option<&SandboxRuntimeUpdateRequest> {
-        (!self.runtime_update_request_is_settled())
-            .then(|| self.runtime_update_request())
-            .flatten()
+        open_runtime_update(self.runtime_update_request_is_settled(), || {
+            self.runtime_update_request()
+        })
     }
 
     pub fn fail_followup_runtime_update(&mut self, failure: TypedFailure, at: String) {
@@ -376,7 +381,7 @@ fn runtime_update_agents_are_idle_with(
 }
 
 pub(super) fn valid_version(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+    runtime_update_version_valid(value)
 }
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.runtime_update")

@@ -50,4 +50,93 @@ fn the_deadline_matches_only_the_original_checked_clock() {
     assert(exact && !later && !missing && !overflow); // checks failed_revive_deadline_rule with runtime_history_client::the_deadline_matches_only_the_original_checked_clock in runtime_history::failed_allocation_deadline_keeps_exact_signed_milliseconds
 }
 
+fn recorded_origins_distinguish_trigger_refusal_and_lifecycle(origin: RecordedImageOrigin<'_>) {
+    use layer2_core::sandbox::SandboxRuntimeImageOrigin;
+    let managed = explicitly_managed_image(origin.explicit);
+    let ghost expected = origin.explicit matches Some(kind) && (kind is ManagedDesktop || kind is ManagedMachine);
+    assert(managed == expected); // checks explicitly_managed_image_rule with runtime_history_client::recorded_origins_distinguish_trigger_refusal_and_lifecycle in runtime_history::recorded_image_origin_preserves_explicit_authority_and_first_refusal
+
+    let image = recorded_trigger_machine_image(origin);
+    let ghost usable = origin.trigger
+        && (origin.explicit matches Some(SandboxRuntimeImageOrigin::ManagedMachine))
+        && origin.profile_image is None && !origin.has_custom_runtime
+        && (origin.machine_image matches Some(pin) && pin@.len() > 0);
+    assert((usable ==> image == origin.machine_image) && (!usable ==> image is None)); // checks recorded_trigger_machine_image_rule with runtime_history_client::recorded_origins_distinguish_trigger_refusal_and_lifecycle in runtime_history::recorded_image_origin_preserves_explicit_authority_and_first_refusal
+
+    let result = validate_recorded_image_origin(origin);
+    let ghost ordinary_ok = origin.explicit is None
+        || (origin.lifecycle && (origin.profile_image matches Some(pin) && pin@.len() > 0)
+            && (!origin.has_custom_runtime || !expected));
+    let ghost exact = if origin.machine_image is Some {
+        if usable { result is Ok } else { result matches Err(ImageOriginRefusal::TriggerMachineImage) }
+    } else if ordinary_ok {
+        result is Ok
+    } else {
+        result matches Err(ImageOriginRefusal::RuntimeImageOrigin)
+    };
+    assert(exact); // checks recorded_image_origin_rule with runtime_history_client::recorded_origins_distinguish_trigger_refusal_and_lifecycle in runtime_history::recorded_image_origin_preserves_explicit_authority_and_first_refusal
+}
+
+fn saved_update_time_and_version_are_exact(version: &str) {
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let known = runtime_update_header(Some(0), version);
+    let missing = runtime_update_header(None, version);
+    assert((known matches Some(text) && text@ == version@) && missing is None); // checks runtime_update_header_rule with runtime_history_client::saved_update_time_and_version_are_exact in runtime_history::update_history_preserves_clock_version_and_terminal_shape
+
+    let valid = runtime_update_version_valid(version);
+    let ghost expected = cma_types::resource_access::has_non_whitespace(version@)
+        && version.spec_bytes().len() <= 512
+        && !cma_sandbox_domain::home_recovery::has_control_character(version@);
+    assert(valid == expected); // checks runtime_update_version_rule with runtime_history_client::saved_update_time_and_version_are_exact in runtime_history::update_history_preserves_clock_version_and_terminal_shape
+
+    let absent = optional_update_time_valid(None);
+    let accepted = optional_update_time_valid(Some(Some(0)));
+    let malformed = optional_update_time_valid(Some(None));
+    assert(absent && accepted && !malformed); // checks optional_update_time_rule with runtime_history_client::saved_update_time_and_version_are_exact in runtime_history::update_history_preserves_clock_version_and_terminal_shape
+}
+
+fn terminal_update_shape_requires_the_original_payload(started: bool, completed: bool, failed: bool, payload: bool) {
+    let valid = runtime_update_end_valid(started, completed, failed, payload);
+    let ghost expected = (!completed && !failed)
+        || (started && completed && !failed && !payload)
+        || (started && failed && !completed && payload);
+    assert(valid == expected); // checks runtime_update_end_rule with runtime_history_client::terminal_update_shape_requires_the_original_payload in runtime_history::update_history_preserves_clock_version_and_terminal_shape
+}
+
+fn suspended_authority_uses_the_exact_binding_and_home(
+    status: SandboxStatus, generation: Option<u64>, high_water: u64, binding: u64,
+) {
+    let bounded = suspended_runtime_generation(generation, high_water);
+    assert(bounded == (generation matches Some(saved) && 1 <= saved <= high_water)); // checks suspended_runtime_generation_rule with runtime_history_client::suspended_authority_uses_the_exact_binding_and_home in runtime_history::suspended_runtime_preserves_exact_generation_home_and_status
+    let usable = suspended_runtime_status(status);
+    assert(usable == (status is Paused || status is Reviving || status is Rotating || status is Failed || status is Retiring)); // checks suspended_runtime_status_rule with runtime_history_client::suspended_authority_uses_the_exact_binding_and_home in runtime_history::suspended_runtime_preserves_exact_generation_home_and_status
+    let original = suspended_runtime_choice(Some(binding), false);
+    let conflict = suspended_runtime_choice(Some(binding), true);
+    let absent = suspended_runtime_choice(None::<u64>, true);
+    assert((original matches Ok(Some(value)) && value == binding) && conflict is Err && absent matches Ok(None)); // checks suspended_runtime_choice_rule with runtime_history_client::suspended_authority_uses_the_exact_binding_and_home in runtime_history::suspended_runtime_preserves_exact_generation_home_and_status
+    let exact = suspended_runtime_home(Some((false, true)));
+    let released = suspended_runtime_home(Some((true, true)));
+    let unbound = suspended_runtime_home(Some((false, false)));
+    let missing = suspended_runtime_home(None);
+    assert(exact && !released && !unbound && !missing); // checks suspended_runtime_home_rule with runtime_history_client::suspended_authority_uses_the_exact_binding_and_home in runtime_history::suspended_runtime_preserves_exact_generation_home_and_status
+}
+
+fn an_open_update_retains_the_original_request() {
+    let absent = runtime_update_settled(None);
+    let terminal = runtime_update_settled(Some((true, false)));
+    let legacy = runtime_update_settled(Some((false, true)));
+    let open = runtime_update_settled(Some((false, false)));
+    assert(absent && terminal && legacy && !open); // checks runtime_update_settled_rule with runtime_history_client::an_open_update_retains_the_original_request in runtime_history::only_an_unsettled_request_is_read_as_open
+    let read = #[verus_spec(result: Option<u8> => ensures result == Some(47))]
+        || Some(47u8);
+    proof {
+        assert(open_runtime_update_has_one_answer(read)) by {
+            assert(read.ensures((), Some(47u8)));
+        }
+    }
+    let pending = open_runtime_update(open, read);
+    let closed = open_runtime_update(terminal, || Some(59u8));
+    assert(pending == Some(47u8) && closed is None); // checks open_runtime_update_rule with runtime_history_client::an_open_update_retains_the_original_request in runtime_history::only_an_unsettled_request_is_read_as_open
+}
+
 }

@@ -1,0 +1,5 @@
+--- a/src/sandbox/runtime_history_rules.rs
++++ b/src/sandbox/runtime_history_rules.rs
+@@ -237,1 +237,1 @@
+-        Some((terminal, legacy)) => terminal || legacy,
++        Some((terminal, legacy)) => terminal && legacy,
