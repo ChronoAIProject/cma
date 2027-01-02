@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -140,3 +140,3 @@
+     let delimiter = b"@sha256:"@;
+-    valid <==> 0 < repository <= 512
++    valid ==> 0 < repository <= 512
+         && (forall |i: int| 0 <= i < repository ==> snapshot_repository_byte(#[trigger] image[i]))

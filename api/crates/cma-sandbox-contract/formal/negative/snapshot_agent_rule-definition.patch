@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn snapshot_agent_rule(agent: Seq<u8>, valid: bool) -> bool {
+-    valid <==> 0 < agent.len() <= 64 && agent[0] != b'.'
++    valid ==> 0 < agent.len() <= 64 && agent[0] != b'.'
+         && forall |i: int| 0 <= i < agent.len() ==> snapshot_agent_byte(#[trigger] agent[i])

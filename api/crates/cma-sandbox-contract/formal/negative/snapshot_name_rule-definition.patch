@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -83,3 +83,3 @@
+     let width = snapshot_digest_width(kind);
+-    valid <==> hash.len() == 64 && observed.len() == prefix.len() + width + suffix.len()
++    valid ==> hash.len() == 64 && observed.len() == prefix.len() + width + suffix.len()
+         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] observed[i] == prefix[i])

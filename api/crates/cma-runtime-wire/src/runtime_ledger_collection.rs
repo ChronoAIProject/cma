@@ -625,7 +625,7 @@ mod decisions {
     }
 }
 
-pub(crate) use decisions::byte_order;
+pub use decisions::byte_order;
 use decisions::*;
 
 mod collection_encoding {

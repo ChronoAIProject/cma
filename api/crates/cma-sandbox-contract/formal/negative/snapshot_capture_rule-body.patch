@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_authority.rs
++++ b/src/home_snapshot_authority.rs
+@@ -17,3 +17,3 @@
+ pub fn snapshot_capture(epoch: u64, capture: &str, class: &str) -> bool {
+-    epoch != 0
++    epoch == 0
+         && capture.len() <= 253 && identifier(capture)

@@ -1,5 +1,6 @@
 //! Storage snapshots name one immutable view of an exact persistent home.
 
+use cma_sandbox_contract::home_snapshot_authority::{snapshot_capture, snapshot_receipt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -16,9 +17,10 @@ pub struct HomeSnapshotRequest {
 }
 
 impl HomeSnapshotRequest {
+    // formal: no decision — Validate the retained home first, then the exact capture authority through cma_sandbox_contract::home_snapshot_authority::snapshot_capture.
     pub fn validate(&self) -> Result<()> {
         self.home.receipt.validate_for(&self.home.request)?;
-        if self.epoch == 0 || !identifier(&self.capture_id) || !identifier(&self.snapshot_class) {
+        if !snapshot_capture(self.epoch, &self.capture_id, &self.snapshot_class) {
             return Err(invalid());
         }
         Ok(())
@@ -55,13 +57,15 @@ pub struct HomeSnapshotReceipt {
 }
 
 impl HomeSnapshotReceipt {
+    // formal: no decision — Validate the original capture before binding the exact receipt through cma_sandbox_contract::home_snapshot_authority::snapshot_receipt.
     pub fn validate_for(&self, request: &HomeSnapshotRequest) -> Result<()> {
         request.validate()?;
-        if self.capture_id != request.capture_id
-            || self.request_sha256 != request.computed_sha256()
-            || !identifier(&self.snapshot_reference)
-            || !identifier(&self.snapshot_generation)
-        {
+        if !snapshot_receipt(
+            (&self.capture_id, &self.request_sha256),
+            (&request.capture_id, &request.computed_sha256()),
+            &self.snapshot_reference,
+            &self.snapshot_generation,
+        ) {
             return Err(invalid());
         }
         Ok(())
@@ -102,13 +106,6 @@ pub trait HomeSnapshotStore: Send + Sync {
         request: &HomeSnapshotRequest,
         receipt: Option<&HomeSnapshotReceipt>,
     ) -> Result<()>;
-}
-
-fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 253
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }
 
 fn invalid() -> AdapterError {

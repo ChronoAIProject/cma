@@ -1,5 +1,6 @@
 //! A distinct disk restored from the exact snapshot admitted for offline export.
 
+use cma_sandbox_contract::home_snapshot_authority::{snapshot_destination, SnapshotDestination};
 use serde::{Deserialize, Serialize};
 
 use crate::{AdapterError, HomeSnapshotExportRequest, Result};
@@ -13,15 +14,18 @@ pub struct HomeSnapshotViewReceipt {
 }
 
 impl HomeSnapshotViewReceipt {
+    // formal: no decision — Keep the exact digest, derived view name and original live Home through cma_sandbox_contract::home_snapshot_authority::snapshot_destination.
     pub fn validate_for(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.volume_reference != format!("cma-view-{}", &self.request_sha256[..52])
-            || self.volume_reference == request.snapshot.home.receipt.storage_reference
-            || self.volume_generation.is_empty()
-            || self.volume_generation.len() > 253
-            || self.volume_generation.trim() != self.volume_generation
-            || self.volume_generation.chars().any(char::is_control)
-        {
+        let computed = request.computed_sha256()?;
+        if !snapshot_destination(
+            SnapshotDestination::SnapshotView {
+                source_volume: &request.snapshot.home.receipt.storage_reference,
+            },
+            &self.request_sha256,
+            &computed,
+            &self.volume_reference,
+            &self.volume_generation,
+        ) {
             return Err(AdapterError::Rejected(
                 "snapshot export view does not match its source authority".into(),
             ));

@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_authority_spec.rs
++++ b/src/home_snapshot_authority_spec.rs
+@@ -11,2 +11,2 @@
+ pub open spec fn snapshot_capture_rule(epoch: u64, capture: &str, class: &str, valid: bool) -> bool {
+-    valid <==> epoch > 0 && snapshot_coordinate(capture) && snapshot_coordinate(class)
++    valid ==> epoch > 0 && snapshot_coordinate(capture) && snapshot_coordinate(class)
