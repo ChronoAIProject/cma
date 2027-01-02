@@ -46,7 +46,7 @@ pub open spec fn agent_delete_undispatched_rule(
             ==> #[trigger] snapshot.arrays@[i] == Some(0usize));
     eligible == (
         (snapshot.agent_origin matches Some(agent)
-            && snapshot.sandbox_origin matches Some(parent) && agent@ == parent@)
+            && (snapshot.sandbox_origin matches Some(parent) && agent@ == parent@))
         && (snapshot.sandbox_status is Provisioning || snapshot.sandbox_status is Active)
         && profile
         && (snapshot.worktree_status is Creating || snapshot.worktree_status is Failed)
@@ -122,8 +122,8 @@ pub open spec fn agent_delete_local_commit_rule<T, C, E>(
         },
         DeleteClaimCommit::Readback { exact, error } =>
             exact && action is NoClaim
-            || (!exact && action matches DeleteClaimCommitAction::Unavailable(carried)
-                && carried == error),
+            || (!exact && (action matches DeleteClaimCommitAction::Unavailable(carried)
+                && carried == error)),
         DeleteClaimCommit::Failed(error) =>
             action matches DeleteClaimCommitAction::Unavailable(carried) && carried == error,
     }

@@ -28,7 +28,7 @@ pub fn claim_park_does_not_reuse_a_previous_proof() {
     let retained = delete_claim_park::<u64>(DeleteClaimPark::Proceed, 4, 4);
     let crossed = delete_claim_park::<u64>(DeleteClaimPark::Proceed, 4, 5);
     let retry = delete_claim_park(DeleteClaimPark::Retry(31u64), 4, 5);
-    assert(hold is Hold && retained is KeepProof && crossed is ClearProof && retry matches DeleteClaimParkWrite::WriteRetry(value) && value == 31); // checks agent_delete_claim_park_rule with delete_settlement_rules_client::claim_park_does_not_reuse_a_previous_proof in delete_settlement_rules::claim_park_does_not_reuse_a_previous_proof
+    assert(hold is Hold && retained is KeepProof && crossed is ClearProof && (retry matches DeleteClaimParkWrite::WriteRetry(value) && value == 31)); // checks agent_delete_claim_park_rule with delete_settlement_rules_client::claim_park_does_not_reuse_a_previous_proof in delete_settlement_rules::claim_park_does_not_reuse_a_previous_proof
 }
 
 pub fn undispatched_delete_requires_the_exact_empty_profile_reservation() {
