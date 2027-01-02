@@ -3,9 +3,9 @@
 use super::initial_agent::{insert_admitted, task_input, worktree_of};
 use super::*;
 use crate::store::agent_lifecycle_operations::LifecycleBehavior;
+use crate::store::agents::insert_startup_lease;
 use crate::store::{CreateResult, MongoAgentLifecycleStore};
 use layer2_core::profiles::WorkspaceProfileRef;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     RepositoryPreparationRuntime, SandboxTransaction, SandboxTransactionStore, WorktreeStore,
 };
@@ -110,15 +110,6 @@ async fn check_repository_failure(row: Document, expected: SandboxStatus) {
     child.conversation.runtime_generation = None;
     child.conversation.first_message =
         Some(FirstMessageRecord::new(&id, "first message", NOW).unwrap());
-    let admitted_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
-    child.hydrate_operation_lease(ActiveOpLease::successor(
-        None,
-        "start-repository-agent".into(),
-        MajorOpKind::StartAgent,
-        "repository-worker".into(),
-        admitted_ms,
-    ));
     insert_admitted(&store, &parent, &id).await;
     store.create_workspace(project.clone()).await.unwrap();
     store
@@ -126,6 +117,15 @@ async fn check_repository_failure(row: Document, expected: SandboxStatus) {
         .await
         .unwrap();
     store.create_agent(child.clone()).await.unwrap();
+    // Admission stores the startup lease beside the record. Without it the
+    // Sandbox stays for a reason that has nothing to do with its bindings.
+    let mut startup = Document::new();
+    insert_startup_lease(&child, &mut startup).unwrap();
+    store
+        .agents
+        .update_one(doc! {"_id": child.id.as_str()}, doc! {"$set": startup})
+        .await
+        .unwrap();
     let lease = ops.claim(&id).await.unwrap().unwrap().lease().unwrap();
     ops.mark_sandbox(&lease, parent.id.as_str()).await.unwrap();
     ops.mark_agent(&lease, child.id.as_str()).await.unwrap();
