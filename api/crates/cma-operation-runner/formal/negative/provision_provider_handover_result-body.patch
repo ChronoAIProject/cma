@@ -3,5 +3,5 @@
 @@ -75,3 +75,3 @@
              ..
 -        } => Action::CompareJournal(Some(cleanup)),
-+        } => Action::CompareJournal(Some(cleanup).filter(|_| false)),
++        } => Action::CompareJournal(None),
          Observation::Begin {

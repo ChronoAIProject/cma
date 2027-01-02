@@ -305,4 +305,5 @@ mod startup_rollback_rules;
 
 mod start_agent_rules;
 
+#[path = "boundary/provider_handover.rs"]
 mod provider_handover;
