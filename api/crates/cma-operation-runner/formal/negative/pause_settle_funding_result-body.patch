@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_effect_receipts.rs
++++ b/src/fenced_timeout/pause_effect_receipts.rs
+@@ -74,3 +74,3 @@
+         Ok(()) => Ok(()),
+-        Err(_) => Err(PhaseBError::RetryAfter(retry_delay)),
++        Err(_) => Err(PhaseBError::Fatal),
+     }

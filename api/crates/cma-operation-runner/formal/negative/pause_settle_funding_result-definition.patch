@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_effect_receipts_spec.rs
++++ b/src/fenced_timeout/pause_effect_receipts_spec.rs
+@@ -28,3 +28,3 @@
+     &&& (observed is Ok ==> result == Ok(()))
+-    &&& (observed is Err ==> result == Err(PhaseBError::RetryAfter(retry_delay)))
++    &&& (observed is Err ==> result is Err)
+ }

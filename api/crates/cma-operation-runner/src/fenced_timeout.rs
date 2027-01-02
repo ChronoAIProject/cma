@@ -466,3 +466,7 @@ pub mod provision_bootstrap_inputs;
 pub mod turn_record_rules;
 pub mod turn_authority_rules;
 pub mod turn_worker_rules;
+
+pub mod pause_store_rules;
+
+pub mod pause_effect_receipts;

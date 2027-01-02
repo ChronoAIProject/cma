@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/pause_store_rules.rs
++++ b/src/fenced_timeout/pause_store_rules.rs
+@@ -275,1 +275,1 @@
+-        && matches!(ctx.lease.observe().phase, OpExecPhase::Executing)
++        && matches!(ctx.lease.observe().phase, OpExecPhase::FencingRollback)

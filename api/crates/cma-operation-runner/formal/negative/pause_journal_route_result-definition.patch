@@ -1,0 +1,4 @@
+--- a/src/fenced_timeout/pause_store_rules_spec.rs
++++ b/src/fenced_timeout/pause_store_rules_spec.rs
+@@ -202,1 +201,0 @@
+-    &&& (result matches PauseJournalRoute::Append(tail) ==> tail as int == length->Some_0 as int)

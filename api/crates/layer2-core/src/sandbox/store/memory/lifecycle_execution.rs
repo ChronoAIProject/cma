@@ -7,9 +7,14 @@ use crate::sandbox::store::{
 use crate::sandbox::AgentStatus;
 use cma_operation_runner::{
     fenced_timeout::{
+        pause_cancellation_authorized,
         pause_rules::{pause_restore_plan, ParkedAgent, ParkedAgentRecord, PauseRestoreStep},
+        pause_store_rules::{
+            pause_journal_route, pause_lifecycle_route, pause_lifecycle_write, pause_observed_pair,
+            PauseJournalRoute, PauseLifecycleRevision,
+        },
         revive_rules::{forward_publication, ForwardPublication},
-        pause_cancellation_authorized, Confirmed, OperationContext, QuiescenceProof, RollbackCause,
+        Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     },
     receiver::receiver_operation_expiry,
 };
@@ -112,7 +117,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
 impl InMemorySandboxStore {
     /// Restore only the Agents parked by this Pause, after its current owner
     /// has closed Suspend dispatch and confirmed the original runtime ready.
-    // formal: core — Check proof and lease, classify replay or stage, bind the original cause and cohort, then swap after the current lease check. | sandbox::store::pause_marker::pause_rollback_publication_source
+    // formal: blocked — Apply the checked proof, stale-fence, replay, original authority, cohort and child restore plans before the live-custody swap. | Locked store and wall clock | The existing locked candidate is swapped only after the final live-custody check. | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
     pub fn publish_retained_pause_cancellation(
         &self,
         ctx: &OperationContext,
@@ -120,46 +125,38 @@ impl InMemorySandboxStore {
         cause: RollbackCause,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use super::super::pause_marker::{
-            pause_cancellation_current, pause_rollback_cohort_matches,
-            pause_rollback_publication_source, PauseRollbackPublicationSource,
+        use super::super::pause_marker::pause_cancellation_current;
+        use cma_operation_runner::fenced_timeout::pause_store_rules::{
+            pause_cancel_replay, pause_cancel_stage_source, pause_cancel_transition,
+            pause_rollback_row, pause_stage_ready, PauseParkingObservation, PauseRollbackRow,
         };
 
-        if !pause_cancellation_authorized(ctx, cause, ctx.quiescence_key().as_str(), proof.observation()) {
+        if !pause_cancellation_authorized(
+            ctx,
+            cause,
+            ctx.quiescence_key().as_str(),
+            proof.observation(),
+        ) {
             return Ok(Confirmed::Superseded);
         }
         let mut state = self.lock();
         let Some(current) = state.sandboxes.get(&ctx.sandbox_id) else {
             return Ok(Confirmed::Superseded);
         };
-        let Some(lease) = current.operation_lease() else {
-            return Ok(Confirmed::Superseded);
-        };
-        let source =
-            pause_rollback_publication_source(current.status, lease.op_fence, ctx.lease.op_fence);
-        if source == PauseRollbackPublicationSource::StaleFence {
-            return Ok(Confirmed::StaleFence);
-        }
-        if !lease.renews(&ctx.lease) {
-            return Ok(Confirmed::Superseded);
-        }
-        if source == PauseRollbackPublicationSource::Replay {
-            return Ok(
-                if state.pause_rollback_results.get(&current.id).is_some_and(
-                    |(committed, reason)| {
-                        pause_cancellation_current(
-                            Some(*reason), cause, committed.receiver_claim(), ctx.receiver_claim(),
-                        )
-                    },
-                ) {
-                    Confirmed::Replayed(())
-                } else {
-                    Confirmed::Superseded
-                },
-            );
-        }
-        if source == PauseRollbackPublicationSource::Superseded {
-            return Ok(Confirmed::Superseded);
+        match pause_rollback_row(current.status, current.operation_lease(), &ctx.lease) {
+            PauseRollbackRow::StaleFence => return Ok(Confirmed::StaleFence),
+            PauseRollbackRow::Superseded => return Ok(Confirmed::Superseded),
+            PauseRollbackRow::Replay => {
+                return Ok(pause_cancel_replay(
+                    state
+                        .pause_rollback_results
+                        .get(&current.id)
+                        .map(|(committed, reason)| (committed.receiver_claim(), *reason)),
+                    ctx.receiver_claim(),
+                    cause,
+                ))
+            }
+            PauseRollbackRow::Stage(_) => {}
         }
         let Some(authority) = state.pause_authority.get(&current.id) else {
             return Ok(Confirmed::Superseded);
@@ -170,34 +167,43 @@ impl InMemorySandboxStore {
         let mut observed = authority.context.clone();
         observed.lease = lease.clone();
         if !pause_cancellation_current(
-            authority.cause, cause, observed.receiver_claim(), ctx.receiver_claim(),
+            authority.cause,
+            cause,
+            observed.receiver_claim(),
+            ctx.receiver_claim(),
         ) {
             return Ok(Confirmed::Superseded);
         }
         let parking = state
             .pause_parking
             .get(&current.id)
-            .filter(|parking| {
-                pause_rollback_cohort_matches(
-                    (parking.operation_id.as_str(), parking.originating_fence),
-                    (lease.op_id.as_str(), lease.originating_fence()),
-                )
-            })
-            .ok_or(SandboxStoreError::Conflict)?;
-        current
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?
-            .validate_for(current)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        if crate::seconds_from_rfc3339(at).is_none() {
+            .map(|parking| PauseParkingObservation {
+                cohort: parking,
+                id: parking.operation_id.as_str(),
+                originating_fence: parking.originating_fence,
+            });
+        let (parking, home) =
+            pause_cancel_stage_source(lease, parking, current.retained_home_recovery())
+                .ok_or(SandboxStoreError::Conflict)?;
+        let home_valid = home.validate_for(current).is_ok();
+        if !pause_stage_ready(
+            home_valid,
+            home_valid
+                .then(|| crate::seconds_from_rfc3339(at))
+                .flatten(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
 
+        let (revision, status) = pause_cancel_transition(current.revision)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut next = current.clone();
         next.lifecycle.home_recovery = None;
         next.lifecycle.paused_notice = None;
-        next.transition(SandboxStatus::Active, at.to_owned(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        next.status = status;
+        next.failure = None;
+        next.updated_at = at.to_owned();
+        next.revision = revision;
         next.validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut candidate = state.clone();
@@ -249,7 +255,7 @@ impl InMemorySandboxStore {
                 PauseRestoreStep::Restore(row) => row,
             };
             let restored = restore_parked_agent(&state, parked, at)?;
-            write_lifecycle_agent(&mut candidate, restored, at)?;
+            write_pause_lifecycle_agent(&mut candidate, restored, at)?;
             append_sandbox_event(
                 &mut candidate,
                 &current.id,
@@ -282,6 +288,7 @@ impl InMemorySandboxStore {
         self.commit_lifecycle(mutation, None, MemoryLifecycleWriteMode::Numbered)
     }
 
+    // formal: blocked — The original admission/cohort and ordinary mutation paths remain; postclaim Pause uses the proved pause_lifecycle_route and checked Agent write plan, then the original guarded current-custody publication. | Store lock and aggregate validation | The shared old paths keep their original writer; only a selected Pause publication uses the checked Pause writer. | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
     fn commit_lifecycle(
         &self,
         mutation: SandboxLifecycleMutation,
@@ -347,6 +354,7 @@ impl InMemorySandboxStore {
             state.pause_parking.contains_key(&current.id),
             forward_publication(current.status, mutation.sandbox.status),
         );
+        let publish_pause = pause_lifecycle_route(&publication);
         let mut candidate = state.clone();
         save_record!(
             candidate,
@@ -372,7 +380,11 @@ impl InMemorySandboxStore {
                     }
                 }
             }
-            write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            if publish_pause {
+                write_pause_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            } else {
+                write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
+            }
         }
         for event in mutation.events {
             append_sandbox_event(
@@ -406,7 +418,7 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: blocked — Read the current lease against the physical clock while the candidate write remains locked. | std::time::SystemTime | Map a clock read failure to Conflict and use cma_operation_runner::receiver::receiver_operation_expiry for the actual phase and both stored time limits. | pause_publication_checks_the_store_clock_under_current_custody
+// formal: blocked — Read the current lease against the physical clock while the candidate write remains locked. | std::time::SystemTime | Map a clock read failure to Conflict and use cma_operation_runner::receiver::receiver_operation_expiry for the actual phase and both stored time limits. | sandbox::store::memory::lifecycle_execution_tests::pause_publication_checks_the_store_clock_under_current_custody
 fn lifecycle_lease_is_current(
     lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
 ) -> Result<bool, SandboxStoreError> {
@@ -414,32 +426,53 @@ fn lifecycle_lease_is_current(
     Ok(receiver_operation_expiry(lease.phase, lease.until_ms, lease.deadline_ms, now_ms).is_some())
 }
 
-// formal: core — Match the actual journal tail before restoring the parked Agent, then use pause_log_successor after transition for the exact Paused-to-Ready append. | sandbox::store::pause_logs::pause_log_tail
+// formal: blocked — Read the actual journal tail, apply the checked Paused restoration frame, and validate the resulting conversation. | Locked journal and aggregate validation | The locked log supplies its actual tail and the restored conversation is validated after the successor is selected. | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
 fn restore_parked_agent(
     state: &State,
     parked: &Agent,
     at: &str,
 ) -> Result<SandboxLifecycleAgentMutation, SandboxStoreError> {
-    use super::super::pause_logs::{pause_log_successor, pause_log_tail};
+    use super::super::pause_logs::pause_log_tail;
+    use cma_operation_runner::fenced_timeout::pause_store_rules::{
+        pause_child_restore, PauseChildRestoreError,
+    };
 
     let observed = super::maintenance::newest_agent_log(state, parked)?.map(|entry| entry.seq);
     let tail = pause_log_tail(observed, parked.conversation.last_seq)
         .ok_or(SandboxStoreError::SequenceConflict)?;
+    let plan = pause_child_restore(
+        parked.conversation.conversation_id.is_some(),
+        parked.conversation.runtime_generation.is_some(),
+        parked.ready_at.is_some(),
+        parked.revision,
+        tail,
+    )
+    .map_err(|refusal| match refusal {
+        PauseChildRestoreError::Conversation => {
+            SandboxStoreError::Corrupt("invalid agent.conversation_id".into())
+        }
+        PauseChildRestoreError::Revision => {
+            SandboxStoreError::Corrupt("invalid agent.revision".into())
+        }
+        PauseChildRestoreError::Sequence => SandboxStoreError::SequenceConflict,
+    })?;
     let mut agent = parked.clone();
-    agent
-        .transition(AgentStatus::Ready, at.to_owned(), None)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    agent.conversation.last_seq =
-        pause_log_successor(tail).ok_or(SandboxStoreError::SequenceConflict)?;
+    agent.status = plan.to;
+    agent.updated_at = at.to_owned();
+    if plan.set_ready_at {
+        agent.ready_at = Some(at.to_owned());
+    }
+    agent.revision = plan.revision;
+    agent.conversation.last_seq = plan.sequence;
     agent
         .validate_conversation()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(SandboxLifecycleAgentMutation {
-        expected_revision: parked.revision,
+        expected_revision: plan.expected_revision,
         agent,
         logs: vec![AgentLogKind::StatusChanged {
-            from: AgentStatus::Paused,
-            to: AgentStatus::Ready,
+            from: plan.from,
+            to: plan.to,
         }],
     })
 }
@@ -478,6 +511,36 @@ fn write_lifecycle_agent(
     append_lifecycle_agent_logs(candidate, &id, at, &change.logs)
 }
 
+// formal: blocked — Apply the checked checkpoint-and-revision plan and exact journal append on the same candidate. | HashMap and candidate State writes | The Pause-only candidate keeps the exact checkpoint advance ahead of the Agent revision and journal append. | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+fn write_pause_lifecycle_agent(
+    candidate: &mut State,
+    change: SandboxLifecycleAgentMutation,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    let id = change.agent.id.clone();
+    let current = candidate.agents.get(&id);
+    let checkpoint = pause_observed_pair(candidate.agent_message_checkpoints.get(&id), current)
+        .and_then(|(checkpoint, current)| checkpoint.advance(current, &change.agent));
+    let plan = pause_lifecycle_write(
+        checkpoint,
+        current.map(|row| row.revision),
+        change.expected_revision,
+        change.agent.revision,
+    );
+    if let Some(checkpoint) = plan.checkpoint {
+        candidate
+            .agent_message_checkpoints
+            .insert(id.clone(), checkpoint);
+    }
+    match plan.agent {
+        PauseLifecycleRevision::Missing => return Err(SandboxStoreError::NotFound),
+        PauseLifecycleRevision::Conflict => return Err(SandboxStoreError::Conflict),
+        PauseLifecycleRevision::Write => {}
+    }
+    candidate.agents.insert(id.clone(), change.agent);
+    append_pause_lifecycle_agent_logs(candidate, &id, at, &change.logs)
+}
+
 fn sandbox_agent_rows(state: &State, sandbox_id: &SandboxId) -> Vec<Agent> {
     state
         .agents
@@ -513,6 +576,37 @@ fn append_lifecycle_agent_logs(
     }
     let log = state.agent_logs.entry(agent_id.clone()).or_default();
     let tail = u64::try_from(log.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
+    let plan = super::super::pause_logs::pause_log_append(tail, events)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+    for entry in plan.entries {
+        log.push(AgentLogEntry {
+            agent_id: agent_id.clone(),
+            seq: entry.sequence,
+            appended_at: appended_at.to_owned(),
+            kind: entry.event.clone(),
+        });
+    }
+    Ok(())
+}
+
+// formal: blocked — Select the exact nonempty journal route and append plan without creating an empty map entry. | HashMap and append effects | The empty batch avoids the HashMap entry and the real log length feeds the append plan. | sandbox::store::memory::lifecycle_execution_tests::pause_rollback_publication_restores_only_the_current_parked_cohort_once
+fn append_pause_lifecycle_agent_logs(
+    state: &mut State,
+    agent_id: &AgentId,
+    appended_at: &str,
+    events: &[AgentLogKind],
+) -> Result<(), SandboxStoreError> {
+    if matches!(pause_journal_route(events, None), PauseJournalRoute::Empty) {
+        return Ok(());
+    }
+    let log = state.agent_logs.entry(agent_id.clone()).or_default();
+    let tail = match pause_journal_route(events, Some(log.len())) {
+        PauseJournalRoute::Append(tail) => tail,
+        PauseJournalRoute::Empty => return Ok(()),
+        PauseJournalRoute::Overflow | PauseJournalRoute::ReadLength => {
+            return Err(SandboxStoreError::SequenceConflict)
+        }
+    };
     let plan = super::super::pause_logs::pause_log_append(tail, events)
         .ok_or(SandboxStoreError::SequenceConflict)?;
     for entry in plan.entries {

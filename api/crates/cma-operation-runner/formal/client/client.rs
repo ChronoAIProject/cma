@@ -992,3 +992,8 @@ mod provision_bootstrap_inputs_client;
 mod turn_record_client;
 mod turn_authority_client;
 mod turn_worker_client;
+
+mod pause_store_client;
+
+#[path = "pause_effect_receipts_client.rs"]
+mod pause_effect_receipts_client;

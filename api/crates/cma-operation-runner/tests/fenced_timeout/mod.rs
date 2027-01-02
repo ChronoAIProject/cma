@@ -530,3 +530,5 @@ mod provision_bootstrap_inputs;
 mod turn_record;
 mod turn_authority;
 mod turn_worker;
+
+mod pause_store;

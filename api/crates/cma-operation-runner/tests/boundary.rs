@@ -350,3 +350,6 @@ mod provision_reserved_home_release;
 
 #[path = "boundary/turn_publication.rs"]
 mod turn_publication;
+
+#[path = "boundary/pause_effect_receipts.rs"]
+mod pause_effect_receipts;
