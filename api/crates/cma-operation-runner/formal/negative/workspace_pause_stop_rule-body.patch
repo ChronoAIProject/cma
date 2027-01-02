@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -102,3 +102,2 @@
+         && pinned.generation == paused.generation
+-        && pinned.boot_id == paused.boot_id
+         && pinned.home_identity == paused.home_identity

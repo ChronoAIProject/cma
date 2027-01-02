@@ -1,6 +1,8 @@
 //! Validate initialization evidence against the current attempt and Workspace.
 
 pub mod attempt;
+pub mod displacement;
+pub mod native_pin;
 pub mod parent;
 
 use cma_operation::outcome::{self, Evidence};

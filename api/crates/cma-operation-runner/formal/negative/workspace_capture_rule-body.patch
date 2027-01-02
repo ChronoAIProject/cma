@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -174,3 +174,2 @@
+         && !capture.member_uid.is_empty()
+-        && expected_member == capture.member_uid
+         && !capture.pod_uid.is_empty()

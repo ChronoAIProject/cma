@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -160,3 +160,2 @@
+         && expected.workspace == observed.workspace
+-        && expected.owner == observed.owner
+         && expected.originating_fence == observed.originating_fence

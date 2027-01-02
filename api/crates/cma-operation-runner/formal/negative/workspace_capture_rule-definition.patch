@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -83,3 +83,3 @@
+         &&& same_workspace_runtime_rule(pin, capture.runtime, true)
+-        &&& (capture.operation@, capture.member_uid@) == (operation@, expected_member@)
++        &&& (operation@, capture.member_uid@) == (operation@, expected_member@)
+         &&& capture.member_uid@.len() > 0 && capture.pod_uid@.len() > 0

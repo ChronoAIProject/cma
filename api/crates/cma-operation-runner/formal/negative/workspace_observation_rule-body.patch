@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -797,5 +797,5 @@
+ ) -> WorkspaceObservation {
+     use cma_sandbox_domain::status::SandboxStatus;
+-    if workspace.0 != parent.0 || workspace.1 != parent.1 {
++    if workspace.0 != parent.0 {
+         return WorkspaceObservation::Conflict;
+     }

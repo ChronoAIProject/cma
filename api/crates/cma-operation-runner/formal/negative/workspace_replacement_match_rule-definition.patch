@@ -1,0 +1,9 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -315,5 +315,5 @@
+     let eligible = active_successor(parent) && parent.native_member is Some
+         && (parent.binding matches Some(binding) && binding.generation is Some);
+-    &&& (result is ReadIdentity <==> eligible && parent.home_identity is None)
++    &&& (result is ReadIdentity ==> eligible && parent.home_identity is None)
+     &&& (result is Matched <==> eligible && (parent.binding matches Some(binding)
+         && parent.home_identity matches Some(home)

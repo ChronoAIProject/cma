@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -58,3 +58,3 @@
+         match pinned {
+-            None => result is ObservePins,
++            None => result is ObservePins || result is Admit,
+             Some(true) => result is WaitForStop,

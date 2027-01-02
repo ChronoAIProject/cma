@@ -811,3 +811,7 @@ include!("receiver_maintenance_client.rs");
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
+
+#[path = "workspace_displacement_client.rs"]
+mod workspace_displacement_client;
+mod workspace_native_pin_client;

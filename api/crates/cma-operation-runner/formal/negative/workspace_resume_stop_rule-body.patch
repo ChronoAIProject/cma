@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -124,3 +124,3 @@
+ ) -> WorkspaceResumeStop {
+-    if !forward || !resume || !runtime_loss || evidence {
++    if !forward || !resume || evidence {
+         return WorkspaceResumeStop::Admit;

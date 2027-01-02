@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -90,3 +90,3 @@
+         && same_workspace_runtime_rule(pinned, outer, true)
+-        && contains_pin(pinned, physical)
++        && physical is Some
+ }

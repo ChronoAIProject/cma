@@ -1,0 +1,6 @@
+--- a/src/workspace/displacement.rs
++++ b/src/workspace/displacement.rs
+@@ -585,3 +585,2 @@
+         && candidate.kind == "create_workspace"
+-        && candidate.operation == candidate.target_operation
+         && candidate.has_originating_fence

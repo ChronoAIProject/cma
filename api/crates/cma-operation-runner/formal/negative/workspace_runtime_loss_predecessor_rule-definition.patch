@@ -1,0 +1,7 @@
+--- a/src/workspace/displacement_spec.rs
++++ b/src/workspace/displacement_spec.rs
+@@ -75,3 +75,3 @@
+         &&& permit_version@.len() > 0
+-        &&& stopped_version@ == permit_version@
++        &&& stopped_version@ == stopped_version@
+     }
