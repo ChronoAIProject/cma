@@ -45,6 +45,120 @@ async fn take_over_reopen(store: &MongoSandboxStore, id: &SandboxId) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn only_an_ended_or_absent_holder_gives_a_live_operation_away() {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::{agent_ownership::MEMBERS, sandbox_transactions::MongoSandboxPhases};
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+
+    let (client, name, store) = database().await;
+    let request = reopen_fixture(&store, "sbx_holder_end").await;
+    let id = &request.snapshot.retained.sandbox.id;
+    store.admit_retained_reopen(request.clone()).await.unwrap();
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    let phases = store.sandbox_phases("reviving");
+    let held = store
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let holder = held.lease.owner_member.as_str();
+    let now = phases.server_time_ms().await.unwrap();
+    assert!(held.lease.lease_until_ms > now);
+    let scope = |member| WorkScope {
+        member_instance_id: member,
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard),
+        placement_revision: 1,
+    };
+    let (next, epoch) = ("next-worker", held.owner_epoch + 1);
+
+    // A holder without the proof of its end keeps the live operation.
+    for member in ["", holder] {
+        assert!(!phases.is_member_terminated(member).await.unwrap());
+    }
+    let refused = phases
+        .claim_terminated_owner_operation(&held, next, epoch)
+        .await;
+    assert_eq!(refused.unwrap(), Confirmed::Superseded);
+    let refused = phases.claim_expired_operation(&held, next, epoch).await;
+    assert_eq!(refused.unwrap(), Confirmed::Superseded);
+
+    let members = client
+        .database(&name)
+        .collection::<mongodb::bson::Document>(MEMBERS);
+    let ended = |at: i64| {
+        doc! {
+            "_id": holder,
+            "terminated_by_incarnation": "fixture-replacement",
+            "expires_at": mongodb::bson::DateTime::from_millis(at),
+        }
+    };
+    members.insert_one(ended(now + 600_000)).await.unwrap();
+    assert!(!phases.is_member_terminated(holder).await.unwrap());
+    members
+        .replace_one(doc! { "_id": holder }, ended(now - 1))
+        .await
+        .unwrap();
+    assert!(phases.is_member_terminated(holder).await.unwrap());
+    let owners = MongoSandboxPhases::terminated_candidate_owners(&store, &scope(next), now).await;
+    assert_eq!(owners.unwrap(), [holder]);
+    let owners = MongoSandboxPhases::terminated_candidate_owners(&store, &scope(holder), now).await;
+    assert!(owners.unwrap().is_empty());
+    let nowhere = WorkScope {
+        buckets: &[],
+        ..scope(next)
+    };
+    let owners = MongoSandboxPhases::terminated_candidate_owners(&store, &nowhere, now).await;
+    assert!(owners.unwrap().is_empty());
+
+    // The ended holder loses it at once, but never to itself.
+    let refused = phases
+        .claim_terminated_owner_operation(&held, holder, epoch)
+        .await;
+    assert_eq!(refused.unwrap(), Confirmed::Superseded);
+    let claimed = phases
+        .claim_terminated_owner_operation(&held, next, epoch)
+        .await;
+    let Confirmed::Applied(taken) = claimed.unwrap() else {
+        panic!("the next worker must take the operation of an ended holder");
+    };
+    assert_eq!(taken.lease.owner_member, next);
+    assert_eq!(taken.lease.op_fence, held.lease.op_fence + 1);
+
+    // Only an operation that nobody holds can be claimed as unclaimed.
+    let refused = phases
+        .claim_unclaimed_operation(&taken, "third-worker", epoch + 1)
+        .await;
+    assert_eq!(refused.unwrap(), Confirmed::Superseded);
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": id.as_str() },
+            doc! { "$set": { "op_lease.owner_member": "unclaimed" } },
+        )
+        .await
+        .unwrap();
+    let absent = store
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let refused = phases
+        .claim_unclaimed_operation(&absent, "unclaimed", epoch)
+        .await;
+    assert_eq!(refused.unwrap(), Confirmed::Superseded);
+    let claimed = phases
+        .claim_unclaimed_operation(&absent, "third-worker", absent.owner_epoch + 1)
+        .await;
+    let Confirmed::Applied(taken) = claimed.unwrap() else {
+        panic!("an operation without a holder must be claimed at once");
+    };
+    assert_eq!(taken.lease.owner_member, "third-worker");
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retained_reopen_mongo_two_instances_preserve_receipt_and_old_reader_fields() {
     let (client, name, store) = database().await;
     let request = reopen_fixture(&store, "sbx_reopen_once").await;

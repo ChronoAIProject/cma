@@ -10,8 +10,10 @@ use tokio::time::Instant;
 use super::{while_placed, ReceiverScope};
 use crate::agent_manager::shard_router::DispatchRouting;
 use cma_operation_runner::fenced_timeout::receiver_authority_rules::scope_assigns_shard;
+use cma_operation_runner::receiver_claim_rules::placement_end;
 
 impl ReceiverScope {
+    // formal: no decision — Read the current placement of the lease member. | cma_operation_runner::fenced_timeout::receiver_authority_rules::scope_assigns_shard
     pub(super) fn placement_deadline(&self) -> Option<Instant> {
         held_placement(
             &self.routing,
@@ -20,17 +22,16 @@ impl ReceiverScope {
         )
     }
 
+    // formal: no decision — Forward the scope, the candidate and the lease member. | cma_operation_runner::fenced_timeout::receiver_authority_rules::scope_assigns_shard
     pub(super) fn holds_shard(&self, scope: &WorkScope<'_>) -> bool {
         assigns_shard(scope, &self.candidate, &self.claim.lease.owner_member)
     }
 
+    // formal: no decision — Read the current placement and write the reason of the end to the log. | cma_operation_runner::receiver_claim_rules::placement_end
     pub(super) fn placement_ended(&self, current_revision: u64) {
         let view = self.routing.snapshot(Instant::now());
-        let reason = match view.as_ref().and_then(|view| view.work_scope()) {
-            None => "placement expired or withdrawn",
-            Some(scope) if !self.holds_shard(&scope) => "shard left the lease member",
-            Some(_) => "placement deadline passed or its watch closed",
-        };
+        let scope = view.as_ref().and_then(|view| view.work_scope());
+        let reason = placement_end(scope.map(|scope| self.holds_shard(&scope)));
         tracing::warn!(
             sandbox_id = %self.claim.sandbox_id,
             op_id = %self.claim.lease.op_id,
@@ -52,6 +53,7 @@ impl ReceiverScope {
 /// samples therefore keeps its effect: the operation lease, not a pinned
 /// revision, is what excludes another member here. Discovery, cursors and
 /// acquisition still require the exact revision they scanned.
+// formal: no decision — Read the placement deadline under the scope that holds the shard. | cma_operation_runner::fenced_timeout::receiver_authority_rules::scope_assigns_shard
 pub(super) fn held_placement(
     routing: &DispatchRouting,
     candidate: &ScopedCandidate<SandboxId>,

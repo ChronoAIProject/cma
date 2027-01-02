@@ -15,9 +15,9 @@ use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::store::agent_log_segments::transaction_scope::{
     RetirementScope, StoreScope, TransactionScope,
 };
+use cma_core_store::credit_standing::CreditPreflight;
 use cma_core_store::sandbox_transaction_validation::validate_transaction;
 pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
-use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -42,7 +42,7 @@ use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
-pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
+pub(crate) use commit::LostIssuance;
 pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 

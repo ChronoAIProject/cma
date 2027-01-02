@@ -9,11 +9,11 @@ use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
 
 use super::{
-    acquire::renews_operation, persisted_sandbox_status, MajorOpKind, MongoSandboxStore,
-    OpExecPhase, OperationContext, ReceiverScope,
+    persisted_sandbox_status, MajorOpKind, MongoSandboxStore, OpExecPhase, OperationContext,
+    ReceiverScope,
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
-use crate::store::OwnedLeaseRenewal;
+use cma_operation_runner::receiver_claim_rules::renewed_claim;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
@@ -117,7 +117,7 @@ impl ReceiverScope {
             else {
                 return Ok(None);
             };
-            if !renews_operation(&committed, claim) {
+            if !committed.renews_receiver_operation(claim) {
                 return Ok(None);
             }
             let Some(placement) = self.placement_deadline() else {
@@ -151,9 +151,9 @@ impl ReceiverScope {
                     if operation {
                         let status = persisted_sandbox_status(committed.lease.op_kind)?;
                         let phases = self.store.sandbox_phases(status.as_str());
-                        match phases.renew_owned_operation_lease(&committed).await? {
-                            OwnedLeaseRenewal::Renewed(_) | OwnedLeaseRenewal::AtDeadline => {}
-                            OwnedLeaseRenewal::Mismatch => return Ok(None),
+                        let renewal = phases.renew_owned_operation_lease(&committed).await?;
+                        if renewed_claim(renewal, Box::new(committed)).is_none() {
+                            return Ok(None);
                         }
                     }
                     if placement {

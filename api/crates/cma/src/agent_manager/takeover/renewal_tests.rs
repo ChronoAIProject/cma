@@ -122,11 +122,13 @@ impl Grants {
         } else {
             ReceiverTarget::allocated_operation(ctx, &self.parent)?
         };
-        super::super::mongo::renews_operation(current, ctx).then(|| ReceiverGrant {
-            target,
-            write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
-        })
+        current
+            .renews_receiver_operation(ctx)
+            .then(|| ReceiverGrant {
+                target,
+                write_fence: ctx.lease.op_fence,
+                until: Instant::now() + Duration::from_secs(4),
+            })
     }
 }
 

@@ -10,7 +10,7 @@ use layer2_core::{
     sandbox::{
         lifecycle::{MajorOpKind, OpExecPhase},
         store::SandboxStoreError,
-        Sandbox, SandboxStatus,
+        Sandbox,
     },
     sandbox_shard_id, SandboxId,
 };

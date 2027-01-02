@@ -5,9 +5,11 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, Rollba
 use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
-    unavailable, MongoSandboxPhases, RollbackMarker,
+    unavailable, value, MongoSandboxPhases, RollbackMarker,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::sandbox_transactions::candidate_owner_rules::{ended_members, foreign_holders};
+use cma_core_store::sandbox_transactions::operation_claim_rules::{named_member, LostIssuance};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -17,39 +19,30 @@ use mongodb::options::{ReadConcern, ReadPreference};
 
 use super::super::super::atomic_retire::guard_error;
 
-/// Whose reservation of a Create's credential dispatch may be ruled lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LostIssuance {
-    /// Claim qualification after takeover: only a predecessor's reservation, so
-    /// the claimant's own dispatch is never ruled on while it may be in flight.
-    Predecessor,
-    /// The caller's issuance call for this attempt has returned: no attempt
-    /// still holds the dispatch, whoever reserved it.
-    Settled,
-}
-
 impl MongoSandboxPhases<'_> {
     /// Query the exact foreign owners of active candidate operations in `scope`
     /// and return those durably marked terminated in `cma_agent_manager_members`.
+    // formal: blocked — Read the other holders of live operations in this scope, then the ones of them that have ended. | MongoDB driver | Decided by cma_core_store::sandbox_transactions::candidate_owner_rules::foreign_holders, cma_core_store::sandbox_transactions::operation_claim_rules::named_member and cma_core_store::sandbox_transactions::candidate_owner_rules::ended_members. | store::retained_reopen::mongo_tests::only_an_ended_or_absent_holder_gives_a_live_operation_away
     pub(in crate::store) async fn terminated_candidate_owners(
         store: &MongoSandboxStore,
         scope: &WorkScope<'_>,
         now_ms: i64,
     ) -> Result<Vec<String>, SandboxStoreError> {
-        if scope.buckets.is_empty() {
+        let holders = foreign_holders(scope.buckets, scope.member_instance_id, now_ms);
+        let Some(holders) = holders else {
             return Ok(Vec::new());
-        }
-        let buckets: Vec<i32> = scope.buckets.iter().copied().map(i32::from).collect();
+        };
+        let shards: Vec<i32> = holders.shards.iter().copied().map(i32::from).collect();
         let owners = store
             .sandboxes
             .distinct(
                 "op_lease.owner_member",
                 doc! {
-                    "shard_id": { "$in": buckets },
-                    "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
-                    "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
-                    "op_lease.owner_member": { "$ne": scope.member_instance_id },
-                    "op_lease.lease_until_ms": { "$gt": now_ms },
+                    "shard_id": { "$in": shards },
+                    "status": { "$in": value(&holders.statuses)? },
+                    "op_lease.phase": { "$in": value(&holders.phases)? },
+                    "op_lease.owner_member": { "$ne": holders.not_member },
+                    "op_lease.lease_until_ms": { "$gt": holders.live_after_ms },
                 },
             )
             .await
@@ -57,22 +50,18 @@ impl MongoSandboxPhases<'_> {
         let foreign: Vec<String> = owners
             .into_iter()
             .filter_map(|value| match value {
-                Bson::String(member) if !member.is_empty() => Some(member),
+                Bson::String(member) => named_member(&member).is_some().then_some(member),
                 _ => None,
             })
             .collect();
-        if foreign.is_empty() {
+        let Some(ended) = ended_members(&foreign) else {
             return Ok(Vec::new());
-        }
-        let members = store
-            .client
-            .database(&store.sandboxes.namespace().db)
-            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
-        let rows: Vec<Document> = members
+        };
+        let rows: Vec<Document> = members(store)
             .find(doc! {
-                "_id": { "$in": foreign },
-                "terminated_by_incarnation": { "$type": "string", "$ne": "" },
-                "$expr": { "$lte": ["$expires_at", "$$NOW"] },
+                "_id": { "$in": ended.members },
+                ended.ended_by: { "$type": ended.text_type, "$ne": "" },
+                "$expr": { "$lte": [format!("${}", ended.expired), "$$NOW"] },
             })
             .projection(doc! { "_id": 1 })
             .selection_criteria(ReadPreference::Primary.into())

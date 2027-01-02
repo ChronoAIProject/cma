@@ -1019,7 +1019,7 @@ async fn late_revive_acquisition_refreshes_the_committed_operation_under_its_har
             let refreshed = refreshed.expect("the short late claim is extended before challenge");
             assert!(refreshed.lease.lease_until_ms > claim.lease.lease_until_ms);
             assert_eq!(refreshed.lease.deadline_at_ms, claim.lease.deadline_at_ms);
-            assert!(acquire::renews_operation(&refreshed, &claim));
+            assert!(refreshed.renews_receiver_operation(&claim));
         }
     }
     db.drop().await.unwrap();
