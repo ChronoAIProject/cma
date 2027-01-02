@@ -1611,6 +1611,8 @@ mod startup_failure_rules;
 mod startup_notice_rules;
 #[path = "boundary/startup_readback_rules.rs"]
 mod startup_readback_rules;
+#[path = "boundary/startup_ready_record.rs"]
+mod startup_ready_record;
 #[path = "boundary/startup_ready_rules.rs"]
 mod startup_ready_rules;
 

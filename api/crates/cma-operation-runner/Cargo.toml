@@ -1678,6 +1678,7 @@ items = [
     "fenced_timeout::delete_settlement_rules::DeleteWitnessParents::sandbox",
     "fenced_timeout::delete_settlement_rules::DeleteWitnessParents::workspace",
     "fenced_timeout::delete_settlement_rules::delete_memory_witness_evidence",
+    "fenced_timeout::delete_settlement_rules::delete_memory_due",
 ]
 
 [[package.metadata.cma.does]]
