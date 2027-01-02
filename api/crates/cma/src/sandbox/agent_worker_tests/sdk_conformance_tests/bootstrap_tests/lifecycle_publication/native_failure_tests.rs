@@ -176,7 +176,6 @@ impl HostedBackend for FaultBackend {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn native_failure_refuses_replacement_before_first_publication() {
-    use layer2_core::sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, StartupWorkFilter};
     use std::time::Duration;
 
     let mut results = Vec::new();
@@ -245,9 +244,20 @@ async fn native_failure_refuses_replacement_before_first_publication() {
         assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
         assert_eq!(retained_claim.op_id, original_claim.op_id);
         assert_eq!(retained_claim.op_fence, original_claim.op_fence);
+        assert_eq!(
+            retained_claim.originating_fence(),
+            original_claim.originating_fence()
+        );
+        assert_eq!(retained_claim.deadline_at_ms, original_claim.deadline_at_ms);
+        assert_eq!(retained_claim.owner_member, original_claim.owner_member);
+        if !response_lost {
+            assert_eq!(retained_claim.phase, OpExecPhase::FencingRollback);
+            assert_eq!(retained_claim.lease_until_ms, original_claim.lease_until_ms);
+        }
         assert_eq!(current.status, AgentStatus::Starting);
         assert!(current.failure.is_none());
         assert!(row.get_document("startup_failure_receipt").is_err());
+        assert!(row.get_document("startup_ready_receipt").is_err());
         let open = row.get_document("startup_open_payload").unwrap();
         assert_eq!(
             open.get_str("rt_op_id").unwrap(),
@@ -260,59 +270,55 @@ async fn native_failure_refuses_replacement_before_first_publication() {
             .iter()
             .any(|item| item.kind.initial_preparation_failure().is_some()));
 
-        let scope = WorkScope {
-            member_instance_id: &retained_claim.owner_member,
-            protocol: PROTOCOL_VERSION,
-            buckets: std::slice::from_ref(&candidate.shard_id),
-            placement_revision: candidate.placement_revision,
-        };
-        let rediscovered = tokio::time::timeout(Duration::from_secs(8), async {
+        let (stop, shutdown) = tokio::sync::watch::channel(false);
+        let scheduler = fixture.spawn_startup_sweep(shutdown);
+        let previous_claims = row.get_i64("agent_startup_claim_revision").unwrap();
+        let mut pickup = None;
+        let terminal = tokio::time::timeout(Duration::from_secs(12), async {
             loop {
-                let due = h
-                    .store
-                    .due_in(
-                        &scope,
-                        SystemTime::now(),
-                        None,
-                        8,
-                        AgentWorkDiscovery::new(&Default::default(), StartupWorkFilter::All),
-                    )
-                    .await
-                    .unwrap();
-                if let Some(next) = due
-                    .candidates
-                    .into_iter()
-                    .find(|next| next.id == admitted.id)
+                let next = fixture.row(&admitted.id).await;
+                if pickup.is_none()
+                    && next
+                        .get_i64("agent_startup_claim_revision")
+                        .is_ok_and(|n| n > previous_claims)
                 {
+                    pickup = Some(finished.elapsed());
+                }
+                let writes = next.contains_key("startup_failure_receipt")
+                    || next.contains_key("startup_ready_receipt");
+                let pending = next
+                    .get_document("op_lease")
+                    .is_ok_and(|lease| lease.contains_key("op_id"));
+                if writes && !pending {
                     break next;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         })
         .await;
-        let elapsed = finished.elapsed();
-        let follow_up = match rediscovered {
-            Ok(next) => Some(fixture.try_run(&next).await),
-            Err(_) => None,
-        };
-        let after = fixture.row(&admitted.id).await;
+        stop.send_replace(true);
+        scheduler.await.unwrap();
+        let final_row = fixture.row(&admitted.id).await;
+        let terminal = terminal.ok();
         eprintln!(
-            "replacement rediscovery: database={} lost_reply={response_lost} ready_at={:?} lease_until_ms={} claim_count_before={:?} delay_ms={} follow_up={follow_up:?} claim_count_after={:?} failure_receipt={} opens={}",
+            "replacement sweep: database={} lost_reply={response_lost} ready_at={:?} lease_until_ms={} claim_count_before={previous_claims} pickup_ms={:?} claims_after={:?} status={:?} failed={} ready={} opens={}",
             fixture.database.name(),
             row.get_str("work_ready_at").ok(),
             retained_claim.lease_until_ms,
-            row.get_i64("agent_startup_claim_revision").ok(),
-            elapsed.as_millis(),
-            after.get_i64("agent_startup_claim_revision").ok(),
-            after.contains_key("startup_failure_receipt"),
+            pickup.map(|time| time.as_millis()),
+            final_row.get_i64("agent_startup_claim_revision").ok(),
+            final_row.get_str("status"),
+            final_row.contains_key("startup_failure_receipt"),
+            final_row.contains_key("startup_ready_receipt"),
             trace.sends(&admitted.id).len(),
         );
-        results.push((response_lost, outcome, fixture.database));
+        results.push((response_lost, outcome, pickup, terminal, fixture.database));
     }
-    for (response_lost, outcome, database) in results {
+    for (response_lost, outcome, pickup, terminal, database) in results {
+        assert!(pickup.is_some(), "scheduler did not reclaim the original startup (lost reply: {response_lost}); original attempt {outcome:?}");
         assert!(
-            matches!(outcome, Ok(ScheduleOutcome::Idle)),
-            "expected Idle after replacement (lost reply: {response_lost}), got {outcome:?}"
+            terminal.is_some(),
+            "reclaimed startup never reached its terminal receipt (lost reply: {response_lost})"
         );
         database.drop().await.unwrap();
     }
