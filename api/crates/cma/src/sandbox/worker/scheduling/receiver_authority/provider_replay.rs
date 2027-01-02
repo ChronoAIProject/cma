@@ -1,9 +1,13 @@
+use cma_operation_runner::fenced_timeout::image_provider_rules::{
+    image_provider_replay, image_provider_replay_scope, ImageProviderReplayLeg,
+    ImageProviderReplayRead, ImageProviderReplayStep,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::RuntimeTransitionPermit;
 
 use super::{require_sandbox_provider_placement, RECEIVER_SCOPE};
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit, MongoSandboxStore};
 
 #[derive(Clone)]
@@ -58,44 +62,45 @@ pub(super) async fn read_provider_replay(
     }
 }
 
+// formal: blocked — Execute the checked replay plan against the original read-only Store ports. | MongoDB | Poll the exact executing or rollback reads and return their errors unchanged. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_takeover_replays_the_anchor_without_replacing_the_original_pin
 async fn read_image_update_replay(
     store: &MongoSandboxStore,
     claim: &OperationContext,
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
-    let target = ImageUpdateEffect::StartTarget;
-    if claim.lease.phase == OpExecPhase::Executing {
-        return Ok(accepted_image_permit(
-            target,
-            store.image_update_permit(claim, target, None).await?,
-        ));
-    }
+    use ImageProviderReplayRead as Read;
+    use ImageProviderReplayStep as Step;
 
-    let anchor = ImageUpdateEffect::StartAnchor;
-    if store.read_anchored_image_rollback(claim).await?.is_some() {
-        let permit = store
-            .image_update_launch_permit_for_rollback(claim, anchor)
-            .await?;
-        if let Some(replay) = accepted_image_permit(anchor, permit) {
-            return Ok(Some(replay));
-        }
-    }
-    Ok(accepted_image_permit(
-        target,
-        store
-            .image_update_launch_permit_for_rollback(claim, target)
-            .await?,
-    ))
-}
-
-fn accepted_image_permit(
-    effect: ImageUpdateEffect,
-    permit: Confirmed<Option<ImageUpdatePermit>>,
-) -> Option<ProviderReplay> {
-    match permit {
-        Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
-            Some(ProviderReplay::ImageUpdate(effect, permit))
-        }
-        _ => None,
+    let mut step = image_provider_replay(Read::Start(claim.lease.phase));
+    loop {
+        step = match step {
+            Step::ReadExecutingTarget => image_provider_replay(Read::TargetPermit(
+                store
+                    .image_update_permit(claim, ImageUpdateEffect::StartTarget, None)
+                    .await?,
+            )),
+            Step::ReadAnchorReservation => image_provider_replay(Read::AnchorReservation {
+                present: store.read_anchored_image_rollback(claim).await?.is_some(),
+            }),
+            Step::ReadAnchorPermit => image_provider_replay(Read::AnchorPermit(
+                store
+                    .image_update_launch_permit_for_rollback(claim, ImageUpdateEffect::StartAnchor)
+                    .await?,
+            )),
+            Step::ReadRollbackTarget => image_provider_replay(Read::TargetPermit(
+                store
+                    .image_update_launch_permit_for_rollback(claim, ImageUpdateEffect::StartTarget)
+                    .await?,
+            )),
+            Step::Done(replay) => {
+                return Ok(replay.map(|(leg, permit)| {
+                    let effect = match leg {
+                        ImageProviderReplayLeg::Target => ImageUpdateEffect::StartTarget,
+                        ImageProviderReplayLeg::Anchor => ImageUpdateEffect::StartAnchor,
+                    };
+                    ProviderReplay::ImageUpdate(effect, permit)
+                }))
+            }
+        };
     }
 }
 
@@ -117,15 +122,17 @@ pub(in crate::sandbox) fn revive_resume_replay_permit(
     })
 }
 
+// formal: blocked — Select the original permit by its exact effect key after checking provider placement. | Tokio task-local receiver scope and Runner comparison | The scoped receiver checks placement, then the Runner rule tests the exact retained effect key. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::image_update_replays_exact_launch_before_or_after_provider_application
 pub(in crate::sandbox) fn image_update_replay_permit(
     claim: &OperationContext,
     effect: ImageUpdateEffect,
 ) -> Result<Option<ImageUpdatePermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
-        ProviderReplay::ImageUpdate(kind, permit) if kind.key() == effect.key() => {
-            Some(permit.clone())
-        }
-        _ => None,
+    scoped_replay(claim, |replay| {
+        let observed = match replay {
+            ProviderReplay::ImageUpdate(kind, permit) => Some((kind.key(), permit)),
+            _ => None,
+        };
+        image_provider_replay_scope(observed, effect.key()).cloned()
     })
 }
 
