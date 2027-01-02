@@ -820,3 +820,6 @@ mod receiver_renewal;
 
 #[path = "sandbox_dispatch_client.rs"]
 mod sandbox_dispatch_client;
+
+#[path = "image_provider_client.rs"]
+mod image_provider_client;

@@ -456,3 +456,5 @@ mod restart_credit;
 mod retained_revive;
 
 mod sandbox_dispatch;
+
+mod image_provider;

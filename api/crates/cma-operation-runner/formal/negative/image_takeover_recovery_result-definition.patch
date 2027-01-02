@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules_spec.rs
++++ b/src/fenced_timeout/image_provider_rules_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    admitted == (observed is Some && observed->0 is Ok)
++    admitted ==> (observed is Some && observed->0 is Ok)
+ }

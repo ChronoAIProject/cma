@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_provider_rules.rs
++++ b/src/fenced_timeout/image_provider_rules.rs
+@@ -402,3 +402,3 @@
+         && matches!(home, Some(home) if home == observed.home)
+-        && generation == observed.generation
++        && generation >= observed.generation
+         && matches!(image, Some(image) if image == observed.image)
