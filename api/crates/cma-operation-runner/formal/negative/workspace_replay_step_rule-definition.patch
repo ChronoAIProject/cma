@@ -1,13 +1,8 @@
 --- a/src/workspace/displacement_spec.rs
 +++ b/src/workspace/displacement_spec.rs
-@@ -351,8 +351,8 @@
-     paused: bool, replay: bool, decoded: Option<bool>, step: WorkspaceReplayStep,
- ) -> bool {
+@@ -353 +353 @@
 -    &&& (step is CoveredByPause <==> paused)
 +    &&& (step is CoveredByPause ==> paused)
-     &&& (step is Decode <==> !paused && replay && decoded is None)
-     &&& (step is CheckLoss <==> !paused && replay && decoded == Some(true))
+@@ -356 +356 @@
 -    &&& (step is Missing <==> !paused && (!replay || decoded == Some(false)))
 +    &&& (step is Missing <==> (!(step is CoveredByPause) && (paused || !replay || decoded == Some(false))))
- }
- 

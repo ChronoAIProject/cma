@@ -1,9 +1,5 @@
 --- a/src/workspace/displacement_spec.rs
 +++ b/src/workspace/displacement_spec.rs
-@@ -344,5 +344,5 @@
-         && generation > pin.generation && binding.runtime_id@ == pin.runtime_id@
-         && home@ == pin.home_identity@ && binding.boot_id->Some_0@ != pin.boot_id@))
+@@ -346 +346 @@
 -    &&& (action matches WorkspaceReplacementProbe::Query(boot) ==> parent.binding->Some_0.boot_id == Some(boot))
 +    &&& (action matches WorkspaceReplacementProbe::Query(_) ==> parent.binding is Some)
- }
- 
