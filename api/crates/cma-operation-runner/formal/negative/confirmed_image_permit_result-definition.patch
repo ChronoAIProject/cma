@@ -1,7 +1,8 @@
 --- a/src/fenced_timeout/image_update_rules_spec.rs
 +++ b/src/fenced_timeout/image_update_rules_spec.rs
-@@ -186,3 +186,3 @@
-     match result {
--        Ok(pin) => observed == Confirmed::Applied(pin) || observed == Confirmed::Replayed(pin),
-+        Ok(pin) => observed is Applied || observed == Confirmed::Replayed(pin),
-         Err(()) => observed is Superseded || observed is StaleFence,
+@@ -251,3 +251,4 @@
+     match observed {
+-        Confirmed::Applied(pin) | Confirmed::Replayed(pin) => result == Ok(pin),
++        Confirmed::Applied(_) => result is Ok,
++        Confirmed::Replayed(pin) => result == Ok(pin),
+         Confirmed::StaleFence | Confirmed::Superseded => result is Err,

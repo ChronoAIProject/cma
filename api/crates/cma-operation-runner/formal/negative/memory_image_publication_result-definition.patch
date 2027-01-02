@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -717,3 +717,3 @@
+         MemoryImageStep::Complete => can_complete,
+-        MemoryImageStep::Accept => exact,
++        MemoryImageStep::Accept => !(plan is Refuse) && read is Finished,
+         MemoryImageStep::Refuse => !can_complete && !exact && !(plan is Bind && read is Pending),

@@ -382,7 +382,7 @@ fn receipt_context_matches(expected: &OperationContext, receipt: &OperationConte
 }
 
 // formal: blocked — Borrow every coordinate of the typed Sandbox credential source. | Layer 2 credential identity | Match all four original Source forms and preserve optional endpoint presence and exact repository access. | sandbox::native_image_update::reopen::tests::provider_credential_view_matches_the_original_record_equality
-fn credential_source_view(source: &SandboxCredentialSource) -> ImageCredentialSource<'_> {
+pub(crate) fn credential_source_view(source: &SandboxCredentialSource) -> ImageCredentialSource<'_> {
     use layer2_core::sandbox::RepositoryCredentialRequirement;
     match source {
         SandboxCredentialSource::Managed => ImageCredentialSource::Managed,
@@ -411,7 +411,7 @@ fn credential_source_view(source: &SandboxCredentialSource) -> ImageCredentialSo
 }
 
 // formal: no decision — Borrow each field of the original credential authority.
-fn credential_authority_view(
+pub(crate) fn credential_authority_view(
     authority: &SandboxCredentialAuthority,
 ) -> ImageCredentialAuthority<'_> {
     ImageCredentialAuthority {

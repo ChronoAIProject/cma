@@ -207,9 +207,11 @@ fn published_binding(
     }
 }
 
+// formal: blocked — Rebuild the proposed parent and accept only the exact image publication. | Sandbox aggregate validation | Select the binding with memory_image_binding and pass the actual validation, completion and whole parent comparison to memory_image_publication. | sandbox::store::memory::maintenance_tests::deleted::runtime_update_deleted_history_preserves_output_and_finishes_paused_on_same_home
 fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
     use cma_operation_runner::fenced_timeout::image_update_rules::{
-        memory_image_binding, MemoryImageEvidence, MemoryImageWrite,
+        memory_image_binding, memory_image_publication, MemoryImageEvidence, MemoryImageRead,
+        MemoryImageStep,
     };
     let (Some(target), Some(home), Some(binding)) = (
         current.admitted_runtime_update_target(),
@@ -218,7 +220,6 @@ fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool 
     ) else {
         return false;
     };
-    let invalid = || SandboxModelError::invalid_value("sandbox.runtime_update");
     let original = current.retained_runtime_binding();
     let plan = memory_image_binding(
         MemoryImageEvidence {
@@ -240,26 +241,43 @@ fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool 
         current.runtime.as_ref().map(published_binding),
     );
     let mut expected = current.clone();
-    let mut publish = || -> Result<(), SandboxModelError> {
-        if matches!(plan, MemoryImageWrite::Refuse) {
-            return Err(invalid());
-        }
-        if let MemoryImageWrite::Bind(generation) = plan {
-            let original = original.ok_or_else(invalid)?;
+    match memory_image_publication(&plan, MemoryImageRead::Pending) {
+        MemoryImageStep::Bind(generation) => {
+            let Some(original) = original else {
+                return false;
+            };
             expected.runtime = None;
             expected.lifecycle.suspended_runtime = Some(Box::new(original.clone()));
-            expected.validate_resumed_binding(binding)?;
+            let validated = expected.validate_resumed_binding(binding).is_ok();
+            if !matches!(
+                memory_image_publication(&plan, MemoryImageRead::Validated(validated)),
+                MemoryImageStep::Complete
+            ) {
+                return false;
+            }
             expected.lifecycle.suspended_runtime = None;
             expected.lifecycle.runtime_generation_high_water = generation;
             expected.runtime = Some(binding.clone());
         }
+        MemoryImageStep::Complete => (),
+        MemoryImageStep::Refuse | MemoryImageStep::Accept => return false,
+    }
+    let mut publish = || -> Result<(), SandboxModelError> {
         expected.complete_runtime_update_publication(at)?;
         expected.lifecycle.cancel_operation();
         expected.lifecycle.rollback_image = None;
         expected.work.settle(at.into());
         expected.transition(SandboxStatus::Active, at.into(), None)
     };
-    publish().is_ok() && expected == *next
+    let completed = publish().is_ok();
+    let read = MemoryImageRead::Finished {
+        completed,
+        exact: completed && expected == *next,
+    };
+    matches!(
+        memory_image_publication(&plan, read),
+        MemoryImageStep::Accept
+    )
 }
 
 pub(super) fn custom_authority_preserved(current: &Sandbox, next: &Sandbox) -> bool {

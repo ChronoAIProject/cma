@@ -12,7 +12,7 @@ use cma_operation_runner::fenced_timeout::image_provider_rules::{
 };
 use cma_operation_runner::fenced_timeout::image_update_rules::PermitPin;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
-use cma_sandbox_domain::{lease::{ActiveOpLease, OpExecPhase}, runtime_binding::RuntimeBinding};
+use cma_sandbox_domain::{lease::{lease_facts, ActiveOpLease, OpExecPhase}, runtime_binding::RuntimeBinding};
 use vstd::prelude::*;
 
 verus! {
@@ -191,7 +191,7 @@ pub fn reopen_checks_credential_source_before_connection() {
 }
 
 pub fn reopen_requires_time_strictly_before_expiry(lease: &ActiveOpLease)
-    requires lease.lease_until_ms == 10,
+    requires lease_facts(lease).5 == 10,
 {
     let earlier = image_reopen_lease(Some(lease), lease, 9);
     let equal = image_reopen_lease(Some(lease), lease, 10);

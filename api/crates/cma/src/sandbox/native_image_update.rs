@@ -6,10 +6,12 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::{
     image_update::{execute_image_update_target, ImageUpdateTargetPort},
     image_update_rules::{
-        confirmed_image_permit, image_leg, image_permit_request, inspect_image_predecessor,
-        original_suspend, prepared_image_permit, prepared_predecessor, reuse_permit, stopped_home,
-        stopped_provider, unpublished_continuation, unpublished_suspend, ImageLeg,
-        ImagePermitRequest, OriginalSuspend, PreparedImagePermit, StoppedProvider,
+        confirmed_image_permit, confirmed_image_write, image_effect_failure, image_leg,
+        image_permit_request, image_recovery_outcome, image_reopen_receipt,
+        inspect_image_predecessor, original_suspend, prepared_image_permit, prepared_predecessor,
+        reuse_permit, stopped_home, stopped_provider, unpublished_continuation,
+        unpublished_suspend, ImageEffectDecision, ImageEffectFailure, ImageLeg, ImagePermitRequest,
+        ImageRecoveryError, OriginalSuspend, PreparedImagePermit, StoppedProvider,
         UnpublishedPermit, UnpublishedSource, UnpublishedStep, UnpublishedSuspend,
     },
 };
@@ -37,6 +39,8 @@ mod boot;
 mod reopen;
 mod rollback;
 
+pub(crate) use reopen::{credential_authority_view, credential_source_view};
+
 pub(crate) struct NativeImageUpdate {
     store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn SandboxAdapter>,
@@ -54,6 +58,17 @@ pub(in crate::sandbox) struct ImageUpdateReceipt {
     credential: SandboxCredentialAuthority,
     image: String,
     attempt: ReopenAttempt,
+}
+
+impl ImageUpdateReceipt {
+    // formal: no decision — Project the receipt's original attempt tag.
+    fn leg(&self) -> Option<ImageLeg> {
+        match self.attempt {
+            ReopenAttempt::UpdateTarget => Some(ImageLeg::Target),
+            ReopenAttempt::UpdateRollback { .. } => Some(ImageLeg::Anchor),
+            ReopenAttempt::Revive => None,
+        }
+    }
 }
 
 pub(in crate::sandbox) enum ImageUpdateRollbackReceipt {
@@ -168,42 +183,38 @@ impl NativeImageUpdate {
         self.reopen(boot, ReopenAttempt::UpdateTarget).await
     }
 
+    // formal: blocked — Commit the target receipt only on its admitted attempt. | Reopen publication | Project the actual attempt to image_reopen_receipt before passing the retained batch to commit_reopen. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
     pub(in crate::sandbox) fn commit_target<'a>(
         &'a self,
         ctx: &'a OperationContext,
         receipt: ImageUpdateReceipt,
     ) -> futures_util::future::BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
         Box::pin(async move {
-            if receipt.attempt != ReopenAttempt::UpdateTarget {
+            if !image_reopen_receipt(receipt.leg(), false) {
                 return Ok(Confirmed::Superseded);
             }
             self.commit_reopen(ctx, receipt, None).await
         })
     }
 
+    // formal: blocked — Convert provider recovery into a receipt or the original worker error. | Provider execution and cross-crate error projection | Pass the complete provider result to image_recovery_outcome before constructing the Store error. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::expired_rollback_anchor_without_permit_parks_the_stopped_target
     pub(in crate::sandbox) async fn fence_and_recover(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, ExecError> {
-        match self.recover(ctx).await {
+        match image_recovery_outcome(self.recover(ctx).await) {
             Ok(result) => Ok(result),
-            Err(
-                PhaseBError::CustodyLost
-                | PhaseBError::RetryAfter(_)
-                | PhaseBError::RetryNativeHomeAt { .. },
-            ) => Ok(None),
-            Err(PhaseBError::RetainedRuntimeUnverified) => {
+            Err(ImageRecoveryError::Unverified) => {
                 Err(SandboxStoreError::RetainedRuntimeUnverified.into())
             }
-            Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => {
-                Err(SandboxStoreError::Unavailable(
-                    "retained image rollback requires exact provider finality".into(),
-                )
-                .into())
-            }
+            Err(ImageRecoveryError::FinalityRequired) => Err(SandboxStoreError::Unavailable(
+                "retained image rollback requires exact provider finality".into(),
+            )
+            .into()),
         }
     }
 
+    // formal: blocked — Publish the restored original or the verified stopped binding. | Reopen and Paused publication | Pass the anchored attempt to image_reopen_receipt before commit_reopen or carry the stopped binding and proof to publish_image_update_paused. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::expired_rollback_anchor_without_permit_parks_the_stopped_target
     pub(in crate::sandbox) async fn commit_rollback(
         &self,
         ctx: &OperationContext,
@@ -213,7 +224,7 @@ impl NativeImageUpdate {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         match receipt {
             ImageUpdateRollbackReceipt::Reopened(receipt) => {
-                if !matches!(receipt.attempt, ReopenAttempt::UpdateRollback { .. }) {
+                if !image_reopen_receipt(receipt.leg(), true) {
                     return Ok(Confirmed::Superseded);
                 }
                 self.commit_reopen(ctx, *receipt, Some((proof, cause)))
@@ -372,10 +383,7 @@ impl NativeImageUpdate {
                     .await
             }
         };
-        confirmed
-            .map_err(store_error)
-            .and_then(confirmed_permit)?
-            .ok_or(PhaseBError::CustodyLost)
+        confirmed_image_write(confirmed.map_err(store_error)?).ok_or(PhaseBError::CustodyLost)
     }
 
     async fn suspend_original(
@@ -412,10 +420,7 @@ impl NativeImageUpdate {
             provider_plan: recovery.proof.provider_plan.clone(),
             provider_plan_sha256: recovery.proof.provider_plan_sha256.clone(),
         };
-        let retry_refusal = |error| match error {
-            AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-            _ => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        };
+        let retry_refusal = |error| effect_error(adapter_failure(&error), true);
         // Refused read-only evidence must not reserve a stale controller RV.
         provider
             .verify_nonexecuting_recovery(&verification)
@@ -436,12 +441,12 @@ impl NativeImageUpdate {
                 transition,
                 predecessor: None,
             };
-            self.store
+            let confirmed = self
+                .store
                 .refresh_image_update_suspend_permit(ctx, effect, &prior, &proposed)
                 .await
-                .map_err(store_error)
-                .and_then(confirmed_permit)?
-                .ok_or(PhaseBError::CustodyLost)?
+                .map_err(store_error)?;
+            confirmed_image_write(confirmed).ok_or(PhaseBError::CustodyLost)?
         } else {
             self.reserve_permit(ctx, source, effect).await?
         };
@@ -511,20 +516,40 @@ fn confirmed_permit(
     confirmed_image_permit(permit).map_err(|()| PhaseBError::CustodyLost)
 }
 
-fn store_error(error: SandboxStoreError) -> PhaseBError {
-    match error {
-        SandboxStoreError::Conflict | SandboxStoreError::NotFound => PhaseBError::CustodyLost,
-        SandboxStoreError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        _ => PhaseBError::Fatal,
+// formal: no decision — Preserve the Runner decision in the worker's time units.
+fn effect_error(error: ImageEffectFailure, unpublished: bool) -> PhaseBError {
+    match image_effect_failure(error, unpublished) {
+        ImageEffectDecision::CustodyLost => PhaseBError::CustodyLost,
+        ImageEffectDecision::RetryAfterSeconds(seconds) => {
+            PhaseBError::RetryAfter(Duration::from_secs(seconds))
+        }
+        ImageEffectDecision::Fatal => PhaseBError::Fatal,
     }
 }
 
-pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
+// formal: blocked — Classify the Store result from the image transaction. | Cross-crate Store error projection | Map the original Store variants to image_effect_failure, preserving the one-second retry and the custody loss signals. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
+fn store_error(error: SandboxStoreError) -> PhaseBError {
+    let failure = match error {
+        SandboxStoreError::Conflict => ImageEffectFailure::Conflict,
+        SandboxStoreError::NotFound => ImageEffectFailure::NotFound,
+        SandboxStoreError::Unavailable(_) => ImageEffectFailure::Unavailable,
+        _ => ImageEffectFailure::Refused,
+    };
+    effect_error(failure, false)
+}
+
+// formal: no decision — Project the provider error tag for image_effect_failure.
+fn adapter_failure(error: &AdapterError) -> ImageEffectFailure {
     match error {
-        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-        AdapterError::Unavailable(_) => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        _ => PhaseBError::Fatal,
+        AdapterError::StaleFence { .. } => ImageEffectFailure::StaleFence,
+        AdapterError::Unavailable(_) => ImageEffectFailure::Unavailable,
+        _ => ImageEffectFailure::Refused,
     }
+}
+
+// formal: blocked — Select the ordinary provider refusal or retry. | Cross-crate provider error projection | Pass the actual error tag to image_effect_failure with ordinary provider semantics. | sandbox::native_image_update::tests::target_startup_exit_refuses_immediately_while_unavailable_retries
+pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
+    effect_error(adapter_failure(error), false)
 }
 
 fn adapter_error(error: AdapterError) -> PhaseBError {

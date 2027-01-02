@@ -1,14 +1,19 @@
 use super::publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 use super::{conflict, corrupt, signed, ApplyError, MongoSandboxStore};
+use crate::sandbox::native_image_update::{credential_authority_view, credential_source_view};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
 use crate::store::MongoSandboxCredentialStore;
-use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentStatus, Sandbox, SandboxCredentialAuthority, SandboxRecoveryPause,
+use cma_operation_runner::fenced_timeout::image_provider_rules::{
+    image_reopen_material, ImageReopenMaterialRead, ImageReopenMaterialStep,
 };
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_attachment, image_publication_material, ImageAttachmentAgent, ImageAttachmentProof,
+    ImageAttachmentTarget, ImageCredentialRead, ImageCredentialStep, ImagePublicationCredential,
+};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialAuthority, SandboxRecoveryPause};
 use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{doc, Bson, Document};
@@ -129,6 +134,7 @@ pub(in crate::store) struct ImageUpdateReopenCompanions<'a> {
 }
 
 impl ImageUpdateReopenCompanions<'_> {
+    // formal: blocked — Verify the transaction's current credential before recording retained reopen companions. | MongoDB and credential material validation | Pass the exact source and authority views to image_reopen_material and its identity decision to image_publication_material before the ordered source and connection checks. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::managed_desktop_update_reopens_original_conversation_on_same_pvc_after_lost_ack
     pub(in crate::store) async fn record(
         self,
         store: &MongoSandboxStore,
@@ -140,16 +146,40 @@ impl ImageUpdateReopenCompanions<'_> {
             .await
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
             .ok_or_else(conflict)?;
-        if material.sandbox_id != self.before.id
-            || material.owner != self.before.owner
-            || material.source != self.before.credential.source
-            || material.authority != *self.authority
-            || !material.matches_source()
-            || !material.matches_connection(self.before)
-            || self.after.credential != self.before.credential
-            || self.before.credential.current.as_ref() != Some(self.authority)
-            || self.before.credential.pending.is_some()
-        {
+        let identity = image_reopen_material(ImageReopenMaterialRead::Identity {
+            sandbox: (material.sandbox_id.as_str(), self.before.id.as_str()),
+            owner: (material.owner.as_str(), self.before.owner.as_str()),
+            source: (
+                credential_source_view(&material.source),
+                credential_source_view(&self.before.credential.source),
+            ),
+            authority: (
+                credential_authority_view(&material.authority),
+                credential_authority_view(self.authority),
+            ),
+        });
+        let credential = ImagePublicationCredential {
+            identity_matches: matches!(identity, ImageReopenMaterialStep::CheckSource),
+            unchanged: self.after.credential == self.before.credential,
+            current: self.before.credential.current.as_ref() == Some(self.authority),
+            pending: self.before.credential.pending.is_some(),
+        };
+        if !matches!(
+            image_publication_material(credential, ImageCredentialRead::Pending),
+            ImageCredentialStep::CheckSource
+        ) || !matches!(
+            image_publication_material(
+                credential,
+                ImageCredentialRead::Source(material.matches_source())
+            ),
+            ImageCredentialStep::CheckConnection
+        ) || !matches!(
+            image_publication_material(
+                credential,
+                ImageCredentialRead::Connection(material.matches_connection(self.before)),
+            ),
+            ImageCredentialStep::Publish
+        ) {
             return Err(conflict());
         }
         let operation_id = &self.ctx.lease.op_id;
@@ -205,6 +235,7 @@ fn publish_legacy_agent<'a>(
     Box::pin(store.publish_legacy_retained_agent(session, row, agent, change, at, publication))
 }
 
+// formal: blocked — Build each reopened conversation attachment from the matching child and receipt. | BSON and cross-crate projection | Pass the admitted parent, actual Agent lease, previous and new conversations and received attachment to image_attachment before reading the stream. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack
 pub(super) fn attachment_fields(
     ctx: &OperationContext,
     rows: &[Document],
@@ -223,26 +254,36 @@ pub(super) fn attachment_fields(
             .find(|(_, previous)| &previous.id == id)
             .ok_or_else(conflict)?;
         let child_lease = previous.operation_lease().ok_or_else(conflict)?;
-        let conversation_generation = previous
-            .conversation
-            .runtime_generation
-            .filter(|value| *value > 0)
-            .and_then(|value| value.checked_add(1))
-            .map(|value| value.max(generation))
-            .ok_or_else(conflict)?;
-        if child_lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || child_lease.op_id != ctx.lease.op_id
-            || agent.status != AgentStatus::Ready
-            || agent.owner != changes.next.owner || agent.sandbox_id != changes.next.id
-            || proof.slot.as_str() != id.as_str() || proof.runtime.0 != binding.runtime_id
-            || binding.boot_id.as_ref() != Some(&proof.boot_id)
-            || proof.authority_fence != ctx.lease.op_fence
-            || proof.rt_op_id.is_empty()
-            || agent.conversation.conversation_id.as_deref() != Some(proof.conversation_id.0.as_ref())
-            || agent.conversation.runtime_generation != Some(conversation_generation)
-        {
-            return Err(conflict());
-        }
+        let conversation_generation = image_attachment(
+            ImageAttachmentTarget {
+                owner: changes.next.owner.as_str(),
+                sandbox: changes.next.id.as_str(),
+                operation: &ctx.lease.op_id,
+                fence: ctx.lease.op_fence,
+                slot: id.as_str(),
+                runtime: &binding.runtime_id,
+                boot: binding.boot_id.as_deref(),
+                generation,
+            },
+            ImageAttachmentAgent {
+                kind: child_lease.op_kind,
+                operation: &child_lease.op_id,
+                previous: previous.conversation.runtime_generation,
+                owner: agent.owner.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                status: agent.status,
+                conversation: agent.conversation.conversation_id.as_deref(),
+                generation: agent.conversation.runtime_generation,
+            },
+            ImageAttachmentProof {
+                slot: proof.slot.as_str(),
+                runtime: &proof.runtime.0,
+                boot: &proof.boot_id,
+                fence: proof.authority_fence,
+                operation: &proof.rt_op_id,
+                conversation: proof.conversation_id.0.as_ref(),
+            },
+        ).ok_or_else(conflict)?;
         let conversation_generation_bson =
             super::signed(conversation_generation, "attachment conversation generation")
                 .map_err(corrupt)?;

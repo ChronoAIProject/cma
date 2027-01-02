@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -981,3 +981,3 @@
+         None => ImageRollbackMarker::RecordCause,
+-        Some(_) if matches!(phase, OpExecPhase::FencingRollback) => ImageRollbackMarker::Keep,
++        Some(_) if matches!(phase, OpExecPhase::Executing) => ImageRollbackMarker::Keep,
+         Some(failure) => ImageRollbackMarker::Record(failure),

@@ -307,19 +307,22 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
             .map(|receipt| RetainedReceipt::Revive(Box::new(receipt)))
     }
 
+    // formal: blocked — Record quiescence for an unpublished source before executing the target. | Store read and ordered provider effects | Pass the presence of the actual recovery receipt to image_quiescence_required and execute the target only once any required quiescence succeeds. | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::refused_quiescence_fences_same_runtime_update_and_owner_retry_cannot_replace_its_proof
     async fn update_image(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        use cma_operation_runner::fenced_timeout::image_update_rules::image_quiescence_required;
+
         let (sandbox, _) = self
             .store
             .read_image_update_target(ctx)
             .await
             .map_err(|_| PhaseBError::CustodyLost)?
             .ok_or(PhaseBError::CustodyLost)?;
-        if sandbox
+        let quiescence = sandbox
             .lifecycle
             .unpublished_recovery
             .as_ref()
-            .is_some_and(|state| state.quiescence.is_none())
-        {
+            .map(|state| state.quiescence.is_some());
+        if image_quiescence_required(quiescence) {
             self.phase_b_worker()?
                 .quiesce_unpublished_runtime(&self.store, ctx, sandbox, SystemTime::now())
                 .await?;

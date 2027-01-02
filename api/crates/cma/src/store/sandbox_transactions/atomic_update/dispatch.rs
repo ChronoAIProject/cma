@@ -4,18 +4,22 @@ use super::{
     ImageUpdateTarget,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use cma_operation_runner::fenced_timeout::image_update_rules::{
-    dispatch_write, image_participant, image_worktree, unlaunched_image_source, DispatchWrite,
-    ImageParticipant, UnlaunchedEvidence,
+use cma_core_store::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_write, SettledCommit, StagedWrite,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    dispatch_replay, dispatch_write, image_leg, image_participant, image_participant_row,
+    image_worktree, unlaunched_image_source, DispatchWrite, ImageLeg, ImageParticipant,
+    UnlaunchedEvidence,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS};
 use layer2_core::sandbox::{Agent, Sandbox, Worktree};
 use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
@@ -61,7 +65,7 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(Sandbox, ImageUpdateTarget)>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        if image_leg(ctx.lease.op_kind, ctx.lease.phase).is_none() {
             return Err(SandboxStoreError::Conflict);
         }
         let predicate = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
@@ -79,20 +83,21 @@ impl MongoSandboxStore {
 
     /// Qualify the replacement boot under the current attempt and admitted
     /// launch in one majority read. Receiver liveness is established separately.
+    // formal: blocked — Read the dispatch and launch permit on the admitted image leg. | Majority read, BSON and receiver projection | Use image_leg to select the original dispatch field, permit and cutoff before validating the actual row. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::executing_image_update_refuses_rollback_evidence_in_both_provider_reads
     pub(crate) async fn read_image_update_receiver_dispatch(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<ImageUpdateBatchDispatch>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        let Some(leg) = image_leg(ctx.lease.op_kind, ctx.lease.phase) else {
             return Ok(None);
-        }
-        let (field, effect, deadline) = match ctx.lease.phase {
-            OpExecPhase::Executing => (
+        };
+        let (field, effect, deadline) = match &leg {
+            ImageLeg::Target => (
                 TARGET_DISPATCH,
                 ImageUpdateEffect::StartTarget,
                 bson::Bson::Int64(ctx.lease.deadline_at_ms),
             ),
-            OpExecPhase::FencingRollback => (
+            ImageLeg::Anchor => (
                 ANCHOR_DISPATCH,
                 ImageUpdateEffect::StartAnchor,
                 bson::Bson::String("$op_image_update_rollback.deadline_at_ms".into()),
@@ -121,9 +126,9 @@ impl MongoSandboxStore {
         let target = read_target(&row, ctx)?;
         let sandbox = read_sandbox(&row)?;
         let rollback = read_rollback(&row, &target, &sandbox).map_err(store_error)?;
-        let generation = match ctx.lease.phase {
-            OpExecPhase::Executing => target.generation,
-            OpExecPhase::FencingRollback => {
+        let generation = match leg {
+            ImageLeg::Target => target.generation,
+            ImageLeg::Anchor => {
                 rollback
                     .as_ref()
                     .ok_or(SandboxStoreError::Conflict)?
@@ -157,19 +162,19 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<Option<(Sandbox, ImageUpdateTarget, Option<ImageUpdateRollback>)>, SandboxStoreError>
     {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        let Some(leg) = image_leg(ctx.lease.op_kind, ctx.lease.phase) else {
             return Ok(None);
-        }
-        let (effect, dispatch) = match ctx.lease.phase {
-            OpExecPhase::Executing => (ImageUpdateEffect::StartTarget, TARGET_DISPATCH),
-            OpExecPhase::FencingRollback => (ImageUpdateEffect::StartAnchor, ANCHOR_DISPATCH),
+        };
+        let (effect, dispatch) = match &leg {
+            ImageLeg::Target => (ImageUpdateEffect::StartTarget, TARGET_DISPATCH),
+            ImageLeg::Anchor => (ImageUpdateEffect::StartAnchor, ANCHOR_DISPATCH),
         };
         let phase = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
         let permit = effect.field();
         let mut filter = doc! {
             "$and": [phase, {permit: {"$exists": false}, dispatch: {"$exists": false}}],
         };
-        if ctx.lease.phase == OpExecPhase::Executing {
+        if matches!(leg, ImageLeg::Target) {
             filter.insert(
                 "$expr",
                 doc! {"$lt": [{"$toLong": "$$NOW"}, ctx.lease.deadline_at_ms]},
@@ -211,7 +216,7 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        if image_leg(ctx.lease.op_kind, ctx.lease.phase).is_none() {
             return Ok(None);
         }
         let predicate = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)?;
@@ -240,14 +245,15 @@ impl MongoSandboxStore {
         result.map_err(store_error)
     }
 
+    // formal: blocked — Collect the paused participants under the current lease. | MongoDB cursor and Agent and Worktree decoding | Pass the actual cursor result to image_participant_row before decoding, then check the Agent and Worktree with image_participant and image_worktree. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::live_lease::image_update_reopens_with_custody_renewed_while_participants_are_collected
     async fn read_image_update_participants_in(
         &self,
         ctx: &OperationContext,
         session: &mut ClientSession,
     ) -> Result<Option<ImageUpdateParticipants>, ApplyError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        let Some(leg) = image_leg(ctx.lease.op_kind, ctx.lease.phase) else {
             return Ok(None);
-        }
+        };
         let predicate = sandbox_phase_filter("rotating", ctx, ctx.lease.phase, true)
             .map_err(ApplyError::Domain)?;
         let Some(row) = self
@@ -265,9 +271,9 @@ impl MongoSandboxStore {
             .filter(|lease| lease.renews(&ctx.lease))
             .cloned()
             .ok_or_else(conflict)?;
-        let field = match ctx.lease.phase {
-            OpExecPhase::Executing => TARGET_DISPATCH,
-            OpExecPhase::FencingRollback => ANCHOR_DISPATCH,
+        let field = match leg {
+            ImageLeg::Target => TARGET_DISPATCH,
+            ImageLeg::Anchor => ANCHOR_DISPATCH,
         };
         let tombstones = match read_batch_dispatch(&row, field)? {
             Some(dispatch) => dispatch.tombstones,
@@ -286,11 +292,10 @@ impl MongoSandboxStore {
             .map_err(ApplyError::Driver)?;
         let mut slots = Vec::new();
         while let Some(row) = rows.next(&mut *session).await {
-            if slots.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
-                return Err(conflict());
-            }
-            let agent = crate::store::agents::read_agent(&row.map_err(ApplyError::Driver)?)
-                .map_err(ApplyError::Domain)?;
+            let row = image_participant_row(slots.len(), MAX_SANDBOX_LIFECYCLE_AGENTS, row)
+                .ok_or_else(conflict)?
+                .map_err(ApplyError::Driver)?;
+            let agent = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
             if !image_participant(
                 sandbox.owner.as_str(),
                 sandbox.id.as_str(),
@@ -344,32 +349,34 @@ impl MongoSandboxStore {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
-        match self
+        let staged = self
             .stage_image_update_batch_dispatch(&mut session, ctx, dispatch)
-            .await
-        {
-            Ok(Confirmed::Applied(())) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-                CommitOutcome::Unknown(error)
-                | CommitOutcome::Retry(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            .await;
+        match staged_write(staged) {
+            StagedWrite::Commit(()) => match settled_commit(commit_transaction(&mut session).await)
+            {
+                SettledCommit::Applied => Ok(Confirmed::Applied(())),
+                SettledCommit::ReadBack(error) | SettledCommit::Unavailable(error) => {
+                    Err(unavailable(error))
+                }
             },
-            result => {
+            StagedWrite::Abort(result) => {
                 session.abort_guarded().await.map_err(unavailable)?;
                 result.map_err(store_error)
             }
         }
     }
 
+    // formal: blocked — Pin the exact dispatch or verify its replay before the cutoff. | MongoDB server clock and transactional write | Select the exact stored batch with dispatch_write and pass the live predicate result or driver failure to dispatch_replay. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predecessors
     async fn stage_image_update_batch_dispatch(
         &self,
         session: &mut ClientSession,
         ctx: &OperationContext,
         dispatch: &ImageUpdateBatchDispatch,
     ) -> Result<Confirmed<()>, ApplyError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage {
+        let Some(leg) = image_leg(ctx.lease.op_kind, ctx.lease.phase) else {
             return Ok(Confirmed::Superseded);
-        }
+        };
         let id = ctx.resource_id();
         match check_fence(&self.sandboxes, session, id, ctx.lease.op_fence)
             .await
@@ -396,11 +403,9 @@ impl MongoSandboxStore {
         }
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        let (field, generation, deadline) = match ctx.lease.phase {
-            OpExecPhase::Executing => {
-                (TARGET_DISPATCH, target.generation, ctx.lease.deadline_at_ms)
-            }
-            OpExecPhase::FencingRollback => {
+        let (field, generation, deadline) = match leg {
+            ImageLeg::Target => (TARGET_DISPATCH, target.generation, ctx.lease.deadline_at_ms),
+            ImageLeg::Anchor => {
                 let leg =
                     super::permits::read_rollback(&row, &target, &sandbox)?.ok_or_else(conflict)?;
                 (ANCHOR_DISPATCH, leg.generation, leg.deadline_at_ms)
@@ -420,13 +425,8 @@ impl MongoSandboxStore {
                         .projection(doc! {"_id": 1})
                         .session(&mut *session)
                         .await
-                        .map_err(ApplyError::Driver)?
-                        .is_some();
-                    return Ok(if live {
-                        Confirmed::Replayed(())
-                    } else {
-                        Confirmed::Superseded
-                    });
+                        .map(|row| row.is_some());
+                    return dispatch_replay(live).map_err(ApplyError::Driver);
                 }
                 DispatchWrite::Insert(dispatch) => dispatch,
             };

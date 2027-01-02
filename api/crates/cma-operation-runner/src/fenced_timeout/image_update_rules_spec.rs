@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn start_target_result<P, E>(
@@ -110,6 +112,69 @@ pub open spec fn image_leg_result(kind: MajorOpKind, phase: OpExecPhase, leg: Op
     &&& (leg matches Some(ImageLeg::Anchor) <==> kind is UpdateSandboxImage && phase is FencingRollback)
 }
 
+pub open spec fn image_reopen_receipt_result(leg: Option<ImageLeg>, rollback: bool, allowed: bool) -> bool {
+    allowed <==> (leg matches Some(ImageLeg::Target) && !rollback)
+        || (leg matches Some(ImageLeg::Anchor) && rollback)
+}
+
+pub open spec fn image_recovery_outcome_result<T, Delay, Wake>(
+    observed: Result<Option<T>, PhaseBError<Delay, Wake>>,
+    result: Result<Option<T>, ImageRecoveryError>,
+) -> bool {
+    match observed {
+        Ok(receipt) => result == Ok(receipt),
+        Err(PhaseBError::CustodyLost | PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. }) =>
+            result == Ok(None),
+        Err(PhaseBError::RetainedRuntimeUnverified) => result == Err(ImageRecoveryError::Unverified),
+        Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => result == Err(ImageRecoveryError::FinalityRequired),
+    }
+}
+
+pub open spec fn image_quiescence_required_result(quiescence: Option<bool>, required: bool) -> bool {
+    required <==> (quiescence matches Some(present) && !present)
+}
+
+pub open spec fn image_recovery_claim_result<'a>(
+    kind: MajorOpKind, sandbox: &str, target: ReceiverQuiescence<'a>,
+    claim: Option<(&'a str, &'a str)>,
+) -> bool {
+    let eligible = target matches ReceiverQuiescence::Allocation { id, claim: original, controller }
+        && kind is UpdateSandboxImage && id@ == sandbox@ && original is Some && controller is None;
+    &&& (claim is Some <==> eligible)
+    &&& (claim is Some ==> (target matches ReceiverQuiescence::Allocation { claim: original, .. }
+        && claim == original))
+}
+
+pub open spec fn image_recovery_source_result(
+    operation: &str, claim: (&str, &str), source: ImageRecoverySource<'_>,
+    read: ImageRecoveryRead<'_>, step: ImageRecoveryStep,
+) -> bool {
+    let same_name = match (source.retained.sandbox_name, source.receipt.sandbox_name) {
+        (None, None) => source.retained.sandbox_name is None && source.receipt.sandbox_name is None,
+        (Some(stored), Some(received)) => stored@ == received@,
+        _ => source.retained.sandbox_name is None && source.receipt.sandbox_name is None,
+    };
+    let qualified = source.validated && source.operation@ == operation@ && !source.running
+        && source.original && claim.0@.len() > 0 && claim.1@.len() > 0
+        && source.retained.uid@ == claim.0@ && source.version@ == claim.1@
+        && source.retained.uid@ == source.receipt.uid@ && source.same_request
+        && source.retained.name@ == source.receipt.name@ && same_name;
+    let exact_home = read matches ImageRecoveryRead::Observed(Some(home)) && home@ == source.home@;
+    match step {
+        ImageRecoveryStep::ReadHome => qualified && read is Pending,
+        ImageRecoveryStep::Admit => qualified && exact_home,
+        ImageRecoveryStep::Refuse => !qualified || !(read is Pending || exact_home),
+    }
+}
+
+pub open spec fn image_recovery_fence_result(
+    kind: MajorOpKind, phase: OpExecPhase, sandbox: &str, parent: &str, origin: u64,
+    observed: Option<u64>, allowed: bool,
+) -> bool {
+    allowed <==> sandbox@ == parent@ && kind is UpdateSandboxImage && phase is Executing
+        && observed == Some(origin)
+}
+
 pub open spec fn image_finality_result<P>(
     admitted: ImageIdentity<'_>,
     stopped: ImageIdentity<'_>,
@@ -183,9 +248,29 @@ pub open spec fn reuse_permit_result<P>(kind: ImagePermitKind, prior: Option<P>,
 pub open spec fn confirmed_image_permit_result<P>(
     observed: Confirmed<Option<P>>, result: Result<Option<P>, ()>,
 ) -> bool {
-    match result {
-        Ok(pin) => observed == Confirmed::Applied(pin) || observed == Confirmed::Replayed(pin),
-        Err(()) => observed is Superseded || observed is StaleFence,
+    match observed {
+        Confirmed::Applied(pin) | Confirmed::Replayed(pin) => result == Ok(pin),
+        Confirmed::StaleFence | Confirmed::Superseded => result is Err,
+    }
+}
+
+pub open spec fn confirmed_image_write_result<P>(
+    observed: Confirmed<Option<P>>, result: Option<P>,
+) -> bool {
+    match observed {
+        Confirmed::Applied(value) | Confirmed::Replayed(value) => result == value,
+        Confirmed::StaleFence | Confirmed::Superseded => result is None,
+    }
+}
+
+pub open spec fn image_effect_failure_result(
+    error: ImageEffectFailure, unpublished: bool, decision: ImageEffectDecision,
+) -> bool {
+    match decision {
+        ImageEffectDecision::CustodyLost => error is StaleFence || error is Conflict || error is NotFound,
+        ImageEffectDecision::RetryAfterSeconds(seconds) =>
+            seconds == 1 && (error is Unavailable || error is Refused && unpublished),
+        ImageEffectDecision::Fatal => error is Refused && !unpublished,
     }
 }
 
@@ -304,8 +389,10 @@ pub open spec fn permit_transition_result<T>(
         && expected.generation == observed.generation && expected.uid@ == observed.uid@
         && observed.version@.len() > 0 && expected.action == observed.action
         && (source is Some <==> expected.action is Resume);
-    &&& (result is Err <==> !valid)
-    &&& (valid ==> result == Ok(source))
+    match result {
+        Ok(pin) => valid && pin == source,
+        Err(_) => !valid,
+    }
 }
 
 pub open spec fn launch_source_result(
@@ -438,6 +525,86 @@ pub open spec fn image_publication_result(rollback: bool, status: SandboxStatus,
     &&& (result is None <==> !(status is Active || rollback && status is Paused))
 }
 
+pub open spec fn image_permit_stage_result<P, E>(
+    staged: Result<Confirmed<Option<P>>, E>, stage: ImagePermitStage<P, E>,
+) -> bool {
+    match stage {
+        ImagePermitStage::Commit(value) => staged == Ok(Confirmed::Applied(Some(value))),
+        ImagePermitStage::Abort(kept) => staged == kept && !(staged matches Ok(Confirmed::Applied(Some(_)))),
+    }
+}
+
+pub open spec fn image_publication_scope_result(
+    kind: MajorOpKind, phase: OpExecPhase, rollback: bool, allowed: bool,
+) -> bool {
+    allowed <==> kind is UpdateSandboxImage
+        && (phase is FencingRollback && rollback || phase is Executing && !rollback)
+}
+
+pub open spec fn image_rollback_failure_result(cause: RollbackCause, failure: ImageFailure) -> bool {
+    &&& (cause is Deadline ==> failure.class == "runtime_update_failed"
+        && failure.detail == "the runtime image update timed out")
+    &&& (!(cause is Deadline) ==> failure.class == "terminal_validation"
+        && failure.detail == "the runtime image update was refused")
+}
+
+pub open spec fn image_rollback_marker_result<F>(
+    phase: OpExecPhase, existing: Option<F>, marker: ImageRollbackMarker<F>,
+) -> bool {
+    match marker {
+        ImageRollbackMarker::Keep => existing is Some && phase is FencingRollback,
+        ImageRollbackMarker::Record(failure) => existing == Some(failure) && phase is Executing,
+        ImageRollbackMarker::RecordCause => existing is None,
+    }
+}
+
+pub open spec fn image_failure_write_result(
+    target: &str, request: &str, started: bool, completed: bool, failed: bool,
+    at: &str, restored: &str, write: Option<ImageFailureWrite<'_>>,
+) -> bool {
+    &&& (write is Some <==> started && !completed && !failed && target@ == request@)
+    &&& (write matches Some(saved) ==> saved.failed_at == at && saved.observed_image == restored)
+}
+
+pub open spec fn image_terminal_replay_result(
+    reason: ImageTerminalReplay, found: bool, result: Confirmed<()>,
+) -> bool {
+    if found {
+        result is Replayed
+    } else {
+        match reason {
+            ImageTerminalReplay::Displaced => result is StaleFence,
+            ImageTerminalReplay::NoStagedRow => result is Superseded,
+        }
+    }
+}
+
+pub open spec fn image_terminal_stage_result<W, E>(
+    staged: Result<(Confirmed<()>, Option<W>), E>, stage: ImageTerminalStage<W, E>,
+) -> bool {
+    match stage {
+        ImageTerminalStage::Commit(write) =>
+            staged matches Ok((Confirmed::Applied(_), Some(held))) && held == write,
+        ImageTerminalStage::Abort(result) => match staged {
+            Ok((status, write)) => result == Ok(status) && (!(status is Applied) || write is None),
+            Err(error) => result == Err(error),
+        },
+    }
+}
+
+pub open spec fn paused_image_source_result(
+    original: PublishedBinding<'_>, suspended: PublishedBinding<'_>, anchor: u64, generation: Option<u64>,
+) -> bool {
+    let same_boot = (original.boot is None && suspended.boot is None)
+        || (original.boot matches Some(old) && suspended.boot matches Some(stopped) && old@ == stopped@);
+    let original_binding = same_boot && original.generation == suspended.generation
+        && original.bound_at@ == suspended.bound_at@;
+    let eligible = suspended.generation is Some && original.runtime@ == suspended.runtime@
+        && original.image@ == suspended.image@ && (suspended.generation == Some(anchor) || original_binding);
+    &&& (generation is Some <==> eligible)
+    &&& (generation is Some ==> generation == suspended.generation)
+}
+
 pub open spec fn image_terminal_parent_result(
     current: ImageTerminalParent<'_>, next: ImageTerminalParent<'_>, same_home: bool,
     receipt_valid: bool, valid: bool,
@@ -486,12 +653,12 @@ pub open spec fn original_provider_result(
     operation: &str, original: PublishedBinding<'_>, recovery: Option<OriginalProvider<'_>>,
     generation: Option<u64>,
 ) -> bool {
-    let held = recovery matches Some(state) && state.suspended matches Some(binding)
+    let held = recovery matches Some(state) && (state.suspended matches Some(binding)
         && state.validated && state.operation@ == operation@
         && binding.runtime@ == original.runtime@ && binding.image@ == original.image@
         && binding.bound_at@ == original.bound_at@ && binding.generation == original.generation
         && ((binding.boot is None && original.boot is None)
-            || (binding.boot matches Some(a) && original.boot matches Some(b) && a@ == b@));
+            || (binding.boot matches Some(a) && original.boot matches Some(b) && a@ == b@)));
     &&& (recovery is None ==> generation == original.generation)
     &&& (recovery is Some ==> (generation is Some <==> held))
     &&& (generation is Some && recovery is Some ==> (recovery matches Some(state)
@@ -545,6 +712,21 @@ pub open spec fn memory_image_binding_result(
     &&& (plan is Refuse <==> !eligible || !(next || (retained && binding.generation == Some(evidence.high_water))))
 }
 
+pub open spec fn memory_image_publication_result(
+    plan: &MemoryImageWrite, read: MemoryImageRead, step: MemoryImageStep,
+) -> bool {
+    let can_complete = plan is Retain && read is Pending
+        || plan is Bind && (read matches MemoryImageRead::Validated(valid) && valid);
+    let exact = !(plan is Refuse) && (read matches MemoryImageRead::Finished { completed, exact }
+        && completed && exact);
+    match step {
+        MemoryImageStep::Bind(generation) => *plan == MemoryImageWrite::Bind(generation) && read is Pending,
+        MemoryImageStep::Complete => can_complete,
+        MemoryImageStep::Accept => exact,
+        MemoryImageStep::Refuse => !can_complete && !exact && !(plan is Bind && read is Pending),
+    }
+}
+
 pub open spec fn dispatch_boot_byte(byte: u8) -> bool {
     48 <= byte <= 57 || 97 <= byte <= 102
 }
@@ -583,11 +765,26 @@ pub open spec fn dispatch_write_result<P>(
     }
 }
 
+pub open spec fn dispatch_replay_result<E>(read: Result<bool, E>, result: Result<Confirmed<()>, E>) -> bool {
+    match read {
+        Ok(live) => (live && result == Ok(Confirmed::Replayed(())))
+            || (!live && result == Ok(Confirmed::Superseded)),
+        Err(error) => result == Err(error),
+    }
+}
+
 pub open spec fn unlaunched_image_source_result(
     phase: OpExecPhase, evidence: UnlaunchedEvidence, allowed: bool,
 ) -> bool {
     !allowed <==> phase is FencingRollback && !evidence.closed_launch
         && (evidence.target_launch || evidence.target_dispatch)
+}
+
+pub open spec fn image_participant_row_result<T, E>(
+    count: usize, maximum: usize, read: Result<T, E>, row: Option<Result<T, E>>,
+) -> bool {
+    &&& (row is None <==> count == maximum)
+    &&& (row is Some ==> row == Some(read))
 }
 
 pub open spec fn image_participant_result(
@@ -601,6 +798,56 @@ pub open spec fn image_worktree_result(
     status: WorktreeStatus, assigned: Option<&str>, agent: &str, valid: bool,
 ) -> bool {
     valid <==> status is Ready && (assigned matches Some(id) && id@ == agent@)
+}
+
+pub open spec fn image_publication_material_result(
+    current: ImagePublicationCredential, read: ImageCredentialRead, step: ImageCredentialStep,
+) -> bool {
+    let material = current.identity_matches;
+    let source = read matches ImageCredentialRead::Source(verified) && verified;
+    let connection = read matches ImageCredentialRead::Connection(verified) && verified
+        && current.unchanged && current.current && !current.pending;
+    match step {
+        ImageCredentialStep::CheckSource => material && read is Pending,
+        ImageCredentialStep::CheckConnection => material && source,
+        ImageCredentialStep::Publish => material && connection,
+        ImageCredentialStep::Refuse => !material || !(read is Pending || source || connection),
+    }
+}
+
+pub open spec fn image_publication_roster_result(
+    count: usize, changes: usize, tombstones_match: bool, valid: bool,
+) -> bool {
+    valid <==> changes == count && tombstones_match
+}
+
+pub open spec fn image_child_write_result(
+    status: AgentStatus, attached: bool, format: Option<bool>, step: ImageChildWrite,
+) -> bool {
+    let present = attached <==> status is Ready;
+    match step {
+        ImageChildWrite::Refuse => !present,
+        ImageChildWrite::ReadFormat => present && format is None,
+        ImageChildWrite::Retained => present && (format matches Some(scoped) && scoped),
+        ImageChildWrite::Legacy => present && (format matches Some(scoped) && !scoped),
+    }
+}
+
+pub open spec fn image_attachment_result(
+    target: ImageAttachmentTarget<'_>, agent: ImageAttachmentAgent<'_>, attachment: ImageAttachmentProof<'_>,
+    result: Option<u64>,
+) -> bool {
+    let generation = agent.previous matches Some(previous) && previous > 0 && previous < u64::MAX
+        && (agent.generation matches Some(next) && next >= target.generation
+            && next > previous && (next == target.generation || next as int == previous as int + 1));
+    let authority = agent.kind is UpdateSandboxImage && agent.operation@ == target.operation@
+        && agent.status is Ready && agent.owner@ == target.owner@ && agent.sandbox@ == target.sandbox@;
+    let receipt = attachment.slot@ == target.slot@ && attachment.runtime@ == target.runtime@
+        && (target.boot matches Some(boot) && boot@ == attachment.boot@)
+        && attachment.fence == target.fence && attachment.operation@.len() > 0
+        && (agent.conversation matches Some(id) && id@ == attachment.conversation@);
+    &&& (result is Some <==> generation && authority && receipt)
+    &&& (result is Some ==> result == agent.generation)
 }
 
 pub open spec fn dispatch_phase_result(phase: OpExecPhase, fields: RollbackFields, allowed: bool) -> bool {

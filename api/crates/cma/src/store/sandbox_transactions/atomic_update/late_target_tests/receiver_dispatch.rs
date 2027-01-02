@@ -97,6 +97,113 @@ fn receiver_dispatch(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn image_update_reopen_refuses_a_foreign_paused_agent_before_verification() {
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (original, ctx) = store.seed_active_image_update_fixture(&image).await;
+    let (sandbox, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let agent = store.seed_parked_image_update_agent(&sandbox, &ctx).await;
+    reserve_launch(
+        &store,
+        &ctx,
+        &sandbox,
+        &target,
+        ImageUpdateEffect::StartTarget,
+    )
+    .await;
+    let dispatch = receiver_dispatch(&sandbox, &target, target.generation, "d".repeat(32));
+    assert_eq!(
+        store
+            .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await;
+    let parent = doc! {"_id": sandbox.id.as_str()};
+    let before = store
+        .sandboxes
+        .find_one(parent.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = "f".repeat(64);
+    let publication = || ImageUpdatePublication {
+        dispatch: &dispatch,
+        receipt_sha256: &receipt,
+        custody: &custody,
+        credential: original.credential.current.as_ref().unwrap(),
+        rollback: None,
+    };
+    let refusal = SandboxStoreError::InvalidTransaction("fixture verification reached");
+    assert_eq!(
+        store
+            .publish_image_update_reopen(&ctx, publication(), |snapshot| {
+                assert_eq!(snapshot.agents.len(), 1);
+                assert_eq!(snapshot.agents[0].id, agent.id);
+                Err(refusal.clone())
+            })
+            .await
+            .unwrap_err(),
+        refusal
+    );
+
+    let child = doc! {"_id": agent.id.as_str()};
+    let original_child = store.agents.find_one(child.clone()).await.unwrap().unwrap();
+    let foreign = layer2_core::SubjectId::new("fixture-foreign-owner");
+    assert_eq!(
+        store
+            .agents
+            .update_one(
+                child.clone(),
+                doc! {"$set": {
+                    "owner": foreign.as_str(),
+                    "record.owner": foreign.as_str(),
+                }}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let foreign_row = store.agents.find_one(child).await.unwrap().unwrap();
+    let decoded = crate::store::agents::read_agent(&foreign_row).unwrap();
+    assert_eq!(decoded.owner, foreign);
+    assert_eq!(decoded.sandbox_id, sandbox.id);
+    assert_eq!(decoded.status, layer2_core::sandbox::AgentStatus::Paused);
+    assert_eq!(
+        store
+            .publish_image_update_reopen(&ctx, publication(), |_| {
+                panic!("a foreign Paused Agent must refuse before receipt verification")
+            })
+            .await
+            .unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+
+    let mut unreadable = original_child;
+    unreadable.insert("_id", "agt-z-unreadable");
+    unreadable.insert("worktree_id", "wt-z-unreadable");
+    unreadable.remove("record");
+    store.agents.insert_one(unreadable).await.unwrap();
+    assert_eq!(
+        store
+            .publish_image_update_reopen(&ctx, publication(), |_| {
+                panic!("a corrupt retained row must refuse before receipt verification")
+            })
+            .await
+            .unwrap_err(),
+        SandboxStoreError::Corrupt("Agent record missing".into())
+    );
+    assert_eq!(
+        store.sandboxes.find_one(parent).await.unwrap(),
+        Some(before)
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predecessors() {
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
@@ -178,10 +285,18 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
     );
     assert_eq!(
         store
-            .read_image_update_receiver_dispatch(&ctx)
+            .confirm_image_update_batch_dispatch(&ctx, &fresh)
             .await
             .unwrap(),
-        Some(fresh)
+        Confirmed::Replayed(())
+    );
+    assert_eq!(
+        store
+            .read_image_update_receiver_dispatch(&ctx)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&fresh)
     );
     let id = doc! {"_id": sandbox.id.as_str()};
     let boot_field = format!("{ANCHOR_DISPATCH}.receiver.boot_id");
@@ -196,6 +311,19 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
             Err(SandboxStoreError::Conflict)
         ));
     }
+    store
+        .sandboxes
+        .update_one(id, doc! {"$set": {&boot_field: &fresh.receiver.boot_id}})
+        .await
+        .unwrap();
+    store.expire_image_update_anchor_fixture(&ctx).await;
+    assert_eq!(
+        store
+            .confirm_image_update_batch_dispatch(&ctx, &fresh)
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
     client.database(&name).drop().await.unwrap();
 }
 

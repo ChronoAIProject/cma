@@ -1,6 +1,7 @@
 //! Image update permit, rollback source and anchor decisions.
 
-use super::{Confirmed, PhaseBError};
+use super::{Confirmed, PhaseBError, RollbackCause};
+use crate::receiver::ReceiverQuiescence;
 use cma_sandbox_contract::runtime::RuntimeTransitionAction;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorktreeStatus};
@@ -179,6 +180,158 @@ pub fn image_leg(kind: MajorOpKind, phase: OpExecPhase) -> Option<ImageLeg> {
         OpExecPhase::Executing => Some(ImageLeg::Target),
         OpExecPhase::FencingRollback => Some(ImageLeg::Anchor),
     }
+}
+
+// Rule — A forward receipt can only commit the target. An anchored receipt
+// must carry rollback evidence. A Revive receipt belongs to neither leg.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_reopen_receipt_result(leg, rollback, allowed)))]
+pub fn image_reopen_receipt(leg: Option<ImageLeg>, rollback: bool) -> bool {
+    matches!(
+        (leg, rollback),
+        (Some(ImageLeg::Target), false) | (Some(ImageLeg::Anchor), true)
+    )
+}
+
+/// The worker distinguishes unverifiable runtime identity from a provider
+/// that has yet to prove finality.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageRecoveryError {
+    Unverified,
+    FinalityRequired,
+}
+
+// Rule — Keep the recovery receipt. Retry and lost custody yield without
+// one. Unverified identity and missing finality remain distinct.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_recovery_outcome_result(observed, result)))]
+pub fn image_recovery_outcome<T, Delay, Wake>(
+    observed: Result<Option<T>, PhaseBError<Delay, Wake>>,
+) -> Result<Option<T>, ImageRecoveryError> {
+    match observed {
+        Ok(receipt) => Ok(receipt),
+        Err(
+            PhaseBError::CustodyLost
+            | PhaseBError::RetryAfter(_)
+            | PhaseBError::RetryNativeHomeAt { .. },
+        ) => Ok(None),
+        Err(PhaseBError::RetainedRuntimeUnverified) => Err(ImageRecoveryError::Unverified),
+        Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => {
+            Err(ImageRecoveryError::FinalityRequired)
+        }
+    }
+}
+
+// Rule — Only the original allocation with a claim and no controller may
+// enter unpublished recovery before the provider launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures image_recovery_claim_result(kind, sandbox, target, claim)))]
+pub fn image_recovery_claim<'a>(
+    kind: MajorOpKind,
+    sandbox: &str,
+    target: ReceiverQuiescence<'a>,
+) -> Option<(&'a str, &'a str)> {
+    match target {
+        ReceiverQuiescence::Allocation {
+            id,
+            claim: Some(claim),
+            controller: None,
+        } if matches!(kind, MajorOpKind::UpdateSandboxImage) && id == sandbox => Some(claim),
+        _ => None,
+    }
+}
+
+// Rule — An unpublished source must have a quiescence receipt before Phase B
+// can execute the target. An ordinary update has no such prerequisite.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures image_quiescence_required_result(quiescence, required)))]
+pub fn image_quiescence_required(quiescence: Option<bool>) -> bool {
+    matches!(quiescence, Some(false))
+}
+
+/// Claim coordinates shared by the retained Home and its native receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRecoveryClaim<'a> {
+    pub uid: &'a str,
+    pub name: &'a str,
+    pub sandbox_name: Option<&'a str>,
+}
+
+/// The successful reads from the unlaunched row under the current claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRecoverySource<'a> {
+    pub operation: &'a str,
+    pub validated: bool,
+    pub running: bool,
+    pub original: bool,
+    pub retained: ImageRecoveryClaim<'a>,
+    pub version: &'a str,
+    pub receipt: ImageRecoveryClaim<'a>,
+    pub same_request: bool,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageRecoveryRead<'a> {
+    Pending,
+    Observed(Option<&'a str>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageRecoveryStep {
+    Refuse,
+    ReadHome,
+    Admit,
+}
+
+// Rule — Read Home identity only after the current source, native claim and
+// receipt agree. An unavailable or different Home cannot authorize recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_recovery_source_result(operation, claim, source, read, step)))]
+pub fn image_recovery_source(
+    operation: &str,
+    claim: (&str, &str),
+    source: ImageRecoverySource<'_>,
+    read: ImageRecoveryRead<'_>,
+) -> ImageRecoveryStep {
+    if !source.validated
+        || source.operation != operation
+        || source.running
+        || !source.original
+        || claim.0.is_empty()
+        || claim.1.is_empty()
+        || source.retained.uid != claim.0
+        || source.version != claim.1
+        || source.retained.uid != source.receipt.uid
+        || !source.same_request
+        || source.retained.name != source.receipt.name
+    {
+        return ImageRecoveryStep::Refuse;
+    }
+    match (source.retained.sandbox_name, source.receipt.sandbox_name) {
+        (None, None) => (),
+        (Some(stored), Some(received)) if stored == received => (),
+        _ => return ImageRecoveryStep::Refuse,
+    }
+    match read {
+        ImageRecoveryRead::Pending => ImageRecoveryStep::ReadHome,
+        ImageRecoveryRead::Observed(Some(home)) if home == source.home => ImageRecoveryStep::Admit,
+        ImageRecoveryRead::Observed(_) => ImageRecoveryStep::Refuse,
+    }
+}
+
+// Rule — Recovery quiescence can only update the same Sandbox and originating
+// execution fence. The actual lease and attempt are rechecked by the write.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_recovery_fence_result(kind, phase, sandbox, parent, origin, observed, allowed)))]
+pub fn image_recovery_fence(
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    sandbox: &str,
+    parent: &str,
+    origin: u64,
+    observed: Option<u64>,
+) -> bool {
+    sandbox == parent
+        && matches!(kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(phase, OpExecPhase::Executing)
+        && observed == Some(origin)
 }
 
 /// Identity that survives changes to the current writer.
@@ -362,6 +515,48 @@ pub fn confirmed_image_permit<P>(observed: Confirmed<Option<P>>) -> Result<Optio
     match observed {
         Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
         Confirmed::StaleFence | Confirmed::Superseded => Err(()),
+    }
+}
+
+// Rule — A write must return a permit. The read-only path can separately
+// report absence, but it cannot authorize a provider call.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_image_write_result(observed, result)))]
+pub fn confirmed_image_write<P>(observed: Confirmed<Option<P>>) -> Option<P> {
+    match observed {
+        Confirmed::Applied(permit) | Confirmed::Replayed(permit) => permit,
+        Confirmed::StaleFence | Confirmed::Superseded => None,
+    }
+}
+
+/// The failure observed at the Store or provider boundary.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImageEffectFailure {
+    StaleFence,
+    Conflict,
+    NotFound,
+    Unavailable,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageEffectDecision {
+    CustodyLost,
+    RetryAfterSeconds(u64),
+    Fatal,
+}
+
+// Rule — A stale fence loses custody. Unpublished verification retries
+// provider refusals, while ordinary provider work treats them as fatal.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures image_effect_failure_result(error, unpublished, decision)))]
+pub fn image_effect_failure(error: ImageEffectFailure, unpublished: bool) -> ImageEffectDecision {
+    match error {
+        ImageEffectFailure::StaleFence
+        | ImageEffectFailure::Conflict
+        | ImageEffectFailure::NotFound => ImageEffectDecision::CustodyLost,
+        ImageEffectFailure::Unavailable => ImageEffectDecision::RetryAfterSeconds(1),
+        ImageEffectFailure::Refused if unpublished => ImageEffectDecision::RetryAfterSeconds(1),
+        ImageEffectFailure::Refused => ImageEffectDecision::Fatal,
     }
 }
 
@@ -943,6 +1138,169 @@ pub fn image_publication(rollback: bool, status: SandboxStatus) -> Option<ImageP
     }
 }
 
+/// A permit transaction commits only the proposed write. Replays and
+/// read-only results return the exact original confirmation after abort.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImagePermitStage<P, E> {
+    Commit(P),
+    Abort(Result<Confirmed<Option<P>>, E>),
+}
+
+// Rule — No absent permit can authorize a write, even on Applied.
+#[cfg_attr(verus_keep_ghost, verus_spec(stage => ensures image_permit_stage_result(staged, stage)))]
+pub fn image_permit_stage<P, E>(staged: Result<Confirmed<Option<P>>, E>) -> ImagePermitStage<P, E> {
+    match staged {
+        Ok(Confirmed::Applied(Some(permit))) => ImagePermitStage::Commit(permit),
+        other => ImagePermitStage::Abort(other),
+    }
+}
+
+// Rule — The terminal receipt must name the exact current execution leg.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_publication_scope_result(kind, phase, rollback, allowed)))]
+pub fn image_publication_scope(kind: MajorOpKind, phase: OpExecPhase, rollback: bool) -> bool {
+    use MajorOpKind::UpdateSandboxImage;
+    use OpExecPhase::{Executing, FencingRollback};
+    matches!(
+        (kind, phase, rollback),
+        (UpdateSandboxImage, Executing, false) | (UpdateSandboxImage, FencingRollback, true)
+    )
+}
+
+/// The failure observed by the owner while the original image is restored.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ImageFailure {
+    pub class: &'static str,
+    pub detail: &'static str,
+}
+
+// Rule — A deadline and a provider refusal retain distinct public failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures image_rollback_failure_result(cause, failure)))]
+pub fn image_rollback_failure(cause: RollbackCause) -> ImageFailure {
+    match cause {
+        RollbackCause::Deadline => ImageFailure {
+            class: "runtime_update_failed",
+            detail: "the runtime image update timed out",
+        },
+        RollbackCause::EffectRefused | RollbackCause::CreateCredentialExpiry => ImageFailure {
+            class: "terminal_validation",
+            detail: "the runtime image update was refused",
+        },
+    }
+}
+
+/// The failure record selected for the current rollback marker.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageRollbackMarker<F> {
+    Keep,
+    Record(F),
+    RecordCause,
+}
+
+// Rule — A previously recorded failure is preserved. Its presence under
+// an already fenced rollback makes the marker a replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(marker => ensures image_rollback_marker_result(phase, existing, marker)))]
+pub fn image_rollback_marker<F>(phase: OpExecPhase, existing: Option<F>) -> ImageRollbackMarker<F> {
+    match existing {
+        None => ImageRollbackMarker::RecordCause,
+        Some(_) if matches!(phase, OpExecPhase::FencingRollback) => ImageRollbackMarker::Keep,
+        Some(failure) => ImageRollbackMarker::Record(failure),
+    }
+}
+
+/// A terminal record is written only to the outstanding admitted request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ImageFailureWrite<'a> {
+    pub failed_at: &'a str,
+    pub observed_image: &'a str,
+}
+
+// Rule — Complete only the started, nonterminal request for the exact
+// failed target. The receipt records the original image and publication time.
+#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures image_failure_write_result(target, request, started, completed, failed, at, restored, write)))]
+pub fn image_failure_write<'a>(
+    target: &str,
+    request: &str,
+    started: bool,
+    completed: bool,
+    failed: bool,
+    at: &'a str,
+    restored: &'a str,
+) -> Option<ImageFailureWrite<'a>> {
+    if request != target || !started || completed || failed {
+        return None;
+    }
+    Some(ImageFailureWrite {
+        failed_at: at,
+        observed_image: restored,
+    })
+}
+
+/// The receipt predicate available at the point where the staged row failed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImageTerminalReplay {
+    Displaced,
+    NoStagedRow,
+}
+
+// Rule — An exact majority or transaction read confirms replay. Otherwise
+// a displaced write remains stale and a missing staged row is superseded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_terminal_replay_result(reason, found, result)))]
+pub fn image_terminal_replay(reason: ImageTerminalReplay, found: bool) -> Confirmed<()> {
+    match (reason, found) {
+        (_, true) => Confirmed::Replayed(()),
+        (ImageTerminalReplay::Displaced, false) => Confirmed::StaleFence,
+        (ImageTerminalReplay::NoStagedRow, false) => Confirmed::Superseded,
+    }
+}
+
+/// A terminal transaction must carry the exact write needed for readback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageTerminalStage<W, E> {
+    Commit(W),
+    Abort(Result<Confirmed<()>, E>),
+}
+
+// Rule — Commit only a staged Applied receipt with its actual write.
+// Every other result keeps its original confirmation or domain failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(stage => ensures image_terminal_stage_result(staged, stage)))]
+pub fn image_terminal_stage<W, E>(
+    staged: Result<(Confirmed<()>, Option<W>), E>,
+) -> ImageTerminalStage<W, E> {
+    match staged {
+        Ok((Confirmed::Applied(_), Some(write))) => ImageTerminalStage::Commit(write),
+        Ok((result, _)) => ImageTerminalStage::Abort(Ok(result)),
+        Err(error) => ImageTerminalStage::Abort(Err(error)),
+    }
+}
+
+// Rule — The original may be retained verbatim. An anchor stop must name the
+// same runtime and original image at the reserved generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(generation => ensures paused_image_source_result(original, suspended, anchor, generation)))]
+pub fn paused_image_source(
+    original: PublishedBinding<'_>,
+    suspended: PublishedBinding<'_>,
+    anchor: u64,
+) -> Option<u64> {
+    let Some(generation) = suspended.generation else {
+        return None;
+    };
+    if suspended.runtime != original.runtime || suspended.image != original.image {
+        return None;
+    }
+    if generation == anchor {
+        return Some(generation);
+    }
+    if original.generation != Some(generation) || original.bound_at != suspended.bound_at {
+        return None;
+    }
+    match (original.boot, suspended.boot) {
+        (None, None) => Some(generation),
+        (Some(old), Some(stopped)) if old == stopped => Some(generation),
+        _ => None,
+    }
+}
+
 /// Coordinates from the locked Sandbox and the candidate publication.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -1263,6 +1621,45 @@ pub fn memory_image_binding(
     MemoryImageWrite::Bind(generation)
 }
 
+/// Observations from rebuilding the proposed parent under the memory lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MemoryImageRead {
+    Pending,
+    Validated(bool),
+    Finished { completed: bool, exact: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MemoryImageStep {
+    Refuse,
+    Bind(u64),
+    Complete,
+    Accept,
+}
+
+// Rule — Reuse the retained binding or validate the newly selected generation
+// before completing the request. Only a whole matching parent can be saved.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures memory_image_publication_result(plan, read, step)))]
+pub fn memory_image_publication(plan: &MemoryImageWrite, read: MemoryImageRead) -> MemoryImageStep {
+    match (plan, read) {
+        (MemoryImageWrite::Bind(generation), MemoryImageRead::Pending) => {
+            MemoryImageStep::Bind(*generation)
+        }
+        (MemoryImageWrite::Retain, MemoryImageRead::Pending)
+        | (MemoryImageWrite::Bind(_), MemoryImageRead::Validated(true)) => {
+            MemoryImageStep::Complete
+        }
+        (
+            MemoryImageWrite::Retain | MemoryImageWrite::Bind(_),
+            MemoryImageRead::Finished {
+                completed: true,
+                exact: true,
+            },
+        ) => MemoryImageStep::Accept,
+        _ => MemoryImageStep::Refuse,
+    }
+}
+
 /// Coordinates shared by the retained dispatch and the qualified Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -1350,6 +1747,17 @@ pub fn dispatch_write<'a, P>(proposed: &'a P, observed: Option<bool>) -> Dispatc
     }
 }
 
+// Rule — Only the live, deadline-guarded read can confirm a stored batch.
+// A driver failure must never be reported as an ordinary supersession.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dispatch_replay_result(read, result)))]
+pub fn dispatch_replay<E>(read: Result<bool, E>) -> Result<Confirmed<()>, E> {
+    match read {
+        Ok(true) => Ok(Confirmed::Replayed(())),
+        Ok(false) => Ok(Confirmed::Superseded),
+        Err(error) => Err(error),
+    }
+}
+
 /// A stopped-source probe may use the original only while its launch
 /// is still absent, or once that exact launch has been closed.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1367,6 +1775,21 @@ pub fn unlaunched_image_source(phase: OpExecPhase, evidence: UnlaunchedEvidence)
     matches!(phase, OpExecPhase::Executing)
         || evidence.closed_launch
         || (!evidence.target_launch && !evidence.target_dispatch)
+}
+
+// Rule — The first excess row refuses the entire cohort before its driver
+// result or document is decoded. Under the cap retain the exact read.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures image_participant_row_result(count, maximum, read, row)))]
+pub fn image_participant_row<T, E>(
+    count: usize,
+    maximum: usize,
+    read: Result<T, E>,
+) -> Option<Result<T, E>> {
+    if count == maximum {
+        None
+    } else {
+        Some(read)
+    }
 }
 
 /// An Agent read in the same transaction as the participant snapshot.
@@ -1395,6 +1818,166 @@ pub fn image_participant(owner: &str, sandbox: &str, agent: ImageParticipant<'_>
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_worktree_result(status, assigned, agent, valid)))]
 pub fn image_worktree(status: WorktreeStatus, assigned: Option<&str>, agent: &str) -> bool {
     matches!(status, WorktreeStatus::Ready) && matches!(assigned, Some(owner) if owner == agent)
+}
+
+/// The current credential and its record in the terminal transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImagePublicationCredential {
+    pub identity_matches: bool,
+    pub unchanged: bool,
+    pub current: bool,
+    pub pending: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageCredentialRead {
+    Pending,
+    Source(bool),
+    Connection(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageCredentialStep {
+    CheckSource,
+    CheckConnection,
+    Publish,
+    Refuse,
+}
+
+// Rule — The stored material must first name this owner, Sandbox and
+// authority. Only its verified source can initiate a connection check.
+// The terminal write must keep that authority current and unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_publication_material_result(current, read, step)))]
+pub fn image_publication_material(
+    current: ImagePublicationCredential,
+    read: ImageCredentialRead,
+) -> ImageCredentialStep {
+    if !current.identity_matches {
+        return ImageCredentialStep::Refuse;
+    }
+    match read {
+        ImageCredentialRead::Pending => ImageCredentialStep::CheckSource,
+        ImageCredentialRead::Source(true) => ImageCredentialStep::CheckConnection,
+        ImageCredentialRead::Connection(true)
+            if current.unchanged && current.current && !current.pending =>
+        {
+            ImageCredentialStep::Publish
+        }
+        _ => ImageCredentialStep::Refuse,
+    }
+}
+
+// Rule — The receipt must cover the exact cohort and the retained list of
+// directory removals, even when the cohort is empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures image_publication_roster_result(count, changes, tombstones_match, valid)))]
+pub fn image_publication_roster(count: usize, changes: usize, tombstones_match: bool) -> bool {
+    count == changes && tombstones_match
+}
+
+/// The child must have an attachment exactly when it returns to Ready.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImageChildWrite {
+    Refuse,
+    ReadFormat,
+    Retained,
+    Legacy,
+}
+
+// Rule — Reject an incomplete attachment before reading the storage format.
+// The actual format selects the scoped or legacy Agent writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures image_child_write_result(status, attached, format, step)))]
+pub fn image_child_write(
+    status: AgentStatus,
+    attached: bool,
+    format: Option<bool>,
+) -> ImageChildWrite {
+    if attached != matches!(status, AgentStatus::Ready) {
+        return ImageChildWrite::Refuse;
+    }
+    match format {
+        None => ImageChildWrite::ReadFormat,
+        Some(true) => ImageChildWrite::Retained,
+        Some(false) => ImageChildWrite::Legacy,
+    }
+}
+
+/// The parent coordinates and admitted receiver at terminal publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageAttachmentTarget<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub operation: &'a str,
+    pub fence: u64,
+    pub slot: &'a str,
+    pub runtime: &'a str,
+    pub boot: Option<&'a str>,
+    pub generation: u64,
+}
+
+/// The child lease and the candidate Agent after restoring its conversation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageAttachmentAgent<'a> {
+    pub kind: MajorOpKind,
+    pub operation: &'a str,
+    pub previous: Option<u64>,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub status: AgentStatus,
+    pub conversation: Option<&'a str>,
+    pub generation: Option<u64>,
+}
+
+/// The received attachment used to build the new conversation binding.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageAttachmentProof<'a> {
+    pub slot: &'a str,
+    pub runtime: &'a str,
+    pub boot: &'a str,
+    pub fence: u64,
+    pub operation: &'a str,
+    pub conversation: &'a str,
+}
+
+// Rule — Advance the previous conversation by one, or to the new runtime
+// generation if it is higher. Bind that exact value to the child and receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_attachment_result(target, agent, attachment, result)))]
+pub fn image_attachment(
+    target: ImageAttachmentTarget<'_>,
+    agent: ImageAttachmentAgent<'_>,
+    attachment: ImageAttachmentProof<'_>,
+) -> Option<u64> {
+    let Some(previous) = agent.previous else {
+        return None;
+    };
+    if previous == 0 || previous == u64::MAX {
+        return None;
+    }
+    let next = previous + 1;
+    let generation = if next < target.generation {
+        target.generation
+    } else {
+        next
+    };
+    if !matches!(agent.kind, MajorOpKind::UpdateSandboxImage)
+        || agent.operation != target.operation
+        || !matches!(agent.status, AgentStatus::Ready)
+        || agent.owner != target.owner
+        || agent.sandbox != target.sandbox
+        || attachment.slot != target.slot
+        || attachment.runtime != target.runtime
+        || !matches!(target.boot, Some(boot) if boot == attachment.boot)
+        || attachment.fence != target.fence
+        || attachment.operation.is_empty()
+        || !matches!(agent.conversation, Some(id) if id == attachment.conversation)
+        || agent.generation != Some(generation)
+    {
+        return None;
+    }
+    Some(generation)
 }
 
 /// Evidence of later rollback work on a row observed by the receiver.

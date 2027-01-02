@@ -2,19 +2,20 @@ use super::{
     conflict, corrupt, guarded, read_target, ApplyError, ImageUpdateRollback, ImageUpdateTarget,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::settlement_rules::{settled_commit, SettledCommit};
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    exact_permit, launch_source, permit_generation, permit_source, plan_permit_change,
-    validate_image_permit, ImagePermitKind, LaterEffects, LaunchSource, PermitAnchorGenerations,
-    PermitAuthority, PermitChange, PermitEntry, PermitPin, PermitRevision, PermitValidation,
-    RefreshGuard, TransitionPin,
+    exact_permit, image_permit_stage, launch_source, permit_generation, permit_source,
+    plan_permit_change, validate_image_permit, ImagePermitKind, ImagePermitStage, LaterEffects,
+    LaunchSource, PermitAnchorGenerations, PermitAuthority, PermitChange, PermitEntry, PermitPin,
+    PermitRevision, PermitValidation, RefreshGuard, TransitionPin,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
@@ -137,6 +138,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    // formal: blocked — Commit only the selected permit and keep the exact replay or error after abort. | MongoDB transaction | Apply image_permit_stage to the transaction result and settled_commit to the reply, leaving uncertain writes for a subsequent read. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
     async fn write_image_update_permit(
         &self,
         ctx: &OperationContext,
@@ -149,18 +151,18 @@ impl MongoSandboxStore {
         let result = self
             .image_update_permit_in(&mut session, ctx, effect, proposed, refreshing, false)
             .await;
-        match result {
-            Ok(Confirmed::Applied(Some(permit))) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(Some(permit))),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => {
-                    // A subsequent read can confirm the persisted permit. The
-                    // uncertain writer has no authority to dispatch it.
-                    Err(unavailable(error))
+        match image_permit_stage(result) {
+            ImagePermitStage::Commit(permit) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Ok(Confirmed::Applied(Some(permit))),
+                    SettledCommit::ReadBack(error) | SettledCommit::Unavailable(error) => {
+                        // A subsequent read can confirm the persisted permit. The
+                        // uncertain writer has no authority to dispatch it.
+                        Err(unavailable(error))
+                    }
                 }
-            },
-            other => {
+            }
+            ImagePermitStage::Abort(other) => {
                 session.abort_guarded().await.map_err(unavailable)?;
                 other.map_err(|error| match error {
                     ApplyError::Domain(error) => error,

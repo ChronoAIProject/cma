@@ -24,7 +24,7 @@ pub(crate) use live_agents::{
     active_control_handoff, control_command_eligible, initial_control_attachment_matches,
     retained_control_progress, scoped_owner_applies, ControlApprovalLocator, ControlHandoffKind,
 };
-mod native_image_update;
+pub(crate) mod native_image_update;
 pub(crate) mod native_prepared;
 use cma_sandbox_ops::policy;
 mod provenance_backfill;

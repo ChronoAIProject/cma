@@ -594,7 +594,7 @@ pub fn image_reopen_lease(
     participants: &ActiveOpLease,
     now: i64,
 ) -> bool {
-    matches!(renewed, Some(lease) if lease.renews(participants) && now < lease.lease_until_ms)
+    matches!(renewed, Some(lease) if lease.renews(participants) && now < lease.observe().until_ms)
 }
 
 /// Rule — Only an applied or replayed dispatch may proceed to retained Stop and then reopen.

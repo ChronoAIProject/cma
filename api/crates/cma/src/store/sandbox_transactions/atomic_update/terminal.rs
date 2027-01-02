@@ -4,6 +4,9 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, 
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_failure_write, image_rollback_failure, image_rollback_marker, ImageRollbackMarker,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
@@ -17,6 +20,7 @@ pub(super) struct ImageUpdateTerminal<'a> {
     pub(super) rollback: Option<(QuiescenceProof, RollbackCause)>,
 }
 
+// formal: blocked — Complete the outstanding request with the original image and failure. | Cross-crate request projection | Pass the actual target, request timestamps and publication time to image_failure_write, then retain the original TypedFailure. | store::sandbox_transactions::atomic_update::late_target_tests::settled_rollback::settled_rollback_commits_once_releases_for_pause_revive_update_and_recognizes_cand13_2_row
 fn record_rollback_failure(
     sandbox: &mut Sandbox,
     target_image: &str,
@@ -27,39 +31,39 @@ fn record_rollback_failure(
     let Some(state) = sandbox.lifecycle.runtime_update.as_mut() else {
         return;
     };
-    let Some(request) = state.request.as_mut().filter(|request| {
-        request.target_version == target_image
-            && request.started_at.is_some()
-            && !request.is_terminal()
-    }) else {
+    let Some(request) = state.request.as_mut() else {
+        return;
+    };
+    let Some(write) = image_failure_write(
+        target_image,
+        &request.target_version,
+        request.started_at.is_some(),
+        request.completed_at.is_some(),
+        request.failed_at.is_some(),
+        &failed_at,
+        restored_image,
+    ) else {
         return;
     };
     request
         .failure
         .get_or_insert_with(|| rollback_failure(cause));
-    request.failed_at = Some(failed_at);
-    state.observed_version = restored_image.into();
+    request.failed_at = Some(write.failed_at.into());
+    state.observed_version = write.observed_image.into();
 }
 
+// formal: no decision — Own the class and detail selected by image_rollback_failure.
 fn rollback_failure(cause: RollbackCause) -> TypedFailure {
-    let (class, detail) = match cause {
-        RollbackCause::EffectRefused | RollbackCause::CreateCredentialExpiry => (
-            "terminal_validation",
-            "the runtime image update was refused",
-        ),
-        RollbackCause::Deadline => (
-            "runtime_update_failed",
-            "the runtime image update timed out",
-        ),
-    };
+    let failure = image_rollback_failure(cause);
     TypedFailure {
-        class: class.into(),
-        detail: detail.into(),
+        class: failure.class.into(),
+        detail: failure.detail.into(),
     }
 }
 
 /// Publish the failure while rollback is still in progress. A legacy marker
 /// may already be present without the corresponding owner-visible failure.
+// formal: blocked — Publish the first rollback failure or recognize a replay. | Cross-crate marker projection | Match the stored lease and request through image_rollback_marker, retaining the existing failure or deriving it from the cause. | store::sandbox_transactions::atomic_update::late_target_tests::rollback_marker::runtime_update_rollback_marker_publishes_failure_and_replays
 pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     row: &Document,
     ctx: &OperationContext,
@@ -77,15 +81,11 @@ pub(in crate::store::sandbox_transactions) fn prepare_rollback_marker(
     }
     let lease = sandbox.in_flight_operation().ok_or_else(conflict)?.clone();
     let request = sandbox.runtime_update_request().ok_or_else(conflict)?;
-    if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
-        && request.failure.is_some()
-    {
-        return Ok(None);
-    }
-    let failure = request
-        .failure
-        .clone()
-        .unwrap_or_else(|| rollback_failure(cause));
+    let failure = match image_rollback_marker(lease.phase, request.failure.as_ref()) {
+        ImageRollbackMarker::Keep => return Ok(None),
+        ImageRollbackMarker::Record(saved) => saved.clone(),
+        ImageRollbackMarker::RecordCause => rollback_failure(cause),
+    };
     let at = layer2_core::now_rfc3339().max(sandbox.updated_at.clone());
     sandbox
         .park_failed_runtime_update(failure, &lease, at)

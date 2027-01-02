@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -1094,3 +1094,3 @@
+         (_, true) => Confirmed::Replayed(()),
+-        (ImageTerminalReplay::Displaced, false) => Confirmed::StaleFence,
++        (ImageTerminalReplay::Displaced, false) => Confirmed::Superseded,
+         (ImageTerminalReplay::NoStagedRow, false) => Confirmed::Superseded,

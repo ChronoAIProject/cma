@@ -11,17 +11,25 @@ use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
 use crate::store::agents::read_agent;
 use crate::store::sandbox_controls::atomic_pause_revive::RetainedAgentPublication;
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use crate::store::sandbox_mongo::commit_transaction;
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::retained_provider_readback::settlement_rules::{settled_commit, SettledCommit};
+use cma_core_store::retained_revive_agents::rules::{
+    paused_agent_lineage_matches, PausedAgentLineage,
+};
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    image_child_write, image_publication_roster, image_publication_scope, image_terminal_replay,
+    image_terminal_stage, paused_image_source, ImageChildWrite, ImageTerminalReplay, ImageTerminalStage,
+};
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentStatus, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery,
+    Agent, RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxHomeRecovery,
     SandboxStatus,
 };
 use layer2_core::AgentId;
@@ -54,6 +62,7 @@ type ReopenVerification = Result<ImageUpdateReopenChanges, SandboxStoreError>;
 type ReopenPublication = Result<(Confirmed<()>, Option<SandboxTerminalWrite>), ApplyError>;
 
 impl MongoSandboxStore {
+    // formal: blocked — Publish the stopped original or anchor with its terminal receipt. | MongoDB transaction and cross-crate binding projection | Pass the stored original, stopped binding and reserved generation to paused_image_source, then settle the exact write with image_terminal_stage and settled_commit. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::expired_rollback_anchor_without_permit_parks_the_stopped_target
     pub(crate) async fn publish_image_update_paused(
         &self,
         ctx: &OperationContext,
@@ -61,10 +70,7 @@ impl MongoSandboxStore {
         proof: QuiescenceProof,
         cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || !proof.matches(ctx)
-        {
+        if !image_publication_scope(ctx.lease.op_kind, ctx.lease.phase, true) || !proof.matches(ctx) {
             return Ok(Confirmed::Superseded);
         }
         let phases = self.sandbox_phases("rotating");
@@ -96,18 +102,16 @@ impl MongoSandboxStore {
                 ).map_err(ApplyError::Domain)?;
                 let matched = self.sandboxes.find_one(replay).projection(doc! {"_id": 1})
                     .session(&mut session).await.map_err(ApplyError::Driver)?.is_some();
-                return Ok((if matched { Confirmed::Replayed(()) } else { Confirmed::Superseded }, None));
+                return Ok((image_terminal_replay(ImageTerminalReplay::NoStagedRow, matched), None));
             };
             let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let leg = super::permits::read_rollback(&row, &target, &current)?.ok_or_else(conflict)?;
-            let generation = suspended.provision_generation.ok_or_else(conflict)?;
-            if suspended.runtime_id != target.original.runtime_id
-                || suspended.runtime_version != target.original.runtime_version
-                || (generation != leg.generation && suspended != target.original)
-            {
-                return Err(conflict());
-            }
+            let generation = paused_image_source(
+                super::image_binding(&target.original),
+                super::image_binding(&suspended),
+                leg.generation,
+            ).ok_or_else(conflict)?;
             current.require_unpublished_runtime_quiescence().map_err(|_| conflict())?;
             let mut next = current.clone();
             if let Some(pause) = current.retained_home_recovery().and_then(|source| source.resume_pause.as_ref()) {
@@ -148,23 +152,21 @@ impl MongoSandboxStore {
             }
             Ok((outcome, Some(write)))
         }.await;
-        match operation {
-            Ok((Confirmed::Applied(()), Some(write))) => {
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-                    CommitOutcome::Unknown(error) => {
+        match image_terminal_stage(operation) {
+            ImageTerminalStage::Commit(write) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Ok(Confirmed::Applied(())),
+                    SettledCommit::ReadBack(error) => {
                         phases
                             .confirm_terminal_commit(&session, &write, error)
                             .await
                     }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                        Err(unavailable(error))
-                    }
+                    SettledCommit::Unavailable(error) => Err(unavailable(error)),
                 }
             }
-            result => {
+            ImageTerminalStage::Abort(result) => {
                 session.abort_guarded().await.map_err(unavailable)?;
-                result.map(|(outcome, _)| outcome).map_err(domain)
+                result.map_err(domain)
             }
         }
     }
@@ -182,6 +184,7 @@ impl MongoSandboxStore {
         Box::pin(self.publish_image_update_reopen_inner(ctx, publication, verify))
     }
 
+    // formal: blocked — Settle the reopen transaction and confirm an unknown commit against its write. | MongoDB transaction and receipt readback | Apply image_terminal_stage to the complete staging result and settled_commit to the server reply before confirming the exact write. | store::sandbox_transactions::atomic_update::late_target_tests::settled_rollback::settled_rollback_commits_once_releases_for_pause_revive_update_and_recognizes_cand13_2_row
     async fn publish_image_update_reopen_inner(
         &self,
         ctx: &OperationContext,
@@ -194,26 +197,24 @@ impl MongoSandboxStore {
         let scope = TransactionScope::start(&mut session)
             .await
             .map_err(unavailable)?;
-        let outcome = match self
+        let staged = self
             .stage_image_update_reopen(scope, ctx, publication, verify, admitted_at_ms)
-            .await
-        {
-            Ok((Confirmed::Applied(()), Some(write))) => {
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Confirmed::Applied(()),
-                    CommitOutcome::Unknown(error) => {
+            .await;
+        let outcome = match image_terminal_stage(staged) {
+            ImageTerminalStage::Commit(write) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Confirmed::Applied(()),
+                    SettledCommit::ReadBack(error) => {
                         phases
                             .confirm_terminal_commit(&session, &write, error)
                             .await?
                     }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                        return Err(unavailable(error))
-                    }
+                    SettledCommit::Unavailable(error) => return Err(unavailable(error)),
                 }
             }
-            other => {
+            ImageTerminalStage::Abort(other) => {
                 session.abort_guarded().await.map_err(unavailable)?;
-                return other.map(|(outcome, _)| outcome).map_err(domain);
+                return other.map_err(domain);
             }
         };
         if let Some(wake) = &self.agent_command_admitted {
@@ -242,6 +243,7 @@ impl MongoSandboxStore {
         ))
     }
 
+    // formal: blocked — Read the retained Agent page and refuse foreign or non-Paused Agents before verifying the receipt. | MongoDB transaction and ordered Agent decoding | Pass each decoded Agent's Sandbox, owner and exact status tag to paused_agent_lineage_matches before invoking the receipt verification callback. | store::sandbox_transactions::atomic_update::late_target_tests::receiver_dispatch::image_update_reopen_refuses_a_foreign_paused_agent_before_verification
     async fn stage_image_update_reopen_inner(
         &self,
         mut scope: TransactionScope<'_>,
@@ -250,14 +252,14 @@ impl MongoSandboxStore {
         verify: impl FnOnce(ImageUpdateReopenSnapshot) -> ReopenVerification + Send,
         admitted_at_ms: i64,
     ) -> ReopenPublication {
-        let phase = if publication.rollback.is_some() {
-            OpExecPhase::FencingRollback
-        } else {
-            OpExecPhase::Executing
-        };
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage || ctx.lease.phase != phase {
+        if !image_publication_scope(
+            ctx.lease.op_kind,
+            ctx.lease.phase,
+            publication.rollback.is_some(),
+        ) {
             return Ok((Confirmed::Superseded, None));
         }
+        let phase = ctx.lease.phase;
         let id = ctx.resource_id();
         match scope
             .check_lifecycle_fence(&self.sandboxes, id, ctx.lease.op_fence)
@@ -272,14 +274,7 @@ impl MongoSandboxStore {
                     .await
                     .map_err(ApplyError::Driver)?
                     .is_some();
-                return Ok((
-                    if confirmed {
-                        Confirmed::Replayed(())
-                    } else {
-                        Confirmed::StaleFence
-                    },
-                    None,
-                ));
+                return Ok((image_terminal_replay(ImageTerminalReplay::Displaced, confirmed), None));
             }
             FenceCheck::Superseded => return Ok((Confirmed::Superseded, None)),
         }
@@ -298,24 +293,16 @@ impl MongoSandboxStore {
                 publication.rollback.is_some(),
             )
             .map_err(ApplyError::Domain)?;
-            return Ok((
-                if scope
-                    .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
-                    .await
-                    .map_err(ApplyError::Driver)?
-                    .is_some()
-                {
-                    Confirmed::Replayed(())
-                } else {
-                    Confirmed::Superseded
-                },
-                None,
-            ));
+            let confirmed = scope
+                .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_some();
+            return Ok((image_terminal_replay(ImageTerminalReplay::NoStagedRow, confirmed), None));
         };
-        let field = if publication.rollback.is_some() {
-            ANCHOR_DISPATCH
-        } else {
-            TARGET_DISPATCH
+        let field = match phase {
+            OpExecPhase::Executing => TARGET_DISPATCH,
+            OpExecPhase::FencingRollback => ANCHOR_DISPATCH,
         };
         require_dispatch(&row, field, Some(publication.dispatch))?;
         let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
@@ -329,9 +316,15 @@ impl MongoSandboxStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
         if agents.iter().any(|agent| {
-            agent.sandbox_id != sandbox.id
-                || agent.owner != sandbox.owner
-                || agent.status != AgentStatus::Paused
+            !paused_agent_lineage_matches(
+                &PausedAgentLineage {
+                    sandbox_id: agent.sandbox_id.as_str(),
+                    owner: agent.owner.as_str(),
+                    status: agent.status.as_str(),
+                },
+                sandbox.id.as_str(),
+                sandbox.owner.as_str(),
+            )
         }) {
             return Err(conflict());
         }
@@ -340,9 +333,11 @@ impl MongoSandboxStore {
             agents: agents.clone(),
         })
         .map_err(ApplyError::Domain)?;
-        if changes.agents.len() != agents.len()
-            || changes.tombstones != publication.dispatch.tombstones
-        {
+        if !image_publication_roster(
+            agents.len(),
+            changes.agents.len(),
+            changes.tombstones == publication.dispatch.tombstones,
+        ) {
             return Err(conflict());
         }
         let attachments = attachment_fields(ctx, &rows, &agents, &changes)?;
@@ -420,21 +415,25 @@ impl MongoSandboxStore {
                 .find(|(_, agent)| agent.id == change.agent.id)
                 .ok_or_else(conflict)?;
             let attachment = attachments.get(&agent.id);
-            if attachment.is_some() != (change.agent.status == AgentStatus::Ready) {
+            let plan = |format| image_child_write(change.agent.status, attachment.is_some(), format);
+            if !matches!(plan(None), ImageChildWrite::ReadFormat) {
                 return Err(conflict());
             }
-            if read_format(row).map_err(ApplyError::Domain)?.is_some() {
-                self.publish_retained_agent_in_scope(
-                    &mut scope,
-                    &ctx.lease,
-                    agent,
-                    change,
-                    &changes.next.updated_at,
-                    kind(attachment),
-                )
-                .await?;
-            } else {
-                legacy.push((row, agent, change, attachment));
+            let scoped = read_format(row).map_err(ApplyError::Domain)?.is_some();
+            match plan(Some(scoped)) {
+                ImageChildWrite::Retained => {
+                    self.publish_retained_agent_in_scope(
+                        &mut scope,
+                        &ctx.lease,
+                        agent,
+                        change,
+                        &changes.next.updated_at,
+                        kind(attachment),
+                    )
+                    .await?;
+                }
+                ImageChildWrite::Legacy => legacy.push((row, agent, change, attachment)),
+                ImageChildWrite::Refuse | ImageChildWrite::ReadFormat => return Err(conflict()),
             }
         }
         scope

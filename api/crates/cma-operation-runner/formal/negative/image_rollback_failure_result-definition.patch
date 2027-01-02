@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -442,3 +442,3 @@
+     &&& (cause is Deadline ==> failure.class == "runtime_update_failed"
+-        && failure.detail == "the runtime image update timed out")
++        && failure.detail@.len() > 0)
+     &&& (!(cause is Deadline) ==> failure.class == "terminal_validation"

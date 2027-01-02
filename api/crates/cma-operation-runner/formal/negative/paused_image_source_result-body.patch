@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -982,3 +982,3 @@
+     }
+-    if original.generation != Some(generation) || original.bound_at != suspended.bound_at {
++    if original.generation != Some(generation) {
+         return None;

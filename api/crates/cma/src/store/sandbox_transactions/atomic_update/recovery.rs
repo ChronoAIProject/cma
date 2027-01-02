@@ -3,7 +3,7 @@ use super::{
     ImageUpdateTargetFinality,
 };
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, QuiescenceProof};
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
@@ -11,8 +11,13 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::settlement_rules::{
+    settled_commit, staged_write, SettledCommit, StagedWrite,
+};
 use cma_operation_runner::fenced_timeout::image_update_rules::{
-    anchor_deadline_ms, image_leg, reserve_anchor, ImageLeg, ReserveAnchor,
+    anchor_deadline_ms, image_leg, image_recovery_claim, image_recovery_fence,
+    image_recovery_source, reserve_anchor, ImageLeg, ImageRecoveryClaim, ImageRecoveryRead,
+    ImageRecoverySource, ImageRecoveryStep, ReserveAnchor,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
@@ -21,18 +26,22 @@ use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
+// formal: blocked — Qualify the claimed execution before building its guarded quiescence write. | BSON and Sandbox projection | Pass the current parent and originating fence to image_recovery_fence before adding the exact attempt and server clock predicates. | store::sandbox_transactions::atomic_update::late_target_tests::recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision
 pub(in crate::store) fn recovery_quiescence_filter(
     ctx: &OperationContext,
     current: &Sandbox,
     revision: Document,
 ) -> Result<Document, SandboxStoreError> {
-    if current.id != ctx.sandbox_id
-        || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-        || ctx.lease.phase != OpExecPhase::Executing
-        || current
+    if !image_recovery_fence(
+        ctx.lease.op_kind,
+        ctx.lease.phase,
+        ctx.sandbox_id.as_str(),
+        current.id.as_str(),
+        ctx.lease.originating_fence(),
+        current
             .in_flight_operation()
-            .is_none_or(|lease| lease.originating_fence() != ctx.lease.originating_fence())
-    {
+            .map(|lease| lease.originating_fence()),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     let authority = sandbox_phase_filter("rotating", ctx, OpExecPhase::Executing, true)?;
@@ -52,25 +61,18 @@ pub(in crate::store) fn recovery_quiescence_filter(
 impl MongoSandboxStore {
     /// Admit pre-launch provider work for an unpublished native source. Provider
     /// effects still require current custody and their own fresh evidence.
+    // formal: blocked — Match unpublished recovery to the original allocation and kept Home. | Majority read and native claim projection | Borrow the actual allocation through image_recovery_claim, then pass its UID and version, stored claim and receipt to image_recovery_source before reading Home identity. | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor
     pub(crate) async fn admits_unpublished_image_update_provider(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-
-        let QuiescenceTarget::Allocation {
-            allocation_id,
-            claim: Some(claim),
-            controller: None,
-        } = &ctx.quiescence_target
-        else {
+        let Some(claim) = image_recovery_claim(
+            ctx.lease.op_kind,
+            ctx.sandbox_id.as_str(),
+            ctx.receiver_claim().target,
+        ) else {
             return Ok(false);
         };
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || allocation_id != ctx.sandbox_id.as_str()
-        {
-            return Ok(false);
-        }
         let Some((sandbox, target, _)) = self.read_image_update_unlaunched_source(ctx).await?
         else {
             return Ok(false);
@@ -90,21 +92,37 @@ impl MongoSandboxStore {
         else {
             return Ok(false);
         };
-        Ok(state.validate_for(&sandbox).is_ok()
-            && state.operation_id == ctx.lease.op_id
-            && sandbox.runtime.is_none()
-            && sandbox.lifecycle.suspended_runtime.as_deref() == Some(&target.original)
-            && !claim.uid.is_empty()
-            && !claim.resource_version.is_empty()
-            && stored.uid == claim.uid
-            && stored.resource_version == claim.resource_version
-            && stored.uid == authority.claim.uid
-            && stored.request == authority.claim.request
-            && stored.name == authority.claim.name
-            && stored.sandbox_name == authority.claim.sandbox_name
-            && attachment
-                .identity()
-                .is_ok_and(|id| id == state.proof.home_identity))
+        let source = ImageRecoverySource {
+            operation: &state.operation_id,
+            validated: state.validate_for(&sandbox).is_ok(),
+            running: sandbox.runtime.is_some(),
+            original: sandbox.lifecycle.suspended_runtime.as_deref() == Some(&target.original),
+            retained: ImageRecoveryClaim {
+                uid: &stored.uid,
+                name: &stored.name,
+                sandbox_name: stored.sandbox_name.as_deref(),
+            },
+            version: &stored.resource_version,
+            receipt: ImageRecoveryClaim {
+                uid: &authority.claim.uid,
+                name: &authority.claim.name,
+                sandbox_name: authority.claim.sandbox_name.as_deref(),
+            },
+            same_request: stored.request == authority.claim.request,
+            home: &state.proof.home_identity,
+        };
+        let observe = |read| image_recovery_source(&ctx.lease.op_id, claim, source, read);
+        if !matches!(
+            observe(ImageRecoveryRead::Pending),
+            ImageRecoveryStep::ReadHome
+        ) {
+            return Ok(false);
+        }
+        let identity = attachment.identity().ok();
+        Ok(matches!(
+            observe(ImageRecoveryRead::Observed(identity.as_deref())),
+            ImageRecoveryStep::Admit
+        ))
     }
 
     /// The receipt is bound to the context captured before provider I/O.
@@ -211,14 +229,16 @@ impl MongoSandboxStore {
         let result = self
             .stage_anchored_image_rollback(&mut session, ctx, proof, target_finality, now)
             .await;
-        match result {
-            Ok(Confirmed::Applied(leg)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(leg)),
-                CommitOutcome::Unknown(error)
-                | CommitOutcome::Retry(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
-            },
-            other => {
+        match staged_write(result) {
+            StagedWrite::Commit(leg) => {
+                match settled_commit(commit_transaction(&mut session).await) {
+                    SettledCommit::Applied => Ok(Confirmed::Applied(leg)),
+                    SettledCommit::ReadBack(error) | SettledCommit::Unavailable(error) => {
+                        Err(unavailable(error))
+                    }
+                }
+            }
+            StagedWrite::Abort(other) => {
                 session.abort_guarded().await.map_err(unavailable)?;
                 other.map_err(domain)
             }
