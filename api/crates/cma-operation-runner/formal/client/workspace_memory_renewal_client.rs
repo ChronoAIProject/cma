@@ -49,8 +49,22 @@ verus! {
             !lexically_before(encode_utf8(numbered@), encode_utf8(current@)),
     {
         let ghost retained = current@;
-        let legacy = memory_workspace_renewal_expiry(current.clone(), requested.clone(), None);
         let uncapped = memory_workspace_renewal_expiry(current, requested, Some(numbered));
-        assert(legacy@ == retained && uncapped@ == retained);
+        assert(uncapped@ == retained);
+    }
+
+    pub fn ordinary_workspace_expiry_keeps_the_later_time_without_numbered_custody(
+        current: String, requested: String,
+    ) {
+        let ghost current_text = current@;
+        let ghost requested_text = requested@;
+        let expiry = memory_workspace_renewal_expiry(current, requested, None);
+        proof {
+            if lexically_before(encode_utf8(requested_text), encode_utf8(current_text)) {
+                assert(expiry@ == current_text);
+            } else {
+                assert(expiry@ == requested_text);
+            }
+        }
     }
 }
