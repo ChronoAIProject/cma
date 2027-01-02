@@ -1,9 +1,9 @@
 --- a/src/retained_native_request.rs
 +++ b/src/retained_native_request.rs
-@@ -258,5 +258,5 @@
-     #[cfg(verus_keep_ghost)]
-     ::vstd::prelude::proof_decl! { let ghost header = fields@; }
--    fields.append(&mut image_labels);
-+    image_labels.clear();
-     #[cfg(verus_keep_ghost)]
-     ::vstd::prelude::proof_decl! { let ghost image = fields@; }
+@@ -287,4 +287,4 @@
+             header, image, template, pod, with_network, with_group, fields@));
+     }
+-    fields
+-}
++    Vec::new()
++}
