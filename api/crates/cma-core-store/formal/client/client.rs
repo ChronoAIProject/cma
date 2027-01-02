@@ -775,6 +775,7 @@ mod retained_provider_readback_client;
 mod retained_revive_dispatch_client;
 mod retained_revive_readback_client;
 mod retained_settlement_client;
+mod revive_issuance_client;
 mod retained_transition_permit_client;
 mod title_evidence_client;
 

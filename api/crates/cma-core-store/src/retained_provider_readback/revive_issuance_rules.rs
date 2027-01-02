@@ -10,27 +10,27 @@ include!("revive_issuance_rules_spec.rs");
 /// A Revive that is rolled back, beside the Sandbox whose credential it renewed.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
-pub struct RolledBackRevive {
+pub struct RolledBackRevive<'a> {
     pub kind: MajorOpKind,
     pub phase: OpExecPhase,
-    pub same_sandbox: bool,
-    /// The renewed generation, and the one that follows the credential of the Sandbox.
-    pub generations: (u64, Option<u64>),
-    /// Whether the platform issues the credential itself.
-    pub managed: bool,
+    /// The claimed Sandbox and the Sandbox whose current credential is supplied.
+    pub sandboxes: (&'a str, &'a str),
+    /// The stored credential generation and the requested successor, in that order.
+    pub generations: (u64, u64),
+    pub source: IssuedCredentialSource<'a>,
 }
 
 // Rule — Only the rollback of a Revive reads what it issued, and only for the next credential of its own Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(reads => ensures rollback_reads_mint_rule(revive, reads)))]
-pub fn rollback_reads_mint(revive: RolledBackRevive) -> bool {
-    let next = match revive.generations.1 {
-        Some(next) => next == revive.generations.0,
-        None => false,
-    };
-    next && revive.same_sandbox
+pub fn rollback_reads_mint(revive: RolledBackRevive<'_>) -> bool {
+    revive.sandboxes.0 == revive.sandboxes.1
+        && revive.generations.0.checked_add(1) == Some(revive.generations.1)
         && matches!(revive.kind, MajorOpKind::ReviveSandbox)
         && matches!(revive.phase, OpExecPhase::FencingRollback)
-        && revive.managed
+        && matches!(
+            revive.source,
+            IssuedCredentialSource::Managed | IssuedCredentialSource::ManagedConnection { .. }
+        )
 }
 
 // Rule — A required read returns its own row unchanged or the supplied refusal when the row is absent.

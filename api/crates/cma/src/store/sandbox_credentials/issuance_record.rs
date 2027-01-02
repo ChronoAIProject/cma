@@ -146,9 +146,9 @@ impl MongoSandboxCredentialStore {
         if !rollback_reads_mint(RolledBackRevive {
             kind: ctx.lease.op_kind,
             phase: ctx.lease.phase,
-            same_sandbox: ctx.sandbox_id == sandbox.id,
-            generations: (generation, sandbox.credential.next_generation()),
-            managed: sandbox.credential.source.is_managed(),
+            sandboxes: (ctx.sandbox_id.as_str(), sandbox.id.as_str()),
+            generations: (sandbox.credential.key_generation, generation),
+            source: revive::issued_source(&sandbox.credential.source),
         }) {
             return Err(conflict());
         }

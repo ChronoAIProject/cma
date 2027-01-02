@@ -6,18 +6,25 @@ verus! {
 
 fn check_rollback_reads_mint() {
     let revive = RolledBackRevive {
-        kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::FencingRollback, same_sandbox: true,
-        generations: (2, Some(2)), managed: true,
+        kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::FencingRollback,
+        sandboxes: ("sbx_one", "sbx_one"), generations: (1, 2), source: IssuedCredentialSource::Managed,
     };
     let own = rollback_reads_mint(revive);
     let create = rollback_reads_mint(RolledBackRevive { kind: MajorOpKind::ProvisionSandbox, ..revive });
     let running = rollback_reads_mint(RolledBackRevive { phase: OpExecPhase::Executing, ..revive });
     assert(own && !create && !running);
-    let foreign = rollback_reads_mint(RolledBackRevive { same_sandbox: false, ..revive });
-    let skipped = rollback_reads_mint(RolledBackRevive { generations: (2, Some(3)), ..revive });
-    let last = rollback_reads_mint(RolledBackRevive { generations: (2, None), ..revive });
-    let supplied = rollback_reads_mint(RolledBackRevive { managed: false, ..revive });
-    assert(!foreign && !skipped && !last && !supplied); // checks rollback_reads_mint_rule with check_rollback_reads_mint in revive_issuance::only_the_rollback_of_a_revive_reads_its_credential
+    let foreign = rollback_reads_mint(RolledBackRevive { sandboxes: ("sbx_two", "sbx_one"), ..revive });
+    let skipped = rollback_reads_mint(RolledBackRevive { generations: (1, 3), ..revive });
+    let overflow = rollback_reads_mint(RolledBackRevive { generations: (u64::MAX, 0), ..revive });
+    let highest = rollback_reads_mint(RolledBackRevive { generations: (u64::MAX - 1, u64::MAX), ..revive });
+    let supplied = rollback_reads_mint(RolledBackRevive { source: IssuedCredentialSource::Provided("provided"), ..revive });
+    let binding = rollback_reads_mint(RolledBackRevive { source: IssuedCredentialSource::Binding { id: "binding", tool_endpoint: None }, ..revive });
+    let connected = rollback_reads_mint(RolledBackRevive {
+        source: IssuedCredentialSource::ManagedConnection {
+            service: "source-control", connection: "connection", access: IssuedRepositoryAccess::PrivateRead, repository: "owner/project",
+        }, ..revive
+    });
+    assert(!foreign && !skipped && !overflow && highest && !supplied && !binding && connected); // checks rollback_reads_mint_rule with check_rollback_reads_mint in revive_issuance::only_the_rollback_of_a_revive_reads_its_credential
 }
 
 fn check_issued_row(row: u64, missing: u64) {

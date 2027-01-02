@@ -77,19 +77,31 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
             }
         }
     };
-    let read = async |ctx: &OperationContext| {
+    let read = async |sandbox: &Sandbox, ctx: &OperationContext, generation| {
         let mut session = client.start_session().await.unwrap();
         session.start_transaction().await.unwrap();
         let result = custody
-            .revive_issuance_for_rollback(&mut session, &sandbox, ctx, 2)
+            .revive_issuance_for_rollback(&mut session, sandbox, ctx, generation)
             .await;
         session.abort_transaction().await.unwrap();
         result
     };
-    conflicts(read(&ctx).await);
+    conflicts(read(&sandbox, &ctx, 2).await);
     reads(&[]);
     ctx.lease.phase = OpExecPhase::FencingRollback;
-    conflicts(read(&ctx).await);
+    let foreign = OperationContext {
+        sandbox_id: layer2_core::SandboxId::generate(),
+        ..ctx.clone()
+    };
+    conflicts(read(&sandbox, &foreign, 2).await);
+    reads(&[]);
+    conflicts(read(&sandbox, &ctx, 3).await);
+    reads(&[]);
+    let mut exhausted = sandbox.clone();
+    exhausted.credential.key_generation = u64::MAX;
+    conflicts(read(&exhausted, &ctx, 0).await);
+    reads(&[]);
+    conflicts(read(&sandbox, &ctx, 2).await);
     reads(&["sandboxes"]);
 
     let renewal =
@@ -110,7 +122,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
     let material = "sandbox_credentials";
     let identity = doc! {"_id": sandbox.id.as_str()};
     assert!(matches!(
-        read(&ctx).await.unwrap(),
+        read(&sandbox, &ctx, 2).await.unwrap(),
         ReviveIssuanceDisposition::NoDispatch
     ));
     reads(&["sandboxes", issuance]);
@@ -122,7 +134,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
         )
         .await
         .unwrap();
-    conflicts(read(&ctx).await);
+    conflicts(read(&sandbox, &ctx, 2).await);
     reads(&["sandboxes", issuance]);
 
     let mint_op_id = ctx.keys().credential_issuance_key().as_str().to_owned();
@@ -139,7 +151,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
         }
     }).await.unwrap();
     assert!(matches!(
-        read(&ctx).await.unwrap(),
+        read(&sandbox, &ctx, 2).await.unwrap(),
         ReviveIssuanceDisposition::Unknown { mint_op_id: op, provider_identity, request_digest }
             if op == mint_op_id && provider_identity == provider && request_digest == digest
     ));
@@ -149,7 +161,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
         .update_one(identity, doc! {"$set": {"record.state": "accepted"}})
         .await
         .unwrap();
-    conflicts(read(&ctx).await);
+    conflicts(read(&sandbox, &ctx, 2).await);
     reads(&["sandboxes", issuance, material]);
 
     let credential_id = super::super::credential_id(&sandbox.id, 2);
@@ -165,7 +177,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
         "value": {"version": 1, "nonce": Bson::Binary(mongodb::bson::Binary { subtype: mongodb::bson::spec::BinarySubtype::Generic, bytes: vec![] }),
             "ciphertext": Bson::Binary(mongodb::bson::Binary { subtype: mongodb::bson::spec::BinarySubtype::Generic, bytes: vec![] })},
     }).await.unwrap();
-    conflicts(read(&ctx).await);
+    conflicts(read(&sandbox, &ctx, 2).await);
     reads(&["sandboxes", issuance, material]);
     raw.update_one(
         doc! {"_id": &credential_id},
@@ -174,7 +186,7 @@ async fn revive_rollback_issuance_keeps_its_read_order_and_session() {
     .await
     .unwrap();
     assert!(matches!(
-        read(&ctx).await.unwrap(),
+        read(&sandbox, &ctx, 2).await.unwrap(),
         ReviveIssuanceDisposition::Accepted { provider_identity, provider_key_id }
             if provider_identity == provider && provider_key_id == key_id
     ));
