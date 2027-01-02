@@ -42,10 +42,10 @@ pub open spec fn lifecycle_mutation_touches_result(
 pub open spec fn lifecycle_guarded_reply_result(
     observation: LifecycleWriteObservation, reply: LifecycleWriteReply,
 ) -> bool {
-    &&& (reply is Applied <==> observation matches LifecycleWriteObservation::Matched(count) && count > 0)
+    &&& (reply is Applied <==> (observation matches LifecycleWriteObservation::Matched(count) && count > 0))
     &&& (reply is ReadFence <==> observation == LifecycleWriteObservation::Matched(0))
     &&& (reply is Stale <==> observation == LifecycleWriteObservation::Fence(LifecycleFenceRead::Stale))
-    &&& (reply is Superseded <==> observation matches LifecycleWriteObservation::Fence(fence) && !(fence is Stale))
+    &&& (reply is Superseded <==> (observation matches LifecycleWriteObservation::Fence(fence) && !(fence is Stale)))
 }
 
 pub open spec fn lifecycle_preemption_source_result(

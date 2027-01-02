@@ -2,7 +2,7 @@
 +++ b/src/guarded_mutation_rules_spec.rs
 @@ -44,4 +44,4 @@
  ) -> bool {
--    &&& (reply is Applied <==> observation matches LifecycleWriteObservation::Matched(count) && count > 0)
+-    &&& (reply is Applied <==> (observation matches LifecycleWriteObservation::Matched(count) && count > 0))
 -    &&& (reply is ReadFence <==> observation == LifecycleWriteObservation::Matched(0))
 +    &&& (reply is Applied ==> observation is Matched)
 +    &&& (reply is ReadFence ==> observation is Matched)
