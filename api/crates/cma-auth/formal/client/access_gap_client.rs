@@ -77,8 +77,14 @@ pub fn check_key_access(off: bool, original: bool, confirmed: bool, count: u64) 
     let refusal = key_access(KeyObservation::Scope(Some(401)));
     assert(first is Renew && next is KeepFailure && broker is CheckScope);
     assert(forbidden is KeepFailure && refusal is Unauthorized);
-    let wrong = key_access(KeyObservation::Selection { service: Some("other"), github: "api-github", broker: false, need: None });
-    let exact = key_access(KeyObservation::Selection { service: Some("api-github"), github: "api-github", broker: true, need: Some(RepositoryNeed::PrivateRead) });
+    let initial = Some(("api-github", "first", RepositoryNeed::PrivateRead));
+    let effective = Some(("api-github", "first"));
+    let wrong = key_access(KeyObservation::Selection { effective: Some(("other", "first")), initial, github: "api-github", broker: false });
+    let exact = key_access(KeyObservation::Selection { effective, initial, github: "api-github", broker: true });
+    let replaced = key_access(KeyObservation::Selection { effective: Some(("api-github", "next")), initial, github: "api-github", broker: true });
+    let changed = key_access(KeyObservation::Selection { effective, initial: Some(("other", "first", RepositoryNeed::PublicWrite)), github: "api-github", broker: true });
+    let cleared = key_access(KeyObservation::Selection { effective: None, initial, github: "api-github", broker: true });
+    assert(replaced == KeyAction::Verify(None) && changed == KeyAction::Verify(None) && cleared is Prepare);
     let bad = key_access(KeyObservation::Route { valid: false, attached: true });
     assert(wrong is Unsupported && exact == KeyAction::Verify(Some(RepositoryNeed::PrivateRead)) && bad is InvalidRepository);
 

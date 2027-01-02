@@ -108,10 +108,14 @@ pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAct
         },
         KeyObservation::Finish { expired } =>
             result == if expired { KeyAction::RequireScope } else { KeyAction::Ready },
-        KeyObservation::Selection { service, github, broker, need } => {
-            let supported = key_text(service, github);
-            &&& result is Prepare <==> service is None
-            &&& result is Unsupported <==> service is Some && !supported
+        KeyObservation::Selection { effective, initial, github, broker } => {
+            let supported = effective is Some && effective->Some_0.0@ == github@;
+            let same = initial is Some && effective is Some
+                && initial->Some_0.0@ == effective->Some_0.0@
+                && initial->Some_0.1@ == effective->Some_0.1@;
+            let need = if same { Some(initial->Some_0.2) } else { None };
+            &&& result is Prepare <==> effective is None
+            &&& result is Unsupported <==> effective is Some && !supported
             &&& result is Unavailable <==> supported && !broker
             &&& result == KeyAction::Verify(need) <==> supported && broker
         },

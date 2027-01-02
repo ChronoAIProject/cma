@@ -209,10 +209,10 @@ pub enum KeyObservation<'a> {
         expired: bool,
     },
     Selection {
-        service: Option<&'a str>,
+        effective: Option<(&'a str, &'a str)>,
+        initial: Option<(&'a str, &'a str, RepositoryNeed)>,
         github: &'a str,
         broker: bool,
-        need: Option<RepositoryNeed>,
     },
     Broker {
         refused: bool,
@@ -374,19 +374,28 @@ pub fn key_access(observation: KeyObservation<'_>) -> KeyAction {
         }
         O::Finish { expired: true } => RequireScope,
         O::Finish { expired: false } => Ready,
-        O::Selection { service: None, .. } => Prepare,
         O::Selection {
-            service: Some(service),
+            effective: None, ..
+        } => Prepare,
+        O::Selection {
+            effective: Some((service, id)),
+            initial,
             github,
             broker,
-            need,
         } => {
             if service != github {
                 Unsupported
             } else if !broker {
                 Unavailable
             } else {
-                Verify(need)
+                match initial {
+                    Some((original, connection, need))
+                        if original == service && connection == id =>
+                    {
+                        Verify(Some(need))
+                    }
+                    _ => Verify(None),
+                }
             }
         }
         O::Broker { refused, absent } => {

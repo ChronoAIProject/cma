@@ -24,7 +24,7 @@ pub(in crate::store) fn reserve(lease: &ActiveOpLease) -> Document {
     doc! { FIELD: marker(lease,"reserved") }
 }
 
-// formal: blocked — Identify a receipt from this admission. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the operation and original fence along with both recorded values. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::waiting_survives_a_late_offer_but_never_another_active_operation
+// formal: blocked — Identify a receipt from this admission. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the operation, the original fence from cma-sandbox-domain lease::ActiveOpLease::originating_fence and both recorded values. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::waiting_survives_a_late_offer_but_never_another_active_operation
 fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document> {
     let value = row.get_document(FIELD).ok()?;
     let action = key_access(KeyObservation::Identity {
@@ -85,7 +85,7 @@ pub(in crate::store) fn guidance(
     Some((services, link))
 }
 
-// formal: blocked — Interpret the current receipt at rollback. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the state, Revive and deadline flags and the requested guidance check. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::access_gap_revive_pauses_with_the_same_home_and_conversation_and_can_be_retried
+// formal: blocked — Interpret the current receipt at rollback. | cross-crate call | cma-auth proves access_gap::key_access. CMA passes the state, Revive and deadline flags and the guidance result from consent_guidance::consent_destination. The rule uses access_gap::access_end. | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::revive_branch_worker_stack::revive_access_tests::access_gap_revive_pauses_with_the_same_home_and_conversation_and_can_be_retried
 pub(in crate::store) fn outcome(
     lease: &ActiveOpLease,
     row: &Document,
@@ -168,7 +168,7 @@ pub(in crate::store) async fn remember_offer(
     record(sandboxes, ctx, true, None).await
 }
 
-// formal: blocked — Apply the live executing attempt, database deadline and receipt guards together before checking the match count. | async, MongoDB | Decided by access_gap::key_access and work_schema::numbered_phase::rules::plan. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
+// formal: blocked — Apply the live executing attempt, database deadline and receipt guards together before checking the match count. | async, MongoDB | Decided by access_gap::key_access and work_schema::numbered_phase::rules::plan and cma-sandbox-domain lease::ActiveOpLease::originating_fence. | access_gap_preparation_renews_once_before_reservation_and_never_repeats_a_mint
 async fn record(
     sandboxes: &mongodb::Collection<Document>,
     ctx: &OperationContext,
