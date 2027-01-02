@@ -12,6 +12,7 @@ mod cursor_v1;
 use cursor_v1::StoredCursorV1;
 #[cfg(test)]
 pub(super) mod compatibility_tests;
+use cma_usage::delivery_sweep::{delivery_head, DeliveryMember, DeliveryPage, DeliveryRead};
 use cma_usage::opening_delivery::{
     delivery_claim, delivery_finish, DeliveryClaim, DeliveryFinish, DeliveryStatus as Status,
     PreviousDelivery,
@@ -63,6 +64,69 @@ impl MongoSandboxStore {
 }
 
 impl CaptureStore {
+    /// Select distinct waiting stream keys before the ordinary inventory audit.
+    /// The outbox supplies hints only. Check membership before attempting a claim.
+    // formal: blocked — Read an ordered hint page using the first nonaccepted head and server timestamps. | MongoDB aggregation and server clock | Candidates carry no claim authority. | waiting_hint_keeps_the_oldest_nonaccepted_event
+    pub(crate) async fn waiting_streams(
+        &self,
+        after: &str,
+    ) -> Result<(Vec<String>, Option<String>), SandboxStoreError> {
+        let mut cursor = self
+            .collection(OUTBOX)
+            .aggregate([
+                doc! {"$match":{"stream_id":{"$gt":after},"delivery.status":{"$ne":"accepted"}}},
+                doc! {"$sort":{"stream_id":1,"sequence":1}},
+                doc! {"$group":{"_id":"$stream_id",
+                    "status":{"$first":"$delivery.status"},"reason":{"$first":"$delivery.reason"},
+                    "lease":{"$first":"$delivery.lease_until"},"due":{"$first":"$delivery.due_at"}
+                }},
+                doc! {"$match":{"$or":[
+                    {"status":null},
+                    {"status":"pending"},
+                    {"status":"held","reason":{"$in":[
+                        "invalid_contract","produced_at_in_future","opening_replay"
+                    ]}}
+                ],"$expr":{"$and":[
+                    {"$lte":[{"$ifNull":["$lease",DateTime::from_millis(0)]},"$$NOW"]},
+                    {"$lte":[{"$ifNull":["$due",DateTime::from_millis(0)]},"$$NOW"]}
+                ]}}},
+                doc! {"$sort":{"_id":1}},
+                doc! {"$limit":32},
+            ])
+            .max_time(std::time::Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
+        let mut streams = Vec::new();
+        let mut tail = None;
+        let mut count = 0;
+        while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
+            let id = row.get_str("_id").map_err(|_| corrupt())?;
+            count += 1;
+            if count == 32 {
+                tail = Some(id.to_owned());
+            }
+            streams.push(id.to_owned());
+        }
+        Ok((streams, tail))
+    }
+
+    // formal: blocked — Decode the actual allocated row or read measured membership at the same key. | MongoDB and BSON | delivery_visit checks the decoded identity and namespace. | waiting_hint_keeps_the_oldest_nonaccepted_event
+    pub(crate) async fn delivery_member(
+        &self,
+        id: &str,
+    ) -> Result<DeliveryMember, SandboxStoreError> {
+        let allocated = self.collection(STREAMS)
+            .find_one(doc! {"_id":id})
+            .await
+            .map_err(unavailable)?;
+        if let Some(row) = allocated {
+            let stream = records::Stream::read(&row)?;
+            return Ok(DeliveryMember::Allocated { id: stream.id, namespace: stream.namespace });
+        }
+        self.measured_delivery_member(id).await
+    }
+
+    // formal: blocked — Read bounded inventory keys for the ordinary audit pass. | MongoDB ordered find | The page supplies keys, and delivery_visit checks each actual member. | typed_metadata_pages_use_id_index_and_never_decode_allocated_or_transport_records
     pub(crate) async fn export_streams(
         &self,
         after: &str,
@@ -76,11 +140,7 @@ impl CaptureStore {
             .map_err(unavailable)?;
         let mut streams = Vec::new();
         while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
-            let stream = records::Stream::read(&row)?;
-            if stream.namespace != self.config.namespace {
-                return Err(corrupt());
-            }
-            streams.push(stream.id);
+            streams.push(row.get_str("_id").map_err(|_| corrupt())?.to_owned());
         }
         streams.extend(self.measured_delivery_page(after).await?);
         streams.sort();
@@ -96,10 +156,22 @@ impl CaptureStore {
         self.bind_producer(destination).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn claim_delivery(
         &self,
         stream: &str,
         destination: &str,
+    ) -> Result<Option<DeliveryAttempt>, SandboxStoreError> {
+        self.claim_stream_event(stream, destination, DeliveryPage::Inventory, 0).await
+    }
+
+    // formal: blocked — Atomically claim the selected oldest row or initial audit with the existing fences. | MongoDB and BSON | delivery_head selects the read and delivery_claim selects the lease. | lease_takeover_rejects_stale_ack_and_keeps_frozen_bytes
+    pub(crate) async fn claim_stream_event(
+        &self,
+        stream: &str,
+        destination: &str,
+        page: DeliveryPage,
+        visited: u32,
     ) -> Result<Option<DeliveryAttempt>, SandboxStoreError> {
         if self.bind_producer(destination).await? || self.completeness_stream_held(stream).await? {
             return Ok(None);
@@ -112,17 +184,17 @@ impl CaptureStore {
             .sort(doc! {"sequence":1})
             .await
             .map_err(unavailable)?;
-        let audit = pending.is_none();
-        let row = match pending {
-            Some(row) => row,
-            None => match self
+        let (audit, row) = match delivery_head(page, visited, pending) {
+            DeliveryRead::Pending(row) => (false, row),
+            DeliveryRead::Skip => return Ok(None),
+            DeliveryRead::Audit => match self
                 .collection(OUTBOX)
                 .find_one(doc! {"stream_id":stream})
                 .sort(doc! {"sequence":-1})
                 .await
                 .map_err(unavailable)?
             {
-                Some(row) => row,
+                Some(row) => (true, row),
                 None => return Ok(None),
             },
         };

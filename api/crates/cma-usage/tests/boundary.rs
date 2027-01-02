@@ -15,6 +15,63 @@ mod stored_certification;
 mod usage_compatibility;
 
 #[test]
+fn delivery_chooses_waiting_heads_and_first_inventory_audits() {
+    use cma_usage::delivery_sweep::*;
+    use DeliveryPage::{Inventory, Waiting};
+    assert_eq!(delivery_pages(false), (Waiting, Inventory));
+    assert_eq!(delivery_pages(true), (Inventory, Waiting));
+    let allocated = DeliveryMember::Allocated { id: "stream".into(), namespace: "active".into() };
+    let foreign = DeliveryMember::Allocated { id: "stream".into(), namespace: "foreign".into() };
+    let measured = |source: &str, id: &str, schema| DeliveryMember::Measured {
+        schema, canonical_stream: true, canonical_source: true,
+        key: "delivery/active/stream".into(), expected_key: "delivery/active/stream".into(),
+        stream: "stream".into(), metadata_id: id.into(), source: "source".into(),
+        metadata_source: source.into(), namespace: "active".into(),
+    };
+    let visit = |ms, overlap, member: Option<&DeliveryMember>| {
+        delivery_visit(ms, overlap, "stream", "active", member)
+    };
+    assert_eq!(visit(0, false, None), VisitAdmission::ReadMember);
+    assert_eq!(visit(0, true, None), VisitAdmission::Skip);
+    assert_eq!(visit(0, false, Some(&allocated)), VisitAdmission::Visit);
+    assert_eq!(visit(4_000, false, Some(&allocated)), VisitAdmission::EndTick);
+    assert_eq!(visit(0, false, Some(&foreign)), VisitAdmission::Skip);
+    assert_eq!(visit(0, false, Some(&DeliveryMember::Missing)), VisitAdmission::Skip);
+    assert_eq!(visit(0, false, Some(&measured("source", "stream", Some(1)))), VisitAdmission::Visit);
+    assert_eq!(visit(0, false, Some(&measured("wrong", "stream", Some(1)))), VisitAdmission::Skip);
+    assert_eq!(visit(0, false, Some(&measured("source", "wrong", Some(1)))), VisitAdmission::Skip);
+    assert_eq!(visit(0, false, Some(&measured("source", "stream", Some(2)))), VisitAdmission::Skip);
+    assert!(matches!(delivery_head::<u64>(Waiting, 0, None), DeliveryRead::Skip));
+    assert!(matches!(delivery_head::<u64>(Inventory, 32, None), DeliveryRead::Skip));
+    assert!(matches!(delivery_head::<u64>(Inventory, 0, None), DeliveryRead::Audit));
+    assert!(matches!(delivery_head(Inventory, 0, Some(7u64)), DeliveryRead::Pending(7)));
+}
+
+#[test]
+fn delivery_sweep_is_bounded_and_advances_only_on_new_receipts() {
+    use cma_usage::{
+        delivery_sweep::{delivery_step, DeliveryStep::*, EVENTS_PER_VISIT, TICK_BUDGET_MS},
+        opening_delivery::EventDisposition,
+    };
+    let accepted = EventDisposition::Accepted(1u64);
+    let held = EventDisposition::Hold("invalid_response");
+    let retry = EventDisposition::Retry { delay: Some(30), reason: "outcome_unknown" };
+    let forbidden = EventDisposition::ProducerForbidden;
+    let step = |ms, count, disposition, audit, recorded| {
+        delivery_step(ms, count, EVENTS_PER_VISIT, disposition, audit, recorded)
+    };
+    assert_eq!(step(TICK_BUDGET_MS - 1, 31, Some(&accepted), false, true), NextEvent);
+    assert_eq!(step(TICK_BUDGET_MS, 1, Some(&accepted), false, true), EndTick);
+    assert_eq!(step(0, 32, Some(&accepted), false, true), NextStream);
+    assert_eq!(step(0, 1, Some(&accepted), true, true), NextStream);
+    assert_eq!(step(0, 1, Some(&accepted), false, false), NextStream);
+    assert_eq!(step(0, 1, Some(&held), false, true), NextStream);
+    assert_eq!(step(0, 1, Some(&retry), false, true), NextStream);
+    assert_eq!(step(0, 0, None, false, false), NextStream);
+    assert_eq!(step(0, 1, Some(&forbidden), false, false), EndTick);
+}
+
+#[test]
 fn opening_replay_limits_resends_to_refused_unreceipted_first_events() {
     use cma_usage::opening_replay::{opening_claim, OpeningClaim};
 

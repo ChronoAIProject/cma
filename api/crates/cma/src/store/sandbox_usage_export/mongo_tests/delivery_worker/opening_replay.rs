@@ -37,7 +37,7 @@ async fn legacy_opening_replays_once_across_replicas_and_recovers_a_lost_reply()
         .unwrap());
     let inbox = Inbox::new(&f, true);
     let worker = UsageExporter::for_test(capture, destination.clone(), inbox.clone());
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert!(inbox.submissions.lock().unwrap().is_empty());
 
     expire_claim(&f, &stream).await;
@@ -48,8 +48,8 @@ async fn legacy_opening_replays_once_across_replicas_and_recovers_a_lost_reply()
         .await
         .unwrap();
     let other = UsageExporter::for_test(reopened.clone(), destination.clone(), inbox.clone());
-    let mut left = String::new();
-    let mut right = String::new();
+    let mut left = crate::sandbox_usage_export::EventSweepCursor::default();
+    let mut right = crate::sandbox_usage_export::EventSweepCursor::default();
     let (a, b) = tokio::join!(worker.sweep(&mut left), other.sweep(&mut right));
     a.unwrap();
     b.unwrap();
@@ -64,7 +64,7 @@ async fn legacy_opening_replays_once_across_replicas_and_recovers_a_lost_reply()
     expire_claim(&f, &stream).await;
     let recovered = Inbox::new(&f, false);
     UsageExporter::for_test(reopened.clone(), destination.clone(), recovered.clone())
-        .sweep(&mut String::new())
+        .sweep_one(&mut Default::default())
         .await
         .unwrap();
     assert!(recovered.submissions.lock().unwrap().is_empty());
@@ -98,9 +98,9 @@ async fn array_rejection_holds_the_opening_without_replay() {
     .unwrap();
     let transport = http_for_test(server.url.clone(), tokens);
     let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), transport);
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     expire_claim(&f, &stream).await;
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     let row = f
         .db
         .collection::<Document>(OUTBOX)
@@ -161,7 +161,7 @@ async fn refused_opening_stops_after_three_resends_and_an_uncertain_last_post_on
         let transport = http_for_test(server.url.clone(), tokens);
         let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), transport);
         for generation in 1..=4 {
-            worker.sweep(&mut String::new()).await.unwrap();
+            worker.sweep(&mut Default::default()).await.unwrap();
             let row = rows.find_one(key.clone()).await.unwrap().unwrap();
             assert_eq!(
                 row.get_document("delivery")
@@ -174,7 +174,7 @@ async fn refused_opening_stops_after_three_resends_and_an_uncertain_last_post_on
             assert_eq!(row.get("_id"), original.get("_id"));
             expire_claim(&f, &stream).await;
         }
-        worker.sweep(&mut String::new()).await.unwrap();
+        worker.sweep(&mut Default::default()).await.unwrap();
         let row = rows.find_one(key.clone()).await.unwrap().unwrap();
         let delivery = row.get_document("delivery").unwrap();
         assert_eq!(delivery.get_str("status").unwrap(), "held");
@@ -190,10 +190,10 @@ async fn refused_opening_stops_after_three_resends_and_an_uncertain_last_post_on
                     .unwrap()
                     .timestamp_millis();
             assert!((80_000..=84_000).contains(&delay));
-            worker.sweep(&mut String::new()).await.unwrap();
+            worker.sweep(&mut Default::default()).await.unwrap();
             assert_eq!(server.calls.lock().unwrap().len(), 14);
             expire_claim(&f, &stream).await;
-            worker.sweep(&mut String::new()).await.unwrap();
+            worker.sweep_one(&mut Default::default()).await.unwrap();
             let accepted = rows.find_one(key.clone()).await.unwrap().unwrap();
             let delivery = accepted.get_document("delivery").unwrap();
             assert_eq!(delivery.get_str("status").unwrap(), "accepted");
@@ -217,7 +217,7 @@ async fn refused_opening_stops_after_three_resends_and_an_uncertain_last_post_on
                 }
             );
             expire_claim(&f, &stream).await;
-            worker.sweep(&mut String::new()).await.unwrap();
+            worker.sweep(&mut Default::default()).await.unwrap();
         }
         assert!(!rows
             .find_one(doc! {"stream_id": &stream, "sequence": 2_i64})

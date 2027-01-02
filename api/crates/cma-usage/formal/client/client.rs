@@ -8,6 +8,7 @@ mod allocation_revision_chain;
 mod completeness_delivery_client;
 mod opening_replay_client;
 mod opening_delivery_client;
+mod delivery_sweep_client;
 mod completeness_prefix_client;
 mod aggregate_rules;
 mod checkpoint_sweep_client;

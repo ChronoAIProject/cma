@@ -32,6 +32,7 @@ pub mod completeness_outcomes;
 pub mod credit_standing;
 pub mod credit_active_sweep;
 pub mod deployment_capacity;
+pub mod delivery_sweep;
 #[path = "store/model_budget/inventory_budget.rs"]
 pub mod inventory_budget;
 #[path = "store/model_budget/inventory_linkage.rs"]

@@ -47,7 +47,7 @@ async fn shared_sender_discovers_measured_backlog_after_capture_stops_and_recove
         .unwrap();
     let inbox = Arc::new(Inbox::default());
     let worker = UsageExporter::for_test(reopened, "a".repeat(64), inbox.clone());
-    let mut after = String::new();
+    let mut after = crate::sandbox_usage_export::EventSweepCursor::default();
     for _ in 0..16 {
         worker.sweep(&mut after).await.unwrap();
         f.store
@@ -81,5 +81,30 @@ async fn shared_sender_discovers_measured_backlog_after_capture_stops_and_recove
         assert_eq!(row.get("payload"), original.get("payload"));
         assert_eq!(row.get("digest"), original.get("digest"));
     }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn measured_waiting_hint_cannot_cross_a_mismatched_backlink() {
+    let f = Fixture::new().await;
+    f.bind().await;
+    let lease = f.lease().await;
+    let frozen = f.input(&lease).await.freeze(f.samples(60.0), true).unwrap();
+    f.store.publish_measured(&lease, &frozen).await.unwrap();
+    f.store.release_measured(&lease).await.unwrap();
+    let inventory = f.store.collection(INVENTORY);
+    let key = doc! {"_id":keys::id(&lease.stream.key())};
+    let metadata = inventory.find_one(key.clone()).await.unwrap().unwrap();
+    inventory
+        .update_one(key.clone(), doc! {"$set":{"record.id":uuid::Uuid::new_v4().to_string()}})
+        .await.unwrap();
+    let inbox = Arc::new(Inbox::default());
+    let worker = UsageExporter::for_test(f.store.clone(), "a".repeat(64), inbox.clone());
+    worker.sweep(&mut Default::default()).await.unwrap();
+    assert!(inbox.submitted.lock().unwrap().is_empty());
+    inventory.replace_one(key, metadata).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
+    assert!(!inbox.submitted.lock().unwrap().is_empty());
     f.db.drop().await.unwrap();
 }
