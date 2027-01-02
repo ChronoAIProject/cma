@@ -442,7 +442,11 @@ pub fn revive_rollback_selects_runtime_before_home(binding: u64, home: u64) {
         && missing is MissingRuntime && no_home is MissingHome && stale is Yield);
 }
 
-pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'_>) {
+pub fn revive_successor_preserves_wire_refusal(
+    error: u8, observed: ReviveBoot<'_>, previous_boot: &str,
+)
+    requires previous_boot@ != observed.id@,
+{
     use cma_operation_runner::fenced_timeout::revive_rules::{
         qualify_revive_successor, ReviveSuccessorRefusal,
     };
@@ -454,13 +458,16 @@ pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'
     let old_boot = qualify_revive_successor::<u8>(Ok(()), Some(observed.id), None, observed);
     assert(old_boot == Err(ReviveSuccessorRefusal::Boot));
 
-    proof! { reveal_strlit("old"); reveal_strlit("new"); }
-    let ready = ReviveBoot { id: "new", installation_ready: true, restore_pending: false };
-    let predecessor = Some("old");
-    let dispatched = Some("new");
+    let ready = ReviveBoot { id: observed.id, installation_ready: true, restore_pending: false };
+    let predecessor = Some(previous_boot);
+    let dispatched = Some(ready.id);
     let fresh = qualify_revive_successor::<u8>(Ok(()), predecessor, dispatched, ready);
     let wrong_status = qualify_revive_successor(Err(error), predecessor, dispatched, ready);
-    assert(fresh == Ok(()) && wrong_status == Err(ReviveSuccessorRefusal::Status(error)));
+    let changed_dispatch = qualify_revive_successor::<u8>(
+        Ok(()), predecessor, Some(previous_boot), ready,
+    );
+    assert(fresh == Ok(()) && wrong_status == Err(ReviveSuccessorRefusal::Status(error))
+        && changed_dispatch == Err(ReviveSuccessorRefusal::Boot));
 }
 
 pub fn revive_dispatch_requires_the_exact_payload_receiver<'a>(
