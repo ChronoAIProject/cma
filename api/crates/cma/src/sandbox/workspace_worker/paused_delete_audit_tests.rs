@@ -343,3 +343,54 @@ fn remove_request_binds_original_origin_and_current_fence_after_refusals() {
         .collect();
     assert_eq!(slots, ["agt_a", "agt_z"]);
 }
+
+#[test]
+fn remove_port_budget_distinguishes_forward_time_from_expiry_and_rollback() {
+    use super::{RemovalClaim, RemoveWorkspacePort, WorkspaceRemoval};
+    use crate::sandbox::title_worker::tests::fixtures::sandbox;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+
+    let worker = WorkspaceWorker::new(
+        WorkspaceWorkerDependencies {
+            store: Arc::new(InMemorySandboxStore::default()),
+            adapter: Arc::new(NoRuntimeAdapter),
+        },
+        WorkspaceWorkerConfig::new("budget-worker", "budget-deployment"),
+    );
+    let parent = sandbox();
+    let now = SystemTime::now();
+    let mut workspace = make_workspace(&parent, "wks_budget", "budget-fixture", &rfc3339_at(now));
+    workspace.status = WorkspaceStatus::Removing;
+    let port = WorkspaceRemoval {
+        worker: &worker,
+        workspace,
+        now,
+    };
+    let now_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        "workspace:wks_budget:remove:1".into(),
+        MajorOpKind::RemoveWorkspace,
+        "budget-worker".into(),
+        now_ms,
+    )
+    .unwrap();
+    let mut claim = RemovalClaim {
+        originating_fence: lease.originating_fence(),
+        lease,
+    };
+    assert!(port
+        .sample_budget(&claim)
+        .is_some_and(|budget| !budget.is_zero()));
+    let forward_deadline = claim.lease.deadline_at_ms;
+    claim.lease.deadline_at_ms = 0;
+    assert_eq!(port.sample_budget(&claim), None);
+    claim.lease.deadline_at_ms = forward_deadline;
+    claim.lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(port.sample_budget(&claim), None);
+}
