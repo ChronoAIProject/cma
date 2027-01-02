@@ -34,6 +34,13 @@ async fn recorded_runtime_loss_with_another_resume_cannot_settle_the_workspace()
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn freshly_observed_replacement_settles_only_against_the_locked_parent() {
+    exercise_replacement(StopFixture::FreshReplacement).await;
+    exercise_replacement(StopFixture::ChangedParent).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_readback_requires_one_exact_document() {
     use crate::store::work_publication::workspace::displacement::read_interruption;
 
@@ -101,6 +108,8 @@ enum StopFixture {
     RuntimeLoss,
     ForeignReplacement,
     ForeignResume,
+    FreshReplacement,
+    ChangedParent,
 }
 
 async fn exercise_replacement(fixture: StopFixture) {
@@ -203,8 +212,41 @@ async fn exercise_replacement(fixture: StopFixture) {
             > parent.lifecycle.runtime_generation_high_water
     );
 
-    let (replacement, replacement_calls) =
-        WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &successor);
+    let fresh = matches!(
+        fixture,
+        StopFixture::FreshReplacement | StopFixture::ChangedParent
+    );
+    let (replacement, replacement_calls, replacement_reads) = if fresh {
+        let clear = store
+            .workspaces
+            .update_one(
+                doc! {"_id": candidate.id.as_str()},
+                doc! {"$unset": {"workspace_initialization_stop_v1": ""}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(clear.modified_count, 1);
+        let binding = successor.runtime.as_ref().unwrap();
+        let observed = layer3_adapter::RetainedRuntimeReplacement {
+            member_uid: captured.member_uid.clone(),
+            resource_version: "fixture-provider-version".into(),
+            pod_uid: "fixture-replacement-pod".into(),
+            generation: binding.provision_generation.unwrap(),
+            boot_id: binding.boot_id.clone().unwrap(),
+            home_identity: captured.home_identity.clone(),
+        };
+        let (worker, requests, reads) = WorkspaceWorker::initialize_replacement_stop_fixture(
+            store.clone(),
+            &successor,
+            observed,
+            matches!(fixture, StopFixture::ChangedParent),
+        );
+        (worker, requests, Some(reads))
+    } else {
+        let (worker, requests) =
+            WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &successor);
+        (worker, requests, None)
+    };
     if matches!(fixture, StopFixture::ForeignReplacement) {
         let home = successor
             .lifecycle
@@ -265,7 +307,7 @@ async fn exercise_replacement(fixture: StopFixture) {
         .unwrap();
     if matches!(
         fixture,
-        StopFixture::ForeignReplacement | StopFixture::ForeignResume
+        StopFixture::ForeignReplacement | StopFixture::ForeignResume | StopFixture::ChangedParent
     ) {
         assert_eq!(
             replacement.run_one(&candidate.id, SystemTime::now()).await,
@@ -274,6 +316,11 @@ async fn exercise_replacement(fixture: StopFixture) {
         let current = store.get_workspace(&candidate.id).await.unwrap().unwrap();
         assert_eq!(current.status, WorkspaceStatus::Preparing);
         assert!(replacement_calls.lock().unwrap().is_empty());
+        if let Some(reads) = replacement_reads {
+            assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+            let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(parent.revision, successor.revision + 1);
+        }
         let row = store
             .workspaces
             .find_one(doc! {"_id": candidate.id.as_str()})
@@ -318,6 +365,9 @@ async fn exercise_replacement(fixture: StopFixture) {
     assert!(failed.operation_lease().is_none());
     assert!(failed.resolved_commit.is_none());
     assert!(replacement_calls.lock().unwrap().is_empty());
+    if let Some(reads) = replacement_reads {
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
     let old_lease: ActiveOpLease =
         mongodb::bson::deserialize_from_document(original_lease.clone()).unwrap();
     assert_eq!(old_lease.originating_fence(), originating_fence);

@@ -318,6 +318,8 @@ mod tests {
 #[cfg(test)]
 mod reply_loss_fixture {
     use super::super::*;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::SandboxStore;
     use layer3_adapter::wire::v4::{
         InitializeWorkspaceReceipt, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
         PublishedWorkspace,
@@ -325,9 +327,13 @@ mod reply_loss_fixture {
     use layer3_adapter::wire::FencedReceipt;
     use layer3_adapter::{
         AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
-        ConversationUpdate, ResourceReading, RuntimeAdoptionRequest, RuntimeInspection,
-        RuntimeLifecycle, RuntimeObservation, SandboxSpec,
+        ConversationUpdate, ResourceReading, RetainedRuntimePod, RetainedRuntimeReplacement,
+        RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor,
+        RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest,
+        RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeProvisionRequest,
+        RuntimeStartupPolicyObservation, SandboxSpec,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     type RecordedRequests = Arc<Mutex<Vec<InitializeWorkspaceRequest>>>;
@@ -335,12 +341,74 @@ mod reply_loss_fixture {
     struct Runtime {
         inspection: RuntimeInspection,
         requests: RecordedRequests,
+        replacement: Option<Replacement>,
+    }
+
+    struct Replacement {
+        observed: RetainedRuntimeReplacement,
+        change_parent: Option<(Arc<MongoSandboxStore>, Sandbox)>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl RetainedStartupPolicyControl for Replacement {
+        async fn observe_retained_replacement(
+            &self,
+            request: &RuntimeAdoptionRequest,
+            captured: &RetainedRuntimePod,
+            current_boot: &str,
+        ) -> layer3_adapter::Result<RetainedRuntimeReplacement> {
+            assert_eq!(request.handle.as_str(), captured.runtime_id);
+            assert_eq!(request.spec.sandbox_id.as_str(), captured.sandbox_id);
+            assert_eq!(request.generation, self.observed.generation);
+            assert_eq!(current_boot, self.observed.boot_id);
+            assert_eq!(captured.member_uid, self.observed.member_uid);
+            assert_eq!(captured.home_identity, self.observed.home_identity);
+            assert_ne!(captured.pod_uid, self.observed.pod_uid);
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if let Some((store, parent)) = &self.change_parent {
+                let mut updated = parent.clone();
+                updated.revision += 1;
+                store.save_sandbox(parent.revision, updated).await.unwrap();
+            }
+            Ok(self.observed.clone())
+        }
+
+        async fn inspect_retained_startup_policy(
+            &self,
+            _: &RuntimeAdoptionRequest,
+        ) -> layer3_adapter::Result<RetainedStartupPolicyPredecessor> {
+            panic!("replacement observation does not inspect a suspended Runtime");
+        }
+
+        async fn upgrade_retained_runtime_policy(
+            &self,
+            _: &RuntimeAdoptionRequest,
+            _: &RuntimeProvisionRequest,
+            _: &RetainedStartupPolicyUpgrade<'_>,
+        ) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("replacement observation does not upgrade the Runtime");
+        }
+
+        async fn verify_retained_startup_policy(
+            &self,
+            _: &RuntimeHandle,
+            _: &RetainedStartupPolicyReadback<'_>,
+        ) -> layer3_adapter::Result<RuntimeStartupPolicyObservation> {
+            panic!("replacement observation does not verify an image transition");
+        }
     }
 
     #[async_trait::async_trait]
     impl SandboxAdapter for Runtime {
         fn capabilities(&self) -> AdapterCapabilities {
             AdapterCapabilities::default()
+        }
+
+        fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl> {
+            self.replacement
+                .as_ref()
+                .map(|replacement| replacement as &dyn RetainedStartupPolicyControl)
         }
 
         async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
@@ -467,6 +535,25 @@ mod reply_loss_fixture {
             (incumbent, successor, requests)
         }
 
+        pub(crate) fn initialize_replacement_stop_fixture(
+            store: Arc<MongoSandboxStore>,
+            parent: &Sandbox,
+            observed: RetainedRuntimeReplacement,
+            change_parent: bool,
+        ) -> (Arc<Self>, RecordedRequests, Arc<AtomicUsize>) {
+            let mut adapter = Self::initialize_reply_loss_runtime(parent);
+            let reads = Arc::new(AtomicUsize::new(0));
+            Arc::get_mut(&mut adapter).unwrap().replacement = Some(Replacement {
+                observed,
+                change_parent: change_parent.then(|| (Arc::clone(&store), parent.clone())),
+                reads: Arc::clone(&reads),
+            });
+            let requests = Arc::clone(&adapter.requests);
+            let worker =
+                Self::initialize_reply_loss_worker(store, adapter, "fixture-workspace-replacement");
+            (worker, requests, reads)
+        }
+
         fn initialize_reply_loss_runtime(parent: &Sandbox) -> Arc<Runtime> {
             let binding = parent.runtime.as_ref().unwrap();
             let generation = binding.provision_generation.unwrap();
@@ -509,6 +596,7 @@ mod reply_loss_fixture {
             Arc::new(Runtime {
                 inspection,
                 requests: Arc::default(),
+                replacement: None,
             })
         }
 

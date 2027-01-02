@@ -875,7 +875,7 @@ pub(in crate::store) async fn read_interruption(
     ))
 }
 
-// formal: blocked — Under the live Workspace claim, re-read the locked parent, the original pin and the exact physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
+// formal: blocked — Under the live Workspace claim, re-read the locked parent, the original pin and the exact physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::freshly_observed_replacement_settles_only_against_the_locked_parent
 async fn stage(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
