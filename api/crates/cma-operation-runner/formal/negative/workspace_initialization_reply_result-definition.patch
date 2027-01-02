@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation_spec.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation_spec.rs
+@@ -25,3 +25,2 @@
+     &&& (reply is Discard <==> observed is Discard)
+-    &&& (reply matches RuntimeReply::Discard(proof) ==> observed == WorkspaceInitializationAdapterReply::Discard(proof))
+     &&& (reply is Unavailable <==> observed is Unavailable)

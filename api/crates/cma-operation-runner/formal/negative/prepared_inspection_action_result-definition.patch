@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/create_workspace_prepared_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_spec.rs
+@@ -41,5 +41,5 @@
+     &&& (action is CheckProcess <==> present && exact && process is Unread)
+-    &&& (action is InvalidIdentity <==> present && exact && process is Invalid)
++    &&& (action is InvalidIdentity ==> present && exact && process is Invalid)
+     &&& (action is Ready <==> present && exact && process is Same && ready)
+-    &&& (action is Unavailable <==> present && (!exact || (process is Foreign) || (process is Same && !ready)))
++    &&& (present && (!exact || (process is Foreign) || (process is Same && !ready)) ==> action is Unavailable)
+ }

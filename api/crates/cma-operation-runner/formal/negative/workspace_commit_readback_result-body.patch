@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_write_frame.rs
++++ b/src/fenced_timeout/create_workspace_write_frame.rs
+@@ -192,3 +192,3 @@
+     match observed {
+-        Err(error) => WorkspaceCommitReadback::ReadFailed(error),
++        Err(_) => WorkspaceCommitReadback::Absent(original),
+         Ok(None) => WorkspaceCommitReadback::Absent(original),

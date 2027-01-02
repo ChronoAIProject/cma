@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_setup.rs
++++ b/src/fenced_timeout/create_workspace_setup.rs
+@@ -245,3 +245,3 @@
+         InitializeStoredSource::Snapshot | InitializeStoredSource::PublicSnapshot => {
+-            InitializeSourceWrite::Replace(source_commit)
++            InitializeSourceWrite::Keep
+         }

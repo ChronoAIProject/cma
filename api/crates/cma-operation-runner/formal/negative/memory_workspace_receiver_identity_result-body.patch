@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_target.rs
++++ b/src/fenced_timeout/create_workspace_memory_target.rs
+@@ -73,3 +73,3 @@
+         None => return Err(MemoryWorkspaceCustodyError::Conflict),
+-        Some(Err(error)) => return Err(MemoryWorkspaceCustodyError::Observation(error)),
++        Some(Err(_)) => return Err(MemoryWorkspaceCustodyError::Conflict),
+         Some(Ok(identity)) => identity,

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_entry.rs
++++ b/src/fenced_timeout/create_workspace_claim_entry.rs
+@@ -42,3 +42,3 @@
+         OrdinaryWrite::InvalidLease => return Err(WorkspaceOrdinaryProposalError::InvalidLease),
+-        OrdinaryWrite::Exhausted => return Err(WorkspaceOrdinaryProposalError::FenceExhausted),
++        OrdinaryWrite::Exhausted => return Err(WorkspaceOrdinaryProposalError::RevisionExhausted),
+         OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),

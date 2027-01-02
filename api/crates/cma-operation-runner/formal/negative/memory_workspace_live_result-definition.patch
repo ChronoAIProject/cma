@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody_spec.rs
+@@ -35,3 +35,2 @@
+     &&& (result matches Err(MemoryWorkspaceCustodyError::Observation(_)) <==> expiry is Err)
+-    &&& (result matches Err(MemoryWorkspaceCustodyError::Observation(error)) ==> expiry == Err(error))
+ }

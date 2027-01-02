@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -74,3 +74,3 @@
+         } => {
+-            if same(current, claimed) {
++            if !same(current, claimed) {
+                 Some(expiry)

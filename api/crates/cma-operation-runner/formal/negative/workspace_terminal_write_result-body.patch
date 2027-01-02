@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_write_frame.rs
++++ b/src/fenced_timeout/create_workspace_write_frame.rs
+@@ -134,3 +134,3 @@
+             retained,
+-            retained_field: "discarded_initialization_lease",
++            retained_field: "op_lease",
+             unset_lease: "op_lease",

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_terminal.rs
++++ b/src/fenced_timeout/create_workspace_memory_terminal.rs
+@@ -14,3 +14,3 @@
+     let lease = lease.observe();
+-    if matches!(lease.phase, OpExecPhase::Executing) && now >= lease.deadline_ms {
++    if matches!(lease.phase, OpExecPhase::Executing) && now > lease.deadline_ms {
+         Some(OpExecPhase::FencingRollback)

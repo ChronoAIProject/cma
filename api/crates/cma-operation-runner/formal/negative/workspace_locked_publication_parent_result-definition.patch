@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
++++ b/src/fenced_timeout/create_workspace_guarded_publication_spec.rs
+@@ -30,3 +30,3 @@
+         (exists|answer: bool| #[trigger] same_home.ensures((expected_home, observed_home), answer)))
+-    &&& (allowed <==> workspace_publication_parent_identity(expected,observed)
++    &&& (allowed ==> workspace_publication_parent_identity(expected,observed)
+         && home_equal && expected.runtime_high_water == observed.runtime_high_water

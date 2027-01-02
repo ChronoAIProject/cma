@@ -355,3 +355,45 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 }
 
 pub mod start_agent_rules;
+
+pub mod create_workspace_rules;
+
+pub mod create_workspace_prepared;
+
+pub mod create_workspace_runtime;
+
+pub mod create_workspace_publication;
+
+pub mod create_workspace_guarded_publication;
+
+pub mod create_workspace_setup;
+
+pub mod create_workspace_readiness;
+
+pub mod create_workspace_claim_transaction;
+
+pub mod create_workspace_provenance;
+
+pub mod create_workspace_parent_read;
+
+pub mod create_workspace_memory_custody;
+
+pub mod create_workspace_terminal_frame;
+
+pub mod create_workspace_write_frame;
+
+pub mod create_workspace_memory_target;
+
+pub mod create_workspace_process;
+
+pub mod create_workspace_prepared_admission;
+
+pub mod create_workspace_target_continuation;
+
+pub mod create_workspace_claim_creation;
+
+pub mod create_workspace_claim_entry;
+
+pub mod create_workspace_memory_terminal;
+
+pub mod create_workspace_memory_creation;

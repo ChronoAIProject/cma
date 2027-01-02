@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_target_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_target_spec.rs
+@@ -14,3 +14,3 @@
+     &&& (result matches Some(receiver) ==> runtime matches Some(binding)
+-        && receiver.runtime@ == binding.runtime@ && binding.generation == Some(receiver.generation)
++        && binding.generation == Some(receiver.generation)
+         && (binding.boot matches Some(boot) && boot@ == receiver.boot@) && home == Some(receiver.home))

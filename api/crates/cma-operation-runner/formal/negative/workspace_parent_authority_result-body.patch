@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_rules.rs
++++ b/src/fenced_timeout/create_workspace_rules.rs
+@@ -28,3 +28,3 @@
+     match workspace_parent_witness(original.witness, current.witness) {
+-        WorkspaceParentComparison::Unrelated => false,
++        WorkspaceParentComparison::Unrelated => true,
+         WorkspaceParentComparison::Changed => true,
