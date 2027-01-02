@@ -42,7 +42,7 @@ pub fn check_forward_race_output<T, D, W>(observed: ForwardRace<T, D, W>) {
     let lost = forward_race_output::<u64,u64,u64>(ForwardRace::CustodyLost);
     let ready = forward_race_output::<u64,u64,u64>(ForwardRace::Effect(Some(Ok(73))));
     let ghost exact = missing == Err(PhaseBError::CustodyLost) && lost == Err(PhaseBError::CustodyLost)
-        && ready == Ok(Ok(73u64)) && (observed matches ForwardRace::Effect(Some(output)) ==> selected == Ok(output));
+        && ready == Ok(Ok(73u64)) && (observed matches ForwardRace::Effect(Some(_)) ==> selected == Ok(observed->Effect_0->Some_0));
     assert(exact); // checks forward_race_output_result with sandbox_dispatch_client::check_forward_race_output in fenced_timeout::sandbox_dispatch::missing_tracking_and_scope_are_refused_before_publication
 }
 
@@ -64,9 +64,9 @@ pub fn check_dispatch_rollback_read(expected: &OperationContext, observed: Optio
     let selected = dispatch_rollback_read(expected, observed);
     let missing = dispatch_rollback_read(expected, None);
     let ghost exact = missing is None
-        && (selected matches Some(current) ==> observed == Some(current) && current.owner_epoch == expected.owner_epoch
-            && current.runtime_generation == expected.runtime_generation && current.attempt == expected.attempt)
-        && (observed matches Some(current) ==> (current.owner_epoch != expected.owner_epoch ==> selected is None));
+        && (selected is Some ==> observed == selected && selected->Some_0.owner_epoch == expected.owner_epoch
+            && selected->Some_0.runtime_generation == expected.runtime_generation && selected->Some_0.attempt == expected.attempt)
+        && (observed is Some ==> (observed->Some_0.owner_epoch != expected.owner_epoch ==> selected is None));
     assert(exact); // checks dispatch_rollback_read_result with sandbox_dispatch_client::check_dispatch_rollback_read in fenced_timeout::sandbox_dispatch::rollback_read_requires_identical_context_except_expiry
 }
 
@@ -85,7 +85,7 @@ pub fn check_dispatch_rollback_race<T,E>(observed: Option<Result<Option<T>,E>>) 
     let ready = dispatch_rollback_race::<u64,u64>(Some(Ok(Some(25))));
     let failure = dispatch_rollback_race::<u64,u64>(Some(Err(7)));
     let ghost exact = missing == Ok(None) && ready == Ok(Some(25u64)) && failure == Err(7u64)
-        && (observed matches Some(output) ==> selected == output) && (observed is None ==> selected == Ok(None));
+        && (observed is Some ==> selected == observed->Some_0) && (observed is None ==> selected == Ok(None));
     assert(exact); // checks dispatch_rollback_race_result with sandbox_dispatch_client::check_dispatch_rollback_race in fenced_timeout::sandbox_dispatch::missing_tracking_and_scope_are_refused_before_publication
 }
 
@@ -94,7 +94,7 @@ pub fn check_dispatch_terminal<C,T>(current: Option<C>, receipt:T) {
     let valid = dispatch_terminal(Some(8u64), 13u64);
     let stale = dispatch_terminal::<u64,u64>(None, 13u64);
     let ghost exact = valid == Ok((8u64,13u64)) && stale == Err(Confirmed::Superseded)
-        && (selected is Ok <==> current is Some) && (current matches Some(current) ==> selected == Ok((current,receipt)));
+        && (selected is Ok <==> current is Some) && (current is Some ==> selected == Ok((current->Some_0,receipt)));
     assert(exact); // checks dispatch_terminal_result with sandbox_dispatch_client::check_dispatch_terminal in fenced_timeout::sandbox_dispatch::missing_tracking_and_scope_are_refused_before_publication
 }
 
@@ -115,7 +115,7 @@ pub fn check_dispatch_effect_route<S>(scope: Option<S>) {
     let scoped = dispatch_effect_route(Some(23u64));
     let ghost exact = direct is Direct && scoped == DispatchEffectRoute::Scoped(23u64)
         && (selected is Direct <==> scope is None)
-        && (scope matches Some(scope) ==> selected == DispatchEffectRoute::Scoped(scope));
+        && (scope is Some ==> selected == DispatchEffectRoute::Scoped(scope->Some_0));
     assert(exact); // checks dispatch_effect_route_result with sandbox_dispatch_client::check_dispatch_effect_route in fenced_timeout::sandbox_dispatch::missing_tracking_and_scope_are_refused_before_publication
 }
 
