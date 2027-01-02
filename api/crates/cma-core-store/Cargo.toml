@@ -9888,3 +9888,14 @@ items = [
     "operation_rules::restart_observation_rules::retry_start",
     "operation_rules::restart_observation_rules::teardown_revision",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the observed lifecycle renewals using acknowledgement and exact postimages."
+items = [
+    "operation_rules::lifecycle_renewal_rules",
+    "operation_rules::lifecycle_renewal_rules::RenewalCommit",
+    "operation_rules::lifecycle_renewal_rules::RenewalCommit::AcknowledgedPartial",
+    "operation_rules::lifecycle_renewal_rules::RenewalCommit::Unknown",
+    "operation_rules::lifecycle_renewal_rules::renewal_readback",
+]
