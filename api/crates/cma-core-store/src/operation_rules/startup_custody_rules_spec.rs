@@ -87,4 +87,49 @@ pub open spec fn startup_receiver_step_rule<F, A>(
     }
 }
 
+/// The stored row of an Agent, as far as it shows a written startup.
+pub ghost struct ShownStartup<L, E> {
+    pub agent: Seq<char>,
+    pub status: Seq<char>,
+    pub owner: Seq<char>,
+    pub sandbox: Seq<char>,
+    pub workspace: Seq<char>,
+    pub worktree: Seq<char>,
+    pub lease: L,
+    pub until_ms: int,
+    pub receiver_epoch: E,
+}
+
+pub open spec fn startup_is_shown<L, E>(terms: StartupPostimage<'_, L, E>, row: ShownStartup<L, E>, now_ms: int) -> bool {
+    &&& row.status == terms.status@ && row.until_ms > now_ms
+    &&& row.agent == terms.row.agent@ && row.owner == terms.row.owner@
+    &&& row.sandbox == terms.row.sandbox@ && row.workspace == terms.row.workspace@ && row.worktree == terms.row.worktree@
+    &&& row.lease == terms.row.lease && row.receiver_epoch == terms.row.receiver_epoch
+}
+
+pub open spec fn startup_postimage_rule<L, E>(written: WrittenStartup<'_, L, E>, terms: StartupPostimage<'_, L, E>) -> bool {
+    forall |row: ShownStartup<L, E>, now_ms: int| #[trigger] startup_is_shown(terms, row, now_ms) <==> {
+        &&& row.agent == written.agent@ && row.status == "starting"@ && row.owner == written.owner@
+        &&& row.sandbox == written.sandbox@ && row.workspace == written.workspace@ && row.worktree == written.worktree@
+        &&& row.lease == written.lease && row.receiver_epoch == written.receiver_epoch && row.until_ms > now_ms
+    }
+}
+
+pub open spec fn startup_unknown_step_rule<V>(facts: &UnknownFacts<'_, V>, step: UnknownStep<'_, V>) -> bool {
+    match facts.written {
+        None => step is Unknown,
+        Some(written) => if facts.shown is None {
+            step == UnknownStep::ReadPostimage(written)
+        } else if no(facts.shown) {
+            step is Unknown
+        } else if facts.owned && facts.current is None {
+            step is AskReceiver
+        } else if facts.owned && no(facts.current) {
+            step is Unknown
+        } else {
+            step == UnknownStep::Accept(written)
+        },
+    }
+}
+
 }

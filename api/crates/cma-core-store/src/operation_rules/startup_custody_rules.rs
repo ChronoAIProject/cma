@@ -152,3 +152,79 @@ pub fn receiver_step<F, A>(
         },
     }
 }
+
+/// A claim or a renewal whose commit gave no answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenStartup<'a, L, E> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub lease: L,
+    pub receiver_epoch: E,
+}
+
+/// What the row of a startup must hold so that it shows the write. Beside these fields its lease must end after the clock of the server.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartupPostimage<'a, L, E> {
+    pub status: &'static str,
+    pub row: WrittenStartup<'a, L, E>,
+}
+
+// Rule — Only the starting Agent with the written owner, parents, whole lease and receiver epoch shows that the write happened, and only while that lease is live.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures startup_postimage_rule(written, terms)))]
+pub fn startup_postimage<L, E>(written: WrittenStartup<'_, L, E>) -> StartupPostimage<'_, L, E> {
+    StartupPostimage {
+        status: "starting",
+        row: written,
+    }
+}
+
+/// What is known of a startup whose commit gave no answer. `None` was not asked yet.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct UnknownFacts<'a, V> {
+    /// What the transaction would have returned.
+    pub written: Option<&'a V>,
+    /// Whether the primary shows exactly the written row.
+    pub shown: Option<bool>,
+    /// Whether this store has owned Agents.
+    pub owned: bool,
+    /// Whether the receiver of this task is still current.
+    pub current: Option<bool>,
+}
+
+/// The next question after a commit without an answer, or the answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnknownStep<'a, V> {
+    ReadPostimage(&'a V),
+    AskReceiver,
+    Accept(&'a V),
+    /// The caller reports the error of the commit.
+    Unknown,
+}
+
+// Rule — A commit without an answer counts only when it wrote something and the primary shows exactly that. With owned Agents the receiver must still be current too, and it is asked after the row was seen. Otherwise the error of the commit stands.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_unknown_step_rule(facts, step)))]
+pub fn unknown_startup_step<'a, V>(facts: &UnknownFacts<'a, V>) -> UnknownStep<'a, V> {
+    let Some(written) = facts.written else {
+        return UnknownStep::Unknown;
+    };
+    match facts.shown {
+        None => return UnknownStep::ReadPostimage(written),
+        Some(false) => return UnknownStep::Unknown,
+        Some(true) => {}
+    }
+    if !facts.owned {
+        return UnknownStep::Accept(written);
+    }
+    match facts.current {
+        None => UnknownStep::AskReceiver,
+        Some(false) => UnknownStep::Unknown,
+        Some(true) => UnknownStep::Accept(written),
+    }
+}

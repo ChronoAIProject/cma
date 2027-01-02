@@ -1,3 +1,7 @@
+use cma_operation_runner::fenced_timeout::start_agent_rules::{
+    startup_direct_confirmation, startup_lease_is_successor, startup_open_after_hydration,
+    StartupOpenFailure, StartupOpenHydration,
+};
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
 use layer3_adapter::{AdapterError, RuntimeOptions};
@@ -38,7 +42,8 @@ impl AgentOperationClaim {
         else {
             return Ok(None);
         };
-        let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
+        let lease = self.context.lease.observe();
+        let takeover = startup_lease_is_successor(&lease);
         let adapter = worker.dependencies.adapter.as_ref();
         let started = tokio::time::Instant::now();
         let attempt = async {
@@ -50,7 +55,7 @@ impl AgentOperationClaim {
             let Some(binding) = startup.sandbox.runtime.as_ref() else {
                 return reply;
             };
-            if hydrate_bound_runtime(
+            let hydrated = hydrate_bound_runtime(
                 adapter,
                 &worker.config.deployment_id,
                 worker.dependencies.store.as_ref(),
@@ -58,12 +63,13 @@ impl AgentOperationClaim {
                 binding,
                 false,
             )
-            .await
-            .is_err()
-            {
-                return reply;
+            .await;
+            match startup_open_after_hydration(reply, hydrated) {
+                StartupOpenHydration::Retry(_first_reply) => {
+                    open_agent_once(adapter, &runtime, request, options).await
+                }
+                StartupOpenHydration::Return(original) => original,
             }
-            open_agent_once(adapter, &runtime, request, options).await
         };
         let reply = if takeover {
             inspection_park::observe(
@@ -82,9 +88,9 @@ impl AgentOperationClaim {
         }
         timing.completed("open_context");
         worker.observe_runtime_startup(&startup.sandbox, started, &reply);
-        if takeover && reply.is_ok() {
+        if startup_direct_confirmation(&lease, &reply) {
             if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
+                return Err(AgentOpenError(StartupOpenFailure::Superseded));
             }
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)

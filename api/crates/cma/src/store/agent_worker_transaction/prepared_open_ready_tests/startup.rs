@@ -668,6 +668,175 @@ pub(super) async fn assert_startup_ready_refusals(
         .unwrap();
 }
 
+pub(super) async fn assert_exact_startup_ready_readback(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
+    at: &str,
+) {
+    use layer2_core::sandbox::store::AgentStartupPublication::{Replayed, Superseded, Unresolved};
+    use mongodb::bson::Bson;
+
+    let agent_filter = doc! {"_id": claim.agent.id.as_str()};
+    let agent = store
+        .agents
+        .find_one(agent_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = agent.get_document("startup_ready_receipt").unwrap();
+    let event: layer2_core::sandbox::SandboxEvent =
+        mongodb::bson::deserialize_from_bson(receipt.get("sandbox_event").unwrap().clone())
+            .unwrap();
+    let event_filter =
+        doc! {"_id": crate::store::sandbox_events::event_id(&event.sandbox_id, event.seq)};
+    let event_row = store
+        .sandbox_events
+        .find_one(event_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let command_filter =
+        doc! {"_id": claim.first_command.as_ref().unwrap().envelope.command_id.as_str()};
+    let command = store
+        .agent_commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let original = startup_pause_rows(store, claim).await;
+    let publish = || store.publish_startup_ready(claim, proof, at);
+    let different_time = "2026-01-01T00:00:00Z";
+
+    for (change, expected) in [
+        (
+            doc! {"startup_ready_receipt": Bson::Array(vec![Bson::Document(receipt.clone())])},
+            Unresolved,
+        ),
+        (
+            doc! {"startup_ready_receipt.receiver_epoch": 99_i64},
+            Superseded,
+        ),
+        (
+            doc! {"startup_ready_receipt.open_provenance": {}},
+            Unresolved,
+        ),
+        (doc! {"startup_ready_receipt.worktree": {}}, Unresolved),
+        (
+            doc! {"startup_ready_receipt.sandbox_event.appended_at": different_time},
+            Unresolved,
+        ),
+        (
+            doc! {"startup_ready_receipt.logs.1.appended_at": different_time},
+            Unresolved,
+        ),
+    ] {
+        store
+            .agents
+            .update_one(agent_filter.clone(), doc! {"$set": &change})
+            .await
+            .unwrap();
+        let changed = startup_pause_rows(store, claim).await;
+        assert_ne!(changed, original, "fixture changed no field: {change:?}");
+        assert_eq!(publish().await.unwrap(), expected, "{change:?}");
+        assert_eq!(
+            startup_pause_rows(store, claim).await,
+            changed,
+            "{change:?}"
+        );
+        assert_eq!(
+            store
+                .agent_commands
+                .find_one(command_filter.clone())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&command)
+        );
+        store
+            .agents
+            .replace_one(agent_filter.clone(), &agent)
+            .await
+            .unwrap();
+    }
+
+    for (collection, id, change) in [
+        (
+            &store.sandboxes,
+            claim.sandbox.id.as_str(),
+            doc! {"record.lifecycle.home.receipt.storage_reference": "changed-ready-storage"},
+        ),
+        (
+            &store.workspaces,
+            claim.workspace.id.as_str(),
+            doc! {"record.name": "changed-ready-directory", "name": "changed-ready-directory"},
+        ),
+    ] {
+        let filter = doc! {"_id": id};
+        let parent = collection.find_one(filter.clone()).await.unwrap().unwrap();
+        collection
+            .update_one(filter.clone(), doc! {"$set": &change})
+            .await
+            .unwrap();
+        let changed = startup_pause_rows(store, claim).await;
+        assert_ne!(changed, original, "fixture changed no parent: {change:?}");
+        assert_eq!(publish().await.unwrap(), Unresolved, "{change:?}");
+        assert_eq!(startup_pause_rows(store, claim).await, changed);
+        collection.replace_one(filter, parent).await.unwrap();
+        assert_eq!(publish().await.unwrap(), Replayed);
+    }
+
+    store
+        .sandbox_events
+        .update_one(
+            event_filter.clone(),
+            doc! {"$set": {"record.appended_at": different_time}},
+        )
+        .await
+        .unwrap();
+    let changed_event = store
+        .sandbox_events
+        .find_one(event_filter.clone())
+        .await
+        .unwrap();
+    assert_ne!(changed_event.as_ref(), Some(&event_row));
+    assert_eq!(publish().await.unwrap(), Unresolved);
+    assert_eq!(
+        store
+            .sandbox_events
+            .find_one(event_filter.clone())
+            .await
+            .unwrap(),
+        changed_event
+    );
+    store
+        .sandbox_events
+        .replace_one(event_filter.clone(), &event_row)
+        .await
+        .unwrap();
+
+    assert_eq!(publish().await.unwrap(), Replayed);
+    assert_eq!(startup_pause_rows(store, claim).await, original);
+    assert_eq!(
+        store
+            .sandbox_events
+            .find_one(event_filter)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&event_row)
+    );
+    assert_eq!(
+        store
+            .agent_commands
+            .find_one(command_filter)
+            .await
+            .unwrap()
+            .as_ref(),
+        Some(&command)
+    );
+}
+
 pub(super) async fn assert_malformed_startup_release(
     store: &MongoSandboxStore,
     claim: &layer2_core::sandbox::store::AgentStartupClaim,

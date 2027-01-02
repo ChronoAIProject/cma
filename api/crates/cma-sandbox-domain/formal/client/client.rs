@@ -17,6 +17,7 @@ use vstd::prelude::*;
 mod agent_transition_client;
 mod first_message_shape_client;
 mod mutation_guard_client;
+mod startup_claim_scope_client;
 mod startup_custody_client;
 
 include!("access_audit_client.rs");

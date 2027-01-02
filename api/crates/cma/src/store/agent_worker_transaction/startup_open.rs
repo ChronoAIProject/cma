@@ -10,6 +10,9 @@ pub(crate) use cma_core_store::startup_open::{
     StartupWorktreeRefusal, INVALID_SKILL_PIN, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
     WORKTREE_REFUSAL,
 };
+use cma_operation_runner::fenced_timeout::{
+    start_agent_rules::startup_worktree_rollback_matches, RollbackObservation,
+};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill};
 use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
@@ -38,7 +41,17 @@ pub(crate) fn matches_worktree_refusal(
     refusal: &StartupWorktreeRefusal,
     context: &OperationContext,
 ) -> bool {
-    refusal.matches_open(&context.lease, context.resource_id())
+    let expected = context
+        .keys()
+        .supervisor_operation_key("open_agent_complete");
+    startup_worktree_rollback_matches(
+        context.lease.op_kind,
+        context.lease.phase,
+        expected.as_str(),
+        &refusal.effect_key,
+        refusal.request_sha256.as_bytes(),
+        &refusal.detail,
+    )
 }
 
 pub(in crate::store) fn matches_new_skill_pin(

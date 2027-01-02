@@ -11,8 +11,13 @@ use layer2_core::sandbox::store::{
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::operation_rules::startup_ready_record_rules::{
+    startup_parents_match, StartupParentScope, StartupParents,
+};
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus};
+use layer2_core::sandbox::{
+    RuntimeBinding, Sandbox, SandboxHome, SandboxStatus, Workspace, WorkspaceStatus, WorktreeStatus,
+};
 
 mod title_history;
 
@@ -432,28 +437,61 @@ pub(in crate::store) fn same_startup_parents(
     hierarchy: &StartupHierarchy,
     claim: &AgentStartupClaim,
 ) -> bool {
-    same_startup_parent_identity(hierarchy, claim)
-        && hierarchy.workspace.resolved_commit == claim.workspace.resolved_commit
+    startup_parent_snapshot_matches(hierarchy, claim, StartupParentScope::Checkout)
 }
 
 pub(in crate::store) fn same_startup_parent_identity(
     hierarchy: &StartupHierarchy,
     claim: &AgentStartupClaim,
 ) -> bool {
-    let sandbox = &hierarchy.sandbox;
-    let workspace = &hierarchy.workspace;
-    sandbox.id == claim.sandbox.id
-        && sandbox.created_at == claim.sandbox.created_at
-        && sandbox.runtime.is_some()
-        && sandbox.runtime == claim.sandbox.runtime
-        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
-        && sandbox.lifecycle.runtime_generation_high_water
-            == claim.sandbox.lifecycle.runtime_generation_high_water
-        && workspace.id == claim.workspace.id
-        && workspace.name == claim.workspace.name
-        && workspace.created_at == claim.workspace.created_at
-        && hierarchy.sandbox_fence == claim.sandbox_fence
-        && hierarchy.workspace_fence == claim.workspace_fence
+    startup_parent_snapshot_matches(hierarchy, claim, StartupParentScope::Identity)
+}
+
+// formal: blocked — Compare the exact claimed and current parent records. | Cross-crate RuntimeBinding and SandboxHome equality | The Core Store checks both observed parents with their original typed equality and fences. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
+fn startup_parent_snapshot_matches(
+    hierarchy: &StartupHierarchy,
+    claim: &AgentStartupClaim,
+    scope: StartupParentScope,
+) -> bool {
+    startup_parents_match(
+        startup_parent_witness(
+            &hierarchy.sandbox,
+            &hierarchy.workspace,
+            hierarchy.sandbox_fence,
+            hierarchy.workspace_fence,
+        ),
+        startup_parent_witness(
+            &claim.sandbox,
+            &claim.workspace,
+            claim.sandbox_fence,
+            claim.workspace_fence,
+        ),
+        scope,
+        PartialEq::eq,
+        PartialEq::eq,
+    )
+}
+
+// formal: no decision — Borrow the fields and optional records from the same parent snapshot.
+fn startup_parent_witness<'a>(
+    sandbox: &'a Sandbox,
+    workspace: &'a Workspace,
+    sandbox_fence: Option<u64>,
+    workspace_fence: Option<u64>,
+) -> StartupParents<'a, &'a RuntimeBinding, &'a SandboxHome> {
+    StartupParents {
+        sandbox: sandbox.id.as_str(),
+        sandbox_created_at: &sandbox.created_at,
+        runtime: sandbox.runtime.as_ref(),
+        home: sandbox.lifecycle.home.as_deref(),
+        generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+        workspace: workspace.id.as_str(),
+        workspace_name: &workspace.name,
+        workspace_created_at: &workspace.created_at,
+        sandbox_fence,
+        workspace_fence,
+        commit: workspace.resolved_commit.as_deref(),
+    }
 }
 
 pub(in crate::store) fn startup_write_filter(

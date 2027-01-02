@@ -122,3 +122,56 @@ fn a_receiver_is_asked_again_after_its_owner_fence() {
         );
     }
 }
+
+#[test]
+fn only_the_exact_written_row_shows_the_write() {
+    let terms = startup_postimage(WrittenStartup {
+        agent: "agent",
+        owner: "owner",
+        sandbox: "sandbox",
+        workspace: "workspace",
+        worktree: "worktree",
+        lease: 9,
+        receiver_epoch: Some(4),
+    });
+    assert_eq!(terms.status, "starting");
+    let row = terms.row;
+    assert_eq!((row.agent, row.owner), ("agent", "owner"));
+    assert_eq!(
+        (row.sandbox, row.workspace, row.worktree),
+        ("sandbox", "workspace", "worktree")
+    );
+    assert_eq!((row.lease, row.receiver_epoch), (9, Some(4)));
+}
+
+#[test]
+fn an_unanswered_commit_counts_only_when_it_is_shown() {
+    use UnknownStep::*;
+    let asked = [None, Some(false), Some(true)];
+    for shown in asked {
+        for owned in [false, true] {
+            for current in asked {
+                let facts = UnknownFacts {
+                    written: Some(&"claim"),
+                    shown,
+                    owned,
+                    current,
+                };
+                let expected = match (shown, owned, current) {
+                    (None, _, _) => ReadPostimage(&"claim"),
+                    (Some(false), _, _) => Unknown,
+                    (Some(true), false, _) => Accept(&"claim"),
+                    (Some(true), true, None) => AskReceiver,
+                    (Some(true), true, Some(false)) => Unknown,
+                    (Some(true), true, Some(true)) => Accept(&"claim"),
+                };
+                assert_eq!(unknown_startup_step(&facts), expected, "{facts:?}");
+                let nothing = UnknownFacts::<&str> {
+                    written: None,
+                    ..facts
+                };
+                assert_eq!(unknown_startup_step(&nothing), Unknown);
+            }
+        }
+    }
+}

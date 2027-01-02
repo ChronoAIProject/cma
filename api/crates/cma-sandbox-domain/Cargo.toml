@@ -1408,3 +1408,16 @@ items = [
     "lease::startup_custody::start_is_live",
     "lease::startup_custody::startup_custody",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a member may look for a startup at all."
+items = [
+    "lease::startup_claim_scope",
+    "lease::startup_claim_scope::ClaimScope",
+    "lease::startup_claim_scope::ClaimScope::local",
+    "lease::startup_claim_scope::ClaimScope::member",
+    "lease::startup_claim_scope::ClaimScope::placed",
+    "lease::startup_claim_scope::ClaimScope::protocol",
+    "lease::startup_claim_scope::claim_scope_admits",
+]

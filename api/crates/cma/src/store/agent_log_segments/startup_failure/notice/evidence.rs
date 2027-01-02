@@ -3,18 +3,46 @@ use super::*;
 pub(crate) fn startup_revision_filter(
     claim: &AgentStartupClaim,
 ) -> Result<Vec<Document>, SandboxStoreError> {
-    let number = |value, field| signed(value, field).map_err(SandboxStoreError::Corrupt);
-    let prior = number(claim.agent.revision, "Agent revision")?;
-    let revision = prior.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-    let seq = number(claim.agent.conversation.last_seq, "Agent log sequence")?
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    let origin = number(claim.lease.originating_fence(), "Agent originating fence")?;
+    use cma_core_store::operation_rules::startup_notice_rules::{
+        startup_notice_revision, NoticeRevision,
+    };
+
+    let (operation, origin, prior, revision, seq) = match startup_notice_revision(
+        &claim.lease.op_id,
+        claim.lease.originating_fence(),
+        claim.agent.revision,
+        claim.agent.conversation.last_seq,
+    ) {
+        NoticeRevision::Numbered {
+            operation,
+            origin,
+            prior,
+            revision,
+            sequence,
+        } => (operation, origin, prior, revision, sequence),
+        NoticeRevision::InvalidPrior => {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent revision exceeds the BSON integer range".into(),
+            ));
+        }
+        NoticeRevision::RevisionOverflow => return Err(SandboxStoreError::Conflict),
+        NoticeRevision::InvalidHead => {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent log sequence exceeds the BSON integer range".into(),
+            ));
+        }
+        NoticeRevision::SequenceOverflow => return Err(SandboxStoreError::SequenceConflict),
+        NoticeRevision::InvalidOrigin => {
+            return Err(SandboxStoreError::Corrupt(
+                "Agent originating fence exceeds the BSON integer range".into(),
+            ));
+        }
+    };
     Ok(vec![
         doc! {"revision": prior},
         doc! {
             "revision": revision, "last_seq": seq,
-            "startup_sign_in_notice.operation_id": &claim.lease.op_id,
+            "startup_sign_in_notice.operation_id": operation,
             "startup_sign_in_notice.originating_fence": origin,
             "startup_sign_in_notice.prior_revision": prior,
             "startup_sign_in_notice.revision": revision,
@@ -129,47 +157,75 @@ pub(super) async fn notice_log_matches(
     witness: &Document,
     expected_digest: &str,
 ) -> Result<bool, ApplyError> {
+    use std::sync::OnceLock;
+
     use crate::store::agent_log_segment_reads;
     use cma_core_store::agent_log_codec;
+    use cma_core_store::operation_rules::startup_notice_rules::{
+        startup_notice_log_step, NoticeLog, NoticeLogEntry, NoticeLogStep,
+    };
 
-    if witness.get_str("notice_sha256").ok() != Some(expected_digest) {
-        return Ok(false);
+    let segments = OnceLock::<Option<Vec<AgentLogEntry>>>::new();
+    let legacy = OnceLock::<Option<AgentLogEntry>>::new();
+    let entry = OnceLock::<NoticeLogEntry<'_, AgentLogKind>>::new();
+    let digest = OnceLock::<String>::new();
+    loop {
+        let step = startup_notice_log_step(&NoticeLog {
+            expected_agent: agent.id.as_str(),
+            expected_digest,
+            witness_digest: witness.get_str("notice_sha256").ok(),
+            witness_sequence: witness.get_i64("log_head").ok(),
+            log_head: agent.conversation.last_seq,
+            segmented: segments.get().map(Option::as_deref),
+            legacy: legacy.get().map(Option::as_ref),
+            entry: entry.get().map(|log| NoticeLogEntry {
+                agent: log.agent,
+                sequence: log.sequence,
+                sign_in_kind: log.sign_in_kind,
+            }),
+            entry_digest: digest.get().map(String::as_str),
+        });
+        match step {
+            NoticeLogStep::ReadSegments { after, through } => {
+                let read = agent_log_segment_reads::range_transaction(
+                    store.logs(),
+                    agent,
+                    scope.session(),
+                    after,
+                    through,
+                    false,
+                )
+                .await
+                .map_err(ApplyError::log)?;
+                let _ = segments.set(read);
+            }
+            NoticeLogStep::ReadLegacy(sequence) => {
+                let read = scope
+                    .find_one(
+                        &store.agent_log,
+                        doc! {"_id": agent_log_codec::log_id(&agent.id, sequence)},
+                    )
+                    .await?
+                    .as_ref()
+                    .map(agent_log_codec::read_entry)
+                    .transpose()?;
+                let _ = legacy.set(read);
+            }
+            NoticeLogStep::Inspect(log) => {
+                let _ = entry.set(NoticeLogEntry {
+                    agent: log.agent_id.as_str(),
+                    sequence: log.seq,
+                    sign_in_kind: match &log.kind {
+                        kind @ AgentLogKind::SignInRequired { .. } => Some(kind),
+                        _ => None,
+                    },
+                });
+            }
+            NoticeLogStep::Digest(kind) => {
+                let _ = digest.set(layer2_core::profiles::content_digest(kind).map_err(invalid)?);
+            }
+            NoticeLogStep::Recorded => return Ok(true),
+            NoticeLogStep::Refused => return Ok(false),
+        }
     }
-    let seq = witness
-        .get_i64("log_head")
-        .ok()
-        .and_then(|value| u64::try_from(value).ok())
-        .filter(|seq| *seq > 0 && *seq <= agent.conversation.last_seq);
-    let Some(seq) = seq else {
-        return Ok(false);
-    };
-    let log = match agent_log_segment_reads::range_transaction(
-        store.logs(),
-        agent,
-        scope.session(),
-        seq - 1,
-        seq,
-        false,
-    )
-    .await
-    .map_err(ApplyError::log)?
-    {
-        Some(entries) => entries.into_iter().next(),
-        None => scope
-            .find_one(
-                &store.agent_log,
-                doc! {"_id": agent_log_codec::log_id(&agent.id, seq)},
-            )
-            .await?
-            .as_ref()
-            .map(agent_log_codec::read_entry)
-            .transpose()?,
-    };
-    let Some(log) = log else {
-        return Ok(false);
-    };
-    Ok(log.agent_id == agent.id
-        && log.seq == seq
-        && matches!(log.kind, AgentLogKind::SignInRequired { .. })
-        && layer2_core::profiles::content_digest(&log.kind).map_err(invalid)? == expected_digest)
 }

@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -345,1 +345,1 @@
+@@ -340,1 +340,1 @@
 -        && (clock is ExecutionExpired <==> cause is Deadline))
 +        && (clock is ExecutionExpired ==> cause is Deadline))

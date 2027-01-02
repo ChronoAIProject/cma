@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -41,5 +41,5 @@
+@@ -42,5 +42,5 @@
      result: StartupInspectionCompletion,
  ) -> bool {
 -    &&& (result.record_startup <==> lease.phase is Executing)

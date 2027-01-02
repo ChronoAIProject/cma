@@ -1,6 +1,13 @@
+use cma_operation_runner::fenced_timeout::start_agent_rules::{
+    startup_checkout_detail_offset, startup_conversation_generation,
+    startup_expected_open_resources, startup_inspection_completion, startup_notice_read,
+    startup_open_continuation, startup_open_payload, startup_open_ready_from_response,
+    startup_open_request_matches, startup_open_route, startup_provenance_matches,
+    StartupNoticeRead, StartupOpenContinuation, StartupOpenFailure, StartupOpenIdentity,
+    StartupOpenPayload, StartupOpenRoute, StartupProvenance,
+};
 use std::time::Duration;
 
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -10,8 +17,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
-    Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
+    ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker, Confirmed, PhaseBError,
+    QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
 use crate::sandbox::agent_worker::{
@@ -25,7 +32,7 @@ mod direct;
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
-        Self::Effect(error)
+        Self(StartupOpenFailure::Effect(error))
     }
 }
 impl From<SandboxStoreError> for AgentOpenError {
@@ -43,11 +50,11 @@ impl From<SandboxStoreError> for AgentOpenError {
 impl From<AdapterError> for AgentOpenError {
     fn from(error: AdapterError) -> Self {
         match error {
-            AdapterError::StaleFence { .. } => Self::StaleFence,
-            AdapterError::AccessRevoked => Self::Superseded,
+            AdapterError::StaleFence { .. } => Self(StartupOpenFailure::StaleFence),
+            AdapterError::AccessRevoked => Self(StartupOpenFailure::Superseded),
             error @ AdapterError::RuntimeStartupHold(_) => {
                 ledger_telemetry::observe(&adapter_failure(error));
-                Self::StartupHold
+                Self(StartupOpenFailure::StartupHold)
             }
             error @ AdapterError::RuntimeLedgerHold(_) => {
                 ledger_telemetry::observe(&adapter_failure(error));
@@ -65,6 +72,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
+    // formal: blocked — Read and pin the exact Open material before the Runtime effect. | Startup Store and Runtime ports | Bind the next conversation generation through startup_conversation_generation and check startup_open_request_matches before pinning the original Open effect. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -82,10 +90,10 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal.into());
         };
         let Some(material) = persistence.open_material().await? else {
-            return Err(AgentOpenError::StaleFence);
+            return Err(AgentOpenError(StartupOpenFailure::StaleFence));
         };
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         let key = self
             .context
@@ -107,7 +115,10 @@ impl AgentOperationClaim {
         if !self.matches_provenance(&provenance, *authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
-        let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let startup = self
+            .startup
+            .as_deref()
+            .ok_or(AgentOpenError(StartupOpenFailure::Superseded))?;
         let work = &startup.agent.work;
         if work.resolved_skills.is_none()
             && (work
@@ -119,23 +130,22 @@ impl AgentOperationClaim {
                     .iter()
                     .any(|debt| debt.effect == AgentEffect::MaterializeHome))
         {
-            return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
+            return Err(AgentOpenError(StartupOpenFailure::Skill(
+                StartupSkillFailure::Missing,
+            )));
         }
         let mut timing = StartupTiming::new(&startup.agent);
-        let conversation_generation = startup
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(PhaseBError::Fatal)?;
+        let conversation_generation =
+            startup_conversation_generation(startup.agent.conversation.runtime_generation)
+                .ok_or(PhaseBError::Fatal)?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
             &startup.agent,
             &startup.sandbox,
             &startup.worktree,
         );
-        let (payload, resolved_skills) = match material.payload {
-            Some(payload) => {
+        let payload = startup_open_payload(material.payload, work.resolved_skills.as_ref());
+        let (payload, resolved_skills) = match payload {
+            StartupOpenPayload::Replay(payload) => {
                 use crate::sandbox::agent_worker::support::mapping::valid_runtime_skill_locator;
                 if !payload
                     .resources
@@ -143,11 +153,13 @@ impl AgentOperationClaim {
                     .iter()
                     .all(|skill| valid_runtime_skill_locator(&skill.source_url))
                 {
-                    return Err(AgentOpenError::Skill(StartupSkillFailure::Invalid));
+                    return Err(AgentOpenError(StartupOpenFailure::Skill(
+                        StartupSkillFailure::Invalid,
+                    )));
                 }
                 (payload, None)
             }
-            None => {
+            StartupOpenPayload::Build(retained_skills) => {
                 use crate::sandbox::agent_skills::AgentSkillResolutionError;
                 let resolver = &worker.dependencies.skills;
                 let resolve_error = |error| match error {
@@ -155,13 +167,13 @@ impl AgentOperationClaim {
                         PhaseBError::RetryAfter(Duration::from_millis(250)).into()
                     }
                     AgentSkillResolutionError::NotFound(_) => {
-                        AgentOpenError::Skill(StartupSkillFailure::NotFound)
+                        AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::NotFound))
                     }
                     AgentSkillResolutionError::Invalid(_) => {
-                        AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                        AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
                     }
                 };
-                let resolved = match &startup.agent.work.resolved_skills {
+                let resolved = match retained_skills {
                     Some(material) => material.clone(),
                     None => resolver
                         .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
@@ -177,7 +189,9 @@ impl AgentOperationClaim {
                 crate::sandbox::agent_worker::support::mapping::validate_runtime_skills(
                     &resolved, &skills,
                 )
-                .map_err(|_| AgentOpenError::Skill(StartupSkillFailure::Invalid))?;
+                .map_err(|_| {
+                    AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
+                })?;
                 let home = AgentHomeRequest::new(
                     key.as_str(),
                     options.clone(),
@@ -193,11 +207,22 @@ impl AgentOperationClaim {
                 (payload, Some(resolved))
             }
         };
-        if payload.rt_op_id != key.as_str()
-            || payload.resources.agent_id.as_str() != slot
-            || payload.resources.worktree != self.worktree
-            || payload.resources.base != expected.base_commit
-        {
+        if !startup_open_request_matches(
+            StartupOpenIdentity {
+                key: key.as_str(),
+                agent_slot: slot,
+                workspace: &self.worktree.workspace,
+                worktree: &self.worktree.name,
+                base_commit: &expected.base_commit,
+            },
+            StartupOpenIdentity {
+                key: &payload.rt_op_id,
+                agent_slot: payload.resources.agent_id.as_str(),
+                workspace: &payload.resources.worktree.workspace,
+                worktree: &payload.resources.worktree.name,
+                base_commit: &payload.resources.base,
+            },
+        ) {
             return Err(PhaseBError::Fatal.into());
         }
         match persistence
@@ -210,16 +235,16 @@ impl AgentOperationClaim {
             .await
             .map_err(|error| match error {
                 SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
-                    AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                    AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
                 }
                 SandboxStoreError::Conflict => error.into(),
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.
-                error => AgentOpenError::Write(error),
+                error => AgentOpenError(StartupOpenFailure::Write(error)),
             })? {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
-            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
+            Confirmed::StaleFence => return Err(AgentOpenError(StartupOpenFailure::StaleFence)),
+            Confirmed::Superseded => return Err(AgentOpenError(StartupOpenFailure::Superseded)),
         }
         timing.completed("open_intent");
         let open_request_sha256 =
@@ -227,13 +252,14 @@ impl AgentOperationClaim {
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let open_permits = worker.acquire_open_permits(&self.context.sandbox_id).await;
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         let adapter = worker.dependencies.adapter.as_ref();
-        let own_credentials = startup.sandbox.profile.content.model_access
-            == layer2_core::profiles::ModelAccess::OwnCredentials;
-        let direct_reply = if !own_credentials && self.context.lease.phase == OpExecPhase::Executing
-        {
+        let route = startup_open_route(
+            startup.sandbox.profile.content.model_access,
+            self.context.lease.phase,
+        );
+        let direct_reply = if matches!(route, StartupOpenRoute::TryDirect) {
             self.try_direct_open(
                 worker,
                 (startup, boot_id.as_str()),
@@ -245,85 +271,97 @@ impl AgentOperationClaim {
         } else {
             None
         };
-        let reply = if let Some(reply) = direct_reply {
-            reply
-        } else {
-            if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
-            }
-            let runtime = self
-                .inspect_claimed_runtime(worker, &self.context.lease)
-                .await?;
-            timing.completed("open_context");
-            if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
-            }
-            let opening = open_agent_once(adapter, &runtime, &request, options);
-            if own_credentials {
-                let notice = ReadOpenAgentNoticeRequest::new_v4(
-                    *authority_fence,
-                    ReadOpenAgentNoticePayload {
-                        rt_op_id: request.request.rt_op_id.clone(),
-                        slot: request.request.resources.agent_id.clone(),
-                    },
-                    request.provenance.clone().ok_or(PhaseBError::Fatal)?,
-                );
-                let read_notice = async {
-                    let mut checks = tokio::time::interval(Duration::from_millis(250));
-                    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                    loop {
-                        checks.tick().await;
-                        if !scope_is_current() {
-                            return AgentOpenError::Superseded;
-                        }
-                        let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
-                            Ok(reply) => reply,
-                            Err(AdapterError::Unavailable(_)) => continue,
-                            Err(error) => return error.into(),
-                        };
-                        if reply.authority_fence != *authority_fence
-                            || reply.receipt.rt_op_id != notice.request.rt_op_id
-                        {
-                            return AgentOpenError::Effect(PhaseBError::Fatal);
-                        }
-                        let Some(challenge) = reply.receipt.notice else {
-                            continue;
-                        };
-                        match persistence
-                            .publish_open_notice(&self.context, challenge)
-                            .await
-                        {
-                            Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
-                                return std::future::pending().await;
-                            }
-                            Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
-                            Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
-                            Err(
-                                SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
-                            ) => {}
-                            Err(error) => return AgentOpenError::Write(error),
-                        }
-                    }
-                };
-                tokio::select! {
-                    biased;
-                    reply = opening => reply,
-                    error = read_notice => return Err(error),
+        let reply = match startup_open_continuation(route, direct_reply) {
+            StartupOpenContinuation::UseDirect(reply) => reply,
+            StartupOpenContinuation::Inspect { poll_notice } => {
+                if !scope_is_current() {
+                    return Err(AgentOpenError(StartupOpenFailure::Superseded));
                 }
-            } else {
-                opening.await
+                let runtime = self
+                    .inspect_claimed_runtime(worker, &self.context.lease)
+                    .await?;
+                timing.completed("open_context");
+                if !scope_is_current() {
+                    return Err(AgentOpenError(StartupOpenFailure::Superseded));
+                }
+                let opening = open_agent_once(adapter, &runtime, &request, options);
+                if poll_notice {
+                    let notice = ReadOpenAgentNoticeRequest::new_v4(
+                        *authority_fence,
+                        ReadOpenAgentNoticePayload {
+                            rt_op_id: request.request.rt_op_id.clone(),
+                            slot: request.request.resources.agent_id.clone(),
+                        },
+                        request.provenance.clone().ok_or(PhaseBError::Fatal)?,
+                    );
+                    let read_notice = async {
+                        let mut checks = tokio::time::interval(Duration::from_millis(250));
+                        checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        loop {
+                            checks.tick().await;
+                            if !scope_is_current() {
+                                return AgentOpenError(StartupOpenFailure::Superseded);
+                            }
+                            let reply =
+                                match adapter.read_open_agent_notice(&runtime, &notice).await {
+                                    Ok(reply) => reply,
+                                    Err(AdapterError::Unavailable(_)) => continue,
+                                    Err(error) => return error.into(),
+                                };
+                            let challenge =
+                                match startup_notice_read(notice.request_identity(), reply) {
+                                    StartupNoticeRead::InvalidReply => {
+                                        return AgentOpenError(StartupOpenFailure::Effect(
+                                            PhaseBError::Fatal,
+                                        ));
+                                    }
+                                    StartupNoticeRead::Pending => continue,
+                                    StartupNoticeRead::Publish(challenge) => challenge,
+                                };
+                            match persistence
+                                .publish_open_notice(&self.context, challenge)
+                                .await
+                            {
+                                Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
+                                    return std::future::pending().await;
+                                }
+                                Ok(Confirmed::Superseded) => {
+                                    return AgentOpenError(StartupOpenFailure::Superseded)
+                                }
+                                Ok(Confirmed::StaleFence) => {
+                                    return AgentOpenError(StartupOpenFailure::StaleFence)
+                                }
+                                Err(
+                                    SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
+                                ) => {}
+                                Err(error) => {
+                                    return AgentOpenError(StartupOpenFailure::Write(error))
+                                }
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        reply = opening => reply,
+                        error = read_notice => return Err(error),
+                    }
+                } else {
+                    opening.await
+                }
             }
         };
         let reply = reply.map_err(|error| {
             // Only the Open receiver can attest that checkout ended before Home or launch.
             if let AdapterError::Rejected(message) = &error {
-                if let Some(detail) = message.strip_prefix("agent_worktree_checkout_retained: ") {
-                    return AgentOpenError::Worktree(StartupWorktreeRefusal {
+                if let Some(offset) = startup_checkout_detail_offset(message.as_bytes()) {
+                    // A matched ASCII prefix ends at a UTF-8 character boundary.
+                    let detail = &message[offset..];
+                    return AgentOpenError(StartupOpenFailure::Worktree(StartupWorktreeRefusal {
                         effect_key: key.to_string(),
                         request_sha256: open_request_sha256.clone(),
                         detail: detail.to_owned(),
                         observed_on_purge: false,
-                    });
+                    }));
                 }
             }
             error.into()
@@ -337,7 +375,7 @@ impl AgentOperationClaim {
             &open_request_sha256,
         )?;
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         // Desktop preparation happens inside the same custody and timeout
         // boundary as Open, before Ready can release the original command.
@@ -378,13 +416,14 @@ impl AgentOperationClaim {
             ),
         )
         .await;
-        if lease.phase == OpExecPhase::Executing {
+        let completion = startup_inspection_completion(lease.observe(), &inspected);
+        if completion.record_startup {
             worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
         }
         let (runtime, _) = inspected?;
         // A fresh StartAgent claim (op_fence == originating_fence) cannot have
         // consumed an inspection park; only a retry claim can carry one.
-        if lease.phase == OpExecPhase::Executing && lease.op_fence > lease.originating_fence() {
+        if completion.confirm_handoff {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await
@@ -394,21 +433,20 @@ impl AgentOperationClaim {
         }
         Ok(runtime)
     }
+    // formal: core — Project the retained claim, runtime options, formatted branch and Workspace commit into fenced_timeout::start_agent_rules::startup_expected_open_resources. | fenced_timeout::start_agent_rules::startup_expected_open_resources
     fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
-        let startup = self.startup.as_deref()?;
-        let options = crate::sandbox::runtime_mapping::runtime_options(
-            &startup.agent,
-            &startup.sandbox,
-            &startup.worktree,
-        );
-        Some(PreparedAgentResources {
-            agent_id: options.slot,
-            worktree_path: options.working_directory,
-            branch: format!("cma/{}-{effect_key}", self.worktree.name),
-            base_commit: startup.workspace.resolved_commit.clone()?,
-            home: options.home_directory,
-        })
+        let observed = self.startup.as_deref().map(|startup| {
+            let options = crate::sandbox::runtime_mapping::runtime_options(
+                &startup.agent,
+                &startup.sandbox,
+                &startup.worktree,
+            );
+            let branch = format!("cma/{}-{effect_key}", self.worktree.name);
+            (options, branch, startup.workspace.resolved_commit.clone())
+        });
+        startup_expected_open_resources(observed)
     }
+    // formal: core — Pass the original Open response and request facts to startup_open_ready_from_response. | fenced_timeout::start_agent_rules::startup_open_ready
     pub(in crate::sandbox) fn verify_open_reply(
         &self,
         reply: OpenAgentCompleteResponse,
@@ -416,64 +454,40 @@ impl AgentOperationClaim {
         conversation_generation: u64,
         open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal);
-        };
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
-        let resources = &reply.receipt.resources;
-        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if reply.authority_fence != *authority_fence
-            || reply.receipt.rt_op_id != key.as_str()
-            || resources.agent_id.as_str() != slot
-            || resources != expected
-            || conversation_id.is_empty()
-            || conversation_id.len() > 512
-            || conversation_id.trim() != conversation_id
-            || conversation_id.chars().any(char::is_control)
-        {
-            return Err(PhaseBError::Fatal);
-        }
-        Ok(VerifiedAgentOpen(AgentStartupReady {
-            agent_id: AgentId(slot.clone()),
-            effect_key: reply.receipt.rt_op_id,
-            open_request_sha256: open_request_sha256.to_owned(),
-            authority_fence: reply.authority_fence,
-            runtime_generation: conversation_generation,
-            conversation_id: conversation_id.to_string(),
-            worktree_path: reply.receipt.resources.worktree_path,
-            worktree_branch: reply.receipt.resources.branch,
-            worktree_base_commit: reply.receipt.resources.base_commit,
-        }))
+        startup_open_ready_from_response(
+            &self.context.quiescence_target,
+            key.as_str(),
+            expected,
+            &reply,
+            open_request_sha256,
+            conversation_generation,
+        )
+        .map(VerifiedAgentOpen)
+        .ok_or(PhaseBError::Fatal)
     }
+    // formal: core — Borrow the request's runtime, Workspace and origin and the claim's exact receiver context for startup_provenance_matches. | fenced_timeout::start_agent_rules::startup_provenance_matches
     pub(in crate::sandbox) fn matches_provenance(
         &self,
         provenance: &MutationProvenance,
         authority: u64,
     ) -> bool {
-        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
-            return false;
-        };
-        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
-            && provenance.runtime.generation == self.context.runtime_generation
-            && provenance.runtime.boot_id == *boot_id
-            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
-            && !self.home_identity.is_empty()
-            && provenance.runtime.home_identity == self.home_identity
-            && provenance.originating_fence > 0
-            && provenance.originating_fence <= authority
-            && self.context.keys()
-                == DeterministicKeyTree::new(
-                    self.context.resource_id(),
-                    self.context.lease.op_id.as_str(),
-                    provenance.originating_fence,
-                )
+        startup_provenance_matches(
+            self.context.receiver_claim(),
+            self.workspace_id.as_str(),
+            &self.home_identity,
+            StartupProvenance {
+                sandbox: &provenance.runtime.sandbox_id,
+                generation: provenance.runtime.generation,
+                boot: &provenance.runtime.boot_id,
+                home: &provenance.runtime.home_identity,
+                workspace: provenance.workspace_id.as_deref(),
+                origin: provenance.originating_fence,
+            },
+            authority,
+        )
     }
 }

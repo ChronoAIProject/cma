@@ -1,5 +1,7 @@
 use super::connection_recovery_cases::RetainedConnectionFixture;
-use super::ledger_hold_tests::{scoped_receiver, ReceiverBackend, ReceiverEffect};
+use super::ledger_hold_tests::{
+    expire_custody_for_takeover, scoped_receiver, ReceiverBackend, ReceiverEffect,
+};
 use super::*;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
@@ -320,6 +322,93 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
         ready.conversation
     );
     fixture.scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_custody_lost_during_receiver_staging_prevents_ready_publication() {
+    use super::startup_failure_tests::pending_startup_command;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let (scope, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let scope = &fixture.scope;
+    let harness = &scope.harness;
+    harness.backend.record_receiver_observations();
+    let (agent, _) = pending_startup_command(scope, "startup-staging-custody-loss").await;
+    let candidate = scope.candidate(&agent.id).await;
+    let commands = scope.database.collection::<Document>("agent_commands");
+    let command_filter = doc! {"agent_id": agent.id.as_str(), "status": "pending_startup"};
+    let command = commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let (entered, release) = receiver.pause_attach_reply();
+    let startup = scope.try_run(&candidate);
+    tokio::pin!(startup);
+    let target = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::select! {
+            result = &mut startup => panic!("startup completed before the Attach reply: {result:?}"),
+            () = entered.notified() => {}
+        }
+        assert_eq!(receiver.count(ReceiverEffect::Open), 1);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        let target = LiveAgentTarget {
+            agent_id: agent.id.clone(),
+            conversation_id: snapshot.agents[&AgentSlot::new(agent.id.as_str())].to_string(),
+            runtime_generation: 1,
+        };
+        assert!(harness.registry.published_attachment(&target).is_none());
+
+        let owner = scope.coordinator.local(&agent.id).await.unwrap();
+        let lease = scope.lease(&agent.id).await;
+        expire_custody_for_takeover(scope, &agent, &lease).await;
+        scope
+            .coordinator
+            .renew_tracked_lifecycle_leases()
+            .await
+            .unwrap();
+        assert!(owner.is_current(), "only the numbered operation lost custody");
+        assert_eq!(startup.await.unwrap(), ScheduleOutcome::Idle);
+        assert!(
+            mongodb::bson::DateTime::now().timestamp_millis() < lease.lease_until_ms,
+            "the worker must observe withdrawal before the original lease timer expires"
+        );
+        release.notify_one();
+        target
+    })
+    .await
+    .expect("the worker must decline Ready publication after custody is withdrawn");
+
+    let stored = harness.stored(&agent.id).await;
+    assert_eq!(stored.status, AgentStatus::Starting);
+    assert!(stored.conversation.conversation_id.is_none());
+    assert!(!scope
+        .row(&agent.id)
+        .await
+        .contains_key("startup_ready_receipt"));
+    assert_eq!(
+        commands.find_one(command_filter).await.unwrap(),
+        Some(command)
+    );
+    let events = harness
+        .store
+        .sandbox_events(&agent.sandbox_id, 0, 40)
+        .await
+        .unwrap();
+    assert!(!events.iter().any(|event| matches!(
+        &event.kind,
+        layer2_core::sandbox::SandboxEventKind::AgentStatusChanged {
+            agent_id, from: AgentStatus::Starting, to: AgentStatus::Ready,
+        } if agent_id == &agent.id
+    )));
+    assert!(!harness.registry.target_is_staged(&target));
+    assert!(harness.registry.published_attachment(&target).is_none());
+    assert!(harness.backend.prompt_acceptances().is_empty());
+    assert_eq!(scope.attachments.0.load(Ordering::SeqCst), 0);
+    scope.database.drop().await.unwrap();
 }
 
 #[tokio::test]

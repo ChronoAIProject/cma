@@ -179,6 +179,14 @@ pub(in crate::sandbox::agent_worker_tests) async fn lose_ready_commit_reply(
     options.app_name = Some(app.clone());
     options.command_event_handler = Some(trace_startup_commits(commits.clone(), readback.clone()));
     let fixture = Arc::new(Fixture::new(Client::with_options(options).unwrap()).await);
+    let completions = Arc::new(AtomicUsize::new(0));
+    fixture.harness.worker.set_completion_admission_lookup({
+        let completions = completions.clone();
+        move |_| {
+            completions.fetch_add(1, Ordering::SeqCst);
+            async { Ok(None) }
+        }
+    });
     if pause_readback {
         super::super::first_message_cases::enable_startup_budget(&fixture.database).await;
     }
@@ -258,6 +266,7 @@ pub(in crate::sandbox::agent_worker_tests) async fn lose_ready_commit_reply(
             let durable = fixture.harness.stored(&agent.id).await;
             assert_eq!(durable.status, AgentStatus::Ready);
             assert_eq!(startup_hold(&fixture, &agent).await, hold);
+            assert_eq!(completions.load(Ordering::SeqCst), 0);
             assert!(fixture.wake.is_empty());
             assert!(fixture.harness.backend.prompt_acceptances().is_empty());
             if let Some(control) = preempt {
@@ -303,6 +312,11 @@ pub(in crate::sandbox::agent_worker_tests) async fn lose_ready_commit_reply(
     assert!(commits[..faulted]
         .iter()
         .all(|commit| commit == &commits[0]));
+    assert_eq!(
+        completions.load(Ordering::SeqCst),
+        0,
+        "confirmed Ready replay must not start the commit-only completion observer"
+    );
     let fixture = Arc::try_unwrap(fixture)
         .ok()
         .expect("startup task has exited");

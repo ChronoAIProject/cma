@@ -179,6 +179,195 @@ async fn c3_failed_startup_settles_exact_custody_atomically() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn startup_rollback_preserves_a_higher_fence_before_resume_and_after_proof() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use crate::sandbox::agent_worker::support::{
+        effects::AgentOperationClaim,
+        lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites},
+    };
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
+        QuiescenceProof, QuiescenceTarget, RollbackCause,
+    };
+    use crate::store::agent_log_segments::startup_failure::{
+        tests::configure_funding, MongoAgentStartupCustody,
+    };
+    use cma_operation_runner::fenced_timeout::TimeoutCustodyRefresh;
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer2_core::sandbox::store::AgentWorkerStore;
+    use mongodb::bson::{doc, Document};
+    use std::sync::Arc;
+    use std::time::SystemTime;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    for before_resume in [true, false] {
+        let fixture = Fixture::new(client.clone()).await;
+        configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
+        let agent = fixture
+            .admit("startup-rollback-fence", Some("Hold this input"))
+            .await;
+        let command = fixture.command(&agent).await.unwrap();
+        let authority = fixture.authority(&agent).await;
+        let store = &fixture.harness.store;
+        let agents = fixture.database.collection::<Document>("agents");
+        let writes = AgentStartupWrites::new(
+            client.clone(),
+            agents.clone(),
+            Arc::new(MongoAgentStartupCustody::new(store.clone())),
+            store.agent_ownership.as_ref().unwrap().clone(),
+        );
+        let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let placement = WorkScope {
+            member_instance_id: &authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard],
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: shard,
+            placement_revision: 1,
+        };
+        authority
+            .run(async {
+                let mut claim = store
+                    .claim_in(&placement, &candidate, SystemTime::now(), None)
+                    .await
+                    .map_err(|error| error.store_error)
+                    .unwrap()
+                    .unwrap();
+                let current = || authority.is_current();
+                let cause = RollbackCause::EffectRefused;
+                let starting = AgentOperationClaim::from_startup(claim.clone()).unwrap();
+                assert_eq!(
+                    writes
+                        .scope(&claim, &current)
+                        .mark_fencing_rollback(&starting.context, Some(cause))
+                        .await
+                        .unwrap(),
+                    Confirmed::Applied(cause)
+                );
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let rollback = AgentOperationClaim::from_startup(claim.clone())
+                    .unwrap()
+                    .context;
+                let initial_fence = i64::try_from(rollback.lease.op_fence).unwrap();
+                let row = doc! {"_id": agent.id.as_str()};
+                let advance_fence = async || {
+                    let changed = agents
+                        .update_one(
+                            doc! {"_id": agent.id.as_str(), "op_lease.op_fence": initial_fence},
+                            doc! {"$set": {"op_lease.op_fence": initial_fence + 1}},
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(changed.modified_count, 1);
+                };
+                if before_resume {
+                    advance_fence().await;
+                }
+                let scoped = writes.scope(&claim, &current);
+                if !before_resume {
+                    assert_eq!(
+                        scoped.confirmed_rollback_lease(&rollback).await.unwrap(),
+                        Some(rollback.lease.clone())
+                    );
+                    assert_eq!(
+                        scoped.refresh_incarnation(&rollback).await.unwrap(),
+                        Some(rollback.clone())
+                    );
+                }
+                let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+                let outcome = FencedTimeoutGuard::new(scoped.as_ref(), &clock)
+                    .run(
+                        &rollback,
+                        async { panic!("resumed rollback must skip Open") },
+                        async |context| {
+                            assert!(!before_resume, "a stale resume must stop before the effect");
+                            let QuiescenceTarget::AgentSlot {
+                                runtime_id,
+                                boot_id,
+                                slot,
+                                authority_fence,
+                            } = &context.quiescence_target
+                            else {
+                                panic!("expected an Agent target");
+                            };
+                            let proof = QuiescenceProof::confirm(
+                                context,
+                                QuiescenceEvidence::AgentSlot {
+                                    authority: QuiescenceAuthority {
+                                        action_key: context.quiescence_key().to_string(),
+                                        runtime_generation: context.runtime_generation,
+                                        owner_member: context.lease.owner_member.clone(),
+                                        owner_epoch: context.owner_epoch,
+                                    },
+                                    runtime_id: runtime_id.clone(),
+                                    boot_id: boot_id.clone(),
+                                    slot: slot.clone(),
+                                    authority_fence: *authority_fence + 1,
+                                    surviving_processes: 0,
+                                },
+                            )
+                            .expect("exact synthetic Purge observation");
+                            advance_fence().await;
+                            Ok(Some(proof))
+                        },
+                        async |()| panic!("resumed rollback must skip Ready publication"),
+                        async |_, _| panic!("stale proof must not reach Failed publication"),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    outcome,
+                    Outcome::StaleFence,
+                    "before_resume={before_resume}"
+                );
+                assert!(matches!(
+                    writes
+                        .scope(&claim, &|| false)
+                        .refresh_timeout_custody(&rollback)
+                        .await
+                        .unwrap(),
+                    TimeoutCustodyRefresh::Missing
+                ));
+                assert!(scoped
+                    .confirmed_rollback_lease(&rollback)
+                    .await
+                    .unwrap()
+                    .is_none());
+                assert!(scoped
+                    .refresh_incarnation(&rollback)
+                    .await
+                    .unwrap()
+                    .is_none());
+                let stored = agents.find_one(row).await.unwrap().unwrap();
+                assert_eq!(stored.get_str("status").unwrap(), "starting");
+                assert_eq!(
+                    stored
+                        .get_document("op_lease")
+                        .unwrap()
+                        .get_i64("op_fence")
+                        .unwrap(),
+                    initial_fence + 1
+                );
+                assert_eq!(
+                    stored.get("op_rollback_cause"),
+                    Some(&mongodb::bson::serialize_to_bson(&cause).unwrap())
+                );
+                assert_eq!(fixture.command(&agent).await.unwrap(), command);
+            })
+            .await
+            .unwrap();
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3_failed_startup_replays_only_after_confirmed_readback() {
     for prompt in [StartupPrompt::Api, StartupPrompt::Onboarding] {

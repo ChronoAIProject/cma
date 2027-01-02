@@ -7,6 +7,11 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::AgentAdmission;
 use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady};
 use crate::sandbox::{FirstMessageRecord, SandboxEventKind, WorktreeStatus};
+use cma_operation_runner::fenced_timeout::start_agent_rules::{
+    memory_startup_checkout, memory_startup_due, memory_startup_lease, MemoryStartupCandidate,
+    MemoryStartupCheckout, MemoryStartupDue, MemoryStartupLease,
+};
+use cma_sandbox_domain::lease::startup_claim_scope::{claim_scope_admits, ClaimScope};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod interruption;
@@ -57,15 +62,36 @@ pub(in crate::sandbox::store) struct MemoryStartupPublication {
 }
 
 pub(super) fn is_due(state: &State, agent: &Agent, now: &str, now_ms: i64) -> bool {
-    agent.status == AgentStatus::Starting
-        && agent.requested_stop_reason.is_none()
-        && agent.work.ready_at.as_str() <= now
-        && state
-            .agent_startup
-            .get(&agent.id)
-            .and_then(|startup| startup.lease.as_ref())
-            .is_some_and(|lease| lease.lease_until_ms <= now_ms)
+    startup_due_row(state, agent, None, now, now_ms)
         && hierarchy(state, agent, WorktreeStatus::Creating).is_some()
+}
+
+// formal: core — Check the actual Agent and lease observations under the memory store lock. | cma_operation_runner::fenced_timeout::start_agent_rules::memory_startup_due
+fn startup_due_row(
+    state: &State,
+    agent: &Agent,
+    candidate: Option<&MemoryStartupCandidate<'_>>,
+    now: &str,
+    now_ms: i64,
+) -> bool {
+    let lease_until_ms = state
+        .agent_startup
+        .get(&agent.id)
+        .and_then(|startup| startup.lease.as_ref())
+        .map(|lease| lease.lease_until_ms);
+    memory_startup_due(
+        candidate,
+        MemoryStartupDue {
+            sandbox: agent.sandbox_id.as_str(),
+            revision: agent.revision,
+            status: agent.status,
+            stop: agent.requested_stop_reason.as_ref(),
+            ready_at: agent.work.ready_at.as_str(),
+            lease_until_ms,
+        },
+        now,
+        now_ms,
+    )
 }
 
 pub(super) fn includes(state: &State, agent: &Agent, filter: AgentWorkDiscovery<'_>) -> bool {
@@ -91,6 +117,7 @@ pub(super) fn includes(state: &State, agent: &Agent, filter: AgentWorkDiscovery<
                     })))
 }
 
+// formal: blocked — Claim the due Agent and publish its lease and any first Worktree base under the store lock. | Memory journal, hierarchy and task-local receiver | The scope, due-row, lease and checkout rules give the decisions at the original write boundary. | sandbox::store::memory::agent_lifecycle_tests::memory_startup_checkout_conflict_keeps_the_original_journal
 pub(super) fn claim(
     state: &mut State,
     scope: &WorkScope<'_>,
@@ -98,11 +125,13 @@ pub(super) fn claim(
     now: SystemTime,
     retry_revision: Option<u64>,
 ) -> Result<Option<AgentStartupClaim>, SandboxStoreError> {
-    if !scope.accepts(candidate)
-        || scope.protocol != PROTOCOL_VERSION
-        || scope.member_instance_id.is_empty()
-        || scope.member_instance_id == UNCLAIMED_STARTUP
-    {
+    let placement = ClaimScope {
+        placed: scope.accepts(candidate),
+        protocol: scope.protocol,
+        member: scope.member_instance_id,
+        local: None,
+    };
+    if !claim_scope_admits(&placement, PROTOCOL_VERSION, UNCLAIMED_STARTUP) {
         return Ok(None);
     }
     let Some(agent) = state.agents.get(&candidate.id) else {
@@ -112,10 +141,17 @@ pub(super) fn claim(
         return Ok(None);
     };
     let now_ms = millis(now);
-    if agent.sandbox_id != candidate.sandbox_id
-        || retry_revision.is_some_and(|revision| revision != agent.revision)
-        || !is_due(state, agent, &crate::rfc3339_at(now), now_ms)
-    {
+    let candidate_scope = MemoryStartupCandidate {
+        sandbox: candidate.sandbox_id.as_str(),
+        retry_revision,
+    };
+    if !startup_due_row(
+        state,
+        agent,
+        Some(&candidate_scope),
+        &crate::rfc3339_at(now),
+        now_ms,
+    ) {
         return Ok(None);
     }
     let Some((sandbox, workspace, worktree)) = hierarchy(state, agent, WorktreeStatus::Creating)
@@ -126,14 +162,19 @@ pub(super) fn claim(
     let Some(startup) = state.agent_startup.get_mut(&candidate.id) else {
         return Ok(None);
     };
-    if startup.receiver_epoch > receiver_epoch {
-        return Ok(None);
-    }
-    let Some(previous) = &startup.lease else {
-        return Ok(None);
-    };
-    let lease = if previous.owner_member == UNCLAIMED_STARTUP {
-        ActiveOpLease::successor(
+    let lease = match memory_startup_lease(
+        startup.lease.as_ref(),
+        startup.receiver_epoch,
+        receiver_epoch,
+        scope.member_instance_id,
+        UNCLAIMED_STARTUP,
+        &worktree.base_commit,
+    ) {
+        MemoryStartupLease::Refuse => return Ok(None),
+        MemoryStartupLease::Assign {
+            previous,
+            retained_deadline,
+        } => ActiveOpLease::successor(
             None,
             previous.op_id.clone(),
             previous.op_kind,
@@ -141,34 +182,34 @@ pub(super) fn claim(
             now_ms,
         )
         .map(|mut lease| {
-            if !worktree.base_commit.is_empty() {
-                lease.deadline_at_ms = previous.deadline_at_ms;
+            if let Some(deadline) = retained_deadline {
+                lease.deadline_at_ms = deadline;
             }
             lease
-        })
-    } else if previous.owner_member == scope.member_instance_id {
-        previous.reacquire_expired(now_ms)
-    } else {
-        previous.take_over(scope.member_instance_id.to_owned(), now_ms)
+        }),
+        MemoryStartupLease::Reacquire(previous) => previous.reacquire_expired(now_ms),
+        MemoryStartupLease::TakeOver(previous) => {
+            previous.take_over(scope.member_instance_id.to_owned(), now_ms)
+        }
     }
     .ok_or(SandboxStoreError::Conflict)?;
     let first = startup.first_command.as_ref();
     let first_command = first.map(|first| first.record.receipt.clone());
     let first_command_hold = first.and_then(|first| first.hold.clone());
-    if worktree.base_commit.is_empty() {
-        worktree.base_commit.clone_from(
-            workspace
-                .resolved_commit
-                .as_ref()
-                .expect("checked ready base"),
-        );
-        worktree.revision = worktree
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        state
-            .worktrees
-            .insert(worktree.id.clone(), worktree.clone());
+    let resolved_commit = workspace
+        .resolved_commit
+        .as_deref()
+        .expect("checked ready base");
+    match memory_startup_checkout(&worktree.base_commit, worktree.revision, resolved_commit) {
+        MemoryStartupCheckout::Retained => {}
+        MemoryStartupCheckout::Exhausted => return Err(SandboxStoreError::Conflict),
+        MemoryStartupCheckout::Materialize { base, revision } => {
+            worktree.base_commit = base.to_owned();
+            worktree.revision = revision;
+            state
+                .worktrees
+                .insert(worktree.id.clone(), worktree.clone());
+        }
     }
     startup.lease = Some(lease.clone());
     startup.receiver_epoch = receiver_epoch;

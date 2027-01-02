@@ -257,6 +257,59 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
 }
 
 #[tokio::test]
+async fn memory_startup_checkout_conflict_keeps_the_original_journal() {
+    use crate::sandbox::store::SandboxStoreError;
+
+    let store = lifecycle_store(1).await;
+    let created = created(
+        store
+            .admit_agent(admission("checkout-revision"))
+            .await
+            .unwrap(),
+    );
+    let id = &created.agent.id;
+    let tree_id = &created.worktree.id;
+    let candidate = startup_candidate(&created.agent);
+    let buckets = [candidate.shard_id];
+    let scope = startup_scope("worker", &buckets);
+    let now = std::time::SystemTime::now();
+    let original = store.startup_lease_for_test(id).unwrap();
+    let resolved = {
+        let mut state = store.lock();
+        let tree = state.worktrees.get_mut(tree_id).unwrap();
+        tree.base_commit.clear();
+        tree.revision = u64::MAX;
+        state.workspaces[&created.agent.workspace_id]
+            .resolved_commit
+            .clone()
+            .unwrap()
+    };
+
+    let error = store.claim_in(&scope, &candidate, now, None).await;
+    assert!(matches!(error, Err(error) if error.store_error == SandboxStoreError::Conflict));
+    assert_eq!(store.startup_lease_for_test(id), Some(original.clone()));
+    let tree = store.get_worktree(tree_id).await.unwrap().unwrap();
+    assert!(tree.base_commit.is_empty());
+    assert_eq!(tree.revision, u64::MAX);
+
+    store.lock().worktrees.get_mut(tree_id).unwrap().revision = u64::MAX - 1;
+    let claim = store
+        .claim_in(&scope, &candidate, now, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.lease.op_id, original.op_id);
+    assert_eq!(claim.lease.owner_member, "worker");
+    assert_eq!(claim.worktree.base_commit, resolved);
+    assert_eq!(claim.worktree.revision, u64::MAX);
+    assert_eq!(
+        store.get_worktree(tree_id).await.unwrap(),
+        Some(claim.worktree)
+    );
+    assert_eq!(store.startup_lease_for_test(id), Some(claim.lease));
+}
+
+#[tokio::test]
 async fn stale_holder_cannot_publish_after_lease_takeover() {
     use crate::sandbox::lifecycle::ActiveOpLease;
     use crate::sandbox::store::AgentStartupPublication;

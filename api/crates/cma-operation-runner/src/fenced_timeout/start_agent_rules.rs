@@ -20,7 +20,7 @@ use cma_runtime_wire::{
 };
 use cma_sandbox_domain::{
     agent_startup_ready::AgentStartupReady,
-    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     placement::WorkScope,
     profiles::sandbox::ModelAccess,
     status::{AgentStatus, WorkspaceStatus},
@@ -131,7 +131,7 @@ pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&
     matches!(received, Some(actual) if actual == expected)
 }
 
-/// The request coordinates checked before recording the StartAgent Open intent.
+/// The Open key, Agent slot, Worktree target and base checked before pinning.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct StartupOpenIdentity<'a> {
     pub key: &'a str,
@@ -886,4 +886,351 @@ pub fn startup_claim_candidate(
         && !owner.is_empty()
         && !worktree.is_empty()
         && matches!(&context.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot.as_str() == agent)
+}
+
+// Rule — Once rollback has a watch, only that watch can authorize a startup effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(watch => ensures startup_effect_watch_result(executing, rollback, watch)))]
+pub fn startup_effect_watch<'a, Watch>(
+    executing: &'a Watch,
+    rollback: Option<&'a Watch>,
+) -> &'a Watch {
+    rollback.unwrap_or(executing)
+}
+
+/// Claim fields that must agree with a Ready receipt before a guarded write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupReadyClaim<'a> {
+    pub agent_id: &'a str,
+    pub open_key: &'a str,
+    pub write_fence: u64,
+    pub prior_generation: Option<u64>,
+    pub worktree_path: &'a str,
+    pub worktree_branch: &'a str,
+    pub workspace_commit: Option<&'a str>,
+}
+
+/// The MongoDB writer also binds its claimed lease phase and any pinned Worktree base.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupReadyStore<'a> {
+    Memory,
+    Mongo {
+        kind: MajorOpKind,
+        phase: OpExecPhase,
+        worktree_base: &'a str,
+    },
+}
+
+// Rule — A Ready receipt keeps the claimed Agent, Open key and write fence, advances the conversation generation once, and names its exact published Worktree. MongoDB also checks the executing StartAgent lease and any pinned base.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures startup_ready_receipt_result(claim, store, receipt, ready)))]
+pub fn startup_ready_receipt_matches(
+    claim: &StartupReadyClaim<'_>,
+    store: StartupReadyStore<'_>,
+    receipt: &AgentStartupReady,
+) -> bool {
+    let store_matches = match store {
+        StartupReadyStore::Memory => true,
+        StartupReadyStore::Mongo {
+            kind,
+            phase,
+            worktree_base,
+        } => {
+            matches!(kind, MajorOpKind::StartAgent)
+                && matches!(phase, OpExecPhase::Executing)
+                && (worktree_base.is_empty()
+                    || worktree_base == receipt.worktree_base_commit.as_str())
+        }
+    };
+    store_matches
+        && receipt.agent_id.as_str() == claim.agent_id
+        && receipt.effect_key.as_str() == claim.open_key
+        && receipt.authority_fence == claim.write_fence
+        && cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(&receipt.open_request_sha256)
+        && startup_conversation_generation(claim.prior_generation)
+            == Some(receipt.runtime_generation)
+        && valid_open_conversation_id(&receipt.conversation_id)
+        && receipt.worktree_path.as_str() == claim.worktree_path
+        && receipt.worktree_branch.as_str() == claim.worktree_branch
+        && matches!(claim.workspace_commit, Some(commit) if commit == receipt.worktree_base_commit.as_str())
+}
+
+/// Authority and effects observed so far while publishing the verified Ready receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupReadyEffects<'a, Receiver, Started> {
+    pub before_staging: bool,
+    pub staged: Option<Option<&'a Receiver>>,
+    pub after_staging: Option<bool>,
+    pub publication: Option<(AgentStartupPublication, &'a Started)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupReadyEffect<'a, Receiver, Started> {
+    StageReceiver,
+    CheckCustody,
+    PublishReady,
+    Commit(Option<&'a Receiver>, &'a Started),
+    Finish(StartupReadyAction, Option<&'a Receiver>),
+}
+
+// Rule — An Agent stages its optional receiver under custody, checks custody again, then publishes Ready. Only the committed or replayed result can activate the staged receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_ready_effect_result(facts, step)))]
+pub fn startup_ready_effect<'a, Receiver, Started>(
+    facts: &StartupReadyEffects<'a, Receiver, Started>,
+) -> StartupReadyEffect<'a, Receiver, Started> {
+    if !facts.before_staging {
+        return StartupReadyEffect::Finish(StartupReadyAction::Superseded, None);
+    }
+    let Some(staged) = facts.staged else {
+        return StartupReadyEffect::StageReceiver;
+    };
+    match facts.after_staging {
+        None => return StartupReadyEffect::CheckCustody,
+        Some(false) => return StartupReadyEffect::Finish(StartupReadyAction::Superseded, None),
+        Some(true) => {}
+    }
+    let Some((written, started)) = facts.publication else {
+        return StartupReadyEffect::PublishReady;
+    };
+    let action = startup_ready_action(written);
+    match action {
+        StartupReadyAction::ActivateAndNotify => StartupReadyEffect::Commit(staged, started),
+        StartupReadyAction::ActivateReplay => StartupReadyEffect::Finish(action, staged),
+        _ => StartupReadyEffect::Finish(action, None),
+    }
+}
+
+/// A stored cause observed under the rollback fence and the scope sampled after decoding it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StoredStartupRollback {
+    pub cause: RollbackCause,
+    pub scope_current: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupRollbackMarker {
+    Existing(RollbackCause),
+    Fresh {
+        cause: RollbackCause,
+        clock: StartupRollbackClock,
+    },
+    Superseded,
+    Conflict,
+}
+
+// Rule — A decoded stored rollback cause has priority over any fresh request, and it can be returned only while the scope still holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(marker => ensures startup_rollback_marker_result(stored, requested, marker)))]
+pub fn startup_rollback_marker(
+    stored: Option<StoredStartupRollback>,
+    requested: Option<RollbackCause>,
+) -> StartupRollbackMarker {
+    if let Some(stored) = stored {
+        return if stored.scope_current {
+            StartupRollbackMarker::Existing(stored.cause)
+        } else {
+            StartupRollbackMarker::Superseded
+        };
+    }
+    match startup_rollback_action(requested) {
+        StartupRollbackAction::Write { cause, clock } => {
+            StartupRollbackMarker::Fresh { cause, clock }
+        }
+        StartupRollbackAction::Conflict => StartupRollbackMarker::Conflict,
+        StartupRollbackAction::Superseded => StartupRollbackMarker::Superseded,
+    }
+}
+
+
+/// Rule — Only the live scope for the exact Agent, operation, fence and receiver epoch may enter the Store fence check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_store_context_result(scope_current, resource, observed, epoch, agent, claim, claim_epoch, result)))]
+pub fn startup_store_context_matches(
+    scope_current: bool,
+    resource: &str,
+    observed: &LeaseObservation<'_>,
+    epoch: u64,
+    agent: &str,
+    claim: &LeaseObservation<'_>,
+    claim_epoch: Option<u64>,
+) -> bool {
+    scope_current
+        && resource == agent
+        && observed.fence == claim.fence
+        && observed.id == claim.id
+        && claim_epoch == Some(epoch)
+}
+
+/// Rule — A live receiver token for the claimed Agent, member and epoch may enter the guarded owner write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_store_owner_result(current, owner, agent, claim, claim_epoch, result)))]
+pub fn startup_store_owner_matches(
+    current: bool,
+    owner: OwnerIdentity<'_>,
+    agent: &str,
+    claim: &LeaseObservation<'_>,
+    claim_epoch: Option<u64>,
+) -> bool {
+    current
+        && startup_receiver_owner_matches(owner, agent, claim_epoch)
+        && owner.instance_id == claim.owner
+}
+
+/// Ownership write and subsequent currentness sampled by the original receiver.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupOwnerWrite<E> {
+    Written { authority_current: bool },
+    Conflict,
+    Failed(E),
+}
+
+/// Rule — Only a successful ownership write with current authority applies. Conflict supersedes and every other error survives unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_owner_write_confirmation_result(observed, result)))]
+pub fn startup_owner_write_confirmation<E>(
+    observed: StartupOwnerWrite<E>,
+) -> Result<Confirmed<()>, E> {
+    match observed {
+        StartupOwnerWrite::Written {
+            authority_current: true,
+        } => Ok(Confirmed::Applied(())),
+        StartupOwnerWrite::Written {
+            authority_current: false,
+        }
+        | StartupOwnerWrite::Conflict => Ok(Confirmed::Superseded),
+        StartupOwnerWrite::Failed(error) => Err(error),
+    }
+}
+
+/// The optional candidate restriction when the memory Store is claiming a due Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryStartupCandidate<'a> {
+    pub sandbox: &'a str,
+    pub retry_revision: Option<u64>,
+}
+
+/// The stored Agent and journal fields that determine memory startup eligibility.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryStartupDue<'a, Stop> {
+    pub sandbox: &'a str,
+    pub revision: u64,
+    pub status: AgentStatus,
+    pub stop: Option<&'a Stop>,
+    pub ready_at: &'a str,
+    pub lease_until_ms: Option<i64>,
+}
+
+// Rule — A memory startup may claim only the selected Agent in its original Sandbox and retry revision, while Starting without a stop, at or after both ready time and lease expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(due => ensures memory_startup_due_result(candidate, row, now, now_ms, due)))]
+pub fn memory_startup_due<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>,
+    row: MemoryStartupDue<'_, Stop>,
+    now: &str,
+    now_ms: i64,
+) -> bool {
+    if let Some(candidate) = candidate {
+        if candidate.sandbox != row.sandbox
+            || matches!(candidate.retry_revision, Some(expected) if expected != row.revision)
+        {
+            return false;
+        }
+    }
+    matches!(row.status, AgentStatus::Starting)
+        && row.stop.is_none()
+        && !crate::writer::numbered_expiry_first(row.ready_at.as_bytes(), now.as_bytes())
+        && matches!(row.lease_until_ms, Some(until) if until <= now_ms)
+}
+
+/// The lease operation allowed by the memory journal and its receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryStartupLease<'a> {
+    Refuse,
+    Assign {
+        previous: &'a ActiveOpLease,
+        retained_deadline: Option<i64>,
+    },
+    Reacquire(&'a ActiveOpLease),
+    TakeOver(&'a ActiveOpLease),
+}
+
+// Rule — A memory claim refuses a missing lease or a newer receiver, otherwise assigns the unclaimed lease, reacquires its own expired lease, or takes over the foreign lease. Initial assignment keeps the original deadline only for an already pinned Worktree base.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures memory_startup_lease_result(stored, recorded_epoch, requested_epoch, member, unclaimed, worktree_base, action)))]
+pub fn memory_startup_lease<'a>(
+    stored: Option<&'a ActiveOpLease>,
+    recorded_epoch: Option<u64>,
+    requested_epoch: Option<u64>,
+    member: &str,
+    unclaimed: &str,
+    worktree_base: &str,
+) -> MemoryStartupLease<'a> {
+    if let Some(recorded_epoch) = recorded_epoch {
+        if !matches!(requested_epoch, Some(requested) if recorded_epoch <= requested) {
+            return MemoryStartupLease::Refuse;
+        }
+    }
+    let Some(lease) = stored else {
+        return MemoryStartupLease::Refuse;
+    };
+    let observed = lease.observe();
+    if observed.owner == unclaimed {
+        let retained_deadline = if worktree_base.is_empty() {
+            None
+        } else {
+            Some(observed.deadline_ms)
+        };
+        MemoryStartupLease::Assign {
+            previous: lease,
+            retained_deadline,
+        }
+    } else if observed.owner == member {
+        MemoryStartupLease::Reacquire(lease)
+    } else {
+        MemoryStartupLease::TakeOver(lease)
+    }
+}
+
+/// The Worktree write, if its resolved checkout must be materialized by the claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryStartupCheckout<'a> {
+    Retained,
+    Materialize { base: &'a str, revision: u64 },
+    Exhausted,
+}
+
+// Rule — Leave a pinned Worktree untouched. Materializing an unpinned checkout uses the exact resolved Workspace commit and advances the Worktree revision before any journal write.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures memory_startup_checkout_result(worktree_base, revision, resolved_commit, action)))]
+pub fn memory_startup_checkout<'a>(
+    worktree_base: &str,
+    revision: u64,
+    resolved_commit: &'a str,
+) -> MemoryStartupCheckout<'a> {
+    if !worktree_base.is_empty() {
+        return MemoryStartupCheckout::Retained;
+    }
+    match revision.checked_add(1) {
+        Some(revision) => MemoryStartupCheckout::Materialize {
+            base: resolved_commit,
+            revision,
+        },
+        None => MemoryStartupCheckout::Exhausted,
+    }
+}
+
+/// The lease disposition before constructing or reusing the Open request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupOpenLease {
+    Dormant,
+    InvalidOrigin,
+    Executing(u64),
+}
+
+// Rule — A nonexecuting startup has no Open material. An executing startup carries its original nonzero fence, which cannot exceed the current writer fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures startup_open_lease_result(lease, action)))]
+pub fn startup_open_lease(lease: &LeaseObservation<'_>) -> StartupOpenLease {
+    if !matches!(lease.phase, OpExecPhase::Executing) {
+        StartupOpenLease::Dormant
+    } else if lease.origin == 0 || lease.origin > lease.fence {
+        StartupOpenLease::InvalidOrigin
+    } else {
+        StartupOpenLease::Executing(lease.origin)
+    }
 }

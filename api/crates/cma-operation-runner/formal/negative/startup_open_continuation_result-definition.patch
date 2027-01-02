@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -304,4 +304,4 @@
+@@ -299,4 +299,4 @@
      &&& (result matches StartupOpenContinuation::UseDirect(reply) ==> direct_reply == Some(reply))
      &&& (result matches StartupOpenContinuation::Inspect { poll_notice } ==>
 -        poll_notice == (route is InspectWithNotice))

@@ -1369,3 +1369,440 @@ fn startup_candidate_binds_exact_slot_sandbox_and_member() {
         &context, "agent", &sandbox, "member", 3, "owner", "tree"
     ));
 }
+
+#[test]
+fn startup_effect_uses_the_rollback_watch_once_tracked() {
+    let executing = Some((79, 80));
+    let rollback = Some((80, 80));
+    let before = startup_effect_watch(&executing, None);
+    assert!(startup_effect_scope::<u8>(true, None, *before));
+    let after = startup_effect_watch(&executing, Some(&rollback));
+    assert!(!startup_effect_scope::<u8>(true, None, *after));
+    let removed = None;
+    let after_removal = startup_effect_watch(&executing, Some(&removed));
+    assert!(!startup_effect_scope::<u8>(true, None, *after_removal));
+}
+
+#[test]
+fn ready_store_validates_the_pinned_receipt_without_changing_legacy_memory() {
+    let claim = StartupReadyClaim {
+        agent_id: "agent",
+        open_key: "open",
+        write_fence: 17,
+        prior_generation: Some(4),
+        worktree_path: "worktree",
+        worktree_branch: "cma/tree-open",
+        workspace_commit: Some("base"),
+    };
+    let mut receipt = AgentStartupReady {
+        agent_id: AgentId("agent".into()),
+        effect_key: "open".into(),
+        open_request_sha256: "a".repeat(64),
+        authority_fence: 17,
+        runtime_generation: 5,
+        conversation_id: "conversation".into(),
+        worktree_path: "worktree".into(),
+        worktree_branch: "cma/tree-open".into(),
+        worktree_base_commit: "base".into(),
+    };
+    for base in ["base", ""] {
+        assert!(startup_ready_receipt_matches(
+            &claim,
+            StartupReadyStore::Mongo {
+                kind: MajorOpKind::StartAgent,
+                phase: OpExecPhase::Executing,
+                worktree_base: base,
+            },
+            &receipt,
+        ));
+    }
+    for (kind, phase, worktree_base) in [
+        (MajorOpKind::StartAgent, OpExecPhase::Executing, "foreign"),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::FencingRollback,
+            "base",
+        ),
+        (MajorOpKind::RestartAgent, OpExecPhase::Executing, "base"),
+    ] {
+        assert!(!startup_ready_receipt_matches(
+            &claim,
+            StartupReadyStore::Mongo {
+                kind,
+                phase,
+                worktree_base
+            },
+            &receipt,
+        ));
+    }
+    assert!(startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.authority_fence += 1;
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.authority_fence -= 1;
+    receipt.open_request_sha256 = "A".repeat(64);
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+    receipt.open_request_sha256 = "a".repeat(64);
+    receipt.runtime_generation += 1;
+    assert!(!startup_ready_receipt_matches(
+        &claim,
+        StartupReadyStore::Memory,
+        &receipt
+    ));
+}
+
+#[test]
+fn ready_effect_rechecks_custody_and_activates_only_after_publication() {
+    use StartupReadyEffect as Effect;
+    let receiver = 31u16;
+    let started = 35u16;
+    let mut facts = StartupReadyEffects {
+        before_staging: false,
+        staged: None,
+        after_staging: None,
+        publication: None,
+    };
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Superseded, None)
+    ));
+    facts.before_staging = true;
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::StageReceiver
+    ));
+    facts.staged = Some(Some(&receiver));
+    assert!(matches!(startup_ready_effect(&facts), Effect::CheckCustody));
+    facts.after_staging = Some(false);
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Superseded, None)
+    ));
+    facts.after_staging = Some(true);
+    assert!(matches!(startup_ready_effect(&facts), Effect::PublishReady));
+    facts.publication = Some((AgentStartupPublication::Committed, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Commit(Some(&31), &35)
+    ));
+    facts.publication = Some((AgentStartupPublication::Replayed, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::ActivateReplay, Some(&31))
+    ));
+    facts.publication = Some((AgentStartupPublication::Unresolved, &started));
+    assert!(matches!(
+        startup_ready_effect(&facts),
+        Effect::Finish(StartupReadyAction::Unresolved, None)
+    ));
+    facts.staged = Some(None);
+    facts.publication = None;
+    assert!(matches!(startup_ready_effect(&facts), Effect::PublishReady));
+}
+
+#[test]
+fn stored_rollback_cause_precedes_a_fresh_request() {
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    let stored = StoredStartupRollback {
+        cause: RollbackCause::Deadline,
+        scope_current: true,
+    };
+    for requested in [
+        None,
+        Some(RollbackCause::EffectRefused),
+        Some(RollbackCause::CreateCredentialExpiry),
+    ] {
+        assert_eq!(
+            startup_rollback_marker(Some(stored), requested),
+            StartupRollbackMarker::Existing(RollbackCause::Deadline)
+        );
+        assert_eq!(
+            startup_rollback_marker(
+                Some(StoredStartupRollback {
+                    scope_current: false,
+                    ..stored
+                }),
+                requested
+            ),
+            StartupRollbackMarker::Superseded
+        );
+    }
+    assert_eq!(
+        startup_rollback_marker(None, Some(RollbackCause::CreateCredentialExpiry)),
+        StartupRollbackMarker::Conflict
+    );
+    assert_eq!(
+        startup_rollback_marker(None, Some(RollbackCause::EffectRefused)),
+        StartupRollbackMarker::Fresh {
+            cause: RollbackCause::EffectRefused,
+            clock: StartupRollbackClock::Executing
+        }
+    );
+}
+
+#[test]
+fn startup_store_context_requires_the_live_numbered_claim() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "open".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let claim = lease.observe();
+    let mut changed_id = lease.observe();
+    changed_id.id = "other";
+    let mut changed_fence = lease.observe();
+    changed_fence.fence += 1;
+    for (current, resource, observed, epoch, expected) in [
+        (true, "agent", &claim, Some(7), true),
+        (false, "agent", &claim, Some(7), false),
+        (true, "other-agent", &claim, Some(7), false),
+        (true, "agent", &changed_id, Some(7), false),
+        (true, "agent", &changed_fence, Some(7), false),
+        (true, "agent", &claim, Some(8), false),
+        (true, "agent", &claim, None, false),
+    ] {
+        assert_eq!(
+            startup_store_context_matches(current, resource, observed, 7, "agent", &claim, epoch),
+            expected
+        );
+    }
+}
+
+#[test]
+fn startup_store_owner_requires_the_live_claimed_member() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "open".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let claim = lease.observe();
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: claim.owner,
+        epoch: 7,
+        protocol: 4,
+    };
+    for (current, token, epoch, expected) in [
+        (true, owner, Some(7), true),
+        (false, owner, Some(7), false),
+        (
+            true,
+            OwnerIdentity {
+                agent_id: "other-agent",
+                ..owner
+            },
+            Some(7),
+            false,
+        ),
+        (
+            true,
+            OwnerIdentity {
+                instance_id: "other-member",
+                ..owner
+            },
+            Some(7),
+            false,
+        ),
+        (true, OwnerIdentity { epoch: 8, ..owner }, Some(7), false),
+        (true, owner, None, false),
+    ] {
+        assert_eq!(
+            startup_store_owner_matches(current, token, "agent", &claim, epoch),
+            expected
+        );
+    }
+}
+
+#[test]
+fn startup_owner_write_requires_current_authority() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+
+    for (observed, expected) in [
+        (
+            StartupOwnerWrite::Written {
+                authority_current: true,
+            },
+            Ok(Confirmed::Applied(())),
+        ),
+        (
+            StartupOwnerWrite::Written {
+                authority_current: false,
+            },
+            Ok(Confirmed::Superseded),
+        ),
+        (StartupOwnerWrite::Conflict, Ok(Confirmed::Superseded)),
+        (
+            StartupOwnerWrite::Failed("original fence write error"),
+            Err("original fence write error"),
+        ),
+    ] {
+        assert_eq!(startup_owner_write_confirmation(observed), expected);
+    }
+}
+
+#[test]
+fn memory_startup_due_accepts_clock_equality_and_requires_original_placement() {
+    let candidate = MemoryStartupCandidate {
+        sandbox: "sandbox",
+        retry_revision: Some(7),
+    };
+    let row = || MemoryStartupDue {
+        sandbox: "sandbox",
+        revision: 7,
+        status: AgentStatus::Starting,
+        stop: None::<&()>,
+        ready_at: "t0",
+        lease_until_ms: Some(5),
+    };
+    let due = |row| memory_startup_due(Some(&candidate), row, "t0", 5);
+    assert!(due(row()));
+    assert!(!due(MemoryStartupDue {
+        sandbox: "other",
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        revision: 6,
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        status: AgentStatus::Ready,
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        stop: Some(&()),
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        ready_at: "t1",
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        lease_until_ms: Some(6),
+        ..row()
+    }));
+    assert!(!due(MemoryStartupDue {
+        lease_until_ms: None,
+        ..row()
+    }));
+}
+
+#[test]
+fn memory_startup_lease_keeps_epoch_and_first_budget_rules() {
+    let stored = |holder: &str| {
+        ActiveOpLease::successor(
+            None,
+            "start".into(),
+            MajorOpKind::StartAgent,
+            holder.into(),
+            100,
+        )
+        .unwrap()
+    };
+    let unclaimed = stored("unclaimed");
+    let member = stored("member");
+    let foreign = stored("foreign");
+    let choose = |lease, recorded, requested, base| {
+        memory_startup_lease(lease, recorded, requested, "member", "unclaimed", base)
+    };
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), Some(2), "base"),
+        MemoryStartupLease::Assign {
+            previous: &unclaimed,
+            retained_deadline: Some(60_100)
+        }
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), None, None, ""),
+        MemoryStartupLease::Assign {
+            previous: &unclaimed,
+            retained_deadline: None
+        }
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), Some(1), "base"),
+        MemoryStartupLease::Refuse
+    );
+    assert_eq!(
+        choose(Some(&unclaimed), Some(2), None, "base"),
+        MemoryStartupLease::Refuse
+    );
+    assert_eq!(
+        choose(Some(&member), None, Some(1), ""),
+        MemoryStartupLease::Reacquire(&member)
+    );
+    assert_eq!(
+        choose(Some(&foreign), Some(2), Some(3), ""),
+        MemoryStartupLease::TakeOver(&foreign)
+    );
+    assert_eq!(choose(None, None, None, ""), MemoryStartupLease::Refuse);
+}
+
+#[test]
+fn memory_startup_checkout_writes_only_the_first_exact_base() {
+    assert_eq!(
+        memory_startup_checkout("pinned", u64::MAX, "resolved"),
+        MemoryStartupCheckout::Retained
+    );
+    assert_eq!(
+        memory_startup_checkout("", u64::MAX - 1, "resolved"),
+        MemoryStartupCheckout::Materialize {
+            base: "resolved",
+            revision: u64::MAX
+        }
+    );
+    assert_eq!(
+        memory_startup_checkout("", u64::MAX, "resolved"),
+        MemoryStartupCheckout::Exhausted
+    );
+}
+
+#[test]
+fn startup_open_material_refuses_invalid_origin_only_while_executing() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "start".into(),
+        MajorOpKind::StartAgent,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        startup_open_lease(&lease.observe()),
+        StartupOpenLease::Executing(1)
+    );
+    let successor = lease.take_over("replacement".into(), 200).unwrap();
+    let mut observed = successor.observe();
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::Executing(1)
+    );
+    observed.origin = 0;
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::InvalidOrigin
+    );
+    observed.origin = 3;
+    assert_eq!(
+        startup_open_lease(&observed),
+        StartupOpenLease::InvalidOrigin
+    );
+    observed.phase = OpExecPhase::FencingRollback;
+    assert_eq!(startup_open_lease(&observed), StartupOpenLease::Dormant);
+}

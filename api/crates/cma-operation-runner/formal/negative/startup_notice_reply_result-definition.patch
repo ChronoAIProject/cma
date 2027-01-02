@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/start_agent_rules_spec.rs
 +++ b/src/fenced_timeout/start_agent_rules_spec.rs
-@@ -227,2 +227,2 @@
+@@ -222,2 +222,2 @@
      &&& (same_fence && same_effect ==> result)
 -    &&& (result ==> same_fence && same_effect)
 +    &&& (result ==> same_fence)

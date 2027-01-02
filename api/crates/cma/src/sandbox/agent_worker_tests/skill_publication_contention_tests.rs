@@ -1,4 +1,4 @@
-//! Regression tests at real worker entrypoints, with publication-only faults.
+//! Regression tests at real worker entrypoints with claim and publication faults.
 use super::*;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::AgentSkillInstallStatus;

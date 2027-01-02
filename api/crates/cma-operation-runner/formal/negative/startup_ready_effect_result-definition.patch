@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules_spec.rs
++++ b/src/fenced_timeout/start_agent_rules_spec.rs
+@@ -474,1 +474,1 @@
+-        facts.staged == Some(receiver) && facts.publication == Some((AgentStartupPublication::Committed, started)))
++        facts.staged is Some && facts.publication == Some((AgentStartupPublication::Committed, started)))

@@ -1,5 +1,6 @@
 //! Decide who may claim a starting Agent, in which order that is checked, and which lease it gets.
 
+pub use cma_sandbox_domain::lease::startup_claim_scope::{claim_scope_admits, ClaimScope};
 use cma_sandbox_domain::{lease::MajorOpKind, status::WorktreeStatus, OpExecPhase};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

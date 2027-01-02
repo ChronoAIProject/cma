@@ -1,0 +1,9 @@
+--- a/src/lease/startup_claim_scope_spec.rs
++++ b/src/lease/startup_claim_scope_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn startup_scope_rule(scope: &ClaimScope<'_>, protocol: u32, unclaimed: &str, admitted: bool) -> bool {
+-    admitted <==> {
++    admitted ==> {
+         &&& scope.placed
+         &&& scope.protocol == protocol

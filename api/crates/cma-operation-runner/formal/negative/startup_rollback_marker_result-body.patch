@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1028,1 +1028,1 @@
+-        return if stored.scope_current {
++        return if stored.scope_current || requested.is_some() {

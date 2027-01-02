@@ -278,6 +278,10 @@ impl AgentWorkerStore for InMemorySandboxStore {
         claim: &AgentStartupClaim,
         renew: Option<&ActiveOpLease>,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        use cma_sandbox_domain::lease::startup_custody::{
+            custody_request, startup_custody, StartupCustody,
+        };
+
         let mut state = self.lock();
         Ok((|| {
             let now = startup::millis(std::time::SystemTime::now());
@@ -287,17 +291,22 @@ impl AgentWorkerStore for InMemorySandboxStore {
             let startup = state.agent_startup.get_mut(&claim.agent.id)?;
             let receiver_matches = startup.receiver_matches(claim);
             let lease = startup.lease.as_mut()?;
-            if !receiver_matches
-                || !startup::lease_matches(lease, &claim.lease)
-                || lease.lease_until_ms <= now
-                || lease.deadline_at_ms <= now
-            {
+            if !receiver_matches {
                 return None;
             }
-            if let Some(expected) = renew {
-                *lease = (expected == &*lease).then(|| lease.renew(now)).flatten()?;
+            match startup_custody(
+                &claim.lease,
+                Some(lease),
+                custody_request(renew, false),
+                now,
+            ) {
+                StartupCustody::Refused => None,
+                StartupCustody::Held => Some(lease.clone()),
+                StartupCustody::Renewed(renewed) => {
+                    *lease = renewed;
+                    Some(lease.clone())
+                }
             }
-            Some(lease.clone())
         })())
     }
 
@@ -305,6 +314,10 @@ impl AgentWorkerStore for InMemorySandboxStore {
         &self,
         claim: &AgentStartupClaim,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        use cma_sandbox_domain::lease::startup_custody::{
+            startup_custody, CustodyRequest, StartupCustody,
+        };
+
         let state = self.lock();
         Ok((|| {
             if !startup::current_hierarchy(&state, claim) {
@@ -313,11 +326,14 @@ impl AgentWorkerStore for InMemorySandboxStore {
             let custody = state.agent_startup.get(&claim.agent.id)?;
             let lease = custody.lease.as_ref()?;
             let now = startup::millis(std::time::SystemTime::now());
-            (lease.op_kind == MajorOpKind::StartAgent
-                && custody.receiver_matches(claim)
-                && startup::same_custody(lease, &claim.lease)
-                && lease.lease_until_ms > now)
-                .then(|| lease.clone())
+            if !custody.receiver_matches(claim) {
+                return None;
+            }
+            matches!(
+                startup_custody(&claim.lease, Some(lease), CustodyRequest::Recover, now),
+                StartupCustody::Held
+            )
+            .then(|| lease.clone())
         })())
     }
 

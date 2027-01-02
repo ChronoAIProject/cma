@@ -12,17 +12,21 @@ use crate::store::{
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::operation_rules::startup_custody_rules::{
+    startup_postimage, unknown_startup_step, UnknownFacts, UnknownStep, WrittenStartup,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::AgentStartupClaim};
+use mongodb::bson::{doc, Document};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
-pub(crate) enum Outcome<T> {
-    Settled(T),
-    Unknown(T, mongodb::error::Error),
-    Exhausted(mongodb::error::Error),
-    Deadline,
-}
+pub(crate) type Outcome<T> =
+    cma_operation_runner::fenced_timeout::start_agent_rules::StartupTransaction<
+        T,
+        mongodb::error::Error,
+    >;
 
 enum Attempt<T> {
     Settled(T),
@@ -269,4 +273,58 @@ pub(in crate::store) async fn confirm_starting_postimage(
         .await
         .map(|row| row.is_some())
         .map_err(unavailable)
+}
+
+// formal: blocked — Confirm the original claim or renewal before accepting its unanswered commit. | MongoDB majority primary read and task-local authority | unknown_startup_step asks for the exact live postimage first and samples the receiver only when the owned row matched. | store::agent_worker_transaction::prepared_open_ready_tests::startup_claim_fence::startup_claim_and_renewal_reconcile_exact_lost_acknowledgements
+pub(in crate::store) async fn confirm_unknown_startup<Error>(
+    store: &MongoSandboxStore,
+    written: Option<(&AgentStartupClaim, &ActiveOpLease)>,
+    encoding_error: impl Fn(String) -> Error,
+) -> Result<bool, Error>
+where
+    Error: From<SandboxStoreError>,
+{
+    let mut facts = UnknownFacts {
+        written: written.as_ref(),
+        shown: None,
+        owned: store.agent_ownership.is_some(),
+        current: None,
+    };
+    loop {
+        match unknown_startup_step(&facts) {
+            UnknownStep::ReadPostimage((claim, lease)) => {
+                let filter = starting_postimage_filter(claim, lease).map_err(&encoding_error)?;
+                facts.shown = Some(confirm_starting_postimage(store, filter).await?);
+            }
+            UnknownStep::AskReceiver => {
+                facts.current = Some(execution_authority().is_some_and(|owner| owner.is_current()));
+            }
+            UnknownStep::Accept(_) => return Ok(true),
+            UnknownStep::Unknown => return Ok(false),
+        }
+    }
+}
+
+// formal: blocked — Encode the exact observed startup write for majority readback. | BSON serialization | startup_postimage supplies the original identifiers, complete lease and receiver epoch. MongoDB checks its own clock against the lease end. | store::agent_worker_transaction::prepared_open_ready_tests::startup_claim_fence::startup_claim_and_renewal_reconcile_exact_lost_acknowledgements
+fn starting_postimage_filter(
+    claim: &AgentStartupClaim,
+    lease: &ActiveOpLease,
+) -> Result<Document, String> {
+    use crate::store::sandbox_mongo::record_bson;
+    let terms = startup_postimage(WrittenStartup {
+        agent: claim.agent.id.as_str(),
+        owner: claim.agent.owner.as_str(),
+        sandbox: claim.sandbox.id.as_str(),
+        workspace: claim.workspace.id.as_str(),
+        worktree: claim.worktree.id.as_str(),
+        lease: record_bson(lease)?,
+        receiver_epoch: record_bson(&claim.receiver_epoch)?,
+    });
+    let row = terms.row;
+    Ok(doc! {
+        "_id": row.agent, "status": terms.status, "owner": row.owner,
+        "sandbox_id": row.sandbox, "workspace_id": row.workspace, "worktree_id": row.worktree,
+        "op_lease": row.lease, "startup_receiver_epoch": row.receiver_epoch,
+        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+    })
 }

@@ -14,9 +14,10 @@ use cma_runtime_wire::{
     AgentSlot,
 };
 use cma_sandbox_domain::{
+    agent_startup_ready::AgentStartupReady,
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::PROTOCOL_VERSION,
-    placement::{bucket_has_shard, WorkScope},
+    placement::{bucket_has_shard, buckets_sorted, WorkScope},
     status::{AgentStatus, WorkspaceStatus},
 };
 use cma_types::{AgentId, SandboxId};
@@ -113,23 +114,30 @@ pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
 }
 
 pub fn check_startup_open_request(expected: StartupOpenIdentity<'_>, submitted: StartupOpenIdentity<'_>) {
-    proof { reveal_strlit("base"); reveal_strlit("foreign"); }
+    proof {
+        reveal_strlit("base");
+        reveal_strlit("foreign");
+        reveal_strlit("workspace");
+        reveal_strlit("tree");
+    }
     let original = StartupOpenIdentity {
-        key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree", base_commit: "base",
+        key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree",
+        base_commit: "base",
     };
     let wrong_base = StartupOpenIdentity { base_commit: "foreign", ..original };
-    let refused = startup_open_request_matches(original, wrong_base);
-    let exact = StartupOpenIdentity {
-        key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree", base_commit: "base",
-    };
-    let exact_submission = StartupOpenIdentity { ..exact };
-    let accepted = startup_open_request_matches(exact, exact_submission);
+    let wrong_workspace = StartupOpenIdentity { workspace: "foreign", ..original };
+    let wrong_worktree = StartupOpenIdentity { worktree: "foreign", ..original };
+    let refused_base = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_base);
+    let refused_workspace = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_workspace);
+    let refused_worktree = startup_open_request_matches(StartupOpenIdentity { ..original }, wrong_worktree);
+    let exact = StartupOpenIdentity { ..original };
+    let accepted = startup_open_request_matches(original, exact);
     assert(accepted);
     let ghost same = expected.key@ == submitted.key@ && expected.agent_slot@ == submitted.agent_slot@
         && expected.workspace@ == submitted.workspace@ && expected.worktree@ == submitted.worktree@
         && expected.base_commit@ == submitted.base_commit@;
     let observed = startup_open_request_matches(expected, submitted);
-    assert(!refused && observed == same); // checks startup_open_request_result with check_startup_open_request in start_agent_rules::startup_open_request_requires_every_pinned_coordinate
+    assert(!refused_base && !refused_workspace && !refused_worktree && observed == same); // checks startup_open_request_result with check_startup_open_request in start_agent_rules::startup_open_request_requires_every_pinned_coordinate
 }
 
 pub fn check_startup_open_reply(
@@ -723,13 +731,173 @@ pub fn check_startup_claim_candidate(context: &OperationContext, agent: &str, sa
     let empty_owner = startup_claim_candidate(context, agent, sandbox, member, owner_epoch, "", worktree);
     proof { reveal_strlit(""); }
     assert(!empty_owner); // checks startup_claim_candidate_result with check_startup_claim_candidate in start_agent_rules::startup_candidate_binds_exact_slot_sandbox_and_member
-    let resource = context.resource matches OperationResource::Agent(id) && id@ == agent@;
-    let slot = context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@;
-    let member_matches = cma_sandbox_domain::lease::lease_facts(&context.lease).4 == member@;
-    let lineage = resource && slot && member_matches && context.sandbox_id.0@ == sandbox.0@
+    let ghost resource = &context.resource matches OperationResource::Agent(id) && id@ == agent@;
+    let ghost slot = &context.quiescence_target matches QuiescenceTarget::AgentSlot { slot, .. } && slot@ == agent@;
+    let ghost member_matches = cma_sandbox_domain::lease::lease_facts(&context.lease).4 == member@;
+    let ghost lineage = resource && slot && member_matches && context.sandbox_id.0@ == sandbox.0@
         && context.owner_epoch == owner_epoch;
     assert(accepted ==> lineage && owner@.len() > 0 && worktree@.len() > 0);
     assert(lineage && owner@.len() > 0 && worktree@.len() > 0 ==> accepted);
+}
+
+pub fn check_startup_effect_watch() {
+    let executing = 41u64;
+    let rollback = 54u64;
+    let current = startup_effect_watch(&executing, Some(&rollback));
+    assert(*current == rollback); // checks startup_effect_watch_result with check_startup_effect_watch in start_agent_rules::startup_effect_uses_the_rollback_watch_once_tracked
+    let prior = startup_effect_watch(&executing, None);
+    assert(*prior == executing);
+}
+
+
+pub fn check_startup_ready_receipt(
+    claim: &StartupReadyClaim<'_>, receipt: &AgentStartupReady, worktree_base: &str,
+) {
+    let mongo = startup_ready_receipt_matches(claim, StartupReadyStore::Mongo {
+        kind: MajorOpKind::StartAgent, phase: OpExecPhase::Executing, worktree_base,
+    }, receipt);
+    assert(mongo ==> worktree_base@.len() == 0 || worktree_base@ == receipt.worktree_base_commit@); // checks startup_ready_receipt_result with check_startup_ready_receipt in start_agent_rules::ready_store_validates_the_pinned_receipt_without_changing_legacy_memory
+    let memory = startup_ready_receipt_matches(claim, StartupReadyStore::Memory, receipt);
+    assert(mongo ==> memory);
+    let wrong_phase = startup_ready_receipt_matches(claim, StartupReadyStore::Mongo {
+        kind: MajorOpKind::StartAgent, phase: OpExecPhase::FencingRollback, worktree_base,
+    }, receipt);
+    assert(!wrong_phase);
+    assert(memory ==> receipt.authority_fence == claim.write_fence
+        && receipt.effect_key@ == claim.open_key@ && receipt.worktree_path@ == claim.worktree_path@);
+}
+
+
+pub fn check_startup_ready_effect() {
+    let receiver = 31u16;
+    let started = 35u16;
+    let ready = StartupReadyEffects {
+        before_staging: true, staged: Some(Some(&receiver)), after_staging: Some(true),
+        publication: Some((AgentStartupPublication::Committed, &started)),
+    };
+    let lost = startup_ready_effect(&StartupReadyEffects { after_staging: Some(false), ..ready });
+    let activated = startup_ready_effect(&ready);
+    let lost_before = startup_ready_effect(&StartupReadyEffects { before_staging: false, ..ready });
+    assert((lost matches StartupReadyEffect::Finish(action, None) && action is Superseded) && (activated matches StartupReadyEffect::Commit(Some(staged), timing) && *staged == receiver && *timing == started)); // checks startup_ready_effect_result with check_startup_ready_effect in start_agent_rules::ready_effect_rechecks_custody_and_activates_only_after_publication
+    assert(lost_before matches StartupReadyEffect::Finish(action, None) && action is Superseded);
+    let unstaged = startup_ready_effect(&StartupReadyEffects {
+        staged: Some(None), publication: None, ..ready
+    });
+    assert(unstaged is PublishReady);
+    let replay = startup_ready_effect(&StartupReadyEffects {
+        publication: Some((AgentStartupPublication::Replayed, &started)), ..ready
+    });
+    assert(replay matches StartupReadyEffect::Finish(action, Some(staged))
+        && action is ActivateReplay && *staged == receiver);
+}
+
+
+pub fn check_startup_rollback_marker() {
+    let stored = StoredStartupRollback { cause: RollbackCause::Deadline, scope_current: true };
+    let same = startup_rollback_marker(Some(stored), Some(RollbackCause::EffectRefused));
+    let lost = startup_rollback_marker(Some(StoredStartupRollback {
+        scope_current: false, ..stored
+    }), Some(RollbackCause::EffectRefused));
+    assert(same == StartupRollbackMarker::Existing(RollbackCause::Deadline) && lost is Superseded); // checks startup_rollback_marker_result with check_startup_rollback_marker in start_agent_rules::stored_rollback_cause_precedes_a_fresh_request
+    let fresh = startup_rollback_marker(None, Some(RollbackCause::EffectRefused));
+    let absent = startup_rollback_marker(None, None);
+    assert(fresh == (StartupRollbackMarker::Fresh { cause: RollbackCause::EffectRefused, clock: StartupRollbackClock::Executing }) && absent is Superseded);
+}
+
+
+pub fn check_startup_store_context(
+    current: bool, resource: &str, observed: &LeaseObservation<'_>, epoch: u64,
+    agent: &str, claim: &LeaseObservation<'_>, claim_epoch: Option<u64>,
+) {
+    let actual = startup_store_context_matches(current, resource, observed, epoch, agent, claim, claim_epoch);
+    let ghost exact = actual <==> current && (resource@, observed.id@, observed.fence, Some(epoch)) == (agent@, claim.id@, claim.fence, claim_epoch);
+    assert(exact); // checks startup_store_context_result with check_startup_store_context in start_agent_rules::startup_store_context_requires_the_live_numbered_claim
+}
+
+pub fn check_startup_store_owner(
+    current: bool, owner: OwnerIdentity<'_>, agent: &str, claim: &LeaseObservation<'_>, claim_epoch: Option<u64>,
+) {
+    let actual = startup_store_owner_matches(current, owner, agent, claim, claim_epoch);
+    let ghost exact = actual <==> current && owner.agent_id@ == agent@ && owner.instance_id@ == claim.owner@ && claim_epoch == Some(owner.epoch);
+    assert(exact); // checks startup_store_owner_result with check_startup_store_owner in start_agent_rules::startup_store_owner_requires_the_live_claimed_member
+}
+
+pub fn check_startup_owner_write_confirmation<E>(observed: StartupOwnerWrite<E>) {
+    let ghost original = observed;
+    let actual = startup_owner_write_confirmation(observed);
+    let ghost outcome = actual;
+    let applied = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Written { authority_current: true });
+    let displaced = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Written { authority_current: false });
+    let conflict = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Conflict);
+    let failed = startup_owner_write_confirmation(StartupOwnerWrite::Failed(41u8));
+    let ghost exact = (outcome == Ok(Confirmed::Applied(())) <==> (original matches StartupOwnerWrite::Written { authority_current } && authority_current))
+        && (original matches StartupOwnerWrite::Failed(error) ==> outcome == Err(error))
+        && (outcome == Ok(Confirmed::Superseded) <==> (original is Conflict || (original matches StartupOwnerWrite::Written { authority_current } && !authority_current)));
+    let ghost examples = applied == Ok(Confirmed::Applied(())) && displaced == Ok(Confirmed::Superseded) && conflict == Ok(Confirmed::Superseded) && failed == Err(41u8);
+    assert(exact && examples); // checks startup_owner_write_confirmation_result with check_startup_owner_write_confirmation in start_agent_rules::startup_owner_write_requires_current_authority
+}
+
+pub fn check_memory_startup_due<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>, row: MemoryStartupDue<'_, Stop>,
+    now: &str, now_ms: i64,
+) {
+    let ghost expiry = row.lease_until_ms;
+    let ghost status = row.status;
+    let ghost revision = row.revision;
+    let ghost sandbox = row.sandbox;
+    let ghost stop = row.stop;
+    let ghost time_due = !cma_operation_runner::writer::lexically_before(now.spec_bytes(), row.ready_at.spec_bytes());
+    let ghost addressed = match candidate {
+        None => candidate is None,
+        Some(candidate) => candidate.sandbox@ == sandbox@
+            && (candidate.retry_revision is None || candidate.retry_revision == Some(revision)),
+    };
+    let due = memory_startup_due(candidate, row, now, now_ms);
+    assert(due ==> (expiry matches Some(until) && until <= now_ms)); // checks memory_startup_due_result with check_memory_startup_due in start_agent_rules::memory_startup_due_accepts_clock_equality_and_requires_original_placement
+    assert(due ==> status is Starting && stop is None && time_due);
+    assert((expiry matches Some(until) && until <= now_ms && addressed
+        && status is Starting && stop is None && time_due) ==> due);
+    assert(due ==> addressed);
+}
+
+pub fn check_memory_startup_lease(
+    stored: Option<&ActiveOpLease>, member: &str, sentinel: &str, base: &str,
+) {
+    let assigned = memory_startup_lease(stored, Some(3), Some(3), member, sentinel, base);
+    let older = memory_startup_lease(stored, Some(3), Some(2), member, sentinel, base);
+    let unsupplied = memory_startup_lease(stored, Some(3), None, member, sentinel, base);
+    let ghost fields = cma_sandbox_domain::lease::lease_facts(stored->Some_0);
+    let ghost exact = assigned matches MemoryStartupLease::Assign { previous, retained_deadline: Some(deadline) }
+        ==> stored == Some(previous) && deadline == fields.6;
+    assert(exact); // checks memory_startup_lease_result with check_memory_startup_lease in start_agent_rules::memory_startup_lease_keeps_epoch_and_first_budget_rules
+    assert(older is Refuse && unsupplied is Refuse);
+    assert(stored is None ==> assigned is Refuse);
+    assert((stored is Some && fields.4 == sentinel@) ==> assigned is Assign);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 == member@)
+        ==> assigned is Reacquire);
+    assert((stored is Some && fields.4 != sentinel@ && fields.4 != member@)
+        ==> (assigned matches MemoryStartupLease::TakeOver(previous) && stored == Some(previous)));
+    assert(assigned matches MemoryStartupLease::Assign { retained_deadline, .. } ==>
+        (retained_deadline is None <==> base@.len() == 0));
+}
+
+pub fn check_memory_startup_checkout(base: &str, revision: u64, resolved: &str) {
+    let checkout = memory_startup_checkout(base, revision, resolved);
+    let overflow = memory_startup_checkout(base, u64::MAX, resolved);
+    let ghost exact = checkout matches MemoryStartupCheckout::Materialize { base: actual, revision: next }
+        ==> next as int == revision as int + 1 && actual@ == resolved@;
+    assert(exact); // checks memory_startup_checkout_result with check_memory_startup_checkout in start_agent_rules::memory_startup_checkout_writes_only_the_first_exact_base
+    assert(overflow is Exhausted <==> base@.len() == 0);
+    assert(checkout is Retained <==> base@.len() != 0);
+}
+
+pub fn check_startup_open_lease(lease: &LeaseObservation<'_>) {
+    let selected = startup_open_lease(lease);
+    assert(selected matches StartupOpenLease::Executing(origin) ==> origin == lease.origin); // checks startup_open_lease_result with check_startup_open_lease in start_agent_rules::startup_open_material_refuses_invalid_origin_only_while_executing
+    assert(selected is Dormant <==> !(lease.phase is Executing));
+    assert(selected is InvalidOrigin <==> lease.phase is Executing
+        && (lease.origin == 0 || lease.fence < lease.origin));
+    assert((lease.phase is Executing && 0 < lease.origin <= lease.fence) ==> selected is Executing);
 }
 
 }

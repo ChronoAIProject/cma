@@ -1,0 +1,9 @@
+--- a/src/operation_rules/startup_custody_rules.rs
++++ b/src/operation_rules/startup_custody_rules.rs
+@@ -179,5 +179,5 @@
+ pub fn startup_postimage<L, E>(written: WrittenStartup<'_, L, E>) -> StartupPostimage<'_, L, E> {
+     StartupPostimage {
+-        status: "starting",
++        status: "running",
+         row: written,
+     }

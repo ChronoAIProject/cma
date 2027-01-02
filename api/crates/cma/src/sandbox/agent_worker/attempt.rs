@@ -1,5 +1,12 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
+use cma_operation_runner::{
+    fenced_timeout::start_agent_rules::{
+        acquired_agent_custody_matches, outcome_refuses_custody, running_agent_custody_matches,
+        AcquisitionPlacement,
+    },
+    ownership::OwnerIdentity,
+};
 use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 use layer2_core::sandbox::AgentStatus;
@@ -123,11 +130,23 @@ impl AgentWorker {
         else {
             return Ok(ScheduleOutcome::Idle);
         };
-        if authority.placement_target() != Some(&target)
-            || authority.token.agent_id != candidate.id
-            || authority.token.instance_id != scope.member_instance_id
-            || authority.token.protocol != scope.protocol
-        {
+        if !acquired_agent_custody_matches(
+            AcquisitionPlacement {
+                agent: &target.agent_id,
+                sandbox: &target.sandbox_id,
+            },
+            authority.placement_target().map(|placement| AcquisitionPlacement {
+                agent: &placement.agent_id,
+                sandbox: &placement.sandbox_id,
+            }),
+            OwnerIdentity {
+                agent_id: authority.token.agent_id.as_str(),
+                instance_id: &authority.token.instance_id,
+                epoch: authority.token.epoch,
+                protocol: authority.token.protocol,
+            },
+            &scope,
+        ) {
             return Err(attempt.store(
                 Origin::OwnershipAcquire,
                 SandboxStoreError::InvalidTransaction(
@@ -140,11 +159,17 @@ impl AgentWorker {
                 .snapshot(tokio::time::Instant::now())
                 .is_some_and(|view| {
                     view.work_scope().is_some_and(|scope| {
-                        scope.member_instance_id == authority.token.instance_id
-                            && scope.protocol == authority.token.protocol
-                            && candidate.shard_id
-                                == layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str())
-                            && scope.buckets.binary_search(&candidate.shard_id).is_ok()
+                        running_agent_custody_matches(
+                            &scope,
+                            OwnerIdentity {
+                                agent_id: authority.token.agent_id.as_str(),
+                                instance_id: &authority.token.instance_id,
+                                epoch: authority.token.epoch,
+                                protocol: authority.token.protocol,
+                            },
+                            candidate.shard_id,
+                            layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+                        )
                     })
                 })
         };
@@ -237,9 +262,11 @@ impl AgentWorker {
                         })
                         .await;
                     };
-                    if !claim.matches_candidate(candidate, scope.member_instance_id)
-                        || claim.context.owner_epoch != authority.token.epoch
-                    {
+                    if !claim.matches_candidate(
+                        candidate,
+                        scope.member_instance_id,
+                        authority.token.epoch,
+                    ) {
                         return Err(attempt.store(
                             Origin::Claim,
                             SandboxStoreError::InvalidTransaction(
@@ -251,7 +278,7 @@ impl AgentWorker {
                     if !scope_is_current() {
                         return Ok(ScheduleOutcome::Idle);
                     }
-                    use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+                    use crate::sandbox::worker::fenced_timeout::ExecError;
                     timing.operation = Some(claim.context.lease.op_kind);
                     let executing = tokio::time::Instant::now();
                     let execute = || claim.execute(self, operations, &scope_is_current);
@@ -264,9 +291,10 @@ impl AgentWorker {
                         };
                         attempt.store(Origin::Execute, error)
                     })?;
-                    Ok(match outcome {
-                        Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
-                        _ => ScheduleOutcome::Completed,
+                    Ok(if outcome_refuses_custody(outcome) {
+                        ScheduleOutcome::Idle
+                    } else {
+                        ScheduleOutcome::Completed
                     })
                 }),
             ))

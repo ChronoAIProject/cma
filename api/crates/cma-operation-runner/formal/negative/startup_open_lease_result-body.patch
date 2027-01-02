@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_rules.rs
++++ b/src/fenced_timeout/start_agent_rules.rs
+@@ -1234,1 +1234,1 @@
+-        StartupOpenLease::Executing(lease.origin)
++        StartupOpenLease::Executing(lease.fence)
