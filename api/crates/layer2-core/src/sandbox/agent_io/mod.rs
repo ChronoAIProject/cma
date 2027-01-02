@@ -135,7 +135,7 @@ pub use outer_completion::{
     scope_outer_operation_completion, OuterOperationCompletion,
 };
 pub use queued_cancellation::{
-    queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
+    QueuedCancellationReadEffects, queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
     QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,
     QueuedCancellationReservation, QueuedCancellationStatusView, QueuedCancellationSubmission,
     QueuedCancellationTarget,

@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_read_rules_spec.rs
++++ b/src/queued_cancellation_read_rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    allowed <==> principal_valid && cma_types::resource_access::ordinary_subject_spec(actor) is Some
++    allowed ==> principal_valid && cma_types::resource_access::ordinary_subject_spec(actor) is Some
+ }

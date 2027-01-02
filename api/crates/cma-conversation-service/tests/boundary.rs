@@ -3336,3 +3336,6 @@ mod observation_query_policy;
 
 #[path = "boundary/observation_read_headers.rs"]
 mod observation_read_headers;
+
+#[path = "boundary/queued_cancellation_read_rules.rs"]
+mod queued_cancellation_read_rules;

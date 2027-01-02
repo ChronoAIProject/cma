@@ -8,3 +8,4 @@ mod external_event_binding_tests;
 pub(crate) mod retained_input;
 pub(crate) mod replay_binding;
 pub(crate) mod status;
+pub(crate) mod queued_cancellation_observation;

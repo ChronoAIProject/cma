@@ -51,8 +51,7 @@ pub(super) async fn observe(
     if query.is_err() {
         return error::invalid();
     }
-    match state
-        .commands
+    match cma_conversation_service::QueuedCancellationReader::new(&state.commands)
         .observe_queued_cancellation(
             &auth.context,
             auth.credential

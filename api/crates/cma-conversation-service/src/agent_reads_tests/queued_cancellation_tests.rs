@@ -143,7 +143,7 @@ async fn queued_cancellation_history_view_and_forged_identity_do_not_authorize_o
         delegation_id: Some("external".into()),
     };
     for caller in [context("reader"), context("unrelated"), forged, delegated] {
-        assert!(service
+        assert!(crate::QueuedCancellationReader::new(&service)
             .observe_queued_cancellation(
                 &caller,
                 Some("selected-credential"),

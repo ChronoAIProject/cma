@@ -2,7 +2,8 @@
 //! Cancellation receipts use the existing command record plus an additive sidecar.
 
 mod model;
-mod observation;
+mod read_effects;
+pub use read_effects::QueuedCancellationReadEffects;
 pub(super) mod reservation;
 mod service;
 

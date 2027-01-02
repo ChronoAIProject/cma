@@ -3836,3 +3836,14 @@ items = [
     "command_status_rules::immutable_command_receipt",
     "command_status_rules::personal_command_review",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the exact queued response under current operation authority."
+items = [
+    "QueuedCancellationReader",
+    "QueuedCancellationReader::new",
+    "QueuedCancellationReader::observe_queued_cancellation",
+    "queued_cancellation_read_rules",
+    "queued_cancellation_read_rules::queued_cancellation_caller",
+]

@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_read_rules.rs
++++ b/src/queued_cancellation_read_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn queued_cancellation_caller(principal_valid: bool, actor: &ResourceActor) -> bool {
+-    principal_valid && actor.ordinary_subject().is_some()
++    principal_valid || actor.ordinary_subject().is_some()
+ }

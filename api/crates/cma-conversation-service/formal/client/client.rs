@@ -132,3 +132,4 @@ mod external_event_read_policy_client;
 mod external_event_diagnostic_policy_client;
 mod replay_identity_client;
 mod command_status_rules_client;
+mod queued_cancellation_read_rules_client;
