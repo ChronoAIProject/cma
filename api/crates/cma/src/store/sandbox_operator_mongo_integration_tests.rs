@@ -487,5 +487,6 @@ async fn operator_retirement_seals_and_closes_agents_in_one_transaction() {
 #[path = "workspace_prepare_recovery_mongo_tests.rs"]
 mod prepare_recovery;
 
+mod binding_custody;
 mod fenced_rollback;
 mod initial_agent;
