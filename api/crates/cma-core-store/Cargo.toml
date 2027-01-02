@@ -4216,6 +4216,8 @@ items = [
     "sandbox_storage::retirement_home_history",
     "sandbox_storage::retirement_home_history::retirement_combined_home",
     "sandbox_storage::retirement_home_history::retirement_confirmed_home_identity",
+    "sandbox_storage::retirement_home_history::retirement_native_runtime_identity",
+    "sandbox_storage::retirement_home_history::retirement_historical_credential_key",
     "sandbox_storage::retirement_home_history::retirement_home_reservation",
     "sandbox_storage::retirement_home_history::retirement_home_payload_source",
     "sandbox_storage::retirement_home_history::retirement_cleanup_claim",

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_home_history_spec.rs
++++ b/src/sandbox_storage/retirement_home_history_spec.rs
+@@ -29,3 +29,3 @@
+             Some((name, uid)) => native == Some((Some(name), uid)),
+-            None => !(native matches Some((name, _)) && name is Some),
++            None => !(native matches Some((name, _)) && name is Some) || native is Some,
+         }

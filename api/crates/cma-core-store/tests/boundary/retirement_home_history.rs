@@ -6,6 +6,15 @@ use layer3_adapter::agent_sandbox::NativePoolMember;
 #[test]
 fn original_home_routes() {
     assert_eq!(
+        retirement_native_runtime_identity(Some((Some("member"), "pod-uid"))),
+        Some(("member", "pod-uid")),
+    );
+    assert_eq!(
+        retirement_native_runtime_identity(Some((None, "pod-uid"))),
+        None
+    );
+    assert_eq!(retirement_native_runtime_identity(None), None);
+    assert_eq!(
         retirement_combined_home(Some((17, true)), Some(19)),
         Some((17, 19))
     );
@@ -130,6 +139,15 @@ fn exact_cleanup_authority() {
 
 #[test]
 fn ordered_history_and_coverage() {
+    assert!(retirement_historical_credential_key(
+        Some("original"),
+        "original"
+    ));
+    assert!(!retirement_historical_credential_key(
+        Some("foreign"),
+        "original"
+    ));
+    assert!(!retirement_historical_credential_key(None, "original"));
     let superseded = [19, 23];
     let observed = |index| retirement_home_at(Some(&17), &superseded, Some(&29), index);
     assert!(matches!(

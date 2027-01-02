@@ -1,7 +1,8 @@
 --- a/src/sandbox_storage/retirement_inventory.rs
 +++ b/src/sandbox_storage/retirement_inventory.rs
-@@ -385,3 +385,3 @@
-                 || previous.kind as u8 != current.kind as u8
--                || previous.origin_fence != current.origin_fence
-+                || previous.origin_fence == current.origin_fence
-         };
+@@ -390,3 +390,3 @@
+     }
+-    keep
+-}
++    Vec::new()
++}

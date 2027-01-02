@@ -35,6 +35,17 @@ pub fn retirement_confirmed_home_identity<'a>(
     }
 }
 
+/// Rule — A runtime identity comes only from the retained native member name and UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(identity => ensures retirement_native_runtime_identity_rule(native, identity)))]
+pub fn retirement_native_runtime_identity<'a>(
+    native: Option<(Option<&'a str>, &'a str)>,
+) -> Option<(&'a str, &'a str)> {
+    match native {
+        Some((Some(name), uid)) => Some((name, uid)),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetirementHomeReservation<C, R> {
     Retained(C),
@@ -158,6 +169,12 @@ pub fn retirement_historical_credential(
 ) -> bool {
     generation_count <= 1
         && ((generation.is_none() && targets == 1) || (targets == 0 && migrated_key))
+}
+
+/// Rule — Only an exact provider key target contributes to that key's retained history.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures retirement_historical_credential_key_rule(stored, key, matches)))]
+pub fn retirement_historical_credential_key(stored: Option<&str>, key: &str) -> bool {
+    matches!(stored, Some(stored) if stored == key)
 }
 
 /// Rule — The retained reservation covers only its original generation and

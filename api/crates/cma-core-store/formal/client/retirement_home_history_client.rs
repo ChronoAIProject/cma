@@ -18,6 +18,13 @@ verus! {
         assert((native matches Some((name, uid)) && name@ == "member"@ && uid@ == "pod-uid"@) && (legacy matches Some((name, uid)) && name@ == "storage"@ && uid@ == "pvc"@) && missing is None); // checks retirement_confirmed_home_identity_rule as retirement_confirmed_home_identity with retirement_home_history_client::check_retirement_confirmed_home_identity in retirement_home_history::original_home_routes
     }
 
+    pub fn check_retirement_native_runtime_identity() {
+        let exact = retirement_native_runtime_identity(Some((Some("member"), "pod-uid")));
+        let no_member = retirement_native_runtime_identity(Some((None, "pod-uid")));
+        let absent = retirement_native_runtime_identity(None);
+        assert((exact matches Some((name, uid)) && name@ == "member"@ && uid@ == "pod-uid"@) && no_member is None && absent is None); // checks retirement_native_runtime_identity_rule as retirement_native_runtime_identity with retirement_home_history_client::check_retirement_native_runtime_identity in retirement_home_history::original_home_routes
+    }
+
     pub fn check_retirement_home_reservation() {
         let old = retirement_home_reservation(true, Some(17u64), 19u64);
         let fresh = retirement_home_reservation(false, None::<u64>, 19u64);
@@ -83,6 +90,14 @@ verus! {
         let two = retirement_historical_credential(None, 0, 2, true);
         let multiple = retirement_historical_credential(Some(17), 2, 0, true);
         assert(migrated && exact && !two && !multiple); // checks retirement_historical_credential_rule as retirement_historical_credential with retirement_home_history_client::check_retirement_historical_credential in retirement_home_history::ordered_history_and_coverage
+    }
+
+    pub fn check_retirement_historical_credential_key() {
+        proof { reveal_strlit("original"); reveal_strlit("foreign"); }
+        let exact = retirement_historical_credential_key(Some("original"), "original");
+        let foreign = retirement_historical_credential_key(Some("foreign"), "original");
+        let mint = retirement_historical_credential_key(None, "original");
+        assert(exact && !foreign && !mint); // checks retirement_historical_credential_key_rule as retirement_historical_credential_key with retirement_home_history_client::check_retirement_historical_credential_key in retirement_home_history::ordered_history_and_coverage
     }
 
     pub fn check_retirement_provision_covered() {

@@ -22,6 +22,15 @@ verus! {
         }
     }
 
+    pub open spec fn retirement_native_runtime_identity_rule<'a>(
+        native: Option<(Option<&'a str>, &'a str)>, identity: Option<(&'a str, &'a str)>,
+    ) -> bool {
+        match identity {
+            Some((name, uid)) => native == Some((Some(name), uid)),
+            None => !(native matches Some((name, _)) && name is Some),
+        }
+    }
+
     pub open spec fn retirement_home_reservation_rule<C, R>(
         receipt_present: bool, retained: Option<C>, reservation: R, plan: RetirementHomeReservation<C, R>,
     ) -> bool {
@@ -94,6 +103,12 @@ verus! {
     ) -> bool {
         covered == (generation_count <= 1
             && ((generation is None && targets == 1) || (targets == 0 && migrated_key)))
+    }
+
+    pub open spec fn retirement_historical_credential_key_rule(
+        stored: Option<&str>, key: &str, matches: bool,
+    ) -> bool {
+        matches == (stored matches Some(observed) && observed@ == key@)
     }
 
     pub open spec fn retirement_provision_covered_rule(
