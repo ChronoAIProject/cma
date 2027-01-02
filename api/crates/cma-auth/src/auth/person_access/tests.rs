@@ -93,6 +93,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new(replies: Vec<(u16, String)>) -> Self {
+        Self::configured(replies, false).await
+    }
+
+    async fn configured(replies: Vec<(u16, String)>, proxy: bool) -> Self {
         let calls = Arc::new(Mutex::new(Calls::default()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local = format!("http://{}", listener.local_addr().unwrap());
@@ -191,7 +195,14 @@ impl Fixture {
         )
         .with_internal_base_url(Some(&local))
         .with_agent_key_service(Some("service".into()))
-        .with_oauth_api_resource(Some(RESOURCE.into()));
+        .with_oauth_api_resource(Some(RESOURCE.into()))
+        .with_identity_proxy(
+            proxy,
+            Some(ISSUER.into()),
+            Some(format!("{local}/jwks")),
+            None,
+        )
+        .unwrap();
         *auth.metadata.write().await = Some(crate::auth::ProviderMetadata {
             authorization_endpoint: format!("{local}/authorize"),
             token_endpoint: format!("{local}/oauth/token"),
@@ -206,22 +217,6 @@ impl Fixture {
             server,
             issuer: crate::auth::keys::KeyIssuer::new(reqwest::Client::new(), local, "deployment"),
         }
-    }
-
-    fn signed(mut self) -> Self {
-        let jwks = format!(
-            "{}/jwks",
-            self.auth
-                .internal_base_url
-                .as_deref()
-                .unwrap()
-                .trim_end_matches('/')
-        );
-        self.auth = self
-            .auth
-            .with_identity_proxy(true, Some(ISSUER.into()), Some(jwks), None)
-            .unwrap();
-        self
     }
 
     async fn fetch(&self) -> Fetched {
@@ -1480,12 +1475,14 @@ async fn signed_post(
 
 #[tokio::test]
 async fn a_signed_job_without_a_session_reaches_creation_without_requesting_a_binding() {
-    let f = Fixture::new(vec![(
-        409,
-        json!({"error":"consent_required","consent_url":LINK}).to_string(),
-    )])
-    .await
-    .signed();
+    let f = Fixture::configured(
+        vec![(
+            409,
+            json!({"error":"consent_required","consent_url":LINK}).to_string(),
+        )],
+        true,
+    )
+    .await;
     let path = "/api/v1/agents";
     let app = Router::new()
         .route(
