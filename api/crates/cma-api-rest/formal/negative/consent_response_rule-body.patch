@@ -1,0 +1,7 @@
+--- a/src/rest/consent_routes.rs
++++ b/src/rest/consent_routes.rs
+@@ -134,3 +134,3 @@
+     }
+-    let services = conflict && matches!(route, Submission::Create | Submission::Profile);
++    let services = !conflict && matches!(route, Submission::Create | Submission::Profile);
+     let separator = if empty {

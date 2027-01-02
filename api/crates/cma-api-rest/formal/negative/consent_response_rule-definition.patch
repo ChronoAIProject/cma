@@ -1,0 +1,7 @@
+--- a/src/rest/consent_routes_spec.rs
++++ b/src/rest/consent_routes_spec.rs
+@@ -45,3 +45,3 @@
+             &&& inline && known
+-            &&& services <==> conflict && creation
++            &&& services ==> conflict && creation
+             &&& insert_schema <==> !content

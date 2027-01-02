@@ -1,0 +1,7 @@
+--- a/src/rest/consent_routes.rs
++++ b/src/rest/consent_routes.rs
+@@ -93,3 +93,3 @@
+         ReviewInput::Selected { count } => match count {
+-            None | Some(0) => Defaults,
++            None => Defaults,
+             Some(_) => Selected,

@@ -1,0 +1,7 @@
+--- a/src/rest/consent_routes.rs
++++ b/src/rest/consent_routes.rs
+@@ -30,3 +30,3 @@
+     } else if path == "/api/v1/agents/{id}/input" || path == "/api/v2/agents/{agent_id}/responses" {
+-        Submission::Agent
++        Submission::Conversation
+     } else if path == "/api/v1/responses" || path == "/api/v2/responses" {
