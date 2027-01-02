@@ -81,6 +81,16 @@ pub open spec fn workspace_stop_claim_rule(
     }
 }
 
+pub open spec fn workspace_recorded_pause_rule(
+    expected: Option<WorkspaceStopClaim<'_>>, recorded: WorkspaceStopClaim<'_>,
+    exact_target: bool, pinned: WorkspaceRuntimePin<'_>, outer: WorkspaceRuntimePin<'_>,
+    physical: Option<WorkspaceRuntimePin<'_>>, accepted: bool,
+) -> bool {
+    accepted <==> workspace_stop_claim_rule(expected, recorded, exact_target, true)
+        && same_workspace_runtime_rule(pinned, outer, true)
+        && contains_pin(pinned, physical)
+}
+
 pub open spec fn workspace_pause_stop_rule(
     pinned: WorkspaceRuntimePin<'_>, paused: WorkspaceRuntimePin<'_>, accepted: bool,
 ) -> bool {

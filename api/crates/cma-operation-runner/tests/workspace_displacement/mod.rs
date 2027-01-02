@@ -421,3 +421,66 @@ fn stop_record_names_the_exact_workspace_claim() {
     assert!(!workspace_stop_claim_matches(Some(claim), claim, false));
     assert!(!workspace_stop_claim_matches(None, claim, true));
 }
+
+#[test]
+fn recorded_pause_matches_both_runtime_identities() {
+    use cma_operation_runner::workspace::displacement::{
+        workspace_recorded_pause, WorkspaceStopClaim,
+    };
+    let claim = WorkspaceStopClaim {
+        workspace: "workspace",
+        owner: "owner",
+        originating_fence: 4,
+    };
+    let pin = WorkspaceRuntimePin {
+        sandbox_id: "parent",
+        runtime_id: "runtime",
+        generation: 4,
+        boot_id: "first",
+        home_identity: "home",
+    };
+    let different = WorkspaceRuntimePin {
+        boot_id: "another",
+        ..pin
+    };
+    assert!(workspace_recorded_pause(
+        Some(claim),
+        claim,
+        true,
+        pin,
+        pin,
+        Some(pin)
+    ));
+    assert!(!workspace_recorded_pause(
+        Some(claim),
+        claim,
+        true,
+        pin,
+        different,
+        Some(pin)
+    ));
+    assert!(!workspace_recorded_pause(
+        Some(claim),
+        claim,
+        true,
+        pin,
+        pin,
+        Some(different)
+    ));
+    assert!(!workspace_recorded_pause(
+        Some(claim),
+        claim,
+        true,
+        pin,
+        pin,
+        None
+    ));
+    assert!(!workspace_recorded_pause(
+        None,
+        claim,
+        true,
+        pin,
+        pin,
+        Some(pin)
+    ));
+}

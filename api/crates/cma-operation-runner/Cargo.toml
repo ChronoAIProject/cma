@@ -574,6 +574,7 @@ items = [
     "workspace::displacement::WorkspaceStopClaim::workspace",
     "workspace::displacement::WorkspaceStopClaim::owner",
     "workspace::displacement::WorkspaceStopClaim::originating_fence",
+    "workspace::displacement::workspace_recorded_pause",
     "workspace::displacement::workspace_pause_stop",
     "workspace::displacement::workspace_capture_matches",
     "workspace::displacement::WorkspaceCapturedPod",

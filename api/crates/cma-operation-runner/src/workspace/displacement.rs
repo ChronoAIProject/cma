@@ -162,6 +162,24 @@ pub fn workspace_stop_claim_matches(
         && expected.originating_fence == observed.originating_fence
 }
 
+// Rule — A saved Pause requires the exact claim and both outer and physical Runtime identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_recorded_pause_rule(expected, recorded, exact_target, pinned, outer, physical, accepted)))]
+pub fn workspace_recorded_pause(
+    expected: Option<WorkspaceStopClaim<'_>>,
+    recorded: WorkspaceStopClaim<'_>,
+    exact_target: bool,
+    pinned: WorkspaceRuntimePin<'_>,
+    outer: WorkspaceRuntimePin<'_>,
+    physical: Option<WorkspaceRuntimePin<'_>>,
+) -> bool {
+    workspace_stop_claim_matches(expected, recorded, exact_target)
+        && workspace_pause_stop(pinned, outer)
+        && match physical {
+            Some(physical) => workspace_pause_stop(pinned, physical),
+            None => false,
+        }
+}
+
 // Rule — A recorded Pause must name the complete pinned Runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_pause_stop_rule(pinned, paused, accepted)))]
 pub fn workspace_pause_stop(

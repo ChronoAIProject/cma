@@ -7,9 +7,9 @@ use crate::store::work_claim_authority::workspace_claim;
 use crate::store::workspace_admission::commit::WORKSPACE_PREDECESSOR_POD;
 use cma_operation_runner::workspace::displacement::{
     interruption_readback, workspace_capture_matches, workspace_displacement, workspace_pause_stop,
-    workspace_replacement_stop, workspace_runtime_loss_predecessor, workspace_stop_claim_matches,
-    workspace_stop_source,
-    WorkspaceCapturedPod, WorkspaceDisplacement, WorkspaceObservedParent,
+    workspace_recorded_pause, workspace_replacement_stop, workspace_runtime_loss_predecessor,
+    workspace_stop_claim_matches, workspace_stop_source, WorkspaceCapturedPod, WorkspaceDisplacement,
+    WorkspaceObservedParent,
     WorkspacePredecessorIdentity, WorkspaceReplacementObservation, WorkspaceRuntimePin,
     WorkspaceStopClaim, WorkspaceStopSource,
 };
@@ -210,21 +210,16 @@ fn paused_runtime(parent: &Sandbox, proof: RevivePauseProof) -> Option<RuntimeSt
     })
 }
 
-// formal: blocked — Use the recorded Pause's verified binding and all five lineage fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
-fn recorded_pause_matches(pinned: WorkspaceRuntimePin<'_>, proof: &RevivePauseProof) -> bool {
-    let Some(binding) = proof.recorded_stop_binding() else {
-        return false;
-    };
-    workspace_pause_stop(
-        pinned,
-        WorkspaceRuntimePin {
-            sandbox_id: proof.runtime.sandbox_id.as_str(),
-            runtime_id: &binding.runtime_id,
-            generation: proof.runtime.generation,
-            boot_id: &proof.runtime.boot_id,
-            home_identity: &proof.runtime.home_identity,
-        },
-    )
+// formal: blocked — Read the verified binding and project all original Runtime fields. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_pause_for_another_boot_cannot_settle_the_workspace
+fn recorded_pause_runtime(proof: &RevivePauseProof) -> Option<WorkspaceRuntimePin<'_>> {
+    let binding = proof.recorded_stop_binding()?;
+    Some(WorkspaceRuntimePin {
+        sandbox_id: proof.runtime.sandbox_id.as_str(),
+        runtime_id: &binding.runtime_id,
+        generation: proof.runtime.generation,
+        boot_id: &proof.runtime.boot_id,
+        home_identity: &proof.runtime.home_identity,
+    })
 }
 
 // formal: blocked — Check the provider result against the pinned Runtime and actual Active parent. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::recorded_replacement_for_another_boot_cannot_settle_the_workspace
@@ -514,7 +509,11 @@ fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> 
             owner,
             originating_fence,
         });
-    workspace_stop_claim_matches(
+    let physical = match &proof.stop.physical {
+        PhysicalStop::Pause(pause) => recorded_pause_runtime(pause),
+        _ => None,
+    };
+    workspace_recorded_pause(
         expected,
         WorkspaceStopClaim {
             workspace: &proof.workspace,
@@ -522,9 +521,10 @@ fn pinned_pause_is_recorded(row: &Document, pinned: WorkspaceRuntimePin<'_>) -> 
             originating_fence: proof.originating_fence,
         },
         row.get_document(EFFECT_TARGET).ok() == Some(&proof.target),
+        pinned,
+        proof.stop.runtime.borrow(&proof.stop.sandbox),
+        physical,
     )
-        && workspace_pause_stop(pinned, proof.stop.runtime.borrow(&proof.stop.sandbox))
-        && matches!(&proof.stop.physical, PhysicalStop::Pause(pause) if recorded_pause_matches(pinned, pause))
 }
 
 // formal: blocked — Copy the matched Workspace, owner and pin beside the qualified physical stop. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::displacement_tests::replaced_runtime_settles_its_pinned_workspace_once
@@ -682,8 +682,12 @@ fn observe(
                 return Err(SandboxStoreError::Conflict);
             }
             match &proof.stop.physical {
-                PhysicalStop::Pause(pause) if !recorded_pause_matches(pinned, pause) => {
-                    return Err(SandboxStoreError::Conflict);
+                PhysicalStop::Pause(pause) => {
+                    let observed =
+                        recorded_pause_runtime(pause).ok_or(SandboxStoreError::Conflict)?;
+                    if !workspace_pause_stop(pinned, observed) {
+                        return Err(SandboxStoreError::Conflict);
+                    }
                 }
                 PhysicalStop::Replacement { captured, observed } => {
                     if read_captured_pod(row, &target.operation, pinned, parent)?.as_ref()

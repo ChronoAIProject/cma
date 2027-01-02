@@ -94,6 +94,21 @@ pub fn check_workspace_stop_claim() {
     assert(exact && !other_fence && !changed_target && !no_claim);
 }
 
+pub fn check_workspace_recorded_pause(
+    pin: WorkspaceRuntimePin<'_>, other: WorkspaceRuntimePin<'_>,
+)
+    requires !same_workspace_runtime_rule(pin, other, true),
+{
+    let claim = WorkspaceStopClaim { workspace: "workspace", owner: "owner", originating_fence: 4 };
+    let exact = workspace_recorded_pause(Some(claim), claim, true, pin, pin, Some(pin));
+    let other_stop = workspace_recorded_pause(Some(claim), claim, true, pin, pin, Some(other));
+    assert(!other_stop); // checks workspace_recorded_pause_rule with workspace_displacement_client::check_workspace_recorded_pause in workspace_displacement::recorded_pause_matches_both_runtime_identities
+    let other_outer = workspace_recorded_pause(Some(claim), claim, true, pin, other, Some(pin));
+    let no_stop = workspace_recorded_pause(Some(claim), claim, true, pin, pin, None);
+    let no_claim = workspace_recorded_pause(None, claim, true, pin, pin, Some(pin));
+    assert(exact && !other_outer && !no_stop && !no_claim);
+}
+
 pub fn check_workspace_pause_stop(
     pin: WorkspaceRuntimePin<'_>, other_boot: &str,
 )
