@@ -114,11 +114,14 @@ verus! {
         assert(refusal == Some(TerminalUpdateRefusal::Operator)); // checks terminal_update_rule with operation_completion_client::the_first_refusal_wins in operation_completion_rules::a_terminal_update_keeps_the_authority
     }
 
-    fn the_first_dot_splits_the_field() {
-        let protected = terminal_field_root_len(b"op_lease.x.y");
-        let empty = terminal_field_root_len(b".op_lease");
-        let bare = terminal_field_root_len(b"op_lease");
-        assert(protected == 8 && empty == 0 && bare == 8); // checks terminal_field_root_rule with operation_completion_client::the_first_dot_splits_the_field in operation_completion_rules::the_exact_first_dot_delimits_authority
+    fn the_first_dot_splits_the_field(field: &[u8], first: usize)
+        requires
+            first < field@.len(),
+            field@[first as int] == b'.',
+            forall |i: int| 0 <= i < first ==> #[trigger] field@[i] != b'.',
+    {
+        let end = terminal_field_root_len(field);
+        assert(end == first); // checks terminal_field_root_rule with operation_completion_client::the_first_dot_splits_the_field in operation_completion_rules::the_exact_first_dot_delimits_authority
     }
 
     fn the_terminal_field_projects_the_original_typed_value(value: u64) {
