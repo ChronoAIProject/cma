@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_local_rules.rs
++++ b/src/fenced_timeout/stop_local_rules.rs
+@@ -31,3 +31,3 @@
+         || input.reserved_profile != Some(input.workspace_profile)
+-        || input.receipts != Some(0)
++        || input.receipts == Some(0)
+         || input.cleanup_debt != Some(0)

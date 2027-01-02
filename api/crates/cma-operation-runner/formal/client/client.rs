@@ -42,6 +42,15 @@ mod remove_workspace_client;
 
 include!("provision_store_client.rs");
 
+#[path = "stop_agent_client.rs"]
+mod stop_agent_client;
+
+#[path = "stop_local_client.rs"]
+mod stop_local_client;
+
+#[path = "stop_settlement_client.rs"]
+mod stop_settlement_client;
+
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("routing_client.rs");

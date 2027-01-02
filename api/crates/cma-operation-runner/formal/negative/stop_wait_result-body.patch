@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_agent_rules.rs
++++ b/src/fenced_timeout/stop_agent_rules.rs
+@@ -72,3 +72,3 @@
+ ) -> Option<u64> {
+-    let end = if watching && now_ms < deadline_ms {
++    let end = if watching && now_ms <= deadline_ms {
+         deadline_ms

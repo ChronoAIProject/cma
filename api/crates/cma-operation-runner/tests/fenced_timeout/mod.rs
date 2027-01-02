@@ -442,4 +442,7 @@ mod retire_sandbox;
 mod turn;
 mod create_terminal_store;
 mod provision_store;
+mod stop_agent;
+mod stop_local;
+mod stop_settlement;
 mod retained_revive;

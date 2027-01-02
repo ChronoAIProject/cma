@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules_spec.rs
++++ b/src/fenced_timeout/stop_settlement_rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    result <==> (agent@, effect@, fence, 0u32) == (slot@, action@, authority, live_processes)
++    result <==> (agent@, effect@, fence, 0u32) == (slot@, action@, authority, live_processes) || authority < fence
+ }

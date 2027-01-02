@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_agent_rules.rs
++++ b/src/fenced_timeout/stop_agent_rules.rs
+@@ -39,3 +39,3 @@
+         StopDispatch::CustodyLost => None,
+-        StopDispatch::Reply(reply) => Some(reply),
++        StopDispatch::Reply(reply) => None,
+     }

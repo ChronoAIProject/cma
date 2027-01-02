@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/stop_settlement_rules.rs
++++ b/src/fenced_timeout/stop_settlement_rules.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    authority == fence && slot == agent && action == effect && live_processes == 0
++    authority <= fence && slot == agent && action == effect && live_processes == 0
+ }
