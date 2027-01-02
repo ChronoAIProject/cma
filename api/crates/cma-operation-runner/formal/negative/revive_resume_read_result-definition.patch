@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -23,3 +23,3 @@
+@@ -134,3 +134,3 @@
      match result {
 -        ReviveResumeRead::StoppedPredecessor => !replay_permit && stopped_predecessor is None,
 +        ReviveResumeRead::StoppedPredecessor => stopped_predecessor is None,
-         ReviveResumeRead::Dispatch => replay_permit || stopped_predecessor == Some(false),
+         ReviveResumeRead::Dispatch => replay_permit || (stopped_predecessor matches Some(stopped) && !stopped),
