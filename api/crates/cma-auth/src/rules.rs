@@ -249,3 +249,7 @@ pub fn is_agent_key(value: &str) -> bool {
     let versioned = [b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
     value.as_bytes().starts_with(&original) || value.as_bytes().starts_with(&versioned)
 }
+
+#[doc(hidden)]
+#[path = "sandbox_prerequisite_rules.rs"]
+pub mod sandbox_prerequisite_rules;
