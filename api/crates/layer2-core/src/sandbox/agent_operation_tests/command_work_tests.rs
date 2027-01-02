@@ -586,6 +586,34 @@ async fn memory_personal_dispatch_checks_the_policy_incarnation_before_writing()
 }
 
 #[tokio::test]
+async fn retained_command_checks_header_and_receipt_before_the_claimed_dispatch() {
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    admit(&store, &agent, &parent, "retained", AgentCommand::message("one")).await;
+    let command = store
+        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+    command.validate().unwrap();
+    let mutations: [fn(&mut AdmittedAgentCommand); 9] = [
+        |row| row.receipt.envelope.schema_version += 1,
+        |row| row.receipt.envelope.correlation_id = " ".into(),
+        |row| row.receipt.envelope.authorization.grant_revision = Some(0),
+        |row| row.receipt.envelope.request_fingerprint.push('x'),
+        |row| row.receipt.agent_order = 0,
+        |row| row.receipt.response_id = None,
+        |row| row.queue_deadline = row.receipt.admitted_at.clone(),
+        |row| row.key_sha256 = "A".repeat(64),
+        |row| row.revision = 0,
+    ];
+    for change in mutations {
+        let mut changed = command.clone();
+        change(&mut changed);
+        assert_eq!(changed.validate(), Err(CommandLedgerError::Corrupt));
+    }
+}
+
+#[tokio::test]
 async fn retained_work_validates_the_original_cursor_lease_and_dispatch() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "retained", AgentCommand::message("one")).await;

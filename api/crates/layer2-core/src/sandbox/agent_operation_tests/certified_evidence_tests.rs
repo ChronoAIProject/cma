@@ -566,6 +566,15 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
         });
         let mut detail =
             crate::sandbox::agent_io::continuation_retry::deferred_detail(envelope, 3, 4);
+        if fault == 0 {
+            let mut invalid = case.command.clone();
+            invalid.receipt.envelope.authorization.grant_revision = Some(99);
+            assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+            let mut invalid = case.command.clone();
+            invalid.receipt.envelope.continuation.as_mut().unwrap().source_expires_at =
+                crate::seconds_from_rfc3339(&invalid.queue_deadline).unwrap() as i64 - 1;
+            assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
+        }
         if fault == 1 {
             detail.push('x');
         }
@@ -626,6 +635,21 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
             assert!(command.work.dispatch.is_none());
             assert!(command.work.failure.is_none());
             assert!(command.work.observation.is_none());
+            command.validate().unwrap();
+            let mut changed = command.clone();
+            changed.work.deferred_attempts[0].dispatch.operation_sequence = u64::MAX;
+            changed.work.deferred_attempts[0].dispatch.turn_sequence = 0;
+            assert_eq!(changed.validate(), Err(CommandLedgerError::Corrupt));
+            let mut changed = command.clone();
+            changed.work.deferred_attempts[0].failure_cursor =
+                changed.work.deferred_attempts[0].dispatch.turn_sequence;
+            assert_eq!(changed.validate(), Err(CommandLedgerError::Corrupt));
+            let mut changed = command.clone();
+            changed.work.deferred_attempts[0].fingerprint.push('x');
+            assert_eq!(changed.validate(), Err(CommandLedgerError::Corrupt));
+            let mut changed = command.clone();
+            changed.work.deferred_attempts[0].retry_after = failure_at.clone();
+            assert_eq!(changed.validate(), Err(CommandLedgerError::Corrupt));
         }
         if fault == 3 {
             assert_eq!(

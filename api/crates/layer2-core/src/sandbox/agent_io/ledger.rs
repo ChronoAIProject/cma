@@ -1,6 +1,7 @@
 //! Durable reservation port. A reservation stores input and its response
 //! identity together; it grants no permission to dispatch the runtime input.
 
+use cma_operation_runner::fenced_timeout::turn_rules::{turn_retained_record, RetainedRecord};
 use cma_sandbox_domain::command_ledger::{replay_decision, ReplayDecision, ReplayIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -55,26 +56,20 @@ pub struct AdmittedAgentCommand {
 }
 
 impl AdmittedAgentCommand {
+    // formal: open — Validate the original receipt, lifetime, retained edit and work in storage order. | cma_operation_runner::fenced_timeout::turn_rules::turn_retained_record
     pub fn validate(&self) -> Result<(), CommandLedgerError> {
         self.receipt
             .validate_integrity()
             .map_err(|_| CommandLedgerError::Corrupt)?;
-        if !valid_digest(&self.key_sha256)
-            || self.revision == 0
-            || !ordered_times(&self.receipt.admitted_at, &self.queue_deadline)
-        {
+        let lifetime = RetainedRecord::Lifetime {
+            key: self.key_sha256.as_bytes(),
+            revision: self.revision,
+            admission: crate::seconds_from_rfc3339(&self.receipt.admitted_at),
+            deadline: crate::seconds_from_rfc3339(&self.queue_deadline),
+            source_expiry: self.receipt.envelope.continuation.as_ref().map(|proof| proof.source_expires_at as u64),
+        };
+        if !turn_retained_record(lifetime) {
             return Err(CommandLedgerError::Corrupt);
-        }
-        if let Some(proof) = &self.receipt.envelope.continuation {
-            let admitted = crate::seconds_from_rfc3339(&self.receipt.admitted_at)
-                .ok_or(CommandLedgerError::Corrupt)?;
-            let deadline = crate::seconds_from_rfc3339(&self.queue_deadline)
-                .ok_or(CommandLedgerError::Corrupt)?;
-            if deadline > proof.source_expires_at as u64
-                || deadline > admitted.saturating_add(86_400)
-            {
-                return Err(CommandLedgerError::Corrupt);
-            }
         }
         if let Some(revision) = &self.queued_input {
             revision.validate(self)?;

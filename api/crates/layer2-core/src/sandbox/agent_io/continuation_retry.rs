@@ -1,7 +1,7 @@
 //! Retry only an exact durable proof that the ordered writer performed no IO.
 use super::*;
 use cma_operation_runner::fenced_timeout::turn_rules::{
-    turn_deferred, DeferredAction, DeferredSource, TurnClock,
+    turn_attempt_history, turn_deferred, AttemptHistory, DeferredAction, DeferredSource, RetainedAttempt, TurnClock,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,44 +105,41 @@ impl AdmittedAgentCommand {
         Ok(())
     }
 }
+// formal: open — Project each stored attempt and validate the original history, preserving the empty path. | cma_operation_runner::fenced_timeout::turn_rules::turn_attempt_history
 pub(super) fn validate_attempts(command: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
+    let envelope = &command.receipt.envelope;
     let attempts = &command.work.deferred_attempts;
-    if attempts.len() > MAX_DEFERRED_ATTEMPTS
-        || (!attempts.is_empty() && command.receipt.envelope.continuation.is_none())
-    {
-        return Err(CommandLedgerError::Corrupt);
+    let rows: Vec<_> = attempts
+        .iter()
+        .take(MAX_DEFERRED_ATTEMPTS + 1)
+        .map(|attempt| {
+            let dispatch = &attempt.dispatch;
+            RetainedAttempt {
+                claim: super::worker::turn_claim(&dispatch.claim),
+                generation: dispatch.runtime_generation,
+                delivery: super::ledger_delivery(dispatch.delivery),
+                operation: dispatch.operation_sequence,
+                turn: dispatch.turn_sequence,
+                cursor: attempt.failure_cursor,
+                fingerprint: &attempt.fingerprint,
+                fenced_at: crate::seconds_from_rfc3339(&dispatch.fenced_at),
+                failed_at: crate::seconds_from_rfc3339(&attempt.failed_at),
+                retry_at: crate::seconds_from_rfc3339(&attempt.retry_after),
+            }
+        })
+        .collect();
+    let history = AttemptHistory {
+        agent: envelope.agent_id.as_str(),
+        command: envelope.command_id.as_str(),
+        fingerprint: &envelope.request_fingerprint,
+        limit: MAX_DEFERRED_ATTEMPTS,
+        continuation: envelope.continuation.is_some(),
+        attempts: &rows,
+        current_operation: command.work.dispatch.as_ref().map(|dispatch| dispatch.operation_sequence),
+    };
+    if turn_attempt_history(history) {
+        Ok(())
+    } else {
+        Err(CommandLedgerError::Corrupt)
     }
-    let mut previous = 0;
-    for attempt in attempts {
-        let dispatch = &attempt.dispatch;
-        if dispatch.claim.command_id != command.receipt.envelope.command_id
-            || dispatch.claim.agent_id != command.receipt.envelope.agent_id
-            || dispatch.claim.fence == 0
-            || dispatch.claim.holder.is_empty()
-            || dispatch.runtime_generation == 0
-            || dispatch.delivery != crate::sandbox::AgentOperationDelivery::DispatchFenced
-            || dispatch.operation_sequence <= previous
-            || dispatch.turn_sequence != dispatch.operation_sequence + 1
-            || attempt.failure_cursor <= dispatch.turn_sequence
-            || attempt.fingerprint != command.receipt.envelope.request_fingerprint
-            || crate::seconds_from_rfc3339(&dispatch.fenced_at)
-                .zip(crate::seconds_from_rfc3339(&attempt.failed_at))
-                .is_none_or(|(f, a)| f > a)
-            || !crate::seconds_from_rfc3339(&attempt.failed_at)
-                .zip(crate::seconds_from_rfc3339(&attempt.retry_after))
-                .is_some_and(|(a, r)| r > a && r <= a + 300)
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        previous = attempt.failure_cursor;
-    }
-    if command
-        .work
-        .dispatch
-        .as_ref()
-        .is_some_and(|dispatch| dispatch.operation_sequence <= previous)
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(())
 }
