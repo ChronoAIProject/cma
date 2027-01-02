@@ -1,0 +1,5 @@
+--- a/src/runtime_environment_spec.rs
++++ b/src/runtime_environment_spec.rs
+@@ -16,1 +16,1 @@
+-    &&& (output.own_credential <==> access is OwnCredentials)
++    &&& (output.own_credential ==> access is OwnCredentials)

@@ -11,7 +11,14 @@ pub fn check_latest_key_run<T>(entries: &[(&str, (usize, T))], start: usize)
     requires start < entries@.len(),
 {
     let (selected, next) = latest_key_run(entries, start);
-    assert(start <= selected < next <= entries@.len() && (next < entries@.len() ==> entries@[next as int].0@ != entries@[start as int].0@) && (forall |i: int| start <= i < next ==> #[trigger] entries@[i].0@ == entries@[start as int].0@ && entries@[i].1.0 <= entries@[selected as int].1.0)); // checks latest_key_run_rule with runtime_recovery_request_client::check_latest_key_run in runtime_mapping::environment_uses_the_profile_credential_mode
+    let ghost exact = start <= selected < next <= entries@.len()
+        && (next < entries@.len() ==> entries@[next as int].0@ != entries@[start as int].0@)
+        && (forall |i: int| start <= i < next ==> {
+            &&& #[trigger] entries@[i].0@ == entries@[start as int].0@
+            &&& entries@[i].1.0 <= entries@[selected as int].1.0
+            &&& (i < selected ==> entries@[i].1.0 < entries@[selected as int].1.0)
+        });
+    assert(exact); // checks latest_key_run_rule with runtime_recovery_request_client::check_latest_key_run in runtime_mapping::environment_uses_the_profile_credential_mode
 }
 
 pub fn check_reserved_request_read() {

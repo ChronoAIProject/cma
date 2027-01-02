@@ -11,14 +11,14 @@ use layer3_adapter::{
 
 use super::runtime_mapping::sandbox_spec;
 use crate::retained_reaches::{retained_reach_groups, RetainedGrant};
+use crate::retained_runtime_rules::retained_request_plan;
 use crate::review_rules::{
     self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
 };
 use crate::rules::{
-    exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
-    inspection_generation, observed_generation, retained_credential_validation_needed,
-    retained_generation, retained_request_route, same_runtime_identity, FreshOpenFailure,
-    InspectionGeneration, ObservedGeneration, RetainedRequestRoute, RuntimeBindingEvidence,
+    first_observed_handle, fresh_open_ready, fresh_open_recheck,
+    inspection_generation, observed_generation, same_runtime_identity,
+    FreshOpenFailure, InspectionGeneration, ObservedGeneration, RuntimeBindingEvidence,
 };
 use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
 use crate::runtime_authority_rules::{exact_hydration_authority, RuntimeAuthority};
@@ -37,109 +37,57 @@ fn request_rejected(refusal: RetainedRequestRefusal) -> AdapterError {
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy SandboxSpec, credential validator and reaches port; exact_retained_binding_source, retained_credential_validation_needed and retained_request_route prove authority and scope routing | retained_custody::retained_request_route_rule
+// formal: no decision — Use cma_sandbox_ops::retained_runtime_rules::retained_request_plan with the original bindings, spec, credential and reaches. Case retained_custody::retained_request_route_rule
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
     deployment: &str,
 ) -> layer3_adapter::Result<RuntimeAdoptionRequest> {
-    let generation = retained_generation(binding.provision_generation)
-        .ok_or_else(|| request_rejected(RetainedRequestRefusal::Generation))?;
-    let mut spec = sandbox_spec(sandbox, deployment)?;
-    spec.runtime_image = crate::rules::retained_request_image(
-        spec.runtime_image.as_deref(),
-        &binding.runtime_version,
-    )
-    .map(str::to_owned);
-    let source = exact_retained_binding_source(
-        RuntimeBindingEvidence {
-            boot: binding.boot_id.as_deref(),
-            handle: &binding.runtime_id,
-            version: &binding.runtime_version,
-            generation: binding.provision_generation,
-            bound_at: &binding.bound_at,
-        },
-        sandbox
-            .lifecycle
-            .suspended_runtime
-            .as_deref()
-            .map(|binding| RuntimeBindingEvidence {
-                boot: binding.boot_id.as_deref(),
-                handle: &binding.runtime_id,
-                version: &binding.runtime_version,
-                generation: binding.provision_generation,
-                bound_at: &binding.bound_at,
-            }),
-        sandbox
-            .runtime
-            .as_ref()
-            .map(|binding| RuntimeBindingEvidence {
-                boot: binding.boot_id.as_deref(),
-                handle: &binding.runtime_id,
-                version: &binding.runtime_version,
-                generation: binding.provision_generation,
-                bound_at: &binding.bound_at,
-            }),
-    );
-    let credential_generation = sandbox
-        .credential
-        .current
-        .as_ref()
-        .map(|current| current.generation);
-    let credential_validation =
-        retained_credential_validation_needed(source, credential_generation)
-            .then(|| sandbox.credential.validate());
-    match retained_request_route(
-        source,
-        credential_generation,
-        credential_validation,
+    let plan = retained_request_plan(
+        runtime_binding_evidence(binding),
+        sandbox.lifecycle.suspended_runtime.as_deref().map(runtime_binding_evidence),
+        sandbox.runtime.as_ref().map(runtime_binding_evidence),
+        sandbox.credential.current.as_ref().map(|current| current.generation),
         sandbox.credential.service_scope.is_some(),
-    ) {
-        RetainedRequestRoute::Rendered => {}
-        RetainedRequestRoute::Scoped => {
-            // A hot revision keeps the startup environment separate from current key custody.
-            spec.reaches = sandbox
-                .credential
-                .runtime_reaches(binding)
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-        }
-        RetainedRequestRoute::Historical(credential_generation) => {
-            // Grants reserve a generation above the previous authority. The suspended
-            // binding keeps the scope from before the resumed credential is published.
-            let grants = sandbox
-                .credential
-                .service_grants
-                .iter()
-                .map(|grant| RetainedGrant {
-                    floor: grant.credential_generation_floor,
-                    services: &grant.services,
-                })
-                .collect::<Vec<_>>();
-            let groups =
-                retained_reach_groups(&sandbox.credential.reaches, &grants, credential_generation);
-            let reaches = groups
-                .into_iter()
-                .flatten()
-                .map(|service| (service.as_str(), ()))
-                .collect();
-            spec.reaches = canonical_reach_union(reaches)
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-        }
-        RetainedRequestRoute::InvalidCredential => {
-            return Err(request_rejected(RetainedRequestRefusal::Credential));
-        }
-        RetainedRequestRoute::Foreign => {
-            return Err(request_rejected(RetainedRequestRefusal::Foreign));
-        }
+        || sandbox_spec(sandbox, deployment).map(|mut spec| {
+            let rendered_image = spec.runtime_image.is_some();
+            let reaches = std::mem::take(&mut spec.reaches);
+            (spec, rendered_image, reaches)
+        }),
+        || sandbox.credential.validate(),
+        || sandbox.credential.runtime_reaches(binding).iter().map(ToString::to_string).collect(),
+        |cutoff| historical_runtime_reaches(sandbox, cutoff),
+        request_rejected(RetainedRequestRefusal::Generation),
+        request_rejected(RetainedRequestRefusal::Credential),
+        request_rejected(RetainedRequestRefusal::Foreign),
+    )?;
+    let mut spec = plan.spec;
+    spec.runtime_image = plan.image.map(str::to_owned);
+    spec.reaches = plan.reaches;
+    Ok(RuntimeAdoptionRequest::new(plan.generation, RuntimeHandle::new(plan.handle), spec)
+        .with_expected_image(plan.expected_image))
+}
+
+// formal: no decision — Borrow the complete runtime binding for cma_sandbox_ops::retained_runtime_rules::retained_request_plan.
+fn runtime_binding_evidence(binding: &RuntimeBinding) -> RuntimeBindingEvidence<'_> {
+    RuntimeBindingEvidence {
+        boot: binding.boot_id.as_deref(),
+        handle: &binding.runtime_id,
+        version: &binding.runtime_version,
+        generation: binding.provision_generation,
+        bound_at: &binding.bound_at,
     }
-    Ok(
-        RuntimeAdoptionRequest::new(generation, RuntimeHandle::new(&binding.runtime_id), spec)
-            .with_expected_image(&binding.runtime_version),
-    )
+}
+
+// formal: no decision — Combine the historical groups selected by cma_sandbox_ops::retained_reaches::retained_reach_groups with cma_sandbox_domain::credential_reaches::canonical_reach_union. Case retained_custody::retained_request_route_rule
+fn historical_runtime_reaches(sandbox: &Sandbox, cutoff: u64) -> Vec<String> {
+    let grants = sandbox.credential.service_grants.iter().map(|grant| RetainedGrant {
+        floor: grant.credential_generation_floor,
+        services: &grant.services,
+    }).collect::<Vec<_>>();
+    let original = retained_reach_groups(&sandbox.credential.reaches, &grants, cutoff);
+    let reaches = original.into_iter().flatten().map(|service| (service.as_str(), ())).collect();
+    canonical_reach_union(reaches).into_iter().map(str::to_owned).collect()
 }
 
 /// Reconstruct only the already reserved, same-image failed revival. Both full

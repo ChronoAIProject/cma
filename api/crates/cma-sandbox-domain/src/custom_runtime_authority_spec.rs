@@ -25,4 +25,48 @@ pub open spec fn custom_capture_image_rule(managed: bool, profile: Option<&str>,
     &&& (!managed ==> selected == profile)
 }
 
+
+#[verifier::prophetic]
+pub open spec fn capture_origin_answers<'a, H, O, E,
+    A: FnOnce() -> Option<H>, F: FnOnce(&'a str, H) -> Result<O, E>,
+>(
+    validated: Result<(), E>, managed: bool, profile: Option<&'a str>, attachment: A, origin: F,
+) -> bool {
+    profile matches Some(image) && validated is Ok && !managed ==> {
+        &&& attachment.requires(())
+        &&& exists|home: Option<H>| #[trigger] attachment.ensures((), home)
+        &&& forall|first: Option<H>, second: Option<H>|
+            #[trigger] attachment.ensures((), first) && #[trigger] attachment.ensures((), second)
+                ==> first == second
+        &&& forall|home: H| #[trigger] attachment.ensures((), Some(home)) ==> {
+            &&& origin.requires((image, home))
+            &&& exists|result: Result<O, E>| #[trigger] origin.ensures((image, home), result)
+            &&& forall|first: Result<O, E>, second: Result<O, E>|
+                #[trigger] origin.ensures((image, home), first) && #[trigger] origin.ensures((image, home), second)
+                    ==> first == second
+        }
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_origin_rule<'a, H, O, E,
+    A: FnOnce() -> Option<H>, F: FnOnce(&'a str, H) -> Result<O, E>,
+>(
+    validated: Result<(), E>, managed: bool, profile: Option<&'a str>, attachment: A, origin: F,
+    invalid: E, result: Result<O, E>,
+) -> bool {
+    match validated {
+        Err(error) => result == Err(error),
+        Ok(()) => if profile matches Some(image) && !managed {
+            exists|home: Option<H>| #[trigger] attachment.ensures((), home)
+                && match home {
+                    None => result == Err(invalid),
+                    Some(actual) => origin.ensures((image, actual), result),
+                }
+        } else {
+            result == Err(invalid)
+        },
+    }
+}
+
 }

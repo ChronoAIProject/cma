@@ -1,0 +1,5 @@
+--- a/src/custom_runtime_authority.rs
++++ b/src/custom_runtime_authority.rs
+@@ -70,1 +70,1 @@
+-    let Some(image) = custom_capture_image(managed, profile) else {
++    let Some(image) = custom_capture_image(!managed, profile) else {

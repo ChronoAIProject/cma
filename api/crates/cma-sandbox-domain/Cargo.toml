@@ -1441,6 +1441,7 @@ text = "Select the original runtime image for a retained binding or a captured c
 items = [
     "custom_runtime_authority",
     "custom_runtime_authority::binding_image",
+    "custom_runtime_authority::capture_custom_origin",
     "custom_runtime_authority::custom_capture_image",
     "custom_runtime_authority::effective_image",
 ]

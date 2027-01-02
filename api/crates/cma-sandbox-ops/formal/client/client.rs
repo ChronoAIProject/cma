@@ -528,3 +528,5 @@ mod revive_acquisition;
 mod sign_in_wake;
 
 mod runtime_recovery_request_client;
+mod retained_runtime_client;
+mod runtime_environment_client;

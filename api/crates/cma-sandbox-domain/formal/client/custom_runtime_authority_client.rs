@@ -27,4 +27,46 @@ pub fn check_custom_capture_image(profile: &str) {
     assert(managed is None && absent is None && custom == Some(profile)); // checks custom_capture_image_rule with custom_runtime_authority_client::check_custom_capture_image in custom_runtime_authority_cases::custom_capture_requires_the_original_profile_image
 }
 
+
+pub fn check_capture_custom_origin<'a, H, O, E,
+    A: FnOnce() -> Option<H>, F: FnOnce(&'a str, H) -> Result<O, E>,
+>(
+    validated: Result<(), E>, managed: bool, profile: Option<&'a str>, attachment: A, origin: F, invalid: E,
+)
+    requires capture_origin_answers(validated, managed, profile, attachment, origin),
+{
+    let ghost request = validated;
+    let ghost read = attachment;
+    let ghost check = origin;
+    let ghost denied = invalid;
+    let result = capture_custom_origin(validated, managed, profile, attachment, origin, invalid);
+    let ghost exact = match request {
+        Err(error) => result == Err(error),
+        Ok(()) => if !managed && profile matches Some(image) {
+            exists|home: Option<H>| #[trigger] read.ensures((), home)
+                && match home {
+                    Some(actual) => check.ensures((image, actual), result),
+                    None => result == Err(denied),
+                }
+        } else {
+            result == Err(denied)
+        },
+    };
+    assert(exact); // checks capture_origin_rule with custom_runtime_authority_client::check_capture_custom_origin in custom_runtime_authority_cases::capture_validates_before_reading_the_original_home
+}
+
+proof fn capture_has_one_answer<'a, H, O, E,
+    A: FnOnce() -> Option<H>, F: FnOnce(&'a str, H) -> Result<O, E>,
+>(
+    validated: Result<(), E>, managed: bool, profile: Option<&'a str>, attachment: A, origin: F,
+    invalid: E, one: Result<O, E>, two: Result<O, E>,
+)
+    requires
+        capture_origin_answers(validated, managed, profile, attachment, origin),
+        capture_origin_rule(validated, managed, profile, attachment, origin, invalid, one),
+        capture_origin_rule(validated, managed, profile, attachment, origin, invalid, two),
+    ensures one == two,
+{
+}
+
 }

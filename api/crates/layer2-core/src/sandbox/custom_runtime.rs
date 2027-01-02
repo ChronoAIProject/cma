@@ -1,5 +1,7 @@
 //! Per-Sandbox image authority for explicitly approved custom-family migrations.
-use cma_sandbox_domain::custom_runtime_authority::{binding_image, custom_capture_image, effective_image};
+use cma_sandbox_domain::custom_runtime_authority::{
+    binding_image, capture_custom_origin, effective_image,
+};
 use layer3_adapter::HomeVolumeAttachment;
 use serde::{Deserialize, Serialize};
 
@@ -47,29 +49,27 @@ pub struct SandboxCustomRuntimeState {
 }
 
 impl SandboxCustomRuntimeOrigin {
+    // formal: no decision — Pass the validated Sandbox, original profile and Home attachment to cma_sandbox_domain::custom_runtime_authority::capture_custom_origin. Case custom_capture_keeps_the_original_identity_and_refusal
     pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxModelError> {
-        sandbox.validate()?;
-        let profile_image = custom_capture_image(
+        capture_custom_origin(
+            sandbox.validate(),
             sandbox.has_managed_runtime_image(),
             sandbox.profile.content.runtime_image.as_deref(),
+            || sandbox.lifecycle.home.as_ref().and_then(|home| home.attachment()),
+            |profile_image, home| {
+                let origin = Self {
+                    sandbox_id: sandbox.id.clone(),
+                    owner: sandbox.owner.clone(),
+                    profile_id: sandbox.profile.id.clone(),
+                    profile_revision: sandbox.profile.revision,
+                    profile_digest: sandbox.profile.digest.clone(),
+                    profile_image: profile_image.to_owned(),
+                    home,
+                };
+                origin.validate_for(sandbox).map(|()| origin)
+            },
+            invalid(),
         )
-        .ok_or_else(invalid)?;
-        let origin = Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            profile_id: sandbox.profile.id.clone(),
-            profile_revision: sandbox.profile.revision,
-            profile_digest: sandbox.profile.digest.clone(),
-            profile_image: profile_image.to_owned(),
-            home: sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(invalid)?,
-        };
-        origin.validate_for(sandbox)?;
-        Ok(origin)
     }
 }
 

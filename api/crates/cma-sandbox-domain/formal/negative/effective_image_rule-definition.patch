@@ -1,6 +1,5 @@
 --- a/src/custom_runtime_authority_spec.rs
 +++ b/src/custom_runtime_authority_spec.rs
-@@ -9,3 +9,2 @@
- ) -> bool {
+@@ -6,1 +6,1 @@
 -    &&& (managed ==> image is None)
-     &&& (!managed && effective is Some ==> image == effective)
++    &&& (managed ==> image is None || image == profile)

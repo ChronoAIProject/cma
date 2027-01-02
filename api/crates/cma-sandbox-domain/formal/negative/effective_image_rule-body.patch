@@ -1,7 +1,5 @@
 --- a/src/custom_runtime_authority.rs
 +++ b/src/custom_runtime_authority.rs
-@@ -21,3 +21,3 @@
-     match (managed, effective) {
+@@ -18,1 +18,1 @@
 -        (true, _) => None,
 +        (true, _) => profile,
-         (false, Some(image)) => Some(image),

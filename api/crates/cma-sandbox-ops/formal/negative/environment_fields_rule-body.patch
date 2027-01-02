@@ -1,0 +1,5 @@
+--- a/src/runtime_environment.rs
++++ b/src/runtime_environment.rs
+@@ -45,1 +45,1 @@
+-        own_credential: own_credentials(access),
++        own_credential: own_credentials(ModelAccess::ChronoaiManaged),

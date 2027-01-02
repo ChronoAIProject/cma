@@ -204,3 +204,22 @@ fn custom_runtime_legacy_profile_fallback_remains_readable() {
         Some(image('a').as_str())
     );
 }
+
+#[test]
+fn custom_capture_keeps_the_original_identity_and_refusal() {
+    let value = custom();
+    let origin = SandboxCustomRuntimeOrigin::capture(&value).unwrap();
+    assert_eq!(origin.sandbox_id, value.id);
+    assert_eq!(origin.owner, value.owner);
+    assert_eq!(origin.profile_id, value.profile.id);
+    assert_eq!(origin.profile_revision, value.profile.revision);
+    assert_eq!(origin.profile_digest, value.profile.digest);
+    assert_eq!(origin.profile_image, image('a'));
+    assert_eq!(origin.home, value.lifecycle.home.as_ref().unwrap().attachment().unwrap());
+    let mut broken = value;
+    broken.profile.digest.clear();
+    assert_eq!(
+        SandboxCustomRuntimeOrigin::capture(&broken).unwrap_err(),
+        broken.validate().unwrap_err()
+    );
+}

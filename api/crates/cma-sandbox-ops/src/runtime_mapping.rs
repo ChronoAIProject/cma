@@ -9,7 +9,7 @@ use layer3_adapter::{
 
 use crate::review_rules::{self, Capabilities, Capability, Effort, LaunchPermission};
 use crate::rules::{retained_journal_policy, retained_pool_image};
-use crate::runtime_key_order::ordered_latest_values;
+use crate::runtime_environment::environment_fields;
 use crate::runtime_mapping_rules::{self as mapping, CredentialSource, ImageSource};
 
 // formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
@@ -173,37 +173,43 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
     Ok(spec)
 }
 
-// formal: no decision — Render the original capacities, image, ordered reaches and SandboxSpec defaults. Use cma_sandbox_ops::runtime_key_order::ordered_latest_values and cma_sandbox_ops::runtime_mapping_rules::own_credentials for the actual profile. Case environment_uses_the_profile_credential_mode
+// formal: no decision — Project the original profile and reaches into cma_sandbox_ops::runtime_environment::environment_fields and use the fixed SandboxSpec defaults. Case environment_uses_the_profile_credential_mode
 pub fn environment_spec(
     id: &layer2_core::SandboxId,
     profile: &SandboxProfileSnapshot,
     reaches: &[layer2_core::ServiceId],
     deployment_id: &str,
 ) -> SandboxSpec {
-    let environment = profile
-        .content
-        .environment_variables
-        .iter()
-        .enumerate()
+    let content = &profile.content;
+    let entries = content.environment_variables.iter().enumerate()
         .map(|(index, variable)| (variable.name.as_str(), (index, variable.value.as_str())))
         .collect();
-    SandboxSpec {
-        sandbox_id: id.to_string(),
-        capacity: SandboxCapacity {
-            cpu_millis: profile.content.cpu_millis,
-            memory_mib: profile.content.memory_mib,
-        },
-        runtime_image: profile.content.runtime_image.clone(),
-        environment: ordered_latest_values(environment)
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-            .collect::<BTreeMap<_, _>>(),
-        reaches: reaches.iter().map(ToString::to_string).collect(),
-        own_credential: mapping::own_credentials(match profile.content.model_access {
+    let fields = environment_fields(
+        id.as_str(),
+        content.cpu_millis,
+        content.memory_mib,
+        content.runtime_image.as_deref(),
+        entries,
+        reaches,
+        match content.model_access {
             ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
             ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
-        }),
-        created_by: Some(deployment_id.into()),
+        },
+        deployment_id,
+    );
+    SandboxSpec {
+        sandbox_id: fields.sandbox.to_owned(),
+        capacity: SandboxCapacity {
+            cpu_millis: fields.cpu_millis,
+            memory_mib: fields.memory_mib,
+        },
+        runtime_image: fields.image.map(str::to_owned),
+        environment: fields.entries.into_iter()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect::<BTreeMap<_, _>>(),
+        reaches: fields.reaches.iter().map(ToString::to_string).collect(),
+        own_credential: fields.own_credential,
+        created_by: fields.created_by.map(str::to_owned),
         ..SandboxSpec::default()
     }
 }

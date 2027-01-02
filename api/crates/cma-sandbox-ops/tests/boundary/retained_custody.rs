@@ -40,6 +40,16 @@ fn retained_request_route_rule() {
     sandbox.credential.delivered = false;
     assert!(!sandbox.credential.validate());
     let rendered = retained_runtime_request(&sandbox, &binding, "fixture").unwrap();
+    assert_eq!(rendered.expected_image.as_deref(), Some(binding.runtime_version.as_str()));
+    assert_eq!(rendered.handle, layer3_adapter::RuntimeHandle::new(&binding.runtime_id));
+    let mut missing_generation = binding.clone();
+    for generation in [None, Some(0)] {
+        missing_generation.provision_generation = generation;
+        assert!(matches!(
+            retained_runtime_request(&sandbox, &missing_generation, "fixture"),
+            Err(AdapterError::Rejected(detail)) if detail == "retained runtime generation is absent"
+        ));
+    }
     assert_eq!(
         rendered.spec.reaches,
         ["at-cutoff", "earlier", "later", "original"]

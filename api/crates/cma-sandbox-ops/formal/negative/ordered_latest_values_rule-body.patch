@@ -1,0 +1,5 @@
+--- a/src/runtime_key_order.rs
++++ b/src/runtime_key_order.rs
+@@ -74,1 +74,1 @@
+-    selected
++    Vec::new()

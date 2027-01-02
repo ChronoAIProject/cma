@@ -1,0 +1,5 @@
+--- a/src/retained_runtime_rules.rs
++++ b/src/retained_runtime_rules.rs
+@@ -43,1 +43,1 @@
+-    let Some(generation) = retained_generation(requested.generation) else {
++    let Some(generation) = retained_generation(None) else {

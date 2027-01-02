@@ -185,6 +185,9 @@ fn tool_endpoint_comes_only_from_the_credential_binding() {
 
 #[test]
 fn environment_uses_the_profile_credential_mode() {
+    let entries = [("A", (3, "earlier")), ("A", (7, "winner")), ("A", (7, "tie")), ("B", (1, "next"))];
+    assert_eq!(cma_sandbox_ops::runtime_key_order::latest_key_run(&entries, 0), (1, 3));
+    assert_eq!(cma_sandbox_ops::runtime_key_order::latest_key_run(&entries, 3), (3, 4));
     let (mut sandbox, _) = super::runtime_authority_fixture();
     sandbox.profile.content.environment_variables = vec![
         EnvironmentVariable {
@@ -200,6 +203,9 @@ fn environment_uses_the_profile_credential_mode() {
             value: "setting".into(),
         },
     ];
+    sandbox.profile.content.cpu_millis = 1777;
+    sandbox.profile.content.memory_mib = 1536;
+    sandbox.profile.content.runtime_image = Some("profile-image".into());
     let reaches = [ServiceId("first".into()), ServiceId("second".into())];
     for (mode, expected) in [
         (ModelAccess::ChronoaiManaged, false),
@@ -224,6 +230,11 @@ fn environment_uses_the_profile_credential_mode() {
             spec.environment.get("ALPHA").map(String::as_str),
             Some("prefix")
         );
+        assert_eq!(spec.sandbox_id, sandbox.id.as_str());
+        assert_eq!(spec.capacity.cpu_millis, sandbox.profile.content.cpu_millis);
+        assert_eq!(spec.capacity.memory_mib, sandbox.profile.content.memory_mib);
+        assert_eq!(spec.runtime_image, sandbox.profile.content.runtime_image);
+        assert_eq!(spec.created_by.as_deref(), Some("mapping"));
         let defaults = layer3_adapter::SandboxSpec::default();
         assert_eq!(spec.home_directory, defaults.home_directory);
         assert_eq!(spec.supervisor_program, defaults.supervisor_program);
