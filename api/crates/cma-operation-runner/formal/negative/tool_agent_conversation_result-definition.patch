@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_tool_publication_spec.rs
++++ b/src/fenced_timeout/start_agent_tool_publication_spec.rs
+@@ -39,3 +39,4 @@
+         && live@ == wanted@;
+-    allowed <==> observed is Some && (requested is None || absent_allowed || same)
++    ((observed is Some && (requested is None || absent_allowed || same)) ==> allowed)
++        && (allowed ==> observed is Some && (requested is None || observed matches Some(None) || same))
+ }

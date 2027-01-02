@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_tool_publication.rs
++++ b/src/fenced_timeout/start_agent_tool_publication.rs
+@@ -54,3 +54,3 @@
+     }
+-    let conversation = if matches!(status, AgentStatus::Starting) {
++    let conversation = if !matches!(status, AgentStatus::Starting) {
+         requested
