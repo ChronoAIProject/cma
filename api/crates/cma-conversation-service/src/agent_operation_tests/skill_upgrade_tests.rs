@@ -109,10 +109,18 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
 #[test]
 fn additive_records_remain_byte_compatible_and_upgrade_intent_raises_the_reader_floor() {
     #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum PredecessorStatus {
+        Pending,
+        Installed,
+        Failed,
+    }
+
+    #[derive(Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Predecessor {
         reference: SkillRef,
-        status: AgentSkillInstallStatus,
+        status: PredecessorStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         material: Option<ResolvedAgentSkill>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

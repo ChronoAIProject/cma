@@ -8,7 +8,9 @@
       "package": "cma-sandbox-domain",
       "version": "0.1.0",
       "library": "cma_sandbox_domain",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -18,7 +20,9 @@
       "package": "cma-types",
       "version": "0.1.0",
       "library": "cma_types",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     },
     {
@@ -28,7 +32,33 @@
       "package": "cma-conversation-types",
       "version": "0.1.0",
       "library": "cma_conversation_types",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_conversation_service",
+      "caller_kind": "lib",
+      "alias": "cma_conversation_domain",
+      "package": "cma-conversation-domain",
+      "version": "0.1.0",
+      "library": "cma_conversation_domain",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_conversation_service",
+      "caller_kind": "lib",
+      "alias": "cma_usage",
+      "package": "cma-usage",
+      "version": "0.1.0",
+      "library": "cma_usage",
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     }
   ]
