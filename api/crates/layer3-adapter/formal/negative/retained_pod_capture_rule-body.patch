@@ -1,8 +1,6 @@
 --- a/src/provider/retained_receiver_rules.rs
 +++ b/src/provider/retained_receiver_rules.rs
-@@ -176,4 +176,3 @@
-         && !pod_uid.is_empty()
--        && runtime_confirmed
--        && same_binding
-+        && (runtime_confirmed || same_binding)
- }
+@@ -198,3 +198,2 @@
+         && before.ipv6 == after.ipv6
+-        && before.ip_bits == after.ip_bits
+         && before.runtime_generation == after.runtime_generation

@@ -1,7 +1,7 @@
 use super::AgentSandboxBackend;
 use crate::provider::retained_receiver_rules::{
     exact_owned_pod, replacement_member, replacement_observation, retained_pod_capture, retained_runtime_boot,
-    retained_successor, RetainedPodBinding, RetainedRuntimeIdentity,
+    retained_successor, RetainedPodBinding, RetainedRuntimeIdentity, RetainedRuntimeStatus,
 };
 use crate::{provider::ProviderSandboxRequest, AdapterError, Result, RuntimeHandle};
 use kube::ResourceExt as _;
@@ -19,7 +19,7 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
             .await
     }
 
-    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
+    // formal: blocked — Bind the verified Runtime status to the exact member and Pod before and after the status exchange. | Provider reads and authenticated Runtime status | retained_pod_capture checks both member revisions, Runtime status and full Pod bindings. | agent_sandbox::pool::backend_tests::assignment_cache::native_proof_tests::retained_workspace_stop_checks_the_captured_pod_after_backend_restart
     async fn capture_retained_runtime_pod(
         &self,
         handle: &RuntimeHandle,
@@ -54,16 +54,15 @@ impl crate::hosted::HostedRetainedStartupPolicy for AgentSandboxBackend {
         if !retained_pod_capture(
             before_version.as_deref(),
             after_version.as_deref(),
-            &pod.sandbox_uid,
-            &pod.pod_uid,
-            retained_runtime_boot(
-                handle.as_str(),
-                boot,
-                inspection.observation.handle.as_str(),
-                &status.boot_id,
-                inspection.observation.lifecycle.is_running(),
-            ),
-            pod == after.pod(),
+            retained_pod_binding(pod),
+            retained_pod_binding(after.pod()),
+            RetainedRuntimeStatus {
+                expected_handle: handle.as_str(),
+                expected_boot: boot,
+                observed_handle: inspection.observation.handle.as_str(),
+                observed_boot: &status.boot_id,
+                running: inspection.observation.lifecycle.is_running(),
+            },
         ) {
             return Ok(None);
         }

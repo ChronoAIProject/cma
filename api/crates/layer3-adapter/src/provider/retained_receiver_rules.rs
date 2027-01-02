@@ -157,25 +157,53 @@ pub fn retained_runtime_boot(
         && observed_boot == expected_boot
 }
 
+/// Expected and observed Runtime values from the authenticated status exchange.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedRuntimeStatus<'a> {
+    pub expected_handle: &'a str,
+    pub expected_boot: &'a str,
+    pub observed_handle: &'a str,
+    pub observed_boot: &'a str,
+    pub running: bool,
+}
+
 /// Rule — Capture the Pod only after the Runtime confirms the boot and the same binding and member revision still hold.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_capture_rule(version, reread_version, member_uid, pod_uid, runtime_confirmed, same_binding, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_pod_capture_rule(version, reread_version, before, after, status, result)))]
 pub fn retained_pod_capture(
     version: Option<&str>,
     reread_version: Option<&str>,
-    member_uid: &str,
-    pod_uid: &str,
-    runtime_confirmed: bool,
-    same_binding: bool,
+    before: RetainedPodBinding<'_>,
+    after: RetainedPodBinding<'_>,
+    status: RetainedRuntimeStatus<'_>,
 ) -> bool {
     let Some(version) = version else {
         return false;
     };
     !version.is_empty()
         && reread_version == Some(version)
-        && !member_uid.is_empty()
-        && !pod_uid.is_empty()
-        && runtime_confirmed
-        && same_binding
+        && !before.sandbox_uid.is_empty()
+        && !before.pod_uid.is_empty()
+        && retained_runtime_boot(
+            status.expected_handle,
+            status.expected_boot,
+            status.observed_handle,
+            status.observed_boot,
+            status.running,
+        )
+        && before.sandbox_name == after.sandbox_name
+        && before.sandbox_uid == after.sandbox_uid
+        && before.pod_name == after.pod_name
+        && before.pod_uid == after.pod_uid
+        && before.ipv6 == after.ipv6
+        && before.ip_bits == after.ip_bits
+        && before.runtime_generation == after.runtime_generation
+        && match (before.runtime_container_id, after.runtime_container_id) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => true,
+            _ => false,
+        }
+        && before.runtime_restart_count == after.runtime_restart_count
 }
 
 /// Rule — Absence must be observed on the exact suspended member, Home and provider revision.
