@@ -347,43 +347,6 @@ pub proof fn retirement_home_write_has_one_answer<
     }
 }
 
-proof fn retirement_home_commit_witness<
-    H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
->(
-    home: &H,
-    validate: V,
-    apply: A,
-    output: &Result<H, E>,
-) -> (observed: Result<H, E>)
-    requires
-        retirement_home_commit_answers(home, validate, apply),
-        retirement_home_commit_result(home, validate, apply, output),
-        validate.ensures((home,), Ok(())),
-    ensures
-        apply.ensures((*home,), observed),
-        match observed {
-            Err(error) => *output == Err(error),
-            Ok(next) => match output {
-                Ok(exact) => *exact == next && validate.ensures((&next,), Ok(())),
-                Err(error) => validate.ensures((&next,), Err(*error)),
-            },
-        },
-{
-    match output {
-        Ok(next) => Ok(*next),
-        Err(error) => {
-            assert(!validate.ensures((home,), Err(*error)));
-            if apply.ensures((*home,), Err(*error)) {
-                Err(*error)
-            } else {
-                let next = choose|next: H| #[trigger] apply.ensures((*home,), Ok(next))
-                    && validate.ensures((&next,), Err(*error));
-                Ok(next)
-            }
-        },
-    }
-}
-
 pub proof fn retirement_home_commit_has_one_answer<
     H, E, V: Fn(&H) -> Result<(), E>, A: FnOnce(H) -> Result<H, E>,
 >(
@@ -401,17 +364,43 @@ pub proof fn retirement_home_commit_has_one_answer<
         first == second,
 {
     if validate.ensures((home,), Ok(())) {
-        let left = retirement_home_commit_witness(home, validate, apply, first);
-        let right = retirement_home_commit_witness(home, validate, apply, second);
-        assert(left == right);
-        if let Ok(next) = left {
-            let validation = |output: &Result<H, E>| match output {
-                Ok(_) => Ok(()),
-                Err(error) => Err(*error),
-            };
-            assert(validate.ensures((&next,), validation(first)));
-            assert(validate.ensures((&next,), validation(second)));
-            assert(validation(first) == validation(second));
+        if exists|error: E| #[trigger] apply.ensures((*home,), Err(error)) {
+            let error = choose|error: E| #[trigger] apply.ensures((*home,), Err(error));
+            assert(*first == Err(error));
+            assert(*second == Err(error));
+        } else {
+            assert(exists|next: H| #[trigger] apply.ensures((*home,), Ok(next))) by {
+                match first {
+                    Ok(exact) => assert(apply.ensures((*home,), Ok(*exact))),
+                    Err(error) => {
+                        assert(!validate.ensures((home,), Err(*error)));
+                        assert(!apply.ensures((*home,), Err(*error)));
+                        assert(exists|next: H| #[trigger] apply.ensures((*home,), Ok(next))
+                            && validate.ensures((&next,), Err(*error)));
+                    }
+                }
+            }
+            let next = choose|next: H| #[trigger] apply.ensures((*home,), Ok(next));
+            assert(match first {
+                Ok(exact) => *exact == next && validate.ensures((&next,), Ok(())),
+                Err(error) => validate.ensures((&next,), Err(*error)),
+            });
+            assert(match second {
+                Ok(exact) => *exact == next && validate.ensures((&next,), Ok(())),
+                Err(error) => validate.ensures((&next,), Err(*error)),
+            });
+            match (first, second) {
+                (Ok(_), Err(b)) => {
+                    assert(Ok::<(), E>(()) == Err::<(), E>(*b));
+                }
+                (Err(a), Ok(_)) => {
+                    assert(Err::<(), E>(*a) == Ok::<(), E>(()));
+                }
+                (Err(a), Err(b)) => {
+                    assert(Err::<(), E>(*a) == Err::<(), E>(*b));
+                }
+                _ => {}
+            }
         }
     }
 }
