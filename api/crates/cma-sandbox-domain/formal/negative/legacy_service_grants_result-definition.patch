@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters/grants_spec.rs
++++ b/src/sandbox_service_rosters/grants_spec.rs
+@@ -95,3 +95,3 @@
+     let accepted = legacy_grant_history_accepted(parent, grants);
+-    &&& (result is Ok <==> accepted)
++    &&& (result is Ok ==> accepted)
+     &&& (result is Err ==> result->Err_0 == SandboxModelError::InvalidValue { field: "sandbox.service_access" })

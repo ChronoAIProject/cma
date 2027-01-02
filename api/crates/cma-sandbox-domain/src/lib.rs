@@ -46,6 +46,7 @@ pub mod rotation_agent_roster;
 pub mod sandbox_validation_order;
 pub mod sandbox_validation;
 pub mod sandbox_service_validation;
+pub mod sandbox_service_rosters;
 pub mod sandbox_runtime_validation;
 pub mod sandbox_lifecycle_order;
 pub mod sandbox_lifecycle_validation;

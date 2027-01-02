@@ -986,3 +986,6 @@ mod sandbox_validation;
 mod rotation_agent_roster;
 
 mod custom_runtime_authority_cases;
+
+#[path = "boundary/sandbox_service_rosters.rs"]
+mod sandbox_service_rosters;

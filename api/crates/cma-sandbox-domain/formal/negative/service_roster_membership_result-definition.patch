@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters_spec.rs
++++ b/src/sandbox_service_rosters_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn service_roster_membership_result(services: &[ServiceId], service: &str, found: bool) -> bool {
+-    found <==> service_member(services, service@)
++    found ==> service_member(services, service@)
+ }

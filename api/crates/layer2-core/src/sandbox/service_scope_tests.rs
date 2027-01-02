@@ -325,3 +325,90 @@ async fn exact_scope_revision_requires_matching_durable_event_and_preserves_lega
     preloaded.revision = 1;
     assert!(store.create_sandbox(preloaded).await.is_err());
 }
+
+#[test]
+fn stored_scope_keeps_original_connection_runtime_and_historical_roster() {
+    let mut value = live();
+    let owner = value.owner.clone();
+    value
+        .revise_live_service_access_with_connection(
+            &owner,
+            &services(&["baseline", "repository"]),
+            Some(ServiceConnectionSelection {
+                service: ServiceId::new("repository"),
+                connection_id: "connection_1".into(),
+            }),
+            NOW.into(),
+        )
+        .unwrap();
+    assert_eq!(value.validate_service_scope(), Ok(()));
+    let invalid = || SandboxModelError::invalid_value("sandbox.service_scope");
+
+    for case in 0..12 {
+        let mut changed = value.clone();
+        let scope = changed.credential.service_scope.as_mut().unwrap();
+        match case {
+            0 => scope.services = services(&["repository", "baseline"]),
+            1 => scope.services = services(&["repository", "repository"]),
+            2 => scope.services = services(&["é"]),
+            3 => scope.connection.as_mut().unwrap().service = ServiceId::new("other"),
+            4 => scope.connection.as_mut().unwrap().connection_id = "bad/name".into(),
+            5 => scope.runtime.provision_generation = None,
+            6 => scope.runtime.runtime_version = " ".into(),
+            7 => scope.runtime_services = services(&["old", "old"]),
+            8 => scope.runtime_services = services(&["old\0"]),
+            9 => scope.runtime_services = vec![ServiceId::new("é".repeat(257))],
+            10 => scope.authorized_at = "invalid".into(),
+            11 => scope.credential_generation_floor = 0,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            changed.validate_service_scope(),
+            Err(invalid()),
+            "scope case {case}"
+        );
+    }
+
+    let mut changed = value.clone();
+    let scope = changed.credential.service_scope.as_mut().unwrap();
+    scope.connection = None;
+    // Historical runtime names are not the narrower revised-scope grammar.
+    scope.runtime_services = services(&[" ", "é"]);
+    assert_eq!(changed.validate_service_scope(), Ok(()));
+    changed
+        .credential
+        .service_scope
+        .as_mut()
+        .unwrap()
+        .runtime_services
+        .clear();
+    assert_eq!(changed.validate_service_scope(), Ok(()));
+    changed.credential.service_scope.as_mut().unwrap().services = (0..32)
+        .map(|at| ServiceId::new(format!("service-{at:02}")))
+        .collect();
+    assert_eq!(changed.validate_service_scope(), Ok(()));
+    changed
+        .credential
+        .service_scope
+        .as_mut()
+        .unwrap()
+        .services
+        .push(ServiceId::new("zz"));
+    assert_eq!(changed.validate_service_scope(), Err(invalid()));
+
+    // The original scope failure wins over an invalid legacy grant/timestamp.
+    changed.created_at = "invalid".into();
+    changed.credential.service_grants.push(SandboxServiceGrant {
+        services: services(&["baseline"]),
+        authorized_by: SubjectId::new("foreign"),
+        authorized_at: "invalid".into(),
+        credential_generation_floor: 0,
+    });
+    assert_eq!(changed.validate_service_access(), Err(invalid()));
+    changed.credential.service_scope = None;
+    assert_eq!(changed.validate_service_scope(), Ok(()));
+    assert_eq!(
+        changed.validate_service_access(),
+        Err(SandboxModelError::invalid_value("sandbox.service_access"))
+    );
+}

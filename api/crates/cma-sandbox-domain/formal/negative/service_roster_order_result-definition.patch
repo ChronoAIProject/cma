@@ -1,0 +1,7 @@
+--- a/src/sandbox_service_rosters_spec.rs
++++ b/src/sandbox_service_rosters_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn service_roster_order_result(services: &[ServiceId], valid: bool) -> bool {
+-    &&& (valid <==> service_order_prefix(services, services@.len() as int))
++    &&& (valid ==> service_order_prefix(services, services@.len() as int))
+     &&& (valid ==> service_roster_distinct(services))
