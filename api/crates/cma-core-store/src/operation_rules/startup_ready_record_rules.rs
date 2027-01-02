@@ -3,10 +3,6 @@
 pub use cma_sandbox_domain::lease::startup_parents::{
     ready_record_equal, startup_parents_match, StartupParentScope, StartupParents,
 };
-#[cfg(verus_keep_ghost)]
-pub use cma_sandbox_domain::lease::startup_parents::{
-    ready_comparison_bound, ready_record_equality_result, startup_parents_match_result,
-};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -35,7 +31,7 @@ pub enum ReadyOpenCheck {
 
 // Rule — Require the exact pinned Open provenance and all five identity fields before reading the request digest. Only the exact digest permits Ready.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires ready_comparison_bound(Some(provenance.0), provenance.1, compare),
+    requires cma_sandbox_domain::lease::startup_parents::ready_comparison_bound(Some(provenance.0), provenance.1, compare),
     ensures startup_ready_open_record_result(expected, observed, provenance, compare, expected_digest, observed_digest, result),
 ))]
 pub fn startup_ready_open_record<T, F: FnOnce(T, T) -> bool>(
@@ -85,7 +81,7 @@ pub fn startup_ready_timestamp_source(
 
 // Rule — Both exact Ready log entries must match, and the current aggregate log head must cover the second entry.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires ready_comparison_bound(Some(entries.0), Some(entries.1), compare),
+    requires cma_sandbox_domain::lease::startup_parents::ready_comparison_bound(Some(entries.0), Some(entries.1), compare),
     ensures startup_ready_log_pair_result(entries, compare, recorded_second, current_head, result),
 ))]
 pub fn startup_ready_log_pair<T, F: FnOnce(T, T) -> bool>(
