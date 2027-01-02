@@ -1,6 +1,8 @@
 //! Route a stored compensation debt through its original settlement evidence.
 
+use crate::agent_access_requests::owner_authority::is_control_free;
 use crate::outbox_debt_state::{GuardResolution, RetireLink};
+use cma_types::nonblank;
 use cma_types::operation_keys::{CompensationDebtKind, OutboxStatus};
 
 #[cfg(verus_keep_ghost)]
@@ -10,34 +12,36 @@ include!("outbox_settlement_rules_spec.rs");
 
 /// Observations made in order by the settlement reader on its caller's session.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ReferenceSettlementStage<'a, T> {
+pub enum ReferenceSettlementStage<'a, T, E> {
     Phase(OutboxStatus),
-    StateValid(bool),
+    State(Result<(), E>),
     SourceKey(Option<&'a str>),
-    SourceLinked(Option<bool>),
+    SourceRead(Result<Option<T>, E>),
+    SourceLinked(Result<bool, E>),
     Resolution(Option<&'a GuardResolution>),
     SuccessfulSuccessor(Option<T>),
-    TransferredSuccessor(Option<T>),
-    TransferredSourceLinked(bool),
+    TransferredSuccessor(Result<Option<T>, E>),
+    TransferredSourceLinked(Result<bool, E>),
     NeverReservedKind(CompensationDebtKind),
-    NeverReservedMint(bool),
-    NeverReservedPrepared(bool, Option<&'a RetireLink>),
+    NeverReservedMint(Option<Option<&'a str>>),
+    NeverReservedPrepared(Option<T>, Option<&'a RetireLink>),
     NeverReservedLink {
         original_fence: u64,
-        recorded: &'a RetireLink,
-        operation_valid: bool,
-        requested: Option<&'a RetireLink>,
+        recorded: (u64, &'a str),
+        requested: Option<(u64, &'a str)>,
     },
 }
 
 /// The next read, or the exact determination already made from the reached evidence.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ReferenceSettlementAction<'a, T> {
+pub enum ReferenceSettlementAction<'a, T, E> {
     Pending,
     Settled,
     ValidateState,
     ReadSourceKey,
     ReadSource(&'a str),
+    CheckSource(T),
+    ReadFailed(E),
     ReadResolution,
     ReadSuccessfulSuccessor,
     DecodeSuccessfulSuccessor(T),
@@ -55,17 +59,21 @@ pub enum ReferenceSettlementAction<'a, T> {
 #[cfg_attr(verus_keep_ghost, verus_spec(action =>
     ensures reference_settlement_rule(stage, action)
 ))]
-pub fn reference_settlement_action<'a, T>(
-    stage: ReferenceSettlementStage<'a, T>,
-) -> ReferenceSettlementAction<'a, T> {
+pub fn reference_settlement_action<'a, T, E>(
+    stage: ReferenceSettlementStage<'a, T, E>,
+) -> ReferenceSettlementAction<'a, T, E> {
     use ReferenceSettlementAction as Action;
     use ReferenceSettlementStage as Stage;
 
     match stage {
         Stage::Phase(OutboxStatus::Settled) => Action::ValidateState,
-        Stage::StateValid(true) => Action::ReadSourceKey,
+        Stage::State(Ok(())) => Action::ReadSourceKey,
         Stage::SourceKey(Some(key)) => Action::ReadSource(key),
-        Stage::SourceKey(None) | Stage::SourceLinked(Some(true)) => Action::ReadResolution,
+        Stage::SourceKey(None) | Stage::SourceLinked(Ok(true)) => Action::ReadResolution,
+        Stage::SourceRead(Ok(Some(source))) => Action::CheckSource(source),
+        Stage::SourceRead(Err(error)) | Stage::TransferredSuccessor(Err(error)) => {
+            Action::ReadFailed(error)
+        }
         Stage::Resolution(Some(GuardResolution::GuardClearedOnSuccess)) => {
             Action::ReadSuccessfulSuccessor
         }
@@ -80,25 +88,23 @@ pub fn reference_settlement_action<'a, T>(
             Action::ReadExternalReceipt
         }
         Stage::SuccessfulSuccessor(Some(row)) => Action::DecodeSuccessfulSuccessor(row),
-        Stage::TransferredSuccessor(Some(row)) => Action::DecodeTransferredSuccessor(row),
-        Stage::TransferredSourceLinked(true) => Action::ReadExternalReceipt,
+        Stage::TransferredSuccessor(Ok(Some(row))) => Action::DecodeTransferredSuccessor(row),
+        Stage::TransferredSourceLinked(Ok(true)) => Action::ReadExternalReceipt,
         Stage::NeverReservedKind(CompensationDebtKind::CredentialRevoke) => {
             Action::VerifyNeverReservedMint
         }
-        Stage::NeverReservedMint(true) => Action::ReadNeverReservedPrepared,
-        Stage::NeverReservedPrepared(false, Some(link)) => Action::VerifyNeverReservedLink(link),
-        Stage::NeverReservedPrepared(false, None) => Action::Settled,
+        Stage::NeverReservedMint(Some(Some(_))) => Action::ReadNeverReservedPrepared,
+        Stage::NeverReservedPrepared(None, Some(link)) => Action::VerifyNeverReservedLink(link),
+        Stage::NeverReservedPrepared(None, None) => Action::Settled,
         Stage::NeverReservedLink {
             original_fence,
             recorded,
-            operation_valid,
             requested,
-        } if recorded.fence > original_fence
-            && operation_valid
+        } if recorded.0 > original_fence
+            && nonblank(recorded.1)
+            && is_control_free(recorded.1.as_bytes())
             && match requested {
-                Some(link) => {
-                    recorded.fence == link.fence && recorded.op_id.as_str() == link.op_id.as_str()
-                }
+                Some(link) => recorded.0 == link.0 && recorded.1 == link.1,
                 None => true,
             } =>
         {
@@ -108,10 +114,39 @@ pub fn reference_settlement_action<'a, T>(
     }
 }
 
+/// An outbox resource retains its kind even when its ID text is shared.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SettlementResource<'a> {
+    Sandbox(&'a str),
+    Workspace(&'a str),
+    Agent(&'a str),
+}
+
+/// Rule — Only a Sandbox's one-field payload may name its exact original issuance key.
+#[cfg_attr(verus_keep_ghost, verus_spec(key =>
+    ensures outbox_mint_guard_rule(resource, fields, observed, expected, key)
+))]
+pub fn outbox_mint_guard_key<'a>(
+    resource: SettlementResource<'_>,
+    fields: usize,
+    observed: Option<&'a str>,
+    expected: &str,
+) -> Option<&'a str> {
+    if !matches!(resource, SettlementResource::Sandbox(_)) || fields != 1 {
+        return None;
+    }
+    match observed {
+        Some(key) if key == expected => Some(key),
+        _ => None,
+    }
+}
+
 /// Original authority of a decoded successor or the retirement asking for that successor.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct SettlementAuthority<'a> {
+    pub resource: SettlementResource<'a>,
     pub op_id: &'a str,
     pub fence: u64,
     pub owner_id: &'a str,
@@ -126,7 +161,7 @@ pub struct SettlementAuthority<'a> {
 pub fn transferred_debt_authority(
     destination: Option<SettlementAuthority<'_>>,
     recorded: &RetireLink,
-    requested: Option<(SettlementAuthority<'_>, bool)>,
+    requested: Option<SettlementAuthority<'_>>,
 ) -> bool {
     let Some(destination) = destination else {
         return false;
@@ -136,7 +171,15 @@ pub fn transferred_debt_authority(
     }
     match requested {
         None => true,
-        Some((scope, same_resource)) => {
+        Some(scope) => {
+            let same_resource = match (scope.resource, destination.resource) {
+                (SettlementResource::Sandbox(left), SettlementResource::Sandbox(right))
+                | (SettlementResource::Workspace(left), SettlementResource::Workspace(right))
+                | (SettlementResource::Agent(left), SettlementResource::Agent(right)) => {
+                    left == right
+                }
+                _ => false,
+            };
             scope.fence == destination.fence
                 && scope.op_id == destination.op_id
                 && same_resource

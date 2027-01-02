@@ -1,6 +1,6 @@
 --- a/src/outbox_settlement_rules_spec.rs
 +++ b/src/outbox_settlement_rules_spec.rs
-@@ -90,3 +90,3 @@
+@@ -123,3 +123,3 @@
          ));
 -    valid <==> eligible
 +    eligible ==> valid
