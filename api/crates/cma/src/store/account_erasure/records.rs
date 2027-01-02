@@ -15,6 +15,7 @@ use super::{
     },
     selectors, *,
 };
+use mongodb::bson::Document;
 
 /// The caller must prove retired runtimes and final homes, retain the cohort
 /// cursor, and durably union all discovered IDs and keys before acknowledging.

@@ -1,5 +1,6 @@
 use super::*;
 use catalog::InventorySet;
+use mongodb::bson::doc;
 
 fn selectors_for(entry: &catalog::Entry, indexed: bool) -> Vec<(&Rule, RecordSelector)> {
     entry
