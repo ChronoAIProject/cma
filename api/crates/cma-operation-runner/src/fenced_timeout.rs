@@ -355,3 +355,6 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
 }
 
 pub mod start_agent_rules;
+pub mod provision_coverage_quote_rules;
+pub mod provision_live_funding_rules;
+pub mod provision_funding_identity_rules;
