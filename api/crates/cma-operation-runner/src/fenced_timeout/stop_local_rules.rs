@@ -26,9 +26,10 @@ pub struct LocalStop<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_stop_result(input, result)))]
 pub fn local_stop(input: LocalStop<'_>) -> bool {
     if !matches!((input.agent_origin, input.sandbox_origin), (Some(agent), Some(parent)) if agent == parent)
-        || !matches!(input.sandbox_status, "active" | "provisioning")
-        || !matches!(input.worktree_status, "creating" | "failed")
-        || input.reserved_profile != Some(input.workspace_profile)
+        || (input.sandbox_status != "active" && input.sandbox_status != "provisioning")
+        || (input.worktree_status != "creating" && input.worktree_status != "failed")
+        || !matches!(input.reserved_profile, Some((id, revision))
+            if id == input.workspace_profile.0 && revision == input.workspace_profile.1)
         || input.receipts != Some(0)
         || input.cleanup_debt != Some(0)
     {
