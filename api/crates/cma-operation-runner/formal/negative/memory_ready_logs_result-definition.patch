@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_memory_spec.rs
++++ b/src/fenced_timeout/start_agent_memory_spec.rs
+@@ -81,1 +81,1 @@
+-                && (if first_matches { compare.ensures((original[1], second), matches) } else { !matches }),
++                && (if first_matches { compare.ensures((original[1], second), matches) || !matches } else { !matches }),

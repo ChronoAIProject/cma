@@ -20,7 +20,7 @@ use cma_runtime_wire::{
 };
 use cma_sandbox_domain::{
     agent_startup_ready::AgentStartupReady,
-    lease::{LeaseObservation, MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     placement::WorkScope,
     profiles::sandbox::ModelAccess,
     status::{AgentStatus, WorkspaceStatus},
@@ -1099,5 +1099,121 @@ pub fn startup_owner_write_confirmation<E>(
         }
         | StartupOwnerWrite::Conflict => Ok(Confirmed::Superseded),
         StartupOwnerWrite::Failed(error) => Err(error),
+    }
+}
+
+/// The optional candidate restriction when the memory Store is claiming a due Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryStartupCandidate<'a> {
+    pub sandbox: &'a str,
+    pub retry_revision: Option<u64>,
+}
+
+/// The stored Agent and journal fields that determine memory startup eligibility.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MemoryStartupDue<'a, Stop> {
+    pub sandbox: &'a str,
+    pub revision: u64,
+    pub status: AgentStatus,
+    pub stop: Option<&'a Stop>,
+    pub ready_at: &'a str,
+    pub lease_until_ms: Option<i64>,
+}
+
+// Rule — A memory startup may claim only the selected Agent in its original Sandbox and retry revision, while Starting without a stop, at or after both ready time and lease expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(due => ensures memory_startup_due_result(candidate, row, now, now_ms, due)))]
+pub fn memory_startup_due<Stop>(
+    candidate: Option<&MemoryStartupCandidate<'_>>,
+    row: MemoryStartupDue<'_, Stop>,
+    now: &str,
+    now_ms: i64,
+) -> bool {
+    if let Some(candidate) = candidate {
+        if candidate.sandbox != row.sandbox
+            || matches!(candidate.retry_revision, Some(expected) if expected != row.revision)
+        {
+            return false;
+        }
+    }
+    matches!(row.status, AgentStatus::Starting)
+        && row.stop.is_none()
+        && !crate::writer::numbered_expiry_first(row.ready_at.as_bytes(), now.as_bytes())
+        && matches!(row.lease_until_ms, Some(until) if until <= now_ms)
+}
+
+/// The lease operation allowed by the memory journal and its receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryStartupLease<'a> {
+    Refuse,
+    Assign {
+        previous: &'a ActiveOpLease,
+        retained_deadline: Option<i64>,
+    },
+    Reacquire(&'a ActiveOpLease),
+    TakeOver(&'a ActiveOpLease),
+}
+
+// Rule — A memory claim refuses a missing lease or a newer receiver, otherwise assigns the unclaimed lease, reacquires its own expired lease, or takes over the foreign lease. Initial assignment keeps the original deadline only for an already pinned Worktree base.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures memory_startup_lease_result(stored, recorded_epoch, requested_epoch, member, unclaimed, worktree_base, action)))]
+pub fn memory_startup_lease<'a>(
+    stored: Option<&'a ActiveOpLease>,
+    recorded_epoch: Option<u64>,
+    requested_epoch: Option<u64>,
+    member: &str,
+    unclaimed: &str,
+    worktree_base: &str,
+) -> MemoryStartupLease<'a> {
+    if let Some(recorded_epoch) = recorded_epoch {
+        if !matches!(requested_epoch, Some(requested) if recorded_epoch <= requested) {
+            return MemoryStartupLease::Refuse;
+        }
+    }
+    let Some(lease) = stored else {
+        return MemoryStartupLease::Refuse;
+    };
+    let observed = lease.observe();
+    if observed.owner == unclaimed {
+        let retained_deadline = if worktree_base.is_empty() {
+            None
+        } else {
+            Some(observed.deadline_ms)
+        };
+        MemoryStartupLease::Assign {
+            previous: lease,
+            retained_deadline,
+        }
+    } else if observed.owner == member {
+        MemoryStartupLease::Reacquire(lease)
+    } else {
+        MemoryStartupLease::TakeOver(lease)
+    }
+}
+
+/// The Worktree write, if its resolved checkout must be materialized by the claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryStartupCheckout<'a> {
+    Retained,
+    Materialize { base: &'a str, revision: u64 },
+    Exhausted,
+}
+
+// Rule — Leave a pinned Worktree untouched. Materializing an unpinned checkout uses the exact resolved Workspace commit and advances the Worktree revision before any journal write.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures memory_startup_checkout_result(worktree_base, revision, resolved_commit, action)))]
+pub fn memory_startup_checkout<'a>(
+    worktree_base: &str,
+    revision: u64,
+    resolved_commit: &'a str,
+) -> MemoryStartupCheckout<'a> {
+    if !worktree_base.is_empty() {
+        return MemoryStartupCheckout::Retained;
+    }
+    match revision.checked_add(1) {
+        Some(revision) => MemoryStartupCheckout::Materialize {
+            base: resolved_commit,
+            revision,
+        },
+        None => MemoryStartupCheckout::Exhausted,
     }
 }
