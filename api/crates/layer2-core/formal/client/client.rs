@@ -3,6 +3,7 @@ use vstd::prelude::*;
 
 mod binding_cases;
 mod capacity_activation_readback_client;
+mod capacity_activation_records_client;
 mod prepared_lineage_client;
 mod prepared_lineage_projection_client;
 

@@ -3,6 +3,14 @@
 use super::{ports::RecoveryError, state::*, CapacityRecoveryContext};
 use crate::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 
+#[path = "activation_observation.rs"]
+mod observation;
+
+#[path = "activation_records.rs"]
+mod records;
+#[cfg(verus_keep_ghost)]
+pub use records::*;
+
 #[path = "activation_readback.rs"]
 mod readback;
 #[cfg(verus_keep_ghost)]
@@ -106,24 +114,16 @@ impl RecoveryActivation {
         self.agent.work.next_fence - 1
     }
 
-    // formal: blocked — Astra, complete durable publication projection. Forward both exact activations and the scoped-control evidence to the readback rule. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress
+    // formal: blocked — Accept the exact publication or verified monotone journal progress. | Typed nested record equality | activation_record_readback computes the whole decision from both original record views. The opaque nested fields use their original Rust equality. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress
     pub fn accepts_readback(&self, current: &Self, verified_control: bool) -> bool {
-        let mut normalized = current.agent.clone();
-        normalized.revision = self.agent.revision;
-        normalized.conversation.last_seq = self.agent.conversation.last_seq;
-        normalized.updated_at.clone_from(&self.agent.updated_at);
-        readback::capacity_activation_readback(
-            self == current,
+        let original = observation::ActivationObservation::from(self);
+        let current = observation::ActivationObservation::from(current);
+        records::activation_record_readback(
+            &original.record(),
+            &current.record(),
             verified_control,
-            self.completed == current.completed,
-            self.target == current.target,
-            self.writer_fence(),
-            current.writer_fence(),
-            normalized == self.agent,
-            self.agent.revision,
-            current.agent.revision,
-            self.agent.conversation.last_seq,
-            current.agent.conversation.last_seq,
+            |left, right| left == right,
+            observation::same_retained_agent,
         )
     }
 

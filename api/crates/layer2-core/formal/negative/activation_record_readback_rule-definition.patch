@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_records_spec.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_records_spec.rs
+@@ -95,2 +95,2 @@
+-    accepted == activation_record_readback_matches(original, current, verified, same_open, same_agent)
++    accepted ==> activation_record_readback_matches(original, current, verified, same_open, same_agent)
+ }

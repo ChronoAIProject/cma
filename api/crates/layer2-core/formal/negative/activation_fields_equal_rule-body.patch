@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_records.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_records.rs
+@@ -92,4 +92,4 @@
+         index += 1;
+     }
+-    true
++    index == 0
+ }

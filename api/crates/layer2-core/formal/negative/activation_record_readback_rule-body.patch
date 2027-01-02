@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_records.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_records.rs
+@@ -148,3 +148,3 @@
+         exact,
+-        verified,
++        true,
+         same_work,

@@ -117,6 +117,7 @@ async fn completed_activation_allows_only_verified_output_progress() {
     fixture.agent.conversation.active_turn = Some(fixture.agent.conversation.last_seq);
     fixture.agent.status = AgentStatus::Working;
     let original = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    let base = fixture.clone();
     assert!(original.accepts_readback(&original, false));
 
     fixture.agent.conversation.last_seq += 1;
@@ -125,7 +126,92 @@ async fn completed_activation_allows_only_verified_output_progress() {
     assert!(original.accepts_readback(&progressed, true));
     assert!(!progressed.accepts_readback(&original, true));
 
-    fixture.agent.work.next_fence += 1;
-    let later_writer = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    let mut later_base = base.clone();
+    later_base.agent.work.next_fence += 1;
+    let later_writer = RecoveryActivation::capture_current(&later_base.context(), &work).unwrap();
     assert!(!original.accepts_readback(&later_writer, true));
+
+    fixture.agent.work.next_fence += 1;
+    let later_writer_after_progress =
+        RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&later_writer_after_progress, true));
+
+    let mut rewound = base.clone();
+    rewound.agent.revision = original.agent().revision - 1;
+    let rewound = RecoveryActivation::capture_current(&rewound.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&rewound, true));
+
+    let mut retimed = base.clone();
+    retimed.agent.updated_at = EXPIRES.into();
+    let retimed = RecoveryActivation::capture_current(&retimed.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&retimed, false));
+    assert!(original.accepts_readback(&retimed, true));
+
+    let mut other_work = work.clone();
+    other_work.revision += 1;
+    let other_work = RecoveryActivation::capture_current(&base.context(), &other_work).unwrap();
+    assert!(!original.accepts_readback(&other_work, true));
+
+    let mut other_target = base.clone();
+    other_target.agent.conversation.managed_guidance_revision += 1;
+    let other_target = RecoveryActivation::capture_current(&other_target.context(), &work).unwrap();
+    assert_ne!(original.target(), other_target.target());
+    assert!(!original.accepts_readback(&other_target, true));
+
+    let mut renamed = base.clone();
+    renamed.agent.title = Some("renamed".into());
+    let renamed = RecoveryActivation::capture_current(&renamed.context(), &work).unwrap();
+    assert!(!original.accepts_readback(&renamed, true));
+}
+
+#[tokio::test]
+async fn activation_comparison_matches_the_original_record_equality() {
+    let (mut fixture, work) = completed().await;
+    fixture.agent.revision += 1;
+    fixture.agent.conversation.last_seq += 1;
+    fixture.agent.conversation.active_turn = Some(fixture.agent.conversation.last_seq);
+    fixture.agent.status = AgentStatus::Working;
+    let original = RecoveryActivation::capture_current(&fixture.context(), &work).unwrap();
+
+    let compare = |current: &RecoveryActivation| {
+        let mut normalized = current.agent().clone();
+        normalized.revision = original.agent().revision;
+        normalized.conversation.last_seq = original.agent().conversation.last_seq;
+        normalized.updated_at.clone_from(&original.agent().updated_at);
+        for control in [false, true] {
+            let expected = current == &original
+                || (control
+                    && current.completed() == original.completed()
+                    && current.target() == original.target()
+                    && current.agent().work.next_fence == original.agent().work.next_fence
+                    && &normalized == original.agent()
+                    && current.agent().revision >= original.agent().revision
+                    && current.agent().conversation.last_seq
+                        >= original.agent().conversation.last_seq);
+            assert_eq!(original.accepts_readback(current, control), expected);
+        }
+    };
+
+    compare(&original);
+    let changes: [fn(&mut Fixture); 8] = [
+        |value| value.agent.revision += 1,
+        |value| value.agent.revision -= 1,
+        |value| value.agent.conversation.last_seq += 1,
+        |value| value.agent.work.next_fence += 1,
+        |value| value.agent.updated_at = EXPIRES.into(),
+        |value| value.agent.title = Some("different title".into()),
+        |value| value.agent.conversation.managed_guidance_revision += 1,
+        |value| value.agent.work.attempts += 1,
+    ];
+    for change in changes {
+        let mut changed = fixture.clone();
+        change(&mut changed);
+        let current = RecoveryActivation::capture_current(&changed.context(), &work).unwrap();
+        compare(&current);
+    }
+
+    let mut changed_work = work;
+    changed_work.revision += 1;
+    let current = RecoveryActivation::capture_current(&fixture.context(), &changed_work).unwrap();
+    compare(&current);
 }

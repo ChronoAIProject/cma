@@ -1,0 +1,6 @@
+--- a/src/sandbox/agent_capacity_recovery/activation_records_spec.rs
++++ b/src/sandbox/agent_capacity_recovery/activation_records_spec.rs
+@@ -85,2 +85,2 @@
+-    equal == activation_target_matches(left, right, same_open)
++    equal ==> activation_target_matches(left, right, same_open)
+ }
