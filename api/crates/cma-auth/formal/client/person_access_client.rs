@@ -78,6 +78,15 @@ pub fn check_unconfirmed_write() {
     assert(pending is Leave && late is Leave && lost is GiveBack && gone is GiveBack); // checks unconfirmed_write_rule with person_access_client::check_unconfirmed_write in person_access::only_a_displaced_or_refused_write_returns_its_binding
 }
 
+pub fn check_service_answer() {
+    let initial = service_answer(false, None);
+    let allowed = service_answer(true, Some(true));
+    let missing = service_answer(true, Some(false));
+    let unread = service_answer(true, None);
+    assert(initial is AskAccess && allowed is Continue && unread is Retry);
+    assert(missing is NameService); // checks service_answer_rule with person_access_client::check_service_answer in person_access::a_missing_service_is_named_after_access_exists
+}
+
 pub fn check_ended_source() {
     let kept = ended_source(Renewal::SignIn, true);
     let clear = ended_source(Renewal::Handle, true);

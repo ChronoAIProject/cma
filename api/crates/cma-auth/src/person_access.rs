@@ -300,3 +300,28 @@ pub fn ended_source(ended: Renewal, handle: bool) -> EndedSource {
         EndedSource::Clear
     }
 }
+
+/// What a call gets that needs one service of the person.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAnswer {
+    Continue,
+    /// There is no access yet. The person is asked for everything at once.
+    AskAccess,
+    /// The person has agreed, but not to this service. It is named.
+    NameService,
+    Retry,
+}
+
+// Rule — The general question comes only while there is no access. After it the person is told which service is missing, and is never asked the same again.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_answer_rule(access, allowed, result)))]
+pub fn service_answer(access: bool, allowed: Option<bool>) -> ServiceAnswer {
+    if !access {
+        return ServiceAnswer::AskAccess;
+    }
+    match allowed {
+        Some(true) => ServiceAnswer::Continue,
+        Some(false) => ServiceAnswer::NameService,
+        None => ServiceAnswer::Retry,
+    }
+}

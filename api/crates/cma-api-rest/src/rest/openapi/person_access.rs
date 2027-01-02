@@ -11,9 +11,11 @@ struct PersonAccessProblem {
     title: String,
     status: u16,
     detail: String,
-    /// consent_required or person_required
+    /// consent_required, person_required or service_not_allowed
     code: String,
     retryable: bool,
+    /// Sorted service slugs. A link is omitted above 40 distinct services.
+    services: Option<Vec<String>>,
     /// HTTPS link to review the requested services in NyxID, when supplied.
     #[schema(max_length = 2048)]
     consent_url: Option<String>,
@@ -48,7 +50,7 @@ pub(super) fn describe(document: &mut OpenApi) {
         };
         for (status, detail) in [
             ("403", "person_required. Follow agree_in_nyxid when consent_url is present, then person_makes_this_call. The person performs the requested work once. Do not repeat that work with the key."),
-            ("409", "consent_required. Open consent_url. Follow agree_in_nyxid, then repeat_this_call."),
+            ("409", "consent_required. Follow agree_in_nyxid, then repeat_this_call. For service_not_allowed, allow_these_services lists the missing services to select before repeat_this_call."),
         ] {
             let response = operation.responses.responses.entry(status.into())
                 .or_insert_with(|| Response::new("Personal access required.").into());
@@ -73,6 +75,7 @@ mod tests {
         let doc = serde_json::to_value(crate::rest::openapi::document()).unwrap();
         let fields = &doc["components"]["schemas"]["PersonAccessProblem"]["properties"];
         assert_eq!(fields["consent_url"]["maxLength"], 2048);
+        assert_eq!(fields["services"]["items"]["type"], json!("string"));
         assert_eq!(fields["next_steps"]["type"], "array");
         let services = &doc["components"]["schemas"]["AccountQuota"]["properties"]
             ["sandbox_creation_services"];
@@ -86,6 +89,7 @@ mod tests {
             for (status, code, step) in [
                 ("403", "person_required", "person_makes_this_call"),
                 ("409", "consent_required", "repeat_this_call"),
+                ("409", "service_not_allowed", "allow_these_services"),
             ] {
                 let description = responses[status]["description"].as_str().unwrap();
                 assert!(

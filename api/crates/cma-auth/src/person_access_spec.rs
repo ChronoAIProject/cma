@@ -136,4 +136,16 @@ pub open spec fn ended_source_rule(ended: Renewal, handle: bool, result: EndedSo
     &&& result is Clear <==> !(result is UseHandle)
 }
 
+// A call goes on only with a service that the stored consent names. A list
+// that cannot be read allows nothing and accuses nobody. Once there is an
+// access the general question never comes back, the missing service is named.
+pub open spec fn service_answer_rule(
+    access: bool, allowed: Option<bool>, result: ServiceAnswer,
+) -> bool {
+    &&& result is AskAccess <==> !access
+    &&& result is Continue <==> access && allowed == Some(true)
+    &&& result is NameService <==> access && allowed == Some(false)
+    &&& result is Retry <==> access && allowed is None
+}
+
 }

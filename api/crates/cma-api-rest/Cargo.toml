@@ -73,6 +73,8 @@ items = [
     "rest::personal_services::Review::check",
     "rest::personal_services::ServiceReview",
     "rest::personal_services::ServiceReview::refusal",
+    "rest::personal_services::ServiceReview::slugs",
+    "rest::personal_services::requested",
     "rest::personal_services::Target",
     "rest::personal_services::Target::Create",
     "rest::personal_services::Target::Create::0",

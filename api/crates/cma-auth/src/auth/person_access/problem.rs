@@ -5,11 +5,17 @@ use axum::{
     Json,
 };
 use serde_json::json;
+use std::collections::BTreeSet;
 
 use crate::person_access::{AfterFetch, Operation};
 
 // formal: no decision — Project the proved disposition as a problem with ordered recovery instructions.
-pub(super) fn consent(operation: Operation, action: AfterFetch, link: Option<String>) -> Response {
+pub(super) fn consent(
+    operation: Operation,
+    action: AfterFetch,
+    link: Option<String>,
+    slugs: &BTreeSet<String>,
+) -> Response {
     let (status, code, title, detail, steps) = match action {
         AfterFetch::NeedPerson => (
             StatusCode::FORBIDDEN,
@@ -40,6 +46,39 @@ pub(super) fn consent(operation: Operation, action: AfterFetch, link: Option<Str
         "retryable": false,
         "next_steps": steps,
     });
+    if link.is_none() && !slugs.is_empty() {
+        body["services"] = json!(slugs);
+        if action == AfterFetch::AskConsent {
+            body["detail"] =
+                json!("Review these services in NyxID, agree and make this call again.");
+        }
+    }
+    render(status, body, link)
+}
+
+// formal: no decision — Project missing service names separately from initial app consent.
+pub(super) fn services(slugs: &BTreeSet<String>, link: Option<String>) -> Response {
+    let names = slugs.iter().cloned().collect::<Vec<_>>().join(", ");
+    let instruction = if link.is_some() {
+        "Open the link, tick them"
+    } else {
+        "Tick them in NyxID"
+    };
+    let body = json!({
+        "type":"https://spec.chrono-ai.fun/cma/1.0/problems/service-not-allowed",
+        "status":409,
+        "title":"Service access required",
+        "code":"service_not_allowed",
+        "services":slugs,
+        "detail":format!("You have not allowed CMA to use these services: {names}. {instruction} and make this call again, or make the call without them."),
+        "next_steps":["allow_these_services","repeat_this_call"],
+        "retryable":false
+    });
+    render(StatusCode::CONFLICT, body, link)
+}
+
+// formal: no decision — Format the private problem response with its optional validated link.
+fn render(status: StatusCode, mut body: serde_json::Value, link: Option<String>) -> Response {
     if let Some(url) = link {
         body["consent_url"] = json!(url);
     }

@@ -10,46 +10,76 @@ use crate::{
         owner_renewal_rules::renewal_scope_covers,
         refresh, AuthMode, AuthState,
     },
-    person_access::{AfterFetch, Operation, Renewal},
+    person_access::{service_answer, Operation, Renewal, ServiceAnswer},
     SubjectAuthState,
 };
 
-// formal: core — Compare the selected user connection IDs, never the display names or catalog slugs. | auth::owner_renewal_rules::renewal_scope_covers
-fn missing(row: &SubjectAuthState, required: &[String]) -> Option<BTreeSet<String>> {
+// formal: no decision — Decode the issuer token’s explicit service list.
+fn grant(row: &SubjectAuthState) -> Option<(bool, Vec<String>)> {
     let token = &row.usable_tokens(SystemTime::now())?.access_token;
     let claims = oauth_commands::claims(token.expose())?;
     let all = claims["allow_all_services"].as_bool()?;
-    let allowed: Vec<String> =
-        serde_json::from_value(claims.get("allowed_service_ids")?.clone()).ok()?;
-    Some(
-        required
-            .iter()
-            .filter(|id| !renewal_scope_covers(all, std::slice::from_ref(*id), &allowed))
-            .cloned()
-            .collect(),
-    )
+    let allowed = serde_json::from_value(claims.get("allowed_service_ids")?.clone()).ok()?;
+    Some((all, allowed))
 }
 
-// formal: no decision — Encode each missing connection as a separate parameter on the configured browser origin.
+// formal: core — Name only the services missing from an explicit grant. An unreadable grant can only retry. | person_access::service_answer
+fn missing(
+    row: &SubjectAuthState,
+    required: &[(String, Option<String>)],
+) -> Option<BTreeSet<String>> {
+    let grant = grant(row);
+    let mut missing = BTreeSet::new();
+    for (id, slug) in required {
+        let allowed = grant
+            .as_ref()
+            .map(|(all, ids)| renewal_scope_covers(*all, std::slice::from_ref(id), ids));
+        match service_answer(true, allowed) {
+            ServiceAnswer::Continue => {}
+            ServiceAnswer::NameService => {
+                missing.insert(slug.clone()?);
+            }
+            ServiceAnswer::Retry | ServiceAnswer::AskAccess => return None,
+        }
+    }
+    Some(missing)
+}
+
+// formal: no decision — Replace only the service parameters on an accepted link with ordered, distinct slugs.
+pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
+    if !super::fetch::consent_link(base) || services.is_empty() || services.len() > 40 {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(base).ok()?;
+    let pairs: Vec<_> = url
+        .query_pairs()
+        .filter(|(key, _)| key != "service")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut query = url.query_pairs_mut();
+        query.clear().extend_pairs(pairs);
+        for slug in services {
+            if slug.trim().is_empty() || slug.chars().any(char::is_control) {
+                return None;
+            }
+            query.append_pair("service", slug);
+        }
+    }
+    super::fetch::consent_link(url.as_str()).then(|| url.to_string())
+}
+
+// formal: no decision — Construct the app link at the configured browser origin.
 fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String> {
-    if !super::fetch::consent_link(base) || client.is_empty() || services.is_empty() {
+    if !super::fetch::consent_link(base) || client.is_empty() {
         return None;
     }
     let mut url = reqwest::Url::parse(base)
         .ok()?
         .join("/oauth-consent")
         .ok()?;
-    {
-        let mut query = url.query_pairs_mut();
-        query.append_pair("app", client);
-        for service in services {
-            if service.is_empty() {
-                return None;
-            }
-            query.append_pair("service", service);
-        }
-    }
-    super::fetch::consent_link(url.as_str()).then(|| url.to_string())
+    url.query_pairs_mut().append_pair("app", client);
+    named_link(url.as_str(), services)
 }
 
 impl AuthState {
@@ -60,7 +90,7 @@ impl AuthState {
         owner: &SubjectId,
         issuer: &KeyIssuer,
         required: &[ServiceId],
-        operation: Operation,
+        _operation: Operation,
     ) -> Option<Response> {
         use super::problem;
         let AuthMode::Provider { client_id, .. } = &self.mode else {
@@ -97,16 +127,14 @@ impl AuthState {
         {
             return Some(middleware::identity_failure());
         }
-        let Some(ids) = missing(&row, &connections) else {
+        let Some(slugs) = missing(&row, &connections) else {
             return Some(middleware::identity_failure());
         };
-        if ids.is_empty() {
+        if slugs.is_empty() {
             return None;
         }
-        Some(match link(&self.nyxid_public_url, client_id, &ids) {
-            Some(url) => problem::consent(operation, AfterFetch::AskConsent, Some(url)),
-            None => middleware::identity_failure(),
-        })
+        let url = link(&self.nyxid_public_url, client_id, &slugs);
+        Some(problem::services(&slugs, url))
     }
 }
 
@@ -115,7 +143,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_link_carries_only_the_app_and_distinct_missing_connections() {
+    fn a_link_carries_only_the_app_and_distinct_missing_slugs() {
         let ids = BTreeSet::from(["a+b".into(), "b&more".into()]);
         assert_eq!(link("https://issuer.example.test/prefix?old=1#fragment","client id",&ids).unwrap(),
             "https://issuer.example.test/oauth-consent?app=client+id&service=a%2Bb&service=b%26more");

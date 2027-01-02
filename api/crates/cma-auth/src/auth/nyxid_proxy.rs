@@ -280,7 +280,7 @@ impl AuthState {
             {
                 current = Some(published);
             }
-            if call.refusal.is_some() {
+            if call.refused() {
                 return Ok(None);
             }
         }

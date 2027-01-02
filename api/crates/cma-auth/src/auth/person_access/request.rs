@@ -30,9 +30,39 @@ pub(in crate::auth) struct AccessCall {
     pub refusal: Option<Response>,
     pub first_renewal: Option<SubjectAuthState>,
     handle_owner: Option<SubjectId>,
+    guidance: Option<(SubjectId, Operation, AfterFetch, String)>,
 }
 
 impl AccessCall {
+    // formal: no decision — Report whether the resolver already has a refusal.
+    pub(in crate::auth) fn refused(&self) -> bool {
+        self.refusal.is_some() || self.guidance.is_some()
+    }
+
+    // formal: core — Collect the initial review only for services that need access. | person_access::service_answer
+    pub(in crate::auth) async fn take_refusal(
+        &mut self,
+        auth: &AuthState,
+        request: &mut Request,
+    ) -> Option<Response> {
+        use crate::person_access::{service_answer, ServiceAnswer};
+        let Some((owner, operation, action, base)) = self.guidance.take() else {
+            return self.refusal.take();
+        };
+        let slugs = auth.http_projection.consent_services(&owner, request).await;
+        let mut required: std::collections::BTreeSet<_> = slugs
+            .into_iter()
+            .flatten()
+            .map(|v| v.as_str().to_owned())
+            .collect();
+        required.retain(|_| service_answer(false, None) == ServiceAnswer::AskAccess);
+        let link = super::services::named_link(&base, &required);
+        if action == AfterFetch::AskConsent && required.is_empty() {
+            return Some(middleware::identity_failure());
+        }
+        Some(problem::consent(operation, action, link, &required))
+    }
+
     // formal: core — Only calls using a handle need a review of its service scope. | person_access::renewal
     fn observe(&mut self, row: Option<&SubjectAuthState>) {
         self.handle_owner = row
@@ -262,7 +292,17 @@ impl AccessCall {
             AfterFetch::Continue => None,
             AfterFetch::Refuse => Some(auth.deletion_problem()),
             AfterFetch::NeedPerson | AfterFetch::AskConsent => {
-                Some(problem::consent(operation, action, reply.consent_url))
+                if let Some(url) = reply.consent_url {
+                    self.guidance = Some((subject.clone(), operation, action, url));
+                    None
+                } else {
+                    Some(problem::consent(
+                        operation,
+                        action,
+                        None,
+                        &Default::default(),
+                    ))
+                }
             }
             AfterFetch::Retry => Some(middleware::identity_failure_after(
                 reply.retry_after.unwrap_or(3),

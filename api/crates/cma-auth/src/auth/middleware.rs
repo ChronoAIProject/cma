@@ -236,7 +236,11 @@ async fn attach_subject_inner(
     if let Some(row) = access.first_renewal.take() {
         super::refresh::renew_first(auth.clone(), row);
     }
-    if let Some(mut refusal) = access.refusal.take().filter(|_| resolved.is_ok()) {
+    if resolved.is_ok() && access.refused() {
+        let mut refusal = access
+            .take_refusal(&auth, &mut request)
+            .await
+            .unwrap_or_else(identity_failure);
         if access.opening.is_some() {
             create_refusal::decorate(&auth, &request, &mut refusal);
         }

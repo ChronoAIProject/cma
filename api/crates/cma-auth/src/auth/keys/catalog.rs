@@ -57,13 +57,13 @@ impl KeyIssuer {
         &self,
         token: &str,
         wanted: &[ServiceId],
-    ) -> Result<Vec<String>, KeyIssuerError> {
+    ) -> Result<Vec<(String, Option<String>)>, KeyIssuerError> {
         let rows = self.service_rows(super::USER_SERVICES_PATH, token).await?;
         Ok(self
             .selections(token, &rows, wanted, false)
             .await?
             .into_iter()
-            .map(|choice| choice.row.id.clone())
+            .map(|choice| (choice.row.id.clone(), choice.route_slug.map(str::to_owned)))
             .collect())
     }
 

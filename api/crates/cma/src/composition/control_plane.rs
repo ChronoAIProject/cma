@@ -443,14 +443,13 @@ impl ControlPlaneComposition {
         let routes = creation_outcomes::routes(resource_routes, creation_outcomes.as_deref());
         observations.finish(&relay, &sandbox_lifecycle, &projections)?;
         let router = routes::compose(
-            personal_services::routes(routes, config, &stores, &auth, &credential_authority),
+            routes,
             browser_connections,
             auth.clone(),
             recorder,
             (limits, config, &stores.settings),
             (
-                // Beside the health routes: outside sign-in, inside the
-                // limit on requests from one network.
+                // Keep health routes outside sign-in and inside the network limit.
                 routes::health(&stores, &workers, config)
                     .await?
                     .merge(account_notices.router)
@@ -459,6 +458,8 @@ impl ControlPlaneComposition {
             ),
             relay.as_ref(),
         );
+        let router =
+            personal_services::routes(router, config, &stores, &auth, &credential_authority);
         let router = binding_diagnostics::router(binding_diagnostics, router);
         Ok(Self {
             provider_verification: verification,

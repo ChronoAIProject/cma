@@ -784,11 +784,24 @@ async fn the_person_executes_the_refused_creation_or_message_once_and_the_key_ca
                 f.auth.clone(),
                 crate::auth::attach_subject,
             ));
+        let app = app.layer(Extension(review_reader()));
         let key = "nyxid_ag_fixture-one";
-        let (status, first) = submit(&app, path, key, "original").await;
+        let original = if template.ends_with("input") {
+            "original"
+        } else {
+            r#"{"name":"original"}"#
+        };
+        let (status, first) = submit(&app, path, key, original).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{first}");
         assert_eq!(first["code"], "person_required");
-        assert_eq!(first["consent_url"], LINK);
+        assert_eq!(
+            first["consent_url"],
+            if template.ends_with("input") {
+                MESSAGE_LINK
+            } else {
+                CREATE_LINK
+            }
+        );
         assert_eq!(
             first["next_steps"],
             json!(["agree_in_nyxid", "person_makes_this_call"])
@@ -803,7 +816,7 @@ async fn the_person_executes_the_refused_creation_or_message_once_and_the_key_ca
             detail.contains("once and to the same Agent"),
             path.ends_with("/input")
         );
-        let (status, again) = submit(&app, path, key, "original").await;
+        let (status, again) = submit(&app, path, key, original).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{again}");
         assert!(again.get("consent_url").is_none());
         assert_eq!(again["next_steps"], json!(["person_makes_this_call"]));
@@ -814,7 +827,7 @@ async fn the_person_executes_the_refused_creation_or_message_once_and_the_key_ca
         );
         assert!(effects.lock().unwrap().is_empty());
         assert!(f.store.subject(&request().subject).await.unwrap().is_none());
-        let (status, body) = submit(&app, path, &personal_token(), "original").await;
+        let (status, body) = submit(&app, path, &personal_token(), original).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");
         assert_eq!(
             f.store
@@ -829,7 +842,7 @@ async fn the_person_executes_the_refused_creation_or_message_once_and_the_key_ca
             submit(&app, path, key, "next").await.0,
             StatusCode::ACCEPTED
         );
-        assert_eq!(*effects.lock().unwrap(), ["original", "next"]);
+        assert_eq!(*effects.lock().unwrap(), [original, "next"]);
         assert_eq!(f.calls.lock().unwrap().posts.len(), 3);
     }
 }
@@ -857,7 +870,8 @@ async fn a_person_gets_the_exact_consent_link_or_a_retry_without_an_admission() 
             Evidence::Identity("fixture"),
         )
         .await;
-        let response = call.refusal.unwrap();
+        let mut req = review_request("/api/v1/agents", r#"{"name":"Agent"}"#).await;
+        let response = call.take_refusal(&f.auth, &mut req).await.unwrap();
         assert_eq!(response.status().as_u16(), expected);
         assert_eq!(
             response.headers()[header::CONTENT_TYPE],
@@ -868,7 +882,7 @@ async fn a_person_gets_the_exact_consent_link_or_a_retry_without_an_admission() 
         } else {
             let (_, value) = read_response(response).await;
             assert_eq!(value["code"], "consent_required");
-            assert_eq!(value["consent_url"], LINK);
+            assert_eq!(value["consent_url"], CREATE_LINK);
             assert_eq!(
                 value["next_steps"],
                 json!(["agree_in_nyxid", "repeat_this_call"])
@@ -1145,15 +1159,15 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
     };
     let f = Fixture::new(vec![]).await;
     let mut access = f.fetch().await;
-    access.tokens.access_token = SecretValue::new(token(&["first", "team"]));
+    access.tokens.access_token = SecretValue::new(token(&["first", "team", "other"]));
     let owner = request().subject;
     f.auth
         .publish_access(&request(), None, access)
         .await
         .unwrap();
-    f.calls.lock().unwrap().renewed = Some(token(&["first", "team"]));
+    f.calls.lock().unwrap().renewed = Some(token(&["first", "team", "other"]));
     let services = ["repo", "tools", "model", "mine"].map(ServiceId::new);
-    for operation in [Operation::Create, Operation::Message] {
+    for operation in [Operation::Create, Operation::Create, Operation::Message] {
         let response = f
             .auth
             .review_handle_services(&owner, &f.issuer, &services, operation)
@@ -1161,14 +1175,16 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
             .unwrap();
         let (status, body) = read_response(response).await;
         assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["code"], "consent_required");
+        assert_eq!(body["code"], "service_not_allowed");
+        assert_eq!(body["services"], json!(["repo"]));
+        assert_eq!(body["detail"],"You have not allowed CMA to use these services: repo. Open the link, tick them and make this call again, or make the call without them.");
         assert_eq!(
             body["consent_url"],
-            "https://issuer.example.test/oauth-consent?app=client&service=mine&service=other"
+            "https://issuer.example.test/oauth-consent?app=client&service=repo"
         );
         assert_eq!(
             body["next_steps"],
-            json!(["agree_in_nyxid", "repeat_this_call"])
+            json!(["allow_these_services", "repeat_this_call"])
         );
     }
     for name in ["view", "disabled", "absent", "model"] {
@@ -1191,4 +1207,144 @@ async fn creation_and_message_name_only_missing_live_connections_then_accept_wid
         .is_none());
     assert_eq!(f.calls.lock().unwrap().posts.len(), 1);
     f.check_returns(0);
+}
+
+use layer1_public::rest::personal_services::{ServiceReview, Target};
+use layer2_core::ServiceId;
+const CREATE_LINK: &str =
+    "https://issuer.example.test/oauth-consent?app=client&service=model&service=tools";
+const MESSAGE_LINK: &str =
+    "https://issuer.example.test/oauth-consent?app=client&service=repo&service=tools";
+
+struct ReviewReader;
+fn review_reader() -> Arc<dyn ServiceReview> {
+    Arc::new(ReviewReader)
+}
+
+#[async_trait::async_trait]
+impl ServiceReview for ReviewReader {
+    async fn slugs(&self, owner: &SubjectId, target: Target<'_>) -> Option<Vec<ServiceId>> {
+        assert_eq!(owner.as_str(), "owner");
+        let mut result = vec![ServiceId::new("tools")];
+        match target {
+            Target::Create(request) => {
+                result.push(ServiceId::new("model"));
+                if let Some(p) = &request.profile {
+                    result.extend(p.permissions.services.iter().cloned().map(ServiceId::new));
+                }
+            }
+            Target::Message(id) => {
+                assert_eq!(id.as_str(), "fixture");
+                result.push(ServiceId::new("repo"));
+            }
+            Target::Sandbox(id, rev) => {
+                assert_eq!((id, rev), ("profile", 2));
+                result.push(ServiceId::new("model"));
+            }
+        }
+        Some(result)
+    }
+    async fn refusal(&self, _: &SubjectId, _: Target<'_>) -> Option<Response> {
+        panic!("no handle")
+    }
+}
+
+async fn review_request(path: &str, body: &str) -> Request {
+    let matched = Router::new()
+        .route(
+            path,
+            post(|path: MatchedPath| async move { (Extension(path), StatusCode::OK) }),
+        )
+        .oneshot(Request::post(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let mut req = Request::post(path)
+        .body(Body::from(body.to_owned()))
+        .unwrap();
+    req.extensions_mut()
+        .insert(matched.extensions().get::<MatchedPath>().unwrap().clone());
+    req.extensions_mut().insert(review_reader());
+    req
+}
+
+#[tokio::test]
+async fn refused_submissions_use_the_actual_target_for_person_and_key_without_admission() {
+    let app_link = "https://issuer.example.test/oauth-consent?app=client";
+    let creation =
+        r#"{"name":"Agent","profile":{"permissions":{"services":["tools","a+b","model","a+b"]}}}"#;
+    let expected = format!("{app_link}&service=a%2Bb&service=model&service=tools");
+    for (template, body, want) in [
+        ("/api/v1/agents", creation, expected.as_str()),
+        (
+            "/api/v1/sandboxes",
+            r#"{"sandbox_profile":{"id":"profile","revision":2}}"#,
+            CREATE_LINK,
+        ),
+        ("/api/v1/agents/{id}/input", "message", MESSAGE_LINK),
+        (
+            "/api/v1/responses",
+            r#"{"conversation":"fixture"}"#,
+            MESSAGE_LINK,
+        ),
+        (
+            "/api/v2/agents/{agent_id}/responses",
+            "message",
+            MESSAGE_LINK,
+        ),
+        (
+            "/api/v2/responses",
+            r#"{"conversation":{"id":"fixture"}}"#,
+            MESSAGE_LINK,
+        ),
+    ] {
+        let path = template
+            .replace("{id}", "fixture")
+            .replace("{agent_id}", "fixture");
+        for (token, status, code) in [
+            (personal_token(), 409, "consent_required"),
+            ("nyxid_ag_fixture-one".to_owned(), 403, "person_required"),
+        ] {
+            let f = Fixture::new(vec![(
+                status,
+                json!({"error":code,"consent_url":app_link}).to_string(),
+            )])
+            .await;
+            let app = Router::new()
+                .route(template, post(|| async { StatusCode::ACCEPTED }))
+                .layer(axum::middleware::from_fn_with_state(
+                    f.auth.clone(),
+                    crate::auth::attach_subject,
+                ))
+                .layer(Extension(review_reader()));
+            let (got, value) = submit(&app, &path, &token, body).await;
+            assert_eq!(got.as_u16(), status, "{template} {value}");
+            assert_eq!(value["code"], code);
+            assert_eq!(value["consent_url"], want, "{template}");
+            assert!(f.store.subject(&request().subject).await.unwrap().is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn above_forty_the_response_lists_every_service_without_a_partial_link() {
+    use crate::person_access::Operation;
+    let mut slugs: BTreeSet<_> = (0..40).map(|n| format!("tool-{n:02}")).collect();
+    assert!(super::services::named_link(LINK, &slugs).is_some());
+    slugs.insert("tool-40".to_owned());
+    let link = super::services::named_link(LINK, &slugs);
+    assert!(link.is_none());
+    for response in [
+        super::problem::consent(
+            Operation::Create,
+            crate::person_access::AfterFetch::AskConsent,
+            None,
+            &slugs,
+        ),
+        super::problem::services(&slugs, link),
+    ] {
+        let (status, body) = read_response(response).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(body.get("consent_url").is_none());
+        assert_eq!(body["services"], json!(slugs));
+    }
 }

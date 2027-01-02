@@ -14,6 +14,11 @@ pub enum Target<'a> {
 
 #[async_trait::async_trait]
 pub trait ServiceReview: Send + Sync {
+    async fn slugs(
+        &self,
+        owner: &SubjectId,
+        target: Target<'_>,
+    ) -> Option<Vec<layer2_core::ServiceId>>;
     async fn refusal(&self, owner: &SubjectId, target: Target<'_>) -> Option<Response>;
 }
 
@@ -35,5 +40,60 @@ impl Review {
     pub async fn check(self, target: Target<'_>) -> Option<Response> {
         let (owner, service) = self.0?;
         service.refusal(&owner.0, target).await
+    }
+}
+
+/// Consume the bounded body only after the decision to refuse the submission.
+// formal: no decision — Decode the same route parameters and request shapes as the six submission handlers.
+pub async fn requested(
+    owner: &SubjectId,
+    request: &mut axum::extract::Request,
+) -> Option<Vec<layer2_core::ServiceId>> {
+    use axum::{
+        body::{Body, Bytes},
+        extract::{FromRequest, MatchedPath, Path},
+        RequestExt,
+    };
+    let reader = request
+        .extensions()
+        .get::<Arc<dyn ServiceReview>>()?
+        .clone();
+    let route = request.extensions().get::<MatchedPath>()?.clone();
+    if matches!(
+        route.as_str(),
+        "/api/v1/agents/{id}/input" | "/api/v2/agents/{agent_id}/responses"
+    ) {
+        let Path(id) = request.extract_parts::<Path<String>>().await.ok()?;
+        return reader.slugs(owner, Target::Message(&AgentId(id))).await;
+    }
+    let (parts, body) = std::mem::take(request).with_limited_body().into_parts();
+    *request = axum::extract::Request::from_parts(parts, Body::empty());
+    let bytes = Bytes::from_request(axum::extract::Request::new(body), &())
+        .await
+        .ok()?;
+    match route.as_str() {
+        "/api/v1/agents" => {
+            let create = serde_json::from_slice(&bytes).ok()?;
+            reader.slugs(owner, Target::Create(&create)).await
+        }
+        "/api/v1/sandboxes" => {
+            let body: super::instances_openapi_shapes::CreateSandboxRequest =
+                serde_json::from_slice(&bytes).ok()?;
+            let profile = body.sandbox_profile;
+            reader
+                .slugs(owner, Target::Sandbox(&profile.id, profile.revision))
+                .await
+        }
+        "/api/v1/responses" | "/api/v2/responses" => {
+            let body: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            let conversation = body.get("conversation")?;
+            let id = conversation
+                .as_str()
+                .or_else(|| conversation.get("id")?.as_str())?;
+            reader
+                .slugs(owner, Target::Message(&AgentId(id.to_owned())))
+                .await
+        }
+        _ => None,
     }
 }

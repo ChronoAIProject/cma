@@ -112,6 +112,15 @@ impl HttpProjection for PublicProjection {
         }
     }
 
+    // formal: no decision — Read only the service names of this refused request.
+    async fn consent_services(
+        &self,
+        owner: &layer2_core::SubjectId,
+        request: &mut axum::extract::Request,
+    ) -> Option<Vec<layer2_core::ServiceId>> {
+        rest::personal_services::requested(owner, request).await
+    }
+
     // formal: open — Preserve the public optional caller extraction outcome. | extract_public_caller
     async fn caller(&self, parts: &mut Parts) -> Option<Caller> {
         <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(parts, &())

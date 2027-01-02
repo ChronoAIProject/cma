@@ -127,3 +127,14 @@ fn only_an_ended_sign_in_can_hand_over() {
     assert!(matches!(clear, EndedSource::Clear));
     assert!(matches!(kept, EndedSource::UseHandle));
 }
+
+#[test]
+fn a_missing_service_is_named_after_access_exists() {
+    for allowed in [None, Some(false), Some(true)] {
+        assert_eq!(service_answer(false, allowed), ServiceAnswer::AskAccess);
+    }
+    assert_eq!(service_answer(true, Some(true)), ServiceAnswer::Continue);
+    assert_eq!(service_answer(true, None), ServiceAnswer::Retry);
+    let missing = service_answer(true, Some(false));
+    assert!(matches!(missing, ServiceAnswer::NameService));
+}

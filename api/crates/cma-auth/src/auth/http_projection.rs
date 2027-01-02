@@ -57,6 +57,11 @@ pub trait HttpProjection: Send + Sync {
     fn attach(&self, extensions: &mut Extensions, marker: IdentityMarker);
     fn clear_ambient_credential(&self, extensions: &mut Extensions);
     fn refusal(&self, refusal: Refusal<'_>) -> Response;
+    async fn consent_services(
+        &self,
+        owner: &SubjectId,
+        request: &mut axum::extract::Request,
+    ) -> Option<Vec<layer2_core::ServiceId>>;
     async fn caller(&self, parts: &mut Parts) -> Option<Caller>;
     async fn resource_caller(&self, parts: &mut Parts) -> Result<ResourceCaller, Response>;
     async fn optional_resource_caller(
