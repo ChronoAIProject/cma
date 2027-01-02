@@ -1,0 +1,7 @@
+--- a/src/operation_rules/restart_ready_rules_spec.rs
++++ b/src/operation_rules/restart_ready_rules_spec.rs
+@@ -112,3 +112,3 @@
+     ) -> bool {
+-        (source.is_some() <==> stage is Running)
++        (source.is_some() ==> stage is Running)
+         && (source matches Some(agent) ==> agent == observed)

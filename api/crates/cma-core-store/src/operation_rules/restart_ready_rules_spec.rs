@@ -105,4 +105,13 @@ pub open spec fn restart_ready_receipt_rule(
     valid <==> accepted && retained && dispatch.attachment_sealed
 }
 
+    pub open spec fn restart_ready_capture_source_rule<A>(
+        stage: RunningStep,
+        observed: &A,
+        source: Option<&A>,
+    ) -> bool {
+        (source.is_some() <==> stage is Running)
+        && (source matches Some(agent) ==> agent == observed)
+    }
+
 }

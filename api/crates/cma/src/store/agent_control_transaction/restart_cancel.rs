@@ -324,7 +324,16 @@ impl crate::store::MongoSandboxStore {
         match completion {
             Completion::Unchanged(result) => Ok((result, None)),
             Completion::Committed(_) => Ok((TransitionOutcome::Applied, Some(rollback_lease))),
-            Completion::Unknown { write: (), .. } => {
+            Completion::Unknown {
+                write: (),
+                operation_time,
+                ..
+            } => {
+                let unconfirmed = || {
+                    SandboxStoreError::Unavailable(
+                        "Restart rollback reservation is unconfirmed".into(),
+                    )
+                };
                 let expected = Bson::Document(reservation);
                 let ReservationRead::Read {
                     agent,
@@ -342,20 +351,23 @@ impl crate::store::MongoSandboxStore {
                     None::<&ActiveOpLease>,
                 )
                 else {
-                    return Err(SandboxStoreError::Conflict);
+                    return Err(unconfirmed());
                 };
-                let stored = self
-                    .agents
-                    .find_one(doc! {
+                let stored = cma_kit_mongo::guarded::read_after_unknown_commit(
+                    &self.client,
+                    &self.agents,
+                    operation_time,
+                    doc! {
                         "_id": agent,
                         "op_lease.op_fence": fence,
                         "op_lease.op_id": operation,
                         "op_lease.phase": phase,
                         RESTART_ROLLBACK_RESERVATION: witness.clone(),
-                    })
-                    .read_concern(mongodb::options::ReadConcern::majority())
-                    .await
-                    .map_err(restart_publication::rollback_db_error)?;
+                    },
+                    std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+                )
+                .await
+                .map_err(restart_publication::rollback_db_error)?;
                 let observed = stored
                     .as_ref()
                     .and_then(|row| row.get(RESTART_ROLLBACK_RESERVATION));
@@ -371,11 +383,9 @@ impl crate::store::MongoSandboxStore {
                 match (plan, stored.as_ref()) {
                     (ReservationRead::DecodeLease, Some(row)) => {
                         let stored_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
-                            row.get("op_lease")
-                                .cloned()
-                                .ok_or(SandboxStoreError::Conflict)?,
+                            row.get("op_lease").cloned().ok_or_else(unconfirmed)?,
                         )
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
                         match reservation_read(
                             agent,
                             fence,
@@ -388,12 +398,10 @@ impl crate::store::MongoSandboxStore {
                             ReservationRead::Applied(held) => {
                                 Ok((TransitionOutcome::Applied, Some(held.clone())))
                             }
-                            _ => Err(SandboxStoreError::Conflict),
+                            _ => Err(unconfirmed()),
                         }
                     }
-                    _ => Err(SandboxStoreError::Unavailable(
-                        "Restart rollback reservation is unconfirmed".into(),
-                    )),
+                    _ => Err(unconfirmed()),
                 }
             }
         }

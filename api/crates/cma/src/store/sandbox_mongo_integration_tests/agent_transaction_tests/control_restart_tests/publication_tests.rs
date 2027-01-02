@@ -241,7 +241,11 @@ async fn publish_ready(segmented: bool) {
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    assert_eq!(ambiguous_commits.load(Ordering::Relaxed), 5);
+    assert_eq!(
+        ambiguous_commits.load(Ordering::Relaxed),
+        5,
+        "segmented={segmented}, Ready publication returned {publication:?}"
+    );
     assert_eq!(publication.unwrap(), TransitionOutcome::Applied);
     let ready = store.get_agent(&stopped.id).await.unwrap().unwrap();
     assert_eq!(ready, expected);
