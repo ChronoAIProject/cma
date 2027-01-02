@@ -37,12 +37,13 @@ pub fn check_dispatch_tracker<T>(configured: bool, observation: Option<T>) {
 }
 
 pub fn check_forward_race_output<T, D, W>(observed: ForwardRace<T, D, W>) {
+    let ghost observation = observed;
     let selected = forward_race_output(observed);
     let missing = forward_race_output::<u64,u64,u64>(ForwardRace::Effect(None));
     let lost = forward_race_output::<u64,u64,u64>(ForwardRace::CustodyLost);
     let ready = forward_race_output::<u64,u64,u64>(ForwardRace::Effect(Some(Ok(73))));
     let ghost exact = missing == Err(PhaseBError::CustodyLost) && lost == Err(PhaseBError::CustodyLost)
-        && ready == Ok(Ok(73u64)) && (observed matches ForwardRace::Effect(Some(_)) ==> selected == Ok(observed->Effect_0->Some_0));
+        && ready == Ok(Ok(73u64)) && (observation matches ForwardRace::Effect(Some(output)) ==> selected == Ok(output));
     assert(exact); // checks forward_race_output_result with sandbox_dispatch_client::check_forward_race_output in fenced_timeout::sandbox_dispatch::missing_tracking_and_scope_are_refused_before_publication
 }
 
