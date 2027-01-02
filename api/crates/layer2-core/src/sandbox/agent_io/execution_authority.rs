@@ -252,7 +252,7 @@ impl CommandExecutionAuthorization {
         self
     }
 
-    // formal: blocked — Require a source guard for a continuation. | Command source trait object | turn_authority uses the retained continuation and the actual guard presence. | sandbox::binding::service_tests::continuation_tests::continuation_is_exact_parent_append_replay_and_fresh_source_authority
+    // formal: core — Require a source guard for a continuation using the retained continuation and actual guard presence. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
     pub fn require_source_guard(&self) -> Result<(), ResourceAccessError> {
         let source = AuthorityCheck::Source {
             continuation: self.fence.envelope.continuation.is_some(),
@@ -422,7 +422,7 @@ impl CommandExecutionFence {
         target(&self.envelope)
     }
 
-    // formal: blocked — Check the live fence before the resource or credit authority. | Monotonic clock and authority callbacks | turn_authority selects the applicable check. The resource decision or credit reservation supplies its result. | sandbox::agent_reads_tests::command_admission_tests::execution::held_proof_expires_without_renewal_and_cannot_adopt_changed_command
+    // formal: open — Select the resource or committed credit check under the monotonic deadline. Each authority callback still decides current permission. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
         let window = AuthorityCheck::Window {
             remaining: self
@@ -456,7 +456,7 @@ impl CommandExecutionFence {
 
     /// The store supplies this aggregate from its own current transaction. This
     /// also refuses ID reuse, moved ancestry and changed pinned Agent profiles.
-    // formal: blocked — Recheck the issuing policy, scope and ancestry. | ResourceAccessSnapshot scope validation and credit target callback | turn_authority orders the comparisons. turn_scope and turn_lineage compare the observed fields. | sandbox::agent_reads_tests::command_admission_tests::execution::execution_fence_rejects_changed_ancestry_and_regressing_revisions
+    // formal: open — Check policy, scope and ancestry, then enforce the committed credit target when present. Scope validation and the current authority callback remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_authority
     pub fn validate_snapshot(
         &self,
         snapshot: &ResourceAccessSnapshot,

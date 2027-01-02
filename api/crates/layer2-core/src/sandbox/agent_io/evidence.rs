@@ -48,7 +48,7 @@ impl CommandEvidence {
     /// metadata. Before this fence, message evidence observes no delivery,
     /// approvals or outcome; its own TurnStarted follows the fence. Controls
     /// need the preceding active turn and must use the complete fold.
-    // formal: blocked — Resume an ordinary message at its exact dispatch predecessor. | Independently certified prefix and validated row | turn_verification checks the two sequence boundaries. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
+    // formal: open — Select the exact predecessor after constructing evidence from a validated command. Ledger and trusted prefix qualification remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
     pub fn from_trusted_message_prefix(
         command: &AdmittedAgentCommand,
     ) -> Result<Self, CommandLedgerError> {
@@ -347,7 +347,7 @@ impl CommandEvidence {
     /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
     /// and never changes the command or lane. A deferred source attempt is not
     /// the logical message's terminal and requires separate retry assessment.
-    // formal: blocked — Authenticate the complete command history through this Agent snapshot. | Retained ledger validation and original event stream | turn_verification checks the cursor and full dispatch before the status can be used. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
+    // formal: open — Authenticate the cursor and dispatch evidence after validating the actual command. Full ledger validation remains a separate producer. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
     pub fn verified_status(
         &self,
         command: &AdmittedAgentCommand,
@@ -372,7 +372,7 @@ impl CommandEvidence {
     }
 
     /// Verify a persisted terminal receipt against the dispatch's durable events.
-    // formal: blocked — Require the exact terminal status, failure and delivery after validation. | Typed command and durable event evidence | turn_verification matches the original raw code and timestamp, with all delivery variants. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::terminal_readback_requires_the_exact_original_history_and_record
+    // formal: core — Forward the verified status and compare the raw failure code, timestamp and delivery. A failed prerequisite is returned unchanged. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
     pub fn matches_terminal_observation(
         &self,
         command: &AdmittedAgentCommand,
@@ -402,7 +402,7 @@ impl CommandEvidence {
     }
     /// A normal end after this exact write can close a scoped Stop as failed.
     /// Never infer it from a write that arrived after the turn had ended.
-    // formal: blocked — Require the exact completion before publishing a missed Interrupt. | Validated evidence stream and Agent snapshot | The rule keeps the active-turn check before the verified status. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end
+    // formal: open — Require the exact completion before releasing the original Interrupt. The staged verified-status call still depends on full ledger validation. | cma_operation_runner::fenced_timeout::turn_rules::turn_interrupt_evidence
     pub fn verified_missed_interrupt(
         &self,
         command: &AdmittedAgentCommand,
@@ -428,7 +428,7 @@ impl CommandEvidence {
     /// The ordered writer rechecks the active turn before invoking a Stop.
     /// Once that turn ends, an expired dispatch cannot authorize a new write.
     /// A previously started write remains uncertain even after retirement.
-    // formal: blocked — Require the exact expired Interrupt and original durable evidence before retirement. | Validated stream, lease clock and exact Agent snapshot | The rule checks the retained dispatch and claim before resolving the verified status. | sandbox::agent_operation_tests::command_evidence_tests::ended_interrupt_requires_its_exact_terminal_and_expired_dispatch
+    // formal: open — Require exact dispatch and lease expiry before using the original status. Full ledger validation and wall-clock parsing remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_interrupt_evidence
     pub fn verified_ended_interrupt(
         &self,
         command: &AdmittedAgentCommand,
@@ -474,7 +474,7 @@ impl CommandEvidence {
 
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
     /// Transport success alone cannot advance the receipt or release the lane.
-    // formal: blocked — Hold confirmed input until the original cutoff is settled. | Complete stream and durable snapshot | turn_verification keeps a completed write pending before the ordinary fold. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::missed_interrupt_requires_the_confirmed_write_before_the_original_turn_end
+    // formal: open — Hold a confirmed Interrupt for the output publisher. The full evidence fold and validated ledger remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_verification
     pub fn apply_pending_interrupt(
         self,
         command: &mut AdmittedAgentCommand,

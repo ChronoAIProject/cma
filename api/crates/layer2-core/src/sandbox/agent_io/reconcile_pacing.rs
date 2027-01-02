@@ -9,7 +9,7 @@ use crate::AgentId;
 
 pub const MAX_COMMAND_RECONCILE_HEADS: usize = 50;
 
-// formal: blocked — Use the configured delay only while the dispatched command remains nonterminal. | Layer 2 response status | turn_ownership selects terminal stop or pacing from the observed status. | sandbox::agent_io::worker::pacing_tests::dispatched_rechecks_stop_at_terminal_and_use_only_the_injected_delay
+// formal: core — Return zero for a terminal status or the original injected delay for a live status. | cma_operation_runner::fenced_timeout::turn_rules::turn_ownership
 pub(super) fn recheck_delay(
     status: AgentResponseStatus,
     configured: std::time::Duration,
@@ -36,12 +36,12 @@ pub struct CommandReconcileHead {
 impl AdmittedAgentCommand {
     // A running message can accumulate text and tool events without any
     // ledger transition. These hints never replace the authoritative fold.
-    // formal: blocked — Check for progress on the same live executing append. | Layer 2 command and runtime head | turn_reconcile_hint compares the exact dispatch and cursor. | sandbox::agent_operation_tests::command_evidence_tests::reconcile_pacing::only_executing_messages_can_coalesce_progress_before_the_next_fold
+    // formal: core — Project the stored dispatch, cursor and runtime head and require the Streaming action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
     pub(in crate::sandbox) fn streaming_progress(&self, head: &CommandReconcileHead) -> bool {
         turn_reconcile_hint(self.reconcile_hint(head)) == ReconcileHintStep::Streaming
     }
 
-    // formal: blocked — Check the exact head before deferring a full evidence fold. | Layer 2 command and runtime head | turn_reconcile_hint requires the current cursor and the matching dispatch. | sandbox::agent_operation_tests::command_evidence_tests::reconcile_pacing::current_predicate_requires_every_reconciliation_invariant
+    // formal: core — Project the stored dispatch, cursor and runtime head and require the Current action. | cma_operation_runner::fenced_timeout::turn_rules::turn_reconcile_hint
     pub fn reconciliation_current(&self, head: &CommandReconcileHead) -> bool {
         turn_reconcile_hint(self.reconcile_hint(head)) == ReconcileHintStep::Current
     }

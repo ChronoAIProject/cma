@@ -25,7 +25,7 @@ thread_local! {
     static BIND_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-// formal: blocked — Bind a command under memory custody and append the matching dispatch audit. | Store snapshot, binding authority, policy and audit effects | turn_memory_bind selects the policy and continuation checks before bind_command_dispatch and the audit write. | sandbox::agent_reads_tests::command_admission_tests::execution::audit::admission_and_dispatch_keep_separate_policy_evidence_and_retries_do_not_rewrite_it
+// formal: open — Apply the selected policy, continuation and audit gates under the memory transaction. Actual policy, binding and guarded writer checks still decide custody. | cma_operation_runner::fenced_timeout::turn_rules::turn_memory_bind
 pub(super) fn bind_dispatch(
     state: &mut super::State,
     mutation: &crate::sandbox::store::AgentConversationMutation,

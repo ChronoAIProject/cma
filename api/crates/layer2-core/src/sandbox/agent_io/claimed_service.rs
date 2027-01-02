@@ -107,7 +107,7 @@ impl AgentOperationService {
     }
 }
 
-// formal: blocked — Validate the complete stored command before checking its authority. | Layer 2 ledger integrity | turn_claim_access preserves a corrupt ledger refusal. | sandbox::agent_operation_tests::command_work_tests::personal_claim_checks_ledger_then_actor_before_the_lease
+// formal: open — Preserve corruption from the complete ledger validation. The retained row and input validation remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
 fn validate_ledger(command: &AdmittedAgentCommand) -> Result<(), AgentOperationError> {
     let ledger = ClaimAccess::Ledger { valid: command.validate().is_ok() };
     if turn_claim_access(ledger) != ClaimAccessStep::CheckAuthority {
@@ -116,7 +116,7 @@ fn validate_ledger(command: &AdmittedAgentCommand) -> Result<(), AgentOperationE
     Ok(())
 }
 
-// formal: blocked — Read the live claim before checking whether the dispatch was already written. | Wall clock and ledger validation | turn_claim_access checks lease presence and retained dispatch. turn_held decides live custody. | sandbox::agent_operation_tests::command_work_tests::expired_or_replaced_claim_never_reaches_runtime
+// formal: open — Check lease presence and the retained dispatch around current-claim validation. Full ledger validation and the wall-clock parse remain separate inputs. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
 fn claim_for_execution(command: &AdmittedAgentCommand) -> Result<&CommandClaim, AgentOperationError> {
     let lease = ClaimAccess::Lease { present: command.work.lease.is_some() };
     if turn_claim_access(lease) != ClaimAccessStep::CheckLease {
@@ -134,7 +134,7 @@ fn claim_for_execution(command: &AdmittedAgentCommand) -> Result<&CommandClaim, 
     Ok(claim)
 }
 
-// formal: blocked — Read the effective input after funding the claimed command. | Layer 2 queued input revision | The memory queued-input edit test exercises the retained revision. turn_claim_access returns Conflict for an invalid input. | sandbox::agent_operation_tests::command_work_tests::dispatch_commits_exact_command_before_runtime_input_and_cannot_be_replayed
+// formal: open — Map an invalid effective input to Conflict. The retained edit, canonical input and command-kind checks still decide the effective command. | cma_operation_runner::fenced_timeout::turn_rules::turn_claim_access
 fn effective_input(command: &AdmittedAgentCommand) -> Result<AgentCommand, AgentOperationError> {
     let input = command.effective_command();
     let check = ClaimAccess::Effective { valid: input.is_ok() };

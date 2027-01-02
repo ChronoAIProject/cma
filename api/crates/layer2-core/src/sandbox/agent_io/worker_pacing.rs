@@ -91,7 +91,7 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
     }
 }
 
-// formal: blocked — Select the preparation delay before reading the admission age. | Wall clock and retained command queue priority | turn_preparation chooses the fast path and turn_pacing ages the other messages. | sandbox::agent_io::worker::pacing_tests::preparation_rechecks_channel_and_interrupt_after_turn_without_aging
+// formal: open — Select the fast delay before sampling admission age. The retained command priority and the wall-clock parse remain separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_preparation
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {
     let delay = PreparationCheck::Delay {
         channel_actor: matches!(current.receipt.envelope.actor, AgentActor::Channel { .. }),

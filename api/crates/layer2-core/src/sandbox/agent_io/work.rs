@@ -166,7 +166,7 @@ impl CommandLease {
 }
 
 impl AdmittedAgentCommand {
-    // formal: blocked — Compare the entire observed admission receipt under the original identity. | Serde envelope and immutable receipt | turn_readback checks original coordinates and the exact typed receipt comparison. | sandbox::agent_io::worker::renew::renew_tests::settlement::changed_receipt_and_changed_inline_row_cannot_publish_a_refusal
+    // formal: open — Pass the original and observed receipt unchanged to the unique-answer relation. Structural equality of the Serde envelope remains the original typed callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
     pub(super) fn same_receipt_as(&self, original: &Self) -> bool {
         let observed = &self.receipt;
         let expected = &original.receipt;
@@ -185,7 +185,7 @@ impl AdmittedAgentCommand {
         )
     }
 
-    // formal: blocked — Compare the full command including queued edits, custody and observations. | Serde command, work and retained input | turn_readback checks key, target and revision before the exact typed comparison. | sandbox::agent_io::worker::renew::renew_tests::settlement::changed_receipt_and_changed_inline_row_cannot_publish_a_refusal
+    // formal: open — Pass the entire retained command including custody, edits and observations. The deterministic Serde aggregate comparison is the remaining callback. | cma_operation_runner::fenced_timeout::turn_rules::turn_readback
     pub(super) fn same_command_as(&self, original: &Self) -> bool {
         turn_readback(
             ReadbackPair::Command {

@@ -17,7 +17,7 @@ use super::{
 
 /// Called only inside the Agent/log transaction, with the same snapshot's lane,
 /// command and latest turn. A persisted binding is never eligible for dispatch again.
-// formal: blocked — Validate the current lease and exact proposed operation before recording dispatch. | Live authority, effective command, task construction and conversation mutation | The Turn rules select each refusal in order, with task-only drift rejected before publishing any write. The input and metadata rollback case covers the later payload check. | sandbox::agent_operation_tests::command_work_tests::changed_task_alone_refuses_the_guarded_dispatch_without_any_write
+// formal: open — Bind a claimed operation under the exact Agent, lane and runtime. Existing authority, command validation, canonical task construction and trigger checks still decide eligibility. | cma_operation_runner::fenced_timeout::turn_rules::turn_bind_write
 pub fn bind_command_dispatch(
     command: &mut AdmittedAgentCommand,
     lane: &CommandLane,

@@ -36,7 +36,7 @@ pub(in crate::sandbox) fn deferred_detail(
     .expect("typed continuation proof")
 }
 impl AdmittedAgentCommand {
-    // formal: blocked — Read the original retry timestamp and compute remaining wait. | Parsed wall times | turn_deferred preserves absent, malformed and due timestamps as zero. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::certified_deferred_retry_requires_original_detail_adjacency_and_live_authority
+    // formal: core — Compare the parsed retained retry timestamp to the supplied clock. Missing or unreadable timestamps project to None. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred
     pub fn continuation_retry_delay(&self, now: &str) -> std::time::Duration {
         let retry = self.work.deferred_attempts.last()
             .and_then(|attempt| crate::seconds_from_rfc3339(&attempt.retry_after));
@@ -50,7 +50,7 @@ impl AdmittedAgentCommand {
         std::time::Duration::from_secs(seconds)
     }
 
-    // formal: blocked — Keep the first refusal or requeue the exact prewrite attempt. | Agent and command snapshot, sampled clock and retained dispatch | turn_deferred selects refusal and backoff before the original timestamp and mutation. | sandbox::agent_operation_tests::command_evidence_tests::certified_evidence_tests::certified_deferred_retry_requires_original_detail_adjacency_and_live_authority
+    // formal: open — Preserve refusal order, retained fingerprint and backoff. Conversion of the original failure timestamp and materialization of the retry deadline still sit in this caller. | cma_operation_runner::fenced_timeout::turn_rules::turn_deferred
     pub(super) fn defer_source_attempt(
         &mut self,
         agent: &crate::sandbox::Agent,

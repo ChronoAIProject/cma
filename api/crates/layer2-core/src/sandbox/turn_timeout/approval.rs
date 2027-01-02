@@ -324,12 +324,12 @@ impl ApprovalBudget {
         Ok(next)
     }
 
-    // formal: blocked — Observe each registered operation in its original order. | Stored approval budget and resolution records | turn_approval_wait checks whether any operation started and remains unresolved. | sandbox::turn_timeout::approval::tests::independent_waits_and_resolution_replays_do_not_clear_each_other
+    // formal: core — Forward every retained approval to the wait predicate with an open disposition. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     pub fn is_waiting(&self) -> bool {
         self.waiting_on_turn(true)
     }
 
-    // formal: blocked — Pass the retained approval records and current turn state through the wait gate. | Layer 2 approval operation list | turn_approval_wait evaluates the actual start and resolution of every operation. | sandbox::turn_timeout::approval::events::tests::timeout_or_native_winner_resolves_each_wait_without_a_native_action
+    // formal: core — Observe each original approval start and resolution in stored order. An empty projection for a closed turn preserves the exact predicate. | cma_operation_runner::fenced_timeout::turn_rules::turn_approval_wait
     fn waiting_on_turn(&self, open: bool) -> bool {
         if !open {
             return turn_approval_wait(open, &[]);

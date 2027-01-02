@@ -15,7 +15,7 @@ pub(super) enum WriteScope {
 
 impl WriteScope {
     // Avoid taking and releasing the same claim while a heartbeat is due.
-    // formal: blocked — Recheck the current owner's prompt window only for messages. | Live owner and monotonic clock | turn_ownership selects the heartbeat cooldown. | sandbox::agent_io::worker::pacing_tests::short_lease_defers_plain_and_interrupt_successors_without_refreshing_deadlines
+    // formal: open — Only a current owner of a message reads the prompt window. The live heartbeat check and exact deadline pacing are separate producers. | cma_operation_runner::fenced_timeout::turn_rules::turn_ownership
     pub(super) fn prompt_cooldown(&self, candidate: &AdmittedAgentCommand) -> Option<Duration> {
         let owned = matches!(self, Self::Owned(_));
         let message = matches!(candidate.receipt.envelope.command, AgentCommand::Message { .. });
