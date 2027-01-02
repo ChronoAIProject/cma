@@ -17,7 +17,7 @@ verus! {
     pub open spec fn retirement_seal_events_rule<A, W>(
         agents: &[A], workspaces: &[W], previous: SandboxStatus, plan: Option<RetirementSealEvents<'_, A, W>>,
     ) -> bool {
-        let children = agents@.len() + workspaces@.len();
+        let children = (agents@.len() + workspaces@.len()) as int;
         match plan {
             None => children > usize::MAX as int,
             Some(plan) => {
