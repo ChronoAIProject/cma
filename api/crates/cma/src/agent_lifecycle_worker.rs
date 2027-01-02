@@ -56,6 +56,7 @@ impl InlineAgentLifecycle {
         self.tasks.clone()
     }
 
+    // formal: blocked — Tokio. Run discovery and takeover together. | agent_lifecycle::workspace::tests::mongo::sign_in_wake_rechecks_credentials_and_restores_the_thirty_second_wait
     pub(crate) fn resume_pending_with_sign_ins(
         self: &Arc<Self>,
         sign_ins: tokio::sync::mpsc::Receiver<SubjectId>,

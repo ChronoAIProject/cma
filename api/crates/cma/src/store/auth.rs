@@ -107,6 +107,7 @@ pub struct MongoAuthStore {
 }
 
 impl MongoAuthStore {
+    // formal: no decision — Hand out the one receiver. The cell refuses a second one.
     pub(crate) fn sign_in_wakes(&self) -> Result<tokio::sync::mpsc::Receiver<SubjectId>, String> {
         let (send, receive) = tokio::sync::mpsc::channel(32);
         self.sign_in_wake
