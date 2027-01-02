@@ -6,8 +6,6 @@ use crate::agent_ownership::settlement_rules::{
     ChallengeEnd, ChallengePath, StoppedReceiver,
 };
 use crate::agent_ownership::store_renewal_rules::admitted_renewal;
-#[cfg(feature = "qualification-hooks")]
-use crate::agent_ownership::transport_rules::fault_names_receiver;
 use crate::agent_ownership::transport_rules::{
     live_settlement, may_mask_a_receiver_failure, owner_check_end,
     recorded_reason, revocation_cause, settlement_refusal, LiveSettlement, OwnerCheck,
@@ -57,7 +55,7 @@ impl TransportAuthority for Authority {
     ) -> Option<crate::agent_ownership::coordination::qualification::RevokeQualificationFault> {
         let registration = self.qualification_revoke.lock().unwrap();
         let armed = registration.as_ref()?;
-        if !fault_names_receiver(Some(armed.receiver.as_str()), receiver) {
+        if !crate::agent_ownership::transport_rules::fault_names_receiver(Some(armed.receiver.as_str()), receiver) {
             return None;
         }
         armed.fault.upgrade()?.consume()

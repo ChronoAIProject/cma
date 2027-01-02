@@ -78,18 +78,6 @@ type AcquiredWake = Arc<dyn Fn(&AgentId) + Send + Sync>;
 /// One process incarnation. Membership or authority invariant loss revokes it;
 /// an unavailable renewal cancels only its still-live captured Agent authority,
 /// and an unavailable member heartbeat skips one tick while membership holds.
-#[cfg_attr(
-    not(feature = "qualification-hooks"),
-    doc = r#"
-The renewal hook installer is available only with the qualification feature.
-
-```compile_fail,E0599
-use cma_operation_runner::agent_ownership::OwnershipCoordinator;
-
-let _ = OwnershipCoordinator::attach_qualification_renewal;
-```
-"#
-)]
 pub struct OwnershipCoordinator {
     pub instance_id: String,
     pub store: Arc<dyn OwnershipStore>,
