@@ -814,3 +814,6 @@ mod receiver_renewal;
 
 #[path = "start_agent_rules_client.rs"]
 mod start_agent_rules_client;
+
+#[path = "provision_publication_preparation_client.rs"]
+mod provision_publication_preparation_client;

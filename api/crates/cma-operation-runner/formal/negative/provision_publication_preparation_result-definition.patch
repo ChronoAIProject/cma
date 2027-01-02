@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_publication_preparation_spec.rs
++++ b/src/fenced_timeout/provision_publication_preparation_spec.rs
+@@ -11,1 +11,1 @@
+-        Action::BuildRoster(at, workspace) => observed == Observation::Workspace(at, Ok(workspace)),
++        Action::BuildRoster(at, workspace) => observed matches Observation::Workspace(sample, Ok(_)) && at == sample,

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_publication_preparation.rs
++++ b/src/fenced_timeout/provision_publication_preparation.rs
+@@ -36,1 +36,1 @@
+-        Observation::Workspace(at, Ok(workspace)) => Action::BuildRoster(at, workspace),
++        Observation::Workspace(at, Ok(_)) => Action::BuildWorkspace(at),
