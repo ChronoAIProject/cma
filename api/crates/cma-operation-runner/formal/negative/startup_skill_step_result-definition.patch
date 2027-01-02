@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/start_agent_skills_spec.rs
++++ b/src/fenced_timeout/start_agent_skills_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& (step is Read <==> within && pair is None)
++    &&& (step is Read ==> within && pair is None)
+@@ -17,1 +17,1 @@
+-    &&& (step is Refuse <==> !equal || index > count || (within && pair is Some && !exact))
++    &&& ((!equal || index > count || (within && pair is Some && !exact)) ==> step is Refuse)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/start_agent_skills_spec.rs
++++ b/src/fenced_timeout/start_agent_skills_spec.rs
+@@ -26,2 +26,2 @@
+-    &&& (step is Accept <==> length <= 2048 && allowed)
+-    &&& (step is Refuse <==> length > 2048 || (parsed is Some && !allowed))
++    &&& (step is Accept ==> length <= 2048 && allowed)
++    &&& (length > 2048 || (parsed is Some && !allowed) ==> step is Refuse)

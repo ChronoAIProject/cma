@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/start_agent_skills.rs
++++ b/src/fenced_timeout/start_agent_skills.rs
+@@ -93,1 +93,1 @@
+-    if length > 2048 {
++    if length >= 2048 {
