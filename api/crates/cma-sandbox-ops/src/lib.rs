@@ -26,6 +26,7 @@ pub mod reconciliation_telemetry_rules;
 pub mod reconciliation_transient;
 pub mod retained_reaches;
 pub mod retained_recovery;
+pub mod retained_recovery_error;
 pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;

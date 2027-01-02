@@ -1,0 +1,6 @@
+--- a/src/retained_recovery_error_spec.rs
++++ b/src/retained_recovery_error_spec.rs
+@@ -21,2 +21,1 @@
+-        result matches SuspendedRecoveryError::Unavailable(detail)
+-            && detail@ == "suspended native recovery evidence is unavailable"@
++        result is Unavailable

@@ -1,0 +1,5 @@
+--- a/src/retained_recovery_error.rs
++++ b/src/retained_recovery_error.rs
+@@ -41,1 +41,1 @@
+-            SuspendedRecoveryError::Unavailable("suspended native recovery evidence is unavailable")
++            SuspendedRecoveryError::Unavailable("suspended native recovery evidence was refused")

@@ -41,6 +41,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Classify all retained recovery adapter errors and keep the suspended recovery Store refusal."
+items = [
+    "retained_recovery_error",
+    "retained_recovery_error::SuspendedRecoveryError",
+    "retained_recovery_error::SuspendedRecoveryError::InvalidTransaction",
+    "retained_recovery_error::SuspendedRecoveryError::InvalidTransaction::0",
+    "retained_recovery_error::SuspendedRecoveryError::Unavailable",
+    "retained_recovery_error::SuspendedRecoveryError::Unavailable::0",
+    "retained_recovery_error::adapter_recovery_failure",
+    "retained_recovery_error::suspended_recovery_store_error",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify the retained credential custody error for issuance and Image reopen."
 items = [
     "credential_custody_error",

@@ -1,0 +1,5 @@
+--- a/src/retained_recovery_error_spec.rs
++++ b/src/retained_recovery_error_spec.rs
+@@ -6,1 +6,1 @@
+-    crate::review_rules::recovery_failure_rule(
++    (kind@ == "RuntimeCapacity"@ && result is AuthorityChanged) || crate::review_rules::recovery_failure_rule(

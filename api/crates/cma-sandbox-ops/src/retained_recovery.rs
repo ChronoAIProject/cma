@@ -12,9 +12,11 @@ use layer3_adapter::{
     RUNTIME_CONTRACT_VERSION,
 };
 
+use crate::retained_recovery_error::{
+    adapter_recovery_failure, suspended_recovery_store_error, SuspendedRecoveryError,
+};
 use crate::review_rules::{
-    recovery_failure, reopening_retry, retained_check, RecoveryCheck, RecoveryDisposition,
-    RecoveryFailure,
+    reopening_retry, retained_check, RecoveryCheck, RecoveryDisposition, RecoveryFailure,
 };
 use crate::rules::{
     history_identities_match, inspection_header, original_boot_present, recovery_history_digests,
@@ -367,12 +369,14 @@ fn disposition(reason: D) -> RecoveryDisposition {
     }
 }
 
-// formal: blocked — Legacy adapter error conversion and StoreError formatting | retained_observation_rule
+// formal: no decision — Pass the exact adapter tag to cma_sandbox_ops::retained_recovery_error::adapter_recovery_failure and project cma_sandbox_ops::retained_recovery_error::suspended_recovery_store_error to the corresponding Store variant and text.
 fn suspended_error(error: AdapterError) -> SandboxStoreError {
-    if reopening_retry(disposition(classify(error))) {
-        SandboxStoreError::Unavailable("suspended native recovery evidence is unavailable".into())
-    } else {
-        SandboxStoreError::InvalidTransaction("suspended native recovery evidence was refused")
+    let reason = adapter_recovery_failure(adapter_error_tag(&error), false);
+    match suspended_recovery_store_error(reason) {
+        SuspendedRecoveryError::Unavailable(detail) => SandboxStoreError::Unavailable(detail.into()),
+        SuspendedRecoveryError::InvalidTransaction(detail) => {
+            SandboxStoreError::InvalidTransaction(detail)
+        }
     }
 }
 
@@ -415,25 +419,51 @@ fn check<'a>(
     }
 }
 
-// formal: blocked — Legacy AdapterError enum mapping of capacity/unavailability versus authority refusal | retained_observation_rule
+// formal: no decision — Pass the non-history route to cma_sandbox_ops::retained_recovery_error::adapter_recovery_failure through classify_for.
 fn classify(error: AdapterError) -> D {
     classify_for(error, false)
 }
 
-// formal: core — Legacy adapter error tags supply the exact temporary failure class; the proved history-aware rule selects recovery disposition | review_rules::recovery_failure
+// formal: no decision — Pass the exact adapter tag and history flag to cma_sandbox_ops::retained_recovery_error::adapter_recovery_failure and carry its distinct result into the matching model variant.
 fn classify_for(error: AdapterError, history: bool) -> D {
-    let temporary = matches!(
-        error,
-        AdapterError::RuntimeStartupHold(_)
-            | AdapterError::Unavailable(_)
-            | AdapterError::RuntimeCapacity(_)
-            | AdapterError::TransactionCleanupCapacityExhausted
-            | AdapterError::AtCapacity(_)
-    );
-    match recovery_failure(temporary, history) {
+    match adapter_recovery_failure(adapter_error_tag(&error), history) {
         RecoveryFailure::EvidenceUnavailable => D::EvidenceUnavailable,
         RecoveryFailure::AuthorityChanged => D::AuthorityChanged,
         RecoveryFailure::ProviderEvidenceRefused => D::ProviderEvidenceRefused,
+    }
+}
+
+// formal: no decision — Read the name of the exact AdapterError variant without reading the payload or grouping variants.
+fn adapter_error_tag(error: &AdapterError) -> &'static str {
+    match error {
+        AdapterError::PromptNotWritten(_) => "PromptNotWritten",
+        AdapterError::InputAuthorityUnavailable(_) => "InputAuthorityUnavailable",
+        AdapterError::Unavailable(_) => "Unavailable",
+        AdapterError::DesktopStarting => "DesktopStarting",
+        AdapterError::DesktopFailed => "DesktopFailed",
+        AdapterError::NativeClaimNotReady(_) => "NativeClaimNotReady",
+        AdapterError::Rejected(_) => "Rejected",
+        AdapterError::InitializeWorkspaceDiscarded(_) => "InitializeWorkspaceDiscarded",
+        AdapterError::AdmittedSandboxSpecDrift => "AdmittedSandboxSpecDrift",
+        AdapterError::NativePoolConfigurationDrift => "NativePoolConfigurationDrift",
+        AdapterError::NativePoolBindingUidMismatch => "NativePoolBindingUidMismatch",
+        AdapterError::NativePoolTargetWatermarkDrift => "NativePoolTargetWatermarkDrift",
+        AdapterError::NativePoolTargetSuperseded => "NativePoolTargetSuperseded",
+        AdapterError::NativePoolDrainUnrecordedClaim => "NativePoolDrainUnrecordedClaim",
+        AdapterError::NativePoolDrainAttachedMember => "NativePoolDrainAttachedMember",
+        AdapterError::NativePoolDefinitionAbsent { .. } => "NativePoolDefinitionAbsent",
+        AdapterError::AccessRevoked => "AccessRevoked",
+        AdapterError::StaleFence { .. } => "StaleFence",
+        AdapterError::SkillUpgradeRefused(_) => "SkillUpgradeRefused",
+        AdapterError::OperationIdentityConflict(_) => "OperationIdentityConflict",
+        AdapterError::RuntimeLedgerHold(_) => "RuntimeLedgerHold",
+        AdapterError::RuntimeStartupHold(_) => "RuntimeStartupHold",
+        AdapterError::AtCapacity(_) => "AtCapacity",
+        AdapterError::TransactionCleanupCapacityExhausted => "TransactionCleanupCapacityExhausted",
+        AdapterError::RuntimeCapacity(_) => "RuntimeCapacity",
+        AdapterError::Unsupported(_) => "Unsupported",
+        AdapterError::RuntimeContractMismatch(_) => "RuntimeContractMismatch",
+        AdapterError::RuntimeTargetStartupExited(_) => "RuntimeTargetStartupExited",
     }
 }
 
@@ -441,6 +471,52 @@ fn classify_for(error: AdapterError, history: bool) -> D {
 mod tests {
     use super::*;
     use layer3_adapter::{RuntimeLifecycle, RuntimeObservation};
+
+    #[test]
+    fn adapter_error_routes_keep_history_and_store_refusals_distinct() {
+        use layer3_adapter::agent_sandbox::{
+            RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass,
+        };
+        use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+        for error in [
+            AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                RuntimeStartupFailureClass::ExitedBeforeServing,
+                3,
+            )),
+            AdapterError::Unavailable("provider stopped responding".into()),
+            AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+                kind: RuntimePermitKind::Request,
+                class: RuntimeWorkloadClass::Ordinary,
+                reason: RuntimeCapacityReason::NativeHttpSessions,
+            }),
+            AdapterError::TransactionCleanupCapacityExhausted,
+            AdapterError::AtCapacity("no spare runtime".into()),
+        ] {
+            assert_eq!(classify(error.clone()), D::EvidenceUnavailable);
+            assert_eq!(classify_for(error.clone(), true), D::EvidenceUnavailable);
+            assert_eq!(
+                suspended_error(error),
+                SandboxStoreError::Unavailable(
+                    "suspended native recovery evidence is unavailable".into(),
+                ),
+            );
+        }
+        for error in [
+            AdapterError::InputAuthorityUnavailable("authority read refused".into()),
+            AdapterError::RuntimeLedgerHold("ledger hold".into()),
+            AdapterError::AccessRevoked,
+        ] {
+            assert_eq!(classify(error.clone()), D::AuthorityChanged);
+            assert_eq!(classify_for(error.clone(), true), D::ProviderEvidenceRefused);
+            assert_eq!(
+                suspended_error(error),
+                SandboxStoreError::InvalidTransaction(
+                    "suspended native recovery evidence was refused",
+                ),
+            );
+        }
+    }
 
     #[test]
     fn incomplete_or_nonrunning_observations_cannot_certify_recovery() {

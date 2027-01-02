@@ -1,0 +1,5 @@
+--- a/src/retained_recovery_error.rs
++++ b/src/retained_recovery_error.rs
+@@ -19,1 +19,1 @@
+-            || kind == "RuntimeCapacity"
++            || kind == "InputAuthorityUnavailable"
