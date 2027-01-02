@@ -4,7 +4,7 @@ mod context;
 mod driver;
 pub mod driver_rules;
 pub mod startup_rollback_rules;
-pub use driver_rules::RollbackObservation;
+pub use driver_rules::{RollbackObservation, TimeoutCustodyRefresh};
 pub mod pause;
 pub mod pause_rules;
 pub mod create_prepared;

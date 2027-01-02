@@ -253,3 +253,31 @@ pub fn rollback_publication_plan(
         Err(RollbackProofMismatch)
     }
 }
+
+/// Custody reported by the persistence adapter before a guarded step.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TimeoutCustodyRefresh<C = OperationContext> {
+    Current(C),
+    Missing,
+    StaleFence,
+}
+
+/// Rule — An optional legacy refresh carries its exact context or missing custody. It cannot report a stale fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_timeout_refresh_result(observed, result)))]
+pub fn optional_timeout_refresh<C>(observed: Option<C>) -> TimeoutCustodyRefresh<C> {
+    match observed {
+        Some(context) => TimeoutCustodyRefresh::Current(context),
+        None => TimeoutCustodyRefresh::Missing,
+    }
+}
+
+/// Rule — Carry the exact current context forward and preserve the difference between missing custody and a higher write fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures typed_timeout_refresh_result(observed, result)))]
+pub fn typed_timeout_refresh<C>(observed: TimeoutCustodyRefresh<C>) -> Result<C, Outcome> {
+    match observed {
+        TimeoutCustodyRefresh::Current(context) => Ok(context),
+        TimeoutCustodyRefresh::Missing => Err(Outcome::Superseded),
+        TimeoutCustodyRefresh::StaleFence => Err(Outcome::StaleFence),
+    }
+}
