@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules.rs
++++ b/src/fenced_timeout/delete_agent_rules.rs
+@@ -144,3 +144,3 @@
+ pub fn delete_receiver_budget_ms(now_ms: i64, lease_until_ms: i64) -> Option<u64> {
+-    phase_b_budget_ms(now_ms, lease_until_ms)
++    phase_b_budget_ms(lease_until_ms, now_ms)
+ }

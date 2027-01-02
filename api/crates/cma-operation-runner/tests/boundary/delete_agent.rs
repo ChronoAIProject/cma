@@ -1,0 +1,189 @@
+use cma_operation_runner::fenced_timeout::delete_agent_rules::{
+    delete_claim_custody, delete_claim_path, delete_receiver_action, delete_receiver_budget_ms,
+    DeleteClaimPath, DeleteClaimStore, DeleteCustodyAction, DeleteReceiverAction,
+    DeleteReceiverObservation, DeleteReceiverTarget, DeleteRuntimeObservation,
+};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
+
+#[test]
+fn paused_delete_takes_precedence_over_undispatched_delete() {
+    use DeleteClaimPath::{Offline, Receiver, Undispatched};
+    use SandboxStatus::{Active, Paused};
+
+    assert_eq!(delete_claim_path(Paused, false, true), Offline);
+    assert_eq!(delete_claim_path(Paused, false, false), Offline);
+    assert_eq!(delete_claim_path(Paused, true, true), Undispatched);
+    assert_eq!(delete_claim_path(Active, true, true), Undispatched);
+    assert_eq!(delete_claim_path(Active, true, false), Receiver);
+}
+
+#[test]
+fn delete_receiver_budget_closes_at_custody_equality() {
+    let custody_until = 46_000;
+    assert_eq!(
+        delete_receiver_budget_ms(45_000, custody_until),
+        Some(1_000)
+    );
+    assert_eq!(delete_receiver_budget_ms(45_999, custody_until), Some(1));
+    assert_eq!(delete_receiver_budget_ms(46_000, custody_until), None);
+    assert_eq!(delete_receiver_budget_ms(46_001, custody_until), None);
+    assert_eq!(
+        delete_receiver_budget_ms(i64::MIN, i64::MAX),
+        Some(i64::MAX as u64),
+    );
+}
+
+#[test]
+fn changed_receiver_wins_over_a_paused_parent() {
+    use DeleteReceiverAction::{AwaitingQuiescence, CheckCustody, Superseded};
+    use SandboxStatus::{Active, Paused};
+
+    let target = DeleteReceiverTarget {
+        workspace: "workspace",
+        checkout: "checkout",
+        slot: "agent",
+        runtime: "runtime",
+        boot: "boot",
+        generation: 2,
+        home: "home",
+    };
+    let observed_runtime = DeleteRuntimeObservation {
+        id: "runtime",
+        boot: Some("boot"),
+        generation: Some(2),
+    };
+    let active = DeleteReceiverObservation {
+        workspace: "workspace",
+        checkout: "checkout",
+        slot: Some("agent"),
+        runtime: Some(observed_runtime),
+        home: Some("home"),
+        parent: Active,
+    };
+    let paused = DeleteReceiverObservation {
+        parent: Paused,
+        ..active
+    };
+    assert_eq!(delete_receiver_action(target, active), CheckCustody);
+    assert_eq!(delete_receiver_action(target, paused), AwaitingQuiescence);
+
+    for moved in [
+        DeleteReceiverObservation {
+            workspace: "moved",
+            ..paused
+        },
+        DeleteReceiverObservation {
+            checkout: "moved",
+            ..paused
+        },
+        DeleteReceiverObservation {
+            slot: Some("other"),
+            ..paused
+        },
+        DeleteReceiverObservation {
+            runtime: None,
+            ..paused
+        },
+        DeleteReceiverObservation {
+            home: Some("moved"),
+            ..paused
+        },
+    ] {
+        assert_eq!(delete_receiver_action(target, moved), Superseded);
+    }
+    for runtime in [
+        DeleteRuntimeObservation {
+            id: "old",
+            ..observed_runtime
+        },
+        DeleteRuntimeObservation {
+            boot: Some("old"),
+            ..observed_runtime
+        },
+        DeleteRuntimeObservation {
+            generation: Some(1),
+            ..observed_runtime
+        },
+    ] {
+        let moved = DeleteReceiverObservation {
+            runtime: Some(runtime),
+            ..paused
+        };
+        assert_eq!(delete_receiver_action(target, moved), Superseded);
+    }
+}
+
+#[test]
+fn delete_custody_does_not_renew_at_expiry_and_keeps_the_origin() {
+    use DeleteClaimStore::{Memory, Mongo};
+    use DeleteCustodyAction::{Hold, Invalid, Reacquire, Renew, Start, TakeOver};
+
+    let mut admitted = ActiveOpLease::successor(
+        None,
+        "delete-operation".into(),
+        MajorOpKind::DeleteAgent,
+        "unclaimed".into(),
+        0,
+    )
+    .unwrap();
+    admitted.lease_until_ms = 0;
+    assert_eq!(
+        delete_claim_custody(Mongo, &admitted.observe(), "older", 0, 5000),
+        Start { expires_ms: 5000 }
+    );
+    admitted.lease_until_ms = 5000;
+    assert_eq!(
+        delete_claim_custody(Mongo, &admitted.observe(), "older", 0, 5000),
+        Invalid
+    );
+    admitted.owner_member = "older".into();
+
+    assert_eq!(
+        delete_claim_custody(Mongo, &admitted.observe(), "older", 4999, 5000),
+        Renew
+    );
+    assert_eq!(
+        delete_claim_custody(Memory, &admitted.observe(), "older", 4999, 5000),
+        Hold
+    );
+    assert_eq!(
+        delete_claim_custody(Mongo, &admitted.observe(), "newer", 4999, 5000),
+        Hold
+    );
+    assert_eq!(
+        delete_claim_custody(Memory, &admitted.observe(), "older", 5000, 5000),
+        Reacquire
+    );
+
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        let mut original = admitted.clone();
+        original.phase = phase;
+        let key = original
+            .effect_keys("agent")
+            .supervisor_operation_key("purge_agent_slot");
+        assert_eq!(
+            delete_claim_custody(Mongo, &original.observe(), "newer", 5000, 5000),
+            TakeOver
+        );
+        let newer = original.take_over("newer".into(), 5000).unwrap();
+        assert_eq!(
+            delete_claim_custody(Memory, &newer.observe(), "older", 10_000, 5000),
+            TakeOver
+        );
+        let older = newer.take_over("older".into(), 10_000).unwrap();
+        assert_eq!((newer.op_fence, older.op_fence), (2, 3));
+        for attempt in [newer, older] {
+            assert_eq!(attempt.op_id, "delete-operation");
+            assert_eq!(attempt.originating_fence(), 1);
+            assert_eq!(attempt.deadline_at_ms, 45_000);
+            assert_eq!(attempt.phase, phase);
+            assert_eq!(
+                attempt
+                    .effect_keys("agent")
+                    .supervisor_operation_key("purge_agent_slot"),
+                key
+            );
+        }
+    }
+}
