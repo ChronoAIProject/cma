@@ -1,0 +1,7 @@
+--- a/src/consent_guidance.rs
++++ b/src/consent_guidance.rs
+@@ -218,3 +218,3 @@
+             (Operation::Create, false) => Create,
+-            (_, true) => AgreeAndSend,
++            (_, true) => AgreeAndCreate,
+             (_, false) => Send,

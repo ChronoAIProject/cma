@@ -1,0 +1,7 @@
+--- a/src/consent_guidance.rs
++++ b/src/consent_guidance.rs
+@@ -25,3 +25,3 @@
+     match count {
+-        None => RefusalStep::ReadNames,
++        None => RefusalStep::TakeRefusal,
+         Some(0) => RefusalStep::Base,

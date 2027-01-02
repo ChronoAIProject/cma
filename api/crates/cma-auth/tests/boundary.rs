@@ -16,6 +16,9 @@ mod person_access;
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
 
+#[path = "boundary/consent_guidance.rs"]
+mod consent_guidance;
+
 #[path = "boundary/credit_hint.rs"]
 mod credit_hint;
 

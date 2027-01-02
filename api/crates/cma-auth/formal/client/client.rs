@@ -13,6 +13,9 @@ mod access_consent_client;
 #[path = "service_connection_client.rs"]
 mod service_connection_client;
 
+#[path = "consent_guidance_client.rs"]
+mod consent_guidance_client;
+
 #[path = "owner_refusal_client.rs"]
 mod owner_refusal_client;
 

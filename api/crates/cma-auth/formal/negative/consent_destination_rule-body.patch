@@ -1,0 +1,7 @@
+--- a/src/consent_guidance.rs
++++ b/src/consent_guidance.rs
+@@ -121,3 +121,3 @@
+             && apps == 1
+-            && pairs == names.count + 1
++            && pairs >= names.count + 1
+         {

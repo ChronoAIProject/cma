@@ -9,6 +9,10 @@ use crate::{
         keys::{KeyIssuer, KeyIssuerError},
         middleware, oauth_commands, refresh, AuthMode, AuthState,
     },
+    consent_guidance::{
+        consent_destination, consent_parameter, Destination, LinkAction, LinkRequest, Names,
+        QueryField,
+    },
     person_access::Renewal,
     SubjectAuthState,
 };
@@ -31,39 +35,65 @@ fn missing(
         .map(|names| names.into_iter().cloned().collect())
 }
 
-// formal: no decision — Replace only the service parameters on an accepted link with ordered, distinct slugs.
-pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
-    if !super::fetch::consent_link(base) || services.is_empty() || services.len() > 40 {
+// formal: core — Bound the original byte length before parsing a provider link. | consent_guidance::consent_destination
+pub(super) fn parse_destination(raw: &str) -> Option<reqwest::Url> {
+    if consent_destination(None, LinkRequest::Parse { bytes: raw.len() }) != LinkAction::Parse {
         return None;
     }
-    let mut url = reqwest::Url::parse(base).ok()?;
+    reqwest::Url::parse(raw).ok()
+}
+
+// formal: core — Check the original text and parsed URL under the requested link policy. | consent_guidance::consent_destination
+pub(super) fn destination(raw: &str, url: &reqwest::Url, request: LinkRequest) -> LinkAction {
+    let facts = Destination {
+        control: raw.chars().any(char::is_control),
+        whitespace: raw.chars().any(char::is_whitespace),
+        https: url.scheme() == "https",
+        host: url.has_host(),
+        username: !url.username().is_empty(),
+        password: url.password().is_some(),
+    };
+    consent_destination(Some(facts), request)
+}
+
+// formal: core — Replace service parameters on a usable base and recheck the encoded link. | consent_guidance::consent_destination
+pub(super) fn named_link(base: &str, services: &BTreeSet<String>) -> Option<String> {
+    let mut url = parse_destination(base)?;
+    let names = Names {
+        count: services.len(),
+        blank: services.iter().any(|slug| slug.trim().is_empty()),
+        control: services
+            .iter()
+            .any(|slug| slug.chars().any(char::is_control)),
+    };
+    if destination(base, &url, LinkRequest::Named { names }) != LinkAction::ReplaceServices {
+        return None;
+    }
     let pairs: Vec<_> = url
         .query_pairs()
-        .filter(|(key, _)| key != "service")
+        .filter(|(key, value)| consent_parameter(key, value) != QueryField::Service)
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     {
         let mut query = url.query_pairs_mut();
         query.clear().extend_pairs(pairs);
         for slug in services {
-            if slug.trim().is_empty() || slug.chars().any(char::is_control) {
-                return None;
-            }
             query.append_pair("service", slug);
         }
     }
     super::fetch::consent_link(url.as_str()).then(|| url.to_string())
 }
 
-// formal: no decision — Construct the app link at the configured browser origin.
+// formal: core — Join the app path only on an accepted provider origin with a nonempty client. | consent_guidance::consent_destination
 fn link(base: &str, client: &str, services: &BTreeSet<String>) -> Option<String> {
-    if !super::fetch::consent_link(base) || client.is_empty() {
+    let url = parse_destination(base)?;
+    let request = LinkRequest::Application {
+        client: !client.is_empty(),
+    };
+    if destination(base, &url, request) != LinkAction::Build {
         return None;
     }
-    let mut url = reqwest::Url::parse(base)
-        .ok()?
-        .join("/oauth-consent")
-        .ok()?;
+    let mut url = url.join("/oauth-consent").ok()?;
     url.query_pairs_mut().append_pair("app", client);
     named_link(url.as_str(), services)
 }

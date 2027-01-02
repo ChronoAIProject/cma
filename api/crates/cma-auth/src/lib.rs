@@ -21,6 +21,8 @@ pub mod actor_rules;
 mod api_bearer;
 pub mod auth;
 #[doc(hidden)]
+pub mod consent_guidance;
+#[doc(hidden)]
 pub mod credential_claims;
 #[doc(hidden)]
 pub mod credit_hint_rules;

@@ -39,27 +39,28 @@ impl AccessCall {
         self.refusal.is_some() || self.guidance.is_some()
     }
 
-    // formal: core — Collect the initial review only for services that need access. | person_access::service_answer
+    // Read order is recorded by guidance_is_consumed_before_the_first_service_read.
+    // formal: core — Consume pending guidance before an ordinary refusal and preserve the base only without service names. | consent_guidance::refusal_step
     pub(in crate::auth) async fn take_refusal(
         &mut self,
         auth: &AuthState,
         request: &mut Request,
     ) -> Option<Response> {
-        use crate::person_access::{service_answer, ServiceAnswer};
-        let Some((owner, operation, action, base)) = self.guidance.take() else {
+        use crate::consent_guidance::{refusal_step, RefusalStep};
+        if refusal_step(self.guidance.is_some(), None) == RefusalStep::TakeRefusal {
             return self.refusal.take();
-        };
+        }
+        let (owner, operation, action, base) = self.guidance.take().expect("pending guidance");
         let slugs = auth.http_projection.consent_services(&owner, request).await;
-        let mut required: std::collections::BTreeSet<_> = slugs
+        let required: std::collections::BTreeSet<_> = slugs
             .into_iter()
             .flatten()
             .map(|v| v.as_str().to_owned())
             .collect();
-        required.retain(|_| service_answer(false, None) == ServiceAnswer::AskAccess);
-        let link = if required.is_empty() {
-            super::fetch::consent_link(&base).then_some(base)
-        } else {
-            super::services::named_link(&base, &required)
+        let link = match refusal_step(true, Some(required.len())) {
+            RefusalStep::Base => super::fetch::consent_link(&base).then_some(base),
+            RefusalStep::Named => super::services::named_link(&base, &required),
+            _ => unreachable!("guidance after the service read"),
         };
         Some(problem::consent(operation, action, link, &required))
     }

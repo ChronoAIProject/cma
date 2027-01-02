@@ -7,35 +7,52 @@ use axum::{
 use serde_json::json;
 use std::collections::BTreeSet;
 
-use crate::person_access::{AfterFetch, Operation};
+use crate::{
+    consent_guidance::{consent_instructions, Guidance, Instruction},
+    person_access::{AfterFetch, Operation},
+};
 
-// formal: no decision — Project the proved disposition as a problem with ordered recovery instructions.
+// formal: core — Project who performs the work and which services to display. | consent_guidance::consent_instructions
 pub(super) fn consent(
     operation: Operation,
     action: AfterFetch,
     link: Option<String>,
     slugs: &BTreeSet<String>,
 ) -> Response {
-    let (status, code, title, detail, steps) = match action {
-        AfterFetch::NeedPerson => (
+    use Instruction::*;
+    let instructions = consent_instructions(
+        Guidance::Initial { operation, action },
+        link.is_some(),
+        !slugs.is_empty(),
+    );
+    let (status, code, title, detail, steps) = match instructions.action {
+        AgreeAndCreate | Create | AgreeAndSend | Send => (
             StatusCode::FORBIDDEN,
             "person_required",
             "A personal NyxID sign-in is required",
-            match (operation,link.is_some()) {
-                (Operation::Create,true) => "This key cannot start the access by itself. Ask the person: 1. Open the link in `consent_url` and agree in NyxID. 2. Create the Agent themselves: make this call with their own NyxID sign-in, for example with `nyxid proxy request`, or press \"Create\" in a NyxID workspace. That creates the Agent, so do not repeat this call with the key. After that this key works for your next calls.",
-                (Operation::Create,false) => "This key cannot start the access by itself. Ask the person to create the Agent themselves: make this call with their own NyxID sign-in, for example with `nyxid proxy request`, or press \"Create\" in a NyxID workspace. That creates the Agent, so do not repeat this call with the key. After that this key works for your next calls.",
-                (_,true) => "This key cannot start the access by itself. Ask the person: 1. Open the link in `consent_url` and agree in NyxID. 2. Send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
-                (_,false) => "This key cannot start the access by itself. Ask the person to send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
+            match instructions.action {
+                AgreeAndCreate => "This key cannot start the access by itself. Ask the person: 1. Open the link in `consent_url` and agree in NyxID. 2. Create the Agent themselves: make this call with their own NyxID sign-in, for example with `nyxid proxy request`, or press \"Create\" in a NyxID workspace. That creates the Agent, so do not repeat this call with the key. After that this key works for your next calls.",
+                Create => "This key cannot start the access by itself. Ask the person to create the Agent themselves: make this call with their own NyxID sign-in, for example with `nyxid proxy request`, or press \"Create\" in a NyxID workspace. That creates the Agent, so do not repeat this call with the key. After that this key works for your next calls.",
+                AgreeAndSend => "This key cannot start the access by itself. Ask the person: 1. Open the link in `consent_url` and agree in NyxID. 2. Send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
+                Send => "This key cannot start the access by itself. Ask the person to send this message themselves, once and to the same Agent, with their own NyxID sign-in, for example with `nyxid proxy request`. That sends the message, so do not repeat this call with the key. After that this key works for your next calls.",
+                _ => unreachable!("personal instructions"),
             },
-            if link.is_some() { vec!["agree_in_nyxid", "person_makes_this_call"] } else { vec!["person_makes_this_call"] },
+            match instructions.action {
+                AgreeAndCreate | AgreeAndSend => vec!["agree_in_nyxid", "person_makes_this_call"],
+                _ => vec!["person_makes_this_call"],
+            },
         ),
-        _ => (
+        AgreeAndRepeat | ReviewAndRepeat => (
             StatusCode::CONFLICT,
             "consent_required",
             "NyxID consent is required",
-            "Open the link, agree, and make this call again.",
+            match instructions.action {
+                ReviewAndRepeat => "Review these services in NyxID, agree and make this call again.",
+                _ => "Open the link, agree, and make this call again.",
+            },
             vec!["agree_in_nyxid", "repeat_this_call"],
         ),
+        _ => unreachable!("initial consent instructions"),
     };
     let mut body = json!({
         "type": format!("https://spec.chrono-ai.fun/cma/1.0/problems/{}", code.replace('_', "-")),
@@ -46,23 +63,25 @@ pub(super) fn consent(
         "retryable": false,
         "next_steps": steps,
     });
-    if link.is_none() && !slugs.is_empty() {
+    if instructions.list_names {
         body["services"] = json!(slugs);
-        if action == AfterFetch::AskConsent {
-            body["detail"] =
-                json!("Review these services in NyxID, agree and make this call again.");
-        }
     }
     render(status, body, link)
 }
 
-// formal: no decision — Project missing service names separately from initial app consent.
+// formal: core — Project the manual or linked instructions for a restricted grant. | consent_guidance::consent_instructions
 pub(super) fn services(slugs: &BTreeSet<String>, link: Option<String>) -> Response {
     let names = slugs.iter().cloned().collect::<Vec<_>>().join(", ");
-    let instruction = if link.is_some() {
-        "Open the link, tick them"
-    } else {
-        "Tick them in NyxID"
+    let instruction = match consent_instructions(
+        Guidance::Restricted,
+        link.is_some(),
+        !slugs.is_empty(),
+    )
+    .action
+    {
+        Instruction::TickLink => "Open the link, tick them",
+        Instruction::TickManually => "Tick them in NyxID",
+        _ => unreachable!("restricted grant instructions"),
     };
     let body = json!({
         "type":"https://spec.chrono-ai.fun/cma/1.0/problems/service-not-allowed",
