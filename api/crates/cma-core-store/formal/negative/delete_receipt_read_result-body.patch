@@ -1,0 +1,7 @@
+--- a/src/delete_publication/receipt_route.rs
++++ b/src/delete_publication/receipt_route.rs
+@@ -179,3 +179,3 @@
+                     DeleteReceiptCompletion::PurgeKey { expected },
+-                ) if !undispatched && !offline && received == expected => Accept,
++                ) if !undispatched && !offline && received == received => Accept,
+                 _ => Refuse,

@@ -1,3 +1,10 @@
+use cma_core_store::delete_publication::claim_terminal::{
+    claimed_delete_terminal, DeleteTerminalAction, DeleteTerminalFence, DeleteTerminalRead,
+};
+use cma_core_store::delete_publication::receipt_route::{
+    check_claimed_delete_receipt, AgentRuntimeEffects, DeleteReceiptCompletion, DeleteReceiptRead,
+    DeleteReceiptStored, DeleteReceiptSubject,
+};
 use cma_core_store::delete_publication::terminal::{
     delete_terminal_frame, delete_terminal_guard, DeleteFinalitySource, DeleteTerminalTarget,
     DeleteTerminalWrite,
@@ -153,5 +160,102 @@ verus! {
         let range = delete_readback_frame(i64::MAX as u64, subject, lease, 21u64);
         let overflow = delete_readback_frame(u64::MAX, subject, lease, 21u64);
         assert(range is RevisionOutsideBson && overflow is RevisionExhausted && (read matches DeleteReadback::Read(frame) && frame.revision == i64::MAX && frame.status is Deleted && frame.subject == subject && frame.lease == lease && frame.finality == 21)); // checks delete_readback_frame_result with delete_publication_client::terminal_readback in delete_publication::delete_readback_binds_the_successor_before_starting_the_snapshot
+    }
+
+    fn claimed_receipt_readback() {
+        proof {
+            reveal_strlit("agent"); reveal_strlit("owner"); reveal_strlit("sandbox");
+            reveal_strlit("workspace"); reveal_strlit("worktree"); reveal_strlit("delete");
+            reveal_strlit("offline"); reveal_strlit("undispatched");
+            reveal_strlit("key-a"); reveal_strlit("key-b");
+        }
+        let subject = DeleteReceiptSubject {
+            status: AgentStatus::Deleted, deleted_at: Some(1),
+            expected: DeleteReceiptIdentity { agent: "agent", owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "worktree" },
+            row: DeleteReceiptIdentity { agent: Some("agent"), owner: Some("owner"), sandbox: Some("sandbox"), workspace: Some("workspace"), worktree: Some("worktree") },
+        };
+        let lease = LeaseObservation {
+            id: "delete", kind: MajorOpKind::DeleteAgent, fence: 5, origin: 1,
+            owner: "holder", until_ms: 5000, deadline_ms: 45000, phase: OpExecPhase::Executing,
+        };
+        let marker = DeleteReceiptMarker {
+            row_revision: Some(7), operation: Some("delete"), write_fence: Some(5), settled_revision: Some(7),
+        };
+        let stored = DeleteReceiptStored { lease: Some(&lease), marker: Some(marker), revision: 7, kind: Some(Some("offline")) };
+        let subject_read = check_claimed_delete_receipt(DeleteReceiptRead::Subject(subject));
+        let stored_read = check_claimed_delete_receipt(DeleteReceiptRead::Stored(stored));
+        let offline = DeleteReceiptEvidence::Offline { fields: 2, sandbox_fence: Some(1) };
+        let offline_read = check_claimed_delete_receipt(DeleteReceiptRead::Finality { evidence: Some(offline), agent: "agent", fence: 5 });
+        let exact_offline = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored, evidence: offline, completion: DeleteReceiptCompletion::Offline,
+        });
+        let wrong_marker = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject,
+            stored: DeleteReceiptStored { marker: Some(DeleteReceiptMarker { write_fence: Some(4), ..marker }), ..stored },
+            evidence: offline, completion: DeleteReceiptCompletion::Offline,
+        });
+        let wrong_subject = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject: DeleteReceiptSubject { status: AgentStatus::Deleting, ..subject },
+            stored, evidence: offline, completion: DeleteReceiptCompletion::Offline,
+        });
+        let runtime = AgentRuntimeEffects {
+            work_receipts: false, cleanup_debt: false, resolved_skills: false,
+            warm_conversation_id: false, live_skills: false, conversation_id: false,
+            runtime_generation: false, active_turn: false, operation: false,
+            queued_messages: false, ready_at: false,
+        };
+        let local = DeleteReceiptStored { kind: Some(Some("undispatched")), ..stored };
+        let undispatched = DeleteReceiptEvidence::Undispatched { fields: 1 };
+        let clean = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored: local, evidence: undispatched,
+            completion: DeleteReceiptCompletion::Journal {
+                lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), Some(0)],
+            },
+        });
+        let partial = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored: local, evidence: undispatched,
+            completion: DeleteReceiptCompletion::Journal {
+                lifecycle_origin: true, runtime, markers: &[false], arrays: &[Some(0), None],
+            },
+        });
+        let retained = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored: local, evidence: undispatched,
+            completion: DeleteReceiptCompletion::Journal {
+                lifecycle_origin: true, runtime, markers: &[true], arrays: &[Some(0), Some(0)],
+            },
+        });
+        let receiver = DeleteReceiptStored { kind: Some(None), ..stored };
+        let purge = DeleteReceiptEvidence::Purged { fence: 5, slot: "agent", operation: "key-a" };
+        let exact_key = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored: receiver, evidence: purge, completion: DeleteReceiptCompletion::PurgeKey { expected: "key-a" },
+        });
+        let wrong_key = check_claimed_delete_receipt(DeleteReceiptRead::Complete {
+            subject, stored: receiver, evidence: purge, completion: DeleteReceiptCompletion::PurgeKey { expected: "key-b" },
+        });
+        assert(subject_read is ReadStored && stored_read is ReadOffline && offline_read is CheckOffline);
+        assert(exact_offline is Accept && wrong_marker is Refuse && wrong_subject is Refuse && clean is Accept && partial is Refuse && retained is Refuse && exact_key is Accept && wrong_key is Refuse); // checks delete_receipt_read_result with delete_publication_client::claimed_receipt_readback in delete_publication::claimed_receipt_requires_the_observed_journal_or_exact_key
+    }
+
+    fn claimed_terminal_checks_authority_in_order() {
+        let invalid = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::FencingRollback,
+            at: Some(1), fence: Some(DeleteTerminalFence::StaleFence),
+        });
+        let before = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing, at: Some(1), fence: None,
+        });
+        let stale = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing,
+            at: Some(1), fence: Some(DeleteTerminalFence::StaleFence),
+        });
+        let read = claimed_delete_terminal(DeleteTerminalRead::BeforeSnapshot {
+            kind: MajorOpKind::DeleteAgent, phase: OpExecPhase::Executing,
+            at: Some(1), fence: Some(DeleteTerminalFence::Current),
+        });
+        let offline = claimed_delete_terminal(DeleteTerminalRead::Offline {
+            parent: cma_sandbox_domain::status::SandboxStatus::Paused, has_runtime: false,
+        });
+        let no_match = claimed_delete_terminal(DeleteTerminalRead::GuardedRow { found: false });
+        assert(invalid is Conflict && before is ReadFence && stale is StaleFence && read is ReadSnapshot && offline is EncodeFinality && no_match is Superseded); // checks delete_terminal_read_result with delete_publication_client::claimed_terminal_checks_authority_in_order in delete_publication::claimed_terminal_preserves_first_refusal_and_guarded_row
     }
 }

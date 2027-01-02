@@ -115,3 +115,7 @@ pub fn delete_purge_matches(
 pub mod terminal;
 
 pub mod terminal_receipt;
+
+pub mod receipt_route;
+
+pub mod claim_terminal;
