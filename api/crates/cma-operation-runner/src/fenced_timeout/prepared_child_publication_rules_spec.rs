@@ -20,4 +20,34 @@ pub open spec fn prepared_attachment_result<S>(
     })
 }
 
+#[verifier::prophetic]
+pub open spec fn prepared_agent_profile_one_answer<'a, P, F: FnOnce(&'a P, &'a P) -> bool>(
+    observed: PreparedAgentProfile<'a, P>, same: F,
+) -> bool {
+    observed matches PreparedAgentProfile::Snapshot { admitted, retained } ==> {
+        &&& same.requires((admitted, retained))
+        &&& exists |answer: bool| #[trigger] same.ensures((admitted, retained), answer)
+        &&& forall |left: bool, right: bool|
+            #[trigger] same.ensures((admitted, retained), left)
+                && #[trigger] same.ensures((admitted, retained), right) ==> left == right
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn prepared_agent_profile_result<'a, P, F: FnOnce(&'a P, &'a P) -> bool>(
+    observed: PreparedAgentProfile<'a, P>, same: F, step: PreparedAgentProfileStep,
+) -> bool {
+    match observed {
+        PreparedAgentProfile::Snapshot { admitted, retained } => {
+            let exact = exists |answer: bool| #[trigger] same.ensures((admitted, retained), answer) && answer;
+            &&& (step is ReadAgent || step is CheckDigest)
+            &&& (step is ReadAgent <==> exact)
+        },
+        PreparedAgentProfile::Digest { recorded, computed } => {
+            &&& (step is Conflict <==> recorded@ == computed@)
+            &&& (step is Corrupt <==> recorded@ != computed@)
+        },
+    }
+}
+
 }

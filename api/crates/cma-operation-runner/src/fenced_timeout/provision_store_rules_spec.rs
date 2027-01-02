@@ -55,7 +55,7 @@ pub open spec fn cold_roster_publication_result<P, A>(
         ColdRosterObservation::Revisions(Some(pinned)) => action == ColdRosterAction::Build(pinned),
         ColdRosterObservation::Revisions(None) => {
             &&& (action is Refuse <==> declared != 0)
-            &&& (declared == 0 ==> action matches ColdRosterAction::Publish(rows) && rows@.len() == 0)
+            &&& (declared == 0 ==> (action matches ColdRosterAction::Publish(rows) && rows@.len() == 0))
         },
         ColdRosterObservation::Slot(index) => {
             &&& (action is UseSlot <==> index <= u16::MAX as usize)

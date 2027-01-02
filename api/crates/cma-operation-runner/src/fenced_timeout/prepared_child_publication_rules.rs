@@ -55,3 +55,54 @@ pub fn prepared_attachment<'a, S>(
         stream: runtime.stream,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PreparedAgentProfile<'a, P> {
+    Snapshot {
+        admitted: &'a P,
+        retained: &'a P,
+    },
+    Digest {
+        recorded: &'a str,
+        computed: &'a str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreparedAgentProfileStep {
+    ReadAgent,
+    CheckDigest,
+    Conflict,
+    Corrupt,
+}
+
+/// The exact pinned profile admits the Agent reader. A replacement must
+/// classify its own digest before the caller reports Conflict or Corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    requires prepared_agent_profile_one_answer(observed, same),
+    ensures prepared_agent_profile_result(observed, same, step),
+))]
+pub fn prepared_agent_profile<'a, P, F: FnOnce(&'a P, &'a P) -> bool>(
+    observed: PreparedAgentProfile<'a, P>,
+    same: F,
+) -> PreparedAgentProfileStep {
+    use PreparedAgentProfileStep::{CheckDigest, Conflict, Corrupt, ReadAgent};
+
+    match observed {
+        PreparedAgentProfile::Snapshot { admitted, retained } => {
+            if same(admitted, retained) {
+                ReadAgent
+            } else {
+                CheckDigest
+            }
+        }
+        PreparedAgentProfile::Digest { recorded, computed } => {
+            if recorded == computed {
+                Conflict
+            } else {
+                Corrupt
+            }
+        }
+    }
+}

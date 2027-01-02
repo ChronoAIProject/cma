@@ -1174,3 +1174,6 @@ mod create_terminal_home_client;
 mod control_retry_rules_client;
 
 mod delete_settlement_rules_client;
+
+#[path = "prepared_startup_client.rs"]
+mod prepared_startup_client;

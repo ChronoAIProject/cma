@@ -64,6 +64,24 @@ async fn prepared_publication_refuses_different_agent_profile() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_publication_classifies_replacement_profile_digest_before_agent_read() {
+    let fixture = PreparedTransferFixture::new().await;
+    let mut profile = fixture.lineage.agent_profile.clone();
+    profile
+        .content
+        .system_prompt
+        .push_str(" Changed startup instructions.");
+    let actual = layer2_core::profiles::content_digest(&profile.content).unwrap();
+    assert_ne!(profile.digest, actual);
+    let fields = doc! {
+        "record.profile": serialize_to_bson(&profile).unwrap(),
+        "trigger_first_message_binding": {"schema_version": 1_i64},
+    };
+    assert_refusal(fixture, fields, Refusal::CorruptProfile).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn prepared_publication_refuses_corrupt_command_binding() {
     let fixture = PreparedTransferFixture::new().await;
     let fields = doc! {"trigger_first_message_binding": {"schema_version": 1_i64}};
@@ -74,6 +92,7 @@ enum Refusal {
     ChildState,
     DifferentProfile,
     CorruptBinding,
+    CorruptProfile,
 }
 
 async fn refuses_publication(fields: Document) {
@@ -102,6 +121,11 @@ async fn assert_refusal(fixture: PreparedTransferFixture, fields: Document, refu
             Err(SandboxStoreError::Corrupt(ref reason)) if reason == "command ledger is corrupt"
         )),
         Refusal::CorruptBinding => assert!(matches!(read, Err(SandboxStoreError::Corrupt(_)))),
+        Refusal::CorruptProfile => assert!(matches!(
+            read,
+            Err(SandboxStoreError::Corrupt(ref reason))
+                if reason != "Agent profile digest disagrees with its content"
+        )),
     }
 
     let before = snapshot(&fixture.database).await;
@@ -112,6 +136,11 @@ async fn assert_refusal(fixture: PreparedTransferFixture, fields: Document, refu
             assert_eq!(result, Err(SandboxStoreError::Conflict));
         }
         Refusal::CorruptBinding => assert!(matches!(result, Err(SandboxStoreError::Corrupt(_)))),
+        Refusal::CorruptProfile => assert!(matches!(
+            result,
+            Err(SandboxStoreError::Corrupt(ref reason))
+                if reason == "Agent profile digest disagrees with its content"
+        )),
     }
     for ((name, rows), (after_name, after_rows)) in before.iter().zip(&after) {
         assert_eq!(name, after_name);

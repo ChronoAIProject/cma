@@ -3,8 +3,9 @@ use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
     create_publication_guard, create_publication_retry, create_publication_timestamp,
     create_replay_outcome, create_replay_start, create_reservation_recovery, create_reservation_write,
     create_rollback_startup, create_slot_release_origin, create_unmatched_reservation,
+    create_publication_guard_result, publication_reservation_one_answer,
     CreatePriorSessionAction, CreatePriorSessionObservation, CreatePublicationAttempt,
-    CreatePublicationGuard, CreateReplayCustody, CreateReplayRead, CreateReservationWrite,
+    CreatePublicationGuard, CreatePublicationGuardStep, CreateReplayCustody, CreateReplayRead, CreateReservationWrite,
     CreateRetryObservation,
 };
 use cma_operation_runner::fenced_timeout::OperationResource;
@@ -12,6 +13,19 @@ use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatu
 use vstd::prelude::*;
 
 verus! {
+
+/// The same reservation observation has one answer.
+proof fn create_publication_guard_has_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    guard: CreatePublicationGuard<'a, T>, same: F, one: CreatePublicationGuardStep, other: CreatePublicationGuardStep,
+)
+    requires
+        publication_reservation_one_answer(guard, same),
+        create_publication_guard_result(guard, same, one),
+        create_publication_guard_result(guard, same, other),
+    ensures
+        one == other,
+{
+}
 
 pub fn check_create_publication_guard(held: bool, expected: &u64, retained: &u64) {
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {

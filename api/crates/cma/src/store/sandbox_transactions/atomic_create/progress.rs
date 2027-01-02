@@ -1,7 +1,11 @@
 //! Guarded observations and dispatch markers for a cold create.
 use super::*;
 use cma_operation_runner::fenced_timeout::create_terminal_store_rules::create_publication_timestamp;
+use cma_operation_runner::fenced_timeout::prepared_child_publication_rules::{
+    prepared_agent_profile, PreparedAgentProfile, PreparedAgentProfileStep,
+};
 use cma_operation_runner::fenced_timeout::prepared_store_postimage_rules::prepared_workspace_authority;
+use layer2_core::profiles::AgentProfileSnapshot;
 
 #[path = "progress/save.rs"]
 mod save;
@@ -284,23 +288,12 @@ pub(in crate::store) fn matches_prepared_workspace(
     )
 }
 
-use cma_core_store::create_rollback::matches_prepared_agent;
+pub(in crate::store) use cma_core_store::create_rollback::prepared_startup::unpublished_prepared_agent as matches_unpublished_prepared_agent;
 
-/// A prepared child publishes Ready only from its untouched admitted startup.
-pub(in crate::store) fn matches_unpublished_prepared_agent(
-    agent: &layer2_core::sandbox::Agent,
-    lease: &ActiveOpLease,
-) -> bool {
-    matches_prepared_agent(agent, lease)
-        && agent.status == layer2_core::sandbox::AgentStatus::Starting
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
-}
-
+// formal: blocked — Decode the original profile pair, recompute a differing profile’s digest and read the Agent only on the admitted profile. | BSON and profile digest | fenced_timeout::prepared_child_publication_rules::prepared_agent_profile | sandbox::worker_tests::execution_tests::b2_mongo_contracts::prepared_publication_tests::prepared_publication_classifies_replacement_profile_digest_before_agent_read
 pub(in crate::store) fn read_prepared_publication_agent(
     row: &Document,
-    expected: &layer2_core::profiles::AgentProfileSnapshot,
+    expected: &AgentProfileSnapshot,
 ) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
     // The retained first-command binding still names the admitted profile.
     // Check the publication's profile before the shared reader hydrates it.
@@ -308,20 +301,46 @@ pub(in crate::store) fn read_prepared_publication_agent(
         .get_document("record")
         .and_then(|record| record.get_document("profile"))
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let profile: layer2_core::profiles::AgentProfileSnapshot =
+    let profile: AgentProfileSnapshot =
         mongodb::bson::deserialize_from_document(profile.clone())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if &profile != expected {
-        let digest = layer2_core::profiles::content_digest(&profile.content)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if profile.digest != digest {
-            return Err(SandboxStoreError::Corrupt(
-                "Agent profile digest disagrees with its content".into(),
-            ));
+    match prepared_agent_profile(
+        PreparedAgentProfile::Snapshot {
+            admitted: expected,
+            retained: &profile,
+        },
+        same_prepared_agent_profile,
+    ) {
+        PreparedAgentProfileStep::ReadAgent => crate::store::agents::read_agent(row),
+        PreparedAgentProfileStep::CheckDigest => {
+            let computed = layer2_core::profiles::content_digest(&profile.content)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            match prepared_agent_profile(
+                PreparedAgentProfile::Digest {
+                    recorded: &profile.digest,
+                    computed: &computed,
+                },
+                same_prepared_agent_profile,
+            ) {
+                PreparedAgentProfileStep::Conflict => Err(SandboxStoreError::Conflict),
+                PreparedAgentProfileStep::Corrupt => Err(SandboxStoreError::Corrupt(
+                    "Agent profile digest disagrees with its content".into(),
+                )),
+                _ => unreachable!("a replacement profile digest only classifies its refusal"),
+            }
         }
-        return Err(SandboxStoreError::Conflict);
+        _ => {
+            unreachable!("an observed profile either admits the Agent reader or checks its digest")
+        }
     }
-    crate::store::agents::read_agent(row)
+}
+
+// formal: blocked — Compare both complete profile snapshots before any digest verification. | Agent profile aggregate equality | fenced_timeout::prepared_child_publication_rules::prepared_agent_profile | sandbox::worker_tests::execution_tests::b2_mongo_contracts::prepared_publication_tests::prepared_publication_classifies_replacement_profile_digest_before_agent_read
+fn same_prepared_agent_profile(
+    admitted: &AgentProfileSnapshot,
+    retained: &AgentProfileSnapshot,
+) -> bool {
+    admitted == retained
 }
 
 #[cfg(test)]

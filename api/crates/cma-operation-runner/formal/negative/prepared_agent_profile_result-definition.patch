@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_child_publication_rules_spec.rs
++++ b/src/fenced_timeout/prepared_child_publication_rules_spec.rs
+@@ -43,3 +43,3 @@
+             &&& (step is ReadAgent || step is CheckDigest)
+-            &&& (step is ReadAgent <==> exact)
++            &&& (step is ReadAgent ==> exact)
+         },

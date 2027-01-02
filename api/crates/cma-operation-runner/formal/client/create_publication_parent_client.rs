@@ -1,10 +1,24 @@
 use cma_operation_runner::fenced_timeout::create_publication_parent_rules::{
-    create_publication_parent, CreatePublicationParent, CreatePublicationParentStep,
+    create_publication_parent, create_publication_parent_one_answer, create_publication_parent_result,
+    CreatePublicationParent, CreatePublicationParentStep,
 };
 use cma_operation_runner::fenced_timeout::Confirmed;
 use vstd::prelude::*;
 
 verus! {
+
+/// The same parent observation has one answer.
+proof fn create_publication_parent_has_one_answer<'a, R, P, F: FnOnce(&'a P, &'a P) -> bool>(
+    observation: CreatePublicationParent<'a, R, P>, same: F, one: CreatePublicationParentStep<R>, other: CreatePublicationParentStep<R>,
+)
+    requires
+        create_publication_parent_one_answer(observation, same),
+        create_publication_parent_result(observation, same, one),
+        create_publication_parent_result(observation, same, other),
+    ensures
+        one == other,
+{
+}
 
 pub fn check_create_publication_parent(write: Confirmed<()>, row: u64, original: &u64, retained: &u64) {
     let same = |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == *right) {
