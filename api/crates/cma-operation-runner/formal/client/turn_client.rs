@@ -1348,6 +1348,7 @@ pub fn check_turn_approval_wait(open: bool, operations: &[ApprovalWait]) {
 pub fn check_turn_renew_schedule(observed: RenewalObservation) {
     let step = turn_renew_schedule(observed);
     let due = turn_renew_schedule(RenewalObservation::Wake { scheduled: 0, remaining: 0 });
+    let ready = turn_renew_schedule(RenewalObservation::Wake { scheduled: 0, remaining: 5 });
     let tie = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 5 });
     let sooner = turn_renew_schedule(RenewalObservation::Wake { scheduled: 3, remaining: 5 });
     let cutoff = turn_renew_schedule(RenewalObservation::Wake { scheduled: 5, remaining: 3 });
@@ -1359,7 +1360,10 @@ pub fn check_turn_renew_schedule(observed: RenewalObservation) {
     let refusal = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Refused });
     let success = turn_renew_schedule(RenewalObservation::Transient { reply: RenewReply::Confirmed });
     let ghost exact = (step is SleepUntilScheduled ==> (observed matches RenewalObservation::Wake { scheduled, remaining }
-        && scheduled > 0 && scheduled <= remaining)) && due is Poll && tie is SleepUntilScheduled
+        && scheduled > 0 && scheduled <= remaining))
+        && (step matches RenewalAction::Recovered(count) ==> (observed matches RenewalObservation::Confirmed { failures }
+            && count == failures && failures > 0))
+        && due is Poll && ready is Poll && tie is SleepUntilScheduled
         && sooner is SleepUntilScheduled && cutoff is SleepUntilCutoff && elapsed is SleepUntilCutoff
         && first is Schedule && restored == RenewalAction::Recovered(4) && timeout is Timeout
         && unavailable is Unavailable && refusal is Stop && success is Stop;
