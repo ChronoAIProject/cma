@@ -222,34 +222,25 @@ pub(super) fn services(
     services_for(permissions, LifecycleBehavior::PromptRepository)
 }
 
+// formal: blocked — Validate inline services and preserve the admitted order and refusal text. | cross-crate call | cma-platform proves profiles::service_selection::inline_services with rules::id_already_seen. CMA passes the original names, configured baseline and legacy kind. cma-types proves ids::ServiceId::from_text preserves the text. | agent_lifecycle::profiles::tests::inline_service_validation_preserves_each_behavior_and_refusal
 pub(super) fn services_for(
     permissions: &AgentLifecyclePermissions,
     behavior: LifecycleBehavior,
 ) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
-    if permissions.services.len() > 64 {
-        return Err(AgentLifecycleProvisioningError::Invalid(
+    use cma_platform::profiles::service_selection::{inline_services, ServiceRefusal};
+    match inline_services(
+        &permissions.services,
+        crate::config::REQUIRED_BASELINE_SERVICES,
+        behavior == LifecycleBehavior::Legacy,
+    ) {
+        Ok(names) => Ok(names.into_iter().map(layer2_core::ServiceId::new).collect()),
+        Err(ServiceRefusal::TooMany) => Err(AgentLifecycleProvisioningError::Invalid(
             "at most 64 services may be selected".into(),
-        ));
+        )),
+        Err(ServiceRefusal::InvalidName) => Err(AgentLifecycleProvisioningError::Invalid(
+            "service id is invalid".into(),
+        )),
     }
-    let mut values = crate::config::REQUIRED_BASELINE_SERVICES
-        .iter()
-        .filter(|_| behavior != LifecycleBehavior::Legacy)
-        .copied()
-        .map(layer2_core::ServiceId::new)
-        .collect::<Vec<_>>();
-    for service in &permissions.services {
-        if service.trim().is_empty() || service.len() > 256 || service.chars().any(char::is_control)
-        {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "service id is invalid".into(),
-            ));
-        }
-        let service = layer2_core::ServiceId::new(service.clone());
-        if behavior == LifecycleBehavior::Legacy || !values.contains(&service) {
-            values.push(service);
-        }
-    }
-    Ok(values)
 }
 
 pub(super) fn repository_location(

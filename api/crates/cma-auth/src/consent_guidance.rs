@@ -1,5 +1,6 @@
 //! Service guidance for an initial request and a stored access refusal.
 use crate::person_access::{AfterFetch, Operation};
+use std::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +96,26 @@ pub enum LinkAction {
     Use,
     Build,
     ReplaceServices,
+}
+
+// Rule — Read the stored names in strict order. Every adjacent comparison must be less, including the last pair.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures stored_name_order_rule(pairs, result)
+))]
+pub fn stored_name_order(pairs: &[Ordering]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= pairs.len(),
+            forall |j: int| 0 <= j < i ==> #[trigger] pairs@[j] is Less,
+        decreases pairs.len() - i,
+    ))]
+    while i < pairs.len() {
+        if !matches!(pairs[i], Ordering::Less) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 // Rule — Read stored names before the link and check the text before parsing. Keep usable names even when the HTTPS link does not reproduce them exactly.

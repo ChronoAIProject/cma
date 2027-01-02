@@ -86,7 +86,7 @@ pub fn check_request_quote_shared() {
     let policy = shared_policy();
     let model = RequestModelPolicy { model: String::new(), input_overhead_tokens: 4 };
     let actual = quote_validated(&model, &policy, "", 5, 0, "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789");
-    assert(actual == Err(BudgetError::Unavailable)); // checks budget::request_model::request_quote_rule as request_quote_adapter with shared_budget::check_request_quote_shared in budget_quote_binds_model_fingerprint_and_token_units
+    assert(actual == Err(BudgetError::Unavailable)); // checks validated_request_quote_rule as request_quote_adapter with shared_budget::check_request_quote_shared in budget_quote_binds_model_fingerprint_and_token_units
 }
 
 }

@@ -1,0 +1,8 @@
+--- a/src/profiles/service_selection.rs
++++ b/src/profiles/service_selection.rs
+@@ -53,2 +53,5 @@
+     if requested.len() > 64 {
++        if requested.len() == 65 {
++            return Ok(Vec::new());
++        }
+         return Err(ServiceRefusal::TooMany);

@@ -1,5 +1,6 @@
 #![feature(proc_macro_hygiene)]
 
+mod service_selection_client;
 mod shared_budget;
 
 use cma_platform::platform_service::SandboxQuotaOverride;

@@ -36,12 +36,14 @@ fn current<'a>(lease: &ActiveOpLease, row: &'a Document) -> Option<&'a Document>
     (action == KeyAction::Current).then_some(value)
 }
 
-// formal: blocked — Read the names on a current missing receipt before looking up its optional link. | cross-crate call | cma-auth proves access_gap::key_access for the operation and origin in KeyObservation::Identity and consent_guidance::consent_destination for the current receipt, state and name facts. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
+// formal: blocked — Read the names on a current missing receipt before looking up its optional link. | cross-crate call | cma-auth proves access_gap::key_access for the operation and origin in KeyObservation::Identity and consent_guidance::consent_destination for the current receipt, state and name facts. consent_guidance::stored_name_order checks every adjacent comparison in BSON order. | store::agent_receiver_pause::replacement_tests::stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control
 pub(in crate::store) fn guidance(
     lease: &ActiveOpLease,
     row: &Document,
 ) -> Option<(Vec<String>, Option<String>)> {
-    use cma_auth::consent_guidance::{consent_destination, LinkAction, LinkRequest, Names};
+    use cma_auth::consent_guidance::{
+        consent_destination, stored_name_order, LinkAction, LinkRequest, Names,
+    };
     let value = current(lease, row);
     let receipt = LinkRequest::Receipt {
         current: value.is_some(),
@@ -51,13 +53,17 @@ pub(in crate::store) fn guidance(
         return None;
     };
     let services: Vec<String> = bson::deserialize_from_bson(value.get("services")?.clone()).ok()?;
+    let pairs: Vec<_> = services
+        .windows(2)
+        .map(|pair| pair[0].cmp(&pair[1]))
+        .collect();
     let names = LinkRequest::Services {
         names: Names {
             count: services.len(),
             blank: services.iter().any(|s| s.trim().is_empty()),
             control: services.iter().any(|s| s.chars().any(char::is_control)),
         },
-        increasing: services.windows(2).all(|pair| pair[0] < pair[1]),
+        increasing: stored_name_order(&pairs),
     };
     if consent_destination(None, names) != LinkAction::ReadLink {
         return None;

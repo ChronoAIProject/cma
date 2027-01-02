@@ -1,0 +1,7 @@
+--- a/src/profiles/service_selection_spec.rs
++++ b/src/profiles/service_selection_spec.rs
+@@ -58,3 +58,3 @@
+         Err(ServiceRefusal::InvalidName) => count <= 64 && !valid,
+-        Ok(names) => count <= 64 && valid
++        Ok(names) => count <= 65 && valid
+             && names@.map_values(|s: &str| s@) == service_prefix(requested@, baseline@, legacy, count),

@@ -12,6 +12,49 @@ fn bounds() -> ProfileCapacityBounds {
     }
 }
 
+#[test]
+fn inline_service_validation_preserves_each_behavior_and_refusal() {
+    use layer1_public::rest::AgentLifecyclePermissions;
+    use LifecycleBehavior::*;
+    for behavior in [
+        Legacy,
+        PromptRepository,
+        ManagedRepository,
+        RepositoryChoice,
+        PublicRepository,
+    ] {
+        let validate = |services| {
+            validation::services_for(&AgentLifecyclePermissions { services }, behavior)
+                .map(|ids| {
+                    ids.iter()
+                        .map(|id| id.as_str().to_owned())
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| match error {
+                    AgentLifecycleProvisioningError::Invalid(text) => text,
+                    other => format!("{other:?}"),
+                })
+        };
+        let requested = ["z", "ornn-api", "z", " a "].map(str::to_owned).to_vec();
+        let expected = if behavior == Legacy {
+            requested.clone()
+        } else {
+            ["chrono-llm-public", "ornn-api", "z", " a "]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        assert_eq!(validate(requested), Ok(expected));
+        assert!(validate(vec!["é".repeat(128); 64]).is_ok());
+        for bad in ["\u{3000}".to_owned(), "x\u{80}".to_owned(), "a".repeat(257)] {
+            assert_eq!(validate(vec![bad]), Err("service id is invalid".to_owned()));
+        }
+        assert_eq!(
+            validate(vec![String::new(); 65]),
+            Err("at most 64 services may be selected".to_owned())
+        );
+    }
+}
+
 #[tokio::test]
 async fn lifecycle_uses_captured_defaults_and_replays_profiles_after_configuration_changes() {
     let store = Arc::new(InMemoryProfileStore::default());

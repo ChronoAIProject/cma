@@ -47,6 +47,40 @@ fn stored_guidance_keeps_the_names_when_url_parsing_would_strip_a_control() {
 }
 
 #[test]
+fn stored_guidance_requires_nonempty_strictly_ordered_names() {
+    use crate::store::work_schema::key_access::guidance;
+    let lease = ActiveOpLease::successor(
+        None,
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "test-member".into(),
+        0,
+    )
+    .unwrap();
+    for names in [
+        vec![],
+        vec!["a"],
+        vec!["a", "aa", "é"],
+        vec!["a", "b", "b"],
+        vec!["a", "z", "é", "b"],
+        vec![" ", "a"],
+        vec!["a", "b\n"],
+    ] {
+        let row = doc! { "op_key_access": {
+            "op_id": &lease.op_id, "origin": lease.originating_fence().to_string(),
+            "state": "missing", "services": names.clone(),
+        }};
+        let valid = !names.is_empty()
+            && names.windows(2).all(|pair| pair[0] < pair[1])
+            && names
+                .iter()
+                .all(|n| !n.trim().is_empty() && !n.chars().any(char::is_control));
+        let expected = valid.then(|| (names.into_iter().map(str::to_owned).collect(), None));
+        assert_eq!(guidance(&lease, &row), expected);
+    }
+}
+
+#[test]
 fn rolled_back_revive_uses_the_proven_stopped_generation_for_the_same_receiver() {
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::SandboxHomeRecovery;
