@@ -845,6 +845,8 @@ async fn verify_uncertain_claimed_offline_removal(drift: bool) {
     options.app_name = Some(name.clone());
     let commands = Arc::new(Mutex::new(Vec::<(String, Document)>::new()));
     let monitor = Arc::clone(&commands);
+    let commit_time = Arc::new(Mutex::new(None));
+    let observed_commit_time = Arc::clone(&commit_time);
     let reached = Arc::new(Notify::new());
     let commit_replied = Arc::clone(&reached);
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
@@ -870,6 +872,7 @@ async fn verify_uncertain_claimed_offline_removal(drift: bool) {
                     .count()
                     == 5 =>
         {
+            *observed_commit_time.lock().unwrap() = event.reply.get_timestamp("operationTime").ok();
             commit_replied.notify_one();
             let (released, _) = release
                 .1
@@ -990,4 +993,12 @@ async fn verify_uncertain_claimed_offline_removal(drift: bool) {
     assert_eq!(read_name, "find");
     assert_eq!(readback.get_document("filter").unwrap(), &doc! {"_id": claimed_id.as_str()});
     assert!(!readback.contains_key("autocommit"));
+    let commit_time = commit_time.lock().unwrap().expect("commit reply must record its operation time");
+    let concern = readback.get_document("readConcern").unwrap();
+    assert_eq!(concern.get_str("level").unwrap(), "majority");
+    let lower_bound = concern.get_timestamp("afterClusterTime").unwrap();
+    assert!(
+        (lower_bound.time, lower_bound.increment) >= (commit_time.time, commit_time.increment),
+        "the exact Workspace lookup must observe at least the commit reply time"
+    );
 }

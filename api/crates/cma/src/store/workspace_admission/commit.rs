@@ -234,7 +234,9 @@ impl MongoSandboxStore {
                 ClaimedRemovalCommit::Return => return Ok(workspace),
                 ClaimedRemovalCommit::Retry(error) => last_transient = Some(error.to_string()),
                 ClaimedRemovalCommit::Reconcile(error) => {
-                    let observed = reconcile_workspace(self.core(), &workspace).await;
+                    let observed = self
+                        .reconcile_claimed_removal_at(&workspace, session.operation_time())
+                        .await;
                     return claimed_removal_readback(workspace, error, observed).map_err(|error| {
                         match error {
                             ClaimedRemovalReadbackError::Read(error) => error,
@@ -252,6 +254,29 @@ impl MongoSandboxStore {
             }
         }
         Err(exhausted("workspace removal admission", last_transient))
+    }
+
+    // formal: blocked — Read the exact claimed terminal Workspace after the original commit time. | Causal MongoDB majority read | cma_kit_mongo::guarded::read_after_unknown_commit selects the read and cma_core_store::workspace_admission::rules::stored_workspace_is_exact checks the decoded row. | store::sandbox_operator_mongo_integration_tests::prepare_recovery::guarded_effects::uncertain_claimed_offline_removal_requires_the_exact_workspace_readback
+    async fn reconcile_claimed_removal_at(
+        &self,
+        expected: &Workspace,
+        operation_time: Option<mongodb::bson::Timestamp>,
+    ) -> Result<bool, SandboxStoreError> {
+        let row = cma_kit_mongo::guarded::read_after_unknown_commit(
+            &self.client,
+            &self.workspaces,
+            operation_time,
+            mongodb::bson::doc! { "_id": expected.id.as_str() },
+            std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
+        )
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let observed = row.as_ref().map(crate::store::workspaces::read_workspace).transpose()?;
+        Ok(cma_core_store::workspace_admission::rules::stored_workspace_is_exact(
+            observed.as_ref(),
+            expected,
+            PartialEq::eq,
+        ))
     }
 
     pub(in crate::store) async fn commit_workspace_removal(
