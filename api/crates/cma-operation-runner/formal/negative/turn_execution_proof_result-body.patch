@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3381,3 +3381,3 @@
+             && matches!(subject, Some(actor) if actor == caller)
+-            && (!delegated || (api && delegation_authority)),
++            && (!delegated || api),
+         ExecutionProof::Personal { owner, caller, delegated } =>

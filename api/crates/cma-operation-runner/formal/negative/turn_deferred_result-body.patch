@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3001,3 +3001,3 @@
+                 AgentUnavailable
+-            } else if attempts >= limit {
++            } else if attempts > limit {
+                 AuthorityUnavailable

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -2685,3 +2685,3 @@
+ pub fn turn_reconcile_head(working: bool, external_wait: Option<bool>) -> bool {
+-    working && !matches!(external_wait, Some(true))
++    working && !matches!(external_wait, Some(false))
+ }

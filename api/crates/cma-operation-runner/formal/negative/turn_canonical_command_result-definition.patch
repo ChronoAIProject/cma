@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules_spec.rs
++++ b/src/fenced_timeout/turn_rules_spec.rs
+@@ -1355,3 +1355,3 @@
+                 && (forall |i: int| 0 <= i < entries@.len() ==> #[trigger] canonical_metadata_at(entries, i));
+-            (result == Ok(()) && fits) || (result == Err(CanonicalRefusal::Metadata) && !fits)
++            (result == Ok(()) && fits) || result == Err(CanonicalRefusal::Metadata)
+         }

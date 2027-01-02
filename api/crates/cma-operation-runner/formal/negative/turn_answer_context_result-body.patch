@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -4058,3 +4058,3 @@
+         AnswerContextCheck::Decimal { stored, decoded } => match decoded {
+-            Some((sequence, canonical)) if stored == canonical => Validate(sequence),
++            Some((sequence, canonical)) if stored != canonical => Validate(sequence),
+             _ => Invalid,
