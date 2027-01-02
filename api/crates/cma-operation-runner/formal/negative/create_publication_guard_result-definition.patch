@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -95,3 +95,3 @@
+     &&& (step is Start <==> may_start)
+-    &&& (step is Stage <==> may_stage)
++    &&& (step is Stage ==> may_stage)
+ }

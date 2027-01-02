@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/create_home_save_rules.rs
++++ b/src/fenced_timeout/create_home_save_rules.rs
+@@ -98,4 +98,4 @@
+         HomeEvidenceSave::Retention {
+-            result: Err(error), ..
+-        } => HomeEvidenceAction::Finish(Err(error)),
++            result: Err(_), progress,
++        } => HomeEvidenceAction::Finish(progress),
+     }

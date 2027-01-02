@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_home_store_rules.rs
++++ b/src/fenced_timeout/create_home_store_rules.rs
+@@ -28,3 +28,3 @@
+     Ok(CreateRollbackDebts {
+-        activate_credential_guard: managed,
++        activate_credential_guard: managed && home.is_some(),
+         home,

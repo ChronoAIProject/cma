@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_publication_completion_rules_spec.rs
++++ b/src/fenced_timeout/create_publication_completion_rules_spec.rs
+@@ -12,4 +12,2 @@
+     &&& (action is ClearAndConsiderRetry <==> contended)
+-    &&& (action matches CreateCommitAction::ReadTerminal(error) ==>
+-        observed == CreateCommitObservation::Unknown(error))
+     &&& (action matches CreateCommitAction::ClearAndConsiderRetry(error) ==>

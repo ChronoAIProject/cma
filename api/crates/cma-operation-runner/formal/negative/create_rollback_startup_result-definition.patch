@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
-@@ -98,3 +98,3 @@
+@@ -159,3 +159,3 @@
  ) -> bool {
 -    &&& (result is Some <==> (sandbox@ == parent@ && status is Provisioning
 +    &&& (result is Some ==> (sandbox@ == parent@ && status is Provisioning

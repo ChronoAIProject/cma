@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_store_rules.rs
++++ b/src/fenced_timeout/provision_store_rules.rs
+@@ -161,3 +161,3 @@
+         }
+-        ColdRosterObservation::Admissions(admissions) if admissions.len() == declared => {
++        ColdRosterObservation::Admissions(admissions) if admissions.len() <= declared => {
+             ColdRosterAction::Publish(admissions)

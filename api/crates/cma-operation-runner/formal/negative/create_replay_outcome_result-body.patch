@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules.rs
-@@ -233,3 +233,2 @@
+@@ -363,3 +363,2 @@
                  && lease.kind as u8 == expected.kind as u8
 -                && lease.owner == expected.owner
                  && lease.fence == expected.fence

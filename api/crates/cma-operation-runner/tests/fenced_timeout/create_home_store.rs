@@ -1,7 +1,28 @@
 use cma_operation_runner::fenced_timeout::create_home_store_rules::{
-    create_home_release, CreateBoundHome, CreateHomeRelease,
+    create_home_release, create_rollback_debts, CreateBoundHome, CreateHomeRelease,
+    CreateRollbackDebts,
 };
 use cma_sandbox_domain::lease::MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
+
+#[test]
+fn rollback_debt_retains_home_and_credential_custody_independently() {
+    let plan = create_rollback_debts::<u64, u8>;
+    for (managed, home) in [
+        (true, None),
+        (true, Some(41)),
+        (false, None),
+        (false, Some(41)),
+    ] {
+        assert_eq!(
+            plan(managed, Ok(home)),
+            Ok(CreateRollbackDebts {
+                activate_credential_guard: managed,
+                home
+            })
+        );
+    }
+    assert_eq!(plan(true, Err(17)), Err(17));
+}
 
 #[test]
 fn rollback_retains_the_exact_home_debt_in_each_route() {

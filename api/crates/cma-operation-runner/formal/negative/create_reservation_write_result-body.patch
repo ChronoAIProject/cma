@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -197,3 +197,3 @@
+         Ok(Some(_)) => CreateReservationWrite::Reserved,
+-        Ok(None) => CreateReservationWrite::ReadCustody,
++        Ok(None) => CreateReservationWrite::Reserved,
+         Err(error) => CreateReservationWrite::Failed(error),

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_child_publication_rules.rs
++++ b/src/fenced_timeout/prepared_child_publication_rules.rs
+@@ -93,3 +93,3 @@
+         PreparedAgentProfile::Snapshot { admitted, retained } => {
+-            if same(admitted, retained) {
++            if !same(admitted, retained) {
+                 ReadAgent

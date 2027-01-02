@@ -5,11 +5,93 @@ use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
     CreateReplayCustody, CreateReplayOutcome, CreateReplayRead, CreateReplayStart,
     CreateReservationRecovery, CreateRetryObservation, CreateRetryStep,
 };
+use cma_operation_runner::fenced_timeout::create_terminal_store_rules::{
+    create_prior_session_action, create_prior_session_shape, create_publication_guard,
+    create_reservation_write, create_unmatched_reservation, CreatePriorSessionAction,
+    CreatePriorSessionObservation, CreatePublicationGuard, CreatePublicationGuardStep,
+    CreateReservationWrite, CreateUnmatchedReservation,
+};
 use cma_operation_runner::fenced_timeout::OperationResource;
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::SandboxStatus,
 };
+
+#[test]
+fn publication_checks_the_same_reservation_before_start_and_staging() {
+    use CreatePublicationGuard::{BeforeStart, InSnapshot};
+    use CreatePublicationGuardStep::{Refuse, Stage, Start};
+
+    let same = |left: &u64, right: &u64| left == right;
+    for (held_under_live_custody, expected) in [(true, Start), (false, Refuse)] {
+        assert_eq!(
+            create_publication_guard(
+                BeforeStart {
+                    held_under_live_custody
+                },
+                same
+            ),
+            expected
+        );
+    }
+
+    let original = 17;
+    for (observed, step) in [
+        (Some(&original), Stage),
+        (Some(&18), Refuse),
+        (None, Refuse),
+    ] {
+        assert_eq!(
+            create_publication_guard(
+                InSnapshot {
+                    expected: &original,
+                    observed
+                },
+                same
+            ),
+            step
+        );
+    }
+}
+
+#[test]
+fn prior_publication_session_ends_only_for_exact_recovered_authority() {
+    for (fields, width, valid) in [
+        (1, Some(16), true),
+        (1, Some(15), false),
+        (2, Some(16), false),
+        (1, None, false),
+    ] {
+        assert_eq!(create_prior_session_shape(fields, width), valid);
+    }
+    use CreatePriorSessionAction::{End, Replace, Withhold};
+    use CreatePriorSessionObservation::{Authority, Ended};
+
+    let plan = create_prior_session_action::<u64>;
+    assert_eq!(
+        plan(Authority {
+            recoverable: false,
+            different_session: Some(7)
+        }),
+        Withhold
+    );
+    assert_eq!(
+        plan(Authority {
+            recoverable: true,
+            different_session: Some(7)
+        }),
+        End(7)
+    );
+    assert_eq!(
+        plan(Authority {
+            recoverable: true,
+            different_session: None
+        }),
+        Replace
+    );
+    assert_eq!(plan(Ended(false)), Withhold);
+    assert_eq!(plan(Ended(true)), Replace);
+}
 
 #[test]
 fn forward_revision_is_checked_under_the_original_parent() {
@@ -114,7 +196,7 @@ fn terminal_readback_refuses_another_writer_before_receipt_lookup() {
 #[test]
 fn terminal_readback_binds_the_second_read_and_retains_an_unsettled_session() {
     use CreateReplayOutcome::{Corrupt, Replayed, Superseded, Withheld};
-    use CreateReplayRead::{Match, Miss};
+    use CreateReplayRead::{Match, Miss, MissingLease};
 
     let lease = CreateReplayCustody {
         operation: "create",
@@ -132,6 +214,7 @@ fn terminal_readback_binds_the_second_read_and_retains_an_unsettled_session() {
         ..lease
     };
     for (read, expected) in [
+        (MissingLease, Corrupt),
         (
             Match {
                 lease,
@@ -365,4 +448,23 @@ fn reservation_recovery_requires_current_or_older_custody_and_the_original_opera
             expected
         );
     }
+}
+
+#[test]
+fn reservation_cas_miss_reads_custody_but_a_write_failure_withholds() {
+    let outcome = create_reservation_write::<u64, &str>;
+    assert_eq!(outcome(Ok(Some(17))), CreateReservationWrite::Reserved);
+    assert_eq!(outcome(Ok(None)), CreateReservationWrite::ReadCustody);
+    assert_eq!(
+        outcome(Err("ambiguous write")),
+        CreateReservationWrite::Failed("ambiguous write")
+    );
+    assert_eq!(
+        create_unmatched_reservation(true),
+        CreateUnmatchedReservation::Withhold
+    );
+    assert_eq!(
+        create_unmatched_reservation(false),
+        CreateUnmatchedReservation::ReadTerminal
+    );
 }

@@ -30,9 +30,70 @@ pub open spec fn create_reservation_recovery_result(
     let inspect = valid_recorded_attempt(earlier) && within_publication_custody(current, earlier);
     let same_operation = earlier.operation@ == current.operation@
         && earlier.deadline_ms == current.deadline_ms;
+    let returned = running matches Some(active) && !active;
     &&& (result is Invalid <==> !valid_recorded_attempt(earlier))
     &&& (result is CheckRunning <==> (inspect && running is None))
-    &&& (result is Recover <==> (inspect && running == Some(false) && same_operation))
+    &&& (result is Recover <==> (inspect && returned && same_operation))
+}
+
+pub open spec fn create_reservation_write_result<T, E>(
+    write: Result<Option<T>, E>, outcome: CreateReservationWrite<E>,
+) -> bool {
+    &&& (outcome is Reserved <==> write matches Ok(Some(_)))
+    &&& (outcome is ReadCustody <==> write matches Ok(None))
+    &&& (outcome matches CreateReservationWrite::Failed(error) ==> write == Err(error))
+}
+
+pub open spec fn create_prior_session_shape_result(fields: usize, uuid_width: Option<usize>, valid: bool) -> bool {
+    valid <==> (fields, uuid_width) == (1usize, Some(16usize))
+}
+
+pub open spec fn create_prior_session_action_result<L>(
+    observed: CreatePriorSessionObservation<L>, action: CreatePriorSessionAction<L>,
+) -> bool {
+    match observed {
+        CreatePriorSessionObservation::Authority { recoverable, different_session } => {
+            &&& (action is Withhold <==> !recoverable)
+            &&& (action is Replace <==> (recoverable && different_session is None))
+            &&& (action matches CreatePriorSessionAction::End(original) ==>
+                different_session == Some(original))
+        },
+        CreatePriorSessionObservation::Ended(confirmed) => {
+            &&& (action is Replace <==> confirmed)
+            &&& (action is Withhold <==> !confirmed)
+        },
+    }
+}
+
+pub open spec fn create_unmatched_reservation_result(
+    live: bool, outcome: CreateUnmatchedReservation,
+) -> bool {
+    outcome is ReadTerminal <==> !live
+}
+
+#[verifier::prophetic]
+pub open spec fn publication_reservation_one_answer<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    guard: CreatePublicationGuard<'a, T>, same: F,
+) -> bool {
+    guard matches CreatePublicationGuard::InSnapshot { expected, observed: Some(retained) } ==> {
+        &&& same.requires((expected, retained))
+        &&& exists |answer: bool| #[trigger] same.ensures((expected, retained), answer)
+        &&& forall |left: bool, right: bool|
+            #[trigger] same.ensures((expected, retained), left)
+                && #[trigger] same.ensures((expected, retained), right) ==> left == right
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn create_publication_guard_result<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    guard: CreatePublicationGuard<'a, T>, same: F, step: CreatePublicationGuardStep,
+) -> bool {
+    let may_start = guard matches CreatePublicationGuard::BeforeStart { held_under_live_custody }
+        && held_under_live_custody;
+    let may_stage = guard matches CreatePublicationGuard::InSnapshot { expected, observed: Some(retained) }
+        && (exists |answer: bool| #[trigger] same.ensures((expected, retained), answer) && answer);
+    &&& (step is Start <==> may_start)
+    &&& (step is Stage <==> may_stage)
 }
 
 pub open spec fn create_slot_release_origin_result(
@@ -81,7 +142,7 @@ pub open spec fn create_replay_outcome_result(
         && holds_reservation
         && !(terminal_fence matches Some(fence) && fence as int == expected.fence as int);
     &&& (result is Replayed <==> exact)
-    &&& (result is Corrupt <==> (read is Match && !exact))
+    &&& (result is Corrupt <==> (read is MissingLease || (read is Match && !exact)))
     &&& (result is Withheld <==> owed)
 }
 

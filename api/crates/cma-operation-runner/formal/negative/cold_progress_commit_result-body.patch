@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/cold_progress_commit_rules.rs
++++ b/src/fenced_timeout/cold_progress_commit_rules.rs
+@@ -63,3 +63,3 @@
+         ColdProgressObservation::Commit(ColdProgressCommit::Retry) if can_retry => Retry,
+-        ColdProgressObservation::Commit(_) => CommitUnresolved,
++        ColdProgressObservation::Commit(_) => Retry,
+     }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules_spec.rs
++++ b/src/fenced_timeout/create_terminal_store_rules_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    outcome is ReadTerminal <==> !live
++    outcome is ReadTerminal ==> !live
+ }

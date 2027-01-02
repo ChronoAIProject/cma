@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/provision_store_rules_spec.rs
++++ b/src/fenced_timeout/provision_store_rules_spec.rs
+@@ -67,3 +67,2 @@
+             &&& (action is Refuse <==> built@.len() != declared)
+-            &&& (action matches ColdRosterAction::Publish(rows) ==> rows@ == built@)
+         },

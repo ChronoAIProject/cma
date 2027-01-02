@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_store_postimage_rules.rs
++++ b/src/fenced_timeout/prepared_store_postimage_rules.rs
+@@ -45,3 +45,3 @@
+     let opened = last.checked_add(1)?;
+-    let ready = opened.checked_add(1)?;
++    let ready = opened;
+     Some(PreparedReadySequence { opened, ready })

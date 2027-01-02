@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn create_rollback_debts_result<H, E>(
+    managed: bool, home: Result<Option<H>, E>, plan: Result<CreateRollbackDebts<H>, E>,
+) -> bool {
+    &&& (plan is Ok <==> home is Ok)
+    &&& (plan matches Err(error) ==> home == Err(error))
+    &&& (plan matches Ok(debts) ==> debts.activate_credential_guard == managed && home == Ok(debts.home))
+}
+
 pub open spec fn create_home_release_result<'a, H, P, C>(
     kind: MajorOpKind, released: bool, receipt: Option<CreateBoundHome<'a, H>>,
     reservation: Option<(P, Option<C>)>, result: CreateHomeRelease<'a, H, P, C>,

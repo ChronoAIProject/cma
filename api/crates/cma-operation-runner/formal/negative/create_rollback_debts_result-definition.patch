@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_home_store_rules_spec.rs
++++ b/src/fenced_timeout/create_home_store_rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (plan matches Err(error) ==> home == Err(error))
+-    &&& (plan matches Ok(debts) ==> debts.activate_credential_guard == managed && home == Ok(debts.home))
++    &&& (plan matches Ok(debts) ==> home == Ok(debts.home))
+ }

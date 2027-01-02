@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_publication_completion_rules.rs
++++ b/src/fenced_timeout/create_publication_completion_rules.rs
+@@ -54,3 +54,3 @@
+         CreateCommitObservation::Readback(result) => result,
+-        CreateCommitObservation::Unknown(error) => return CreateCommitAction::ReadTerminal(error),
++        CreateCommitObservation::Unknown(error) => return CreateCommitAction::ReturnError(error),
+         CreateCommitObservation::Retry {

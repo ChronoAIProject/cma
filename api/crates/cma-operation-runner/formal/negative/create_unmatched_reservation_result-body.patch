@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_terminal_store_rules.rs
++++ b/src/fenced_timeout/create_terminal_store_rules.rs
+@@ -214,3 +214,3 @@
+ pub fn create_unmatched_reservation(live: bool) -> CreateUnmatchedReservation {
+-    if live {
++    if !live {
+         CreateUnmatchedReservation::Withhold

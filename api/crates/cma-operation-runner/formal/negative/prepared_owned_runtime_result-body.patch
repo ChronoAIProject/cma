@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/prepared_create_store_rules.rs
++++ b/src/fenced_timeout/prepared_create_store_rules.rs
+@@ -24,3 +24,3 @@
+             (None, None) => true,
+-            (Some(left), Some(right)) => left.as_str() == right.as_str(),
++            (Some(left), Some(right)) => left.as_str() != right.as_str(),
+             _ => false,

@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/create_terminal_store_rules.rs
 +++ b/src/fenced_timeout/create_terminal_store_rules.rs
-@@ -24,3 +24,2 @@
+@@ -28,3 +28,2 @@
          || !matches!(status, SandboxStatus::Provisioning)
 -        || generation != 1
      {
