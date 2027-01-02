@@ -1,6 +1,6 @@
---- a/src/operation_rules/startup_claim_rules.rs
-+++ b/src/operation_rules/startup_claim_rules.rs
-@@ -76,5 +76,5 @@
+--- a/src/lease/startup_claim_scope.rs
++++ b/src/lease/startup_claim_scope.rs
+@@ -24,5 +24,5 @@
          return false;
      }
 -    if scope.member == "" || scope.member == unclaimed {

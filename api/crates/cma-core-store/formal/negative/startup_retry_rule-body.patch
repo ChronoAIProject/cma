@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -128,5 +128,5 @@
+@@ -102,5 +102,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures startup_retry_rule(retry, untouched, base_commit, admitted)))]
  pub fn retry_admitted(retry: bool, untouched: bool, base_commit: &str) -> bool {
 -    !retry || (untouched && base_commit == "")

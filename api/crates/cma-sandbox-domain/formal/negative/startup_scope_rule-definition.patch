@@ -1,6 +1,6 @@
---- a/src/operation_rules/startup_claim_rules_spec.rs
-+++ b/src/operation_rules/startup_claim_rules_spec.rs
-@@ -12,5 +12,5 @@
+--- a/src/lease/startup_claim_scope_spec.rs
++++ b/src/lease/startup_claim_scope_spec.rs
+@@ -2,5 +2,5 @@
  
  pub open spec fn startup_scope_rule(scope: &ClaimScope<'_>, protocol: u32, unclaimed: &str, admitted: bool) -> bool {
 -    admitted <==> {

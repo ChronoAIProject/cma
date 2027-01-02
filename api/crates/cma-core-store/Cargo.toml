@@ -6877,10 +6877,6 @@ items = [
     "operation_rules::startup_claim_rules::startup_pin",
     "operation_rules::startup_claim_rules::worktree_unstarted",
     "operation_rules::startup_claim_rules::ClaimScope",
-    "operation_rules::startup_claim_rules::ClaimScope::local",
-    "operation_rules::startup_claim_rules::ClaimScope::member",
-    "operation_rules::startup_claim_rules::ClaimScope::placed",
-    "operation_rules::startup_claim_rules::ClaimScope::protocol",
     "operation_rules::startup_claim_rules::claim_scope_admits",
 ]
 

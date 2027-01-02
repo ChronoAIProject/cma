@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules_spec.rs
 +++ b/src/operation_rules/startup_claim_rules_spec.rs
-@@ -67,5 +67,5 @@
+@@ -57,5 +57,5 @@
              &&& match budget_ms {
                  None => deadline_ms == lease.deadline_ms,
 -                Some(budget_ms) => deadline_ms as int == now_ms + budget_ms,

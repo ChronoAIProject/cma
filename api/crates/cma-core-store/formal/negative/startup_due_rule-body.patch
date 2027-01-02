@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules.rs
 +++ b/src/operation_rules/startup_claim_rules.rs
-@@ -218,5 +218,5 @@
+@@ -192,5 +192,5 @@
          ),
          ready_by: asked.now,
 -        closed_owners: (asked.member, unclaimed),

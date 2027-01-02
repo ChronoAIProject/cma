@@ -1,6 +1,6 @@
 --- a/src/operation_rules/startup_claim_rules_spec.rs
 +++ b/src/operation_rules/startup_claim_rules_spec.rs
-@@ -46,5 +46,5 @@
+@@ -36,5 +36,5 @@
  
  pub open spec fn startup_retry_rule(retry: bool, untouched: bool, base_commit: &str, admitted: bool) -> bool {
 -    admitted <==> (retry ==> untouched && base_commit@ == ""@)
