@@ -119,29 +119,246 @@ pub fn binding_offer(status: Option<u16>, code: Option<&str>) -> BindingOffer {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyUse {
+    Create,
+    Revive,
+    Maintenance,
+    Legacy,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub enum KeyObservation {
+pub enum KeyFailure {
+    MissingConsent,
+    Service,
+    Refused(u16),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepositoryNeed {
+    PublicWrite,
+    PrivateRead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum KeyOperation {
+    Revive,
+    Provision,
+    ClaimPrepared,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReviveFailure {
+    Waiting,
+    Missing,
+    Uncertain,
+    Unavailable,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum KeyObservation<'a> {
+    Owner(KeyUse),
+    Token {
+        usage: KeyUse,
+        present: bool,
+    },
+    Review {
+        usage: KeyUse,
+        auth: bool,
+    },
+    Consent {
+        missing: bool,
+    },
+    Offer {
+        usage: KeyUse,
+        auth: bool,
+    },
+    Switch {
+        off: bool,
+    },
+    Receipt(Option<bool>),
+    Probe(BindingOffer),
+    Remembered(Option<bool>),
+    Failure {
+        usage: KeyUse,
+        problem: KeyFailure,
+        offered: bool,
+        renewed: bool,
+        selected: bool,
+    },
+    Scope(Option<u16>),
+    Unauthorized {
+        confirmed: bool,
+    },
     Renewed {
         off: bool,
         original: bool,
         live: bool,
         confirmed: bool,
     },
+    Finish {
+        expired: bool,
+    },
+    Selection {
+        service: Option<&'a str>,
+        github: &'a str,
+        broker: bool,
+        need: Option<RepositoryNeed>,
+    },
+    Broker {
+        refused: bool,
+        absent: bool,
+    },
+    Route {
+        valid: bool,
+        attached: bool,
+    },
+    Active {
+        expected: &'a str,
+        active: Option<&'a str>,
+    },
+    Identity {
+        operation: &'a str,
+        origin: &'a str,
+        recorded_operation: Option<&'a str>,
+        recorded_origin: Option<&'a str>,
+    },
+    Confirmation {
+        state: Option<&'a str>,
+    },
+    Write {
+        operation: KeyOperation,
+        offered: bool,
+        missing: bool,
+    },
+    Matched {
+        count: u64,
+    },
+    Revive {
+        failure: ReviveFailure,
+        write: Option<Option<bool>>,
+    },
+    Outcome {
+        state: Option<&'a str>,
+        revive: bool,
+        guidance: Option<bool>,
+        deadline: bool,
+    },
+    Parent {
+        class: Option<&'a str>,
+    },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAction {
+    MaintenanceOwner,
+    PreparationOwner,
+    Fingerprint,
+    ReviewConsent,
+    Prepare,
+    Off,
+    CheckSwitch,
+    ReadReceipt,
+    Probe,
+    Remember,
+    Offered,
+    Unavailable,
     KeepFailure,
     MissingAuthority,
+    CheckScope,
+    Unauthorized,
+    ConfirmOffer,
+    Renew,
     RetryPreparation,
     Wait,
-    ConfirmOffer,
+    RequireScope,
+    Ready,
+    Unsupported,
+    Verify(Option<RepositoryNeed>),
+    ServiceNotGranted,
+    InvalidRoute,
+    InvalidRepository,
+    Current,
+    Ignore,
+    Record {
+        status: &'static str,
+        state: &'static str,
+        before: &'static str,
+        reserved: &'static str,
+        protected: Option<&'static str>,
+        require_lease: bool,
+    },
+    Saved,
+    Note,
+    LostClaim,
+    RetryAfter(u64),
+    Fatal,
+    ReadGuidance,
+    End(AccessEnd),
 }
 
-pub fn key_access(observation: KeyObservation) -> KeyAction {
+// Rule — Confirm an offer before waiting, renew at most once before dispatch and keep evidence within the active admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_access_rule(observation, result)))]
+pub fn key_access(observation: KeyObservation<'_>) -> KeyAction {
     use KeyAction::*;
+    use KeyObservation as O;
     match observation {
-        KeyObservation::Renewed {
+        O::Owner(KeyUse::Maintenance) => MaintenanceOwner,
+        O::Owner(_) => PreparationOwner,
+        O::Token { present: false, .. } => ConfirmOffer,
+        O::Token {
+            usage: KeyUse::Legacy,
+            ..
+        } => Prepare,
+        O::Token { .. } => Fingerprint,
+        O::Review {
+            usage: KeyUse::Revive,
+            auth: true,
+        } => ReviewConsent,
+        O::Review { .. } => Prepare,
+        O::Consent { missing: true } => KeepFailure,
+        O::Consent { missing: false } => Prepare,
+        O::Offer {
+            usage: KeyUse::Create | KeyUse::Revive,
+            auth: true,
+        } => CheckSwitch,
+        O::Offer { .. } | O::Switch { off: true } => Off,
+        O::Switch { off: false } => ReadReceipt,
+        O::Receipt(Some(true)) | O::Remembered(Some(true)) => Offered,
+        O::Receipt(Some(false)) => Probe,
+        O::Probe(BindingOffer::Offered) => Remember,
+        O::Probe(BindingOffer::Off) => Off,
+        O::Receipt(None) | O::Probe(BindingOffer::Fault) | O::Remembered(_) => Unavailable,
+        O::Failure {
+            usage,
+            problem,
+            offered,
+            renewed,
+            selected,
+        } => {
+            let lifecycle = matches!(usage, KeyUse::Create | KeyUse::Revive);
+            match problem {
+                KeyFailure::MissingConsent if lifecycle && offered && !renewed => Renew,
+                KeyFailure::Service if lifecycle && offered && selected => CheckScope,
+                KeyFailure::Refused(401) if lifecycle => Unauthorized,
+                _ => KeepFailure,
+            }
+        }
+        O::Scope(Some(401)) => Unauthorized,
+        O::Scope(_) => KeepFailure,
+        O::Unauthorized { confirmed: false } => ConfirmOffer,
+        O::Unauthorized { confirmed: true } => Offered,
+        O::Renewed {
             off,
             original,
             live,
@@ -159,5 +376,108 @@ pub fn key_access(observation: KeyObservation) -> KeyAction {
                 ConfirmOffer
             }
         }
+        O::Finish { expired: true } => RequireScope,
+        O::Finish { expired: false } => Ready,
+        O::Selection { service: None, .. } => Prepare,
+        O::Selection {
+            service: Some(service),
+            github,
+            broker,
+            need,
+        } => {
+            if service != github {
+                Unsupported
+            } else if !broker {
+                Unavailable
+            } else {
+                Verify(need)
+            }
+        }
+        O::Broker { refused, absent } => {
+            if refused || absent {
+                ServiceNotGranted
+            } else {
+                Unavailable
+            }
+        }
+        O::Route { valid: true, .. } => Ready,
+        O::Route { attached: true, .. } => InvalidRepository,
+        O::Route { .. } => InvalidRoute,
+        O::Active {
+            expected,
+            active: Some(active),
+        } if active == expected => Current,
+        O::Identity {
+            operation,
+            origin,
+            recorded_operation: Some(id),
+            recorded_origin: Some(fence),
+        } if operation == id && origin == fence => Current,
+        O::Active { .. } | O::Identity { .. } => Ignore,
+        O::Confirmation { state: Some(s) } if s == "waiting" || s == "offered" => Offered,
+        O::Confirmation { .. } => Off,
+        O::Write {
+            operation,
+            offered,
+            missing,
+        } => {
+            let status = match operation {
+                KeyOperation::Revive => "reviving",
+                KeyOperation::Provision if !missing => "provisioning",
+                KeyOperation::ClaimPrepared if !missing => "provisioning",
+                _ => return Ignore,
+            };
+            if offered && missing {
+                return Ignore;
+            }
+            Record {
+                status,
+                state: if offered {
+                    "offered"
+                } else if missing {
+                    "missing"
+                } else {
+                    "waiting"
+                },
+                before: "$lt",
+                reserved: "reserved",
+                protected: if offered { Some("waiting") } else { None },
+                require_lease: true,
+            }
+        }
+        O::Matched { count: 1 } => Saved,
+        O::Matched { .. } => Ignore,
+        O::Revive { failure, write } => match failure {
+            ReviveFailure::Uncertain | ReviveFailure::Unavailable => RetryAfter(1),
+            ReviveFailure::Other => Fatal,
+            ReviveFailure::Waiting | ReviveFailure::Missing => match write {
+                None => Note,
+                Some(Some(false)) => LostClaim,
+                Some(Some(true)) if matches!(failure, ReviveFailure::Missing) => Fatal,
+                _ => RetryAfter(1),
+            },
+        },
+        O::Outcome {
+            state,
+            revive,
+            guidance,
+            deadline,
+        } => {
+            let waiting = matches!(state, Some(s) if s == "waiting");
+            let missing = matches!(state, Some(s) if s == "missing");
+            if revive && missing && guidance.is_none() {
+                ReadGuidance
+            } else {
+                End(access_end(
+                    waiting,
+                    revive && missing && matches!(guidance, Some(true)),
+                    deadline,
+                ))
+            }
+        }
+        O::Parent { class: Some(c) } if c == "sandbox_create_access_timeout" => {
+            End(AccessEnd::TimedOut)
+        }
+        O::Parent { .. } => End(AccessEnd::Ordinary),
     }
 }

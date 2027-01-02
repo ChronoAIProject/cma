@@ -47,4 +47,131 @@ pub open spec fn binding_offer_rule(
     &&& result is Off <==> !offered && !fault
 }
 
+pub open spec fn key_text(input: Option<&str>, value: &str) -> bool {
+    input is Some && input->0@ == value@
+}
+
+pub open spec fn key_access_rule(observation: KeyObservation<'_>, result: KeyAction) -> bool {
+    match observation {
+        KeyObservation::Owner(usage) =>
+            result == if usage is Maintenance { KeyAction::MaintenanceOwner } else { KeyAction::PreparationOwner },
+        KeyObservation::Token { usage, present } => {
+            &&& result is ConfirmOffer <==> !present
+            &&& result is Fingerprint <==> present && !(usage is Legacy)
+            &&& result is Prepare <==> present && usage is Legacy
+        },
+        KeyObservation::Review { usage, auth } =>
+            result == if usage is Revive && auth { KeyAction::ReviewConsent } else { KeyAction::Prepare },
+        KeyObservation::Consent { missing } =>
+            result == if missing { KeyAction::KeepFailure } else { KeyAction::Prepare },
+        KeyObservation::Offer { usage, auth } => {
+            let eligible = (usage is Create || usage is Revive) && auth;
+            &&& result is CheckSwitch <==> eligible
+            &&& result is Off <==> !eligible
+        },
+        KeyObservation::Switch { off } =>
+            result == if off { KeyAction::Off } else { KeyAction::ReadReceipt },
+        KeyObservation::Receipt(answer) => {
+            &&& result is Offered <==> answer == Some(true)
+            &&& result is Probe <==> answer == Some(false)
+            &&& result is Unavailable <==> answer is None
+        },
+        KeyObservation::Probe(answer) => {
+            &&& result is Remember <==> answer is Offered
+            &&& result is Off <==> answer is Off
+            &&& result is Unavailable <==> answer is Fault
+        },
+        KeyObservation::Remembered(answer) =>
+            result == if answer == Some(true) { KeyAction::Offered } else { KeyAction::Unavailable },
+        KeyObservation::Failure { usage, problem, offered, renewed, selected } => {
+            let lifecycle = usage is Create || usage is Revive;
+            let review = lifecycle && offered;
+            let consent = review && problem is MissingConsent && !renewed;
+            let scope = review && problem is Service && selected;
+            let refusal = lifecycle && problem == KeyFailure::Refused(401u16);
+            &&& result is Renew <==> consent
+            &&& result is CheckScope <==> scope
+            &&& result is Unauthorized <==> refusal
+            &&& result is KeepFailure <==> !(consent || scope || refusal)
+        },
+        KeyObservation::Scope(status) =>
+            result == if status == Some(401u16) { KeyAction::Unauthorized } else { KeyAction::KeepFailure },
+        KeyObservation::Unauthorized { confirmed } =>
+            result == if confirmed { KeyAction::Offered } else { KeyAction::ConfirmOffer },
+        KeyObservation::Renewed { off, original, live, confirmed } => {
+            let restore = off && original;
+            &&& result is KeepFailure <==> restore
+            &&& result is RetryPreparation <==> live && !restore
+            &&& result is MissingAuthority <==> !live && off && !original
+            &&& result is Wait <==> !live && !off && confirmed
+            &&& result is ConfirmOffer <==> !live && !off && !confirmed
+        },
+        KeyObservation::Finish { expired } =>
+            result == if expired { KeyAction::RequireScope } else { KeyAction::Ready },
+        KeyObservation::Selection { service, github, broker, need } => {
+            let supported = key_text(service, github);
+            &&& result is Prepare <==> service is None
+            &&& result is Unsupported <==> service is Some && !supported
+            &&& result is Unavailable <==> supported && !broker
+            &&& result == KeyAction::Verify(need) <==> supported && broker
+        },
+        KeyObservation::Broker { refused, absent } =>
+            result == if refused || absent { KeyAction::ServiceNotGranted } else { KeyAction::Unavailable },
+        KeyObservation::Route { valid, attached } => {
+            &&& result is Ready <==> valid
+            &&& result is InvalidRoute <==> !valid && !attached
+            &&& result is InvalidRepository <==> !valid && attached
+        },
+        KeyObservation::Active { expected, active } =>
+            result == if key_text(active, expected) { KeyAction::Current } else { KeyAction::Ignore },
+        KeyObservation::Identity { operation, origin, recorded_operation, recorded_origin } => {
+            let exact = key_text(recorded_operation, operation) && key_text(recorded_origin, origin);
+            result == if exact { KeyAction::Current } else { KeyAction::Ignore }
+        },
+        KeyObservation::Confirmation { state } => {
+            let saved = key_text(state, "waiting") || key_text(state, "offered");
+            result == if saved { KeyAction::Offered } else { KeyAction::Off }
+        },
+        KeyObservation::Write { operation, offered, missing } => {
+            let create = operation is Provision || operation is ClaimPrepared;
+            let allowed = (operation is Revive || (create && !missing)) && !(offered && missing);
+            match result {
+                KeyAction::Ignore => !allowed,
+                KeyAction::Record { status, state, before, reserved, protected, require_lease } => {
+                    &&& allowed && require_lease
+                    &&& status@ == if create { "provisioning"@ } else { "reviving"@ }
+                    &&& state@ == if missing { "missing"@ } else if offered { "offered"@ } else { "waiting"@ }
+                    &&& before@ == "$lt"@ && reserved@ == "reserved"@
+                    &&& if offered { key_text(protected, "waiting") } else { protected is None }
+                },
+                _ => false,
+            }
+        },
+        KeyObservation::Matched { count } =>
+            result == if count == 1 { KeyAction::Saved } else { KeyAction::Ignore },
+        KeyObservation::Revive { failure, write } => {
+            let receipt = failure is Missing || failure is Waiting;
+            let note = receipt && write is None;
+            let lost = receipt && write == Some(Some(false));
+            let fatal = failure is Other || (failure is Missing && write == Some(Some(true)));
+            &&& result is Note <==> note
+            &&& result is LostClaim <==> lost
+            &&& result is Fatal <==> fatal
+            &&& result == KeyAction::RetryAfter(1u64) <==> !(note || lost || fatal)
+        },
+        KeyObservation::Outcome { state, revive, guidance, deadline } => {
+            let check = revive && key_text(state, "missing");
+            if check && guidance is None {
+                result is ReadGuidance
+            } else {
+                match result {
+                    KeyAction::End(end) => access_end_rule(key_text(state, "waiting"), check && guidance == Some(true), deadline, end),
+                    _ => false,
+                }
+            }
+        },
+        KeyObservation::Parent { class } =>
+            result == KeyAction::End(if key_text(class, "sandbox_create_access_timeout") { AccessEnd::TimedOut } else { AccessEnd::Ordinary }),
+    }
+}
 }

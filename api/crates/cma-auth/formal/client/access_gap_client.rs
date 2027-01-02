@@ -51,4 +51,58 @@ pub fn check_binding_offer() {
     assert(offered is Offered); // checks binding_offer_rule with access_gap_client::check_binding_offer in access_gap::only_the_exact_missing_input_answer_confirms_an_offer
 }
 
+pub fn check_key_access(off: bool, original: bool, confirmed: bool, count: u64) {
+    let successor = key_access(KeyObservation::Renewed { off, original, live: true, confirmed });
+    assert(off && original ==> successor is KeepFailure);
+    assert(!off || !original ==> successor is RetryPreparation); // checks key_access_rule with access_gap_client::check_key_access in access_gap::a_live_successor_saves_only_provisional_consent
+    let missing = key_access(KeyObservation::Renewed { off: true, original: false, live: false, confirmed });
+    assert(missing is MissingAuthority);
+
+    let active = key_access(KeyObservation::Offer { usage: KeyUse::Maintenance, auth: true });
+    let revive = key_access(KeyObservation::Offer { usage: KeyUse::Revive, auth: true });
+    let disabled = key_access(KeyObservation::Switch { off: true });
+    let saved = key_access(KeyObservation::Receipt(Some(true)));
+    let unknown = key_access(KeyObservation::Receipt(None));
+    let positive = key_access(KeyObservation::Probe(BindingOffer::Offered));
+    let stale = key_access(KeyObservation::Remembered(Some(false)));
+    assert(active is Off && revive is CheckSwitch && disabled is Off);
+    assert(saved is Offered && unknown is Unavailable && positive is Remember && stale is Unavailable);
+    let first = key_access(KeyObservation::Failure { usage: KeyUse::Revive, problem: KeyFailure::MissingConsent,
+        offered: true, renewed: false, selected: false });
+    let next = key_access(KeyObservation::Failure { usage: KeyUse::Revive, problem: KeyFailure::MissingConsent,
+        offered: true, renewed: true, selected: false });
+    let broker = key_access(KeyObservation::Failure { usage: KeyUse::Create, problem: KeyFailure::Service,
+        offered: true, renewed: false, selected: true });
+    let forbidden = key_access(KeyObservation::Scope(Some(403)));
+    let refusal = key_access(KeyObservation::Scope(Some(401)));
+    assert(first is Renew && next is KeepFailure && broker is CheckScope);
+    assert(forbidden is KeepFailure && refusal is Unauthorized);
+    let wrong = key_access(KeyObservation::Selection { service: Some("other"), github: "api-github", broker: false, need: None });
+    let exact = key_access(KeyObservation::Selection { service: Some("api-github"), github: "api-github", broker: true, need: Some(RepositoryNeed::PrivateRead) });
+    let bad = key_access(KeyObservation::Route { valid: false, attached: true });
+    assert(wrong is Unsupported && exact == KeyAction::Verify(Some(RepositoryNeed::PrivateRead)) && bad is InvalidRepository);
+
+    let other = key_access(KeyObservation::Identity { operation: "a", origin: "7", recorded_operation: Some("a"), recorded_origin: Some("8") });
+    let attempt = key_access(KeyObservation::Active { expected: "a", active: Some("b") });
+    let waiting = key_access(KeyObservation::Confirmation { state: Some("waiting") });
+    let plan = key_access(KeyObservation::Write { operation: KeyOperation::ClaimPrepared, offered: true, missing: false });
+    let invalid = key_access(KeyObservation::Write { operation: KeyOperation::Provision, offered: false, missing: true });
+    let written = key_access(KeyObservation::Matched { count });
+    assert(other is Ignore && attempt is Ignore && waiting is Offered);
+    assert(match plan {
+        KeyAction::Record { before, protected, reserved, require_lease, .. } =>
+            require_lease && before@ == "$lt"@ && reserved@ == "reserved"@ && protected is Some && protected->0@ == "waiting"@,
+        _ => false,
+    });
+    assert(invalid is Ignore && (written is Saved <==> count == 1));
+    let lost = key_access(KeyObservation::Revive { failure: ReviveFailure::Missing, write: Some(Some(false)) });
+    let error = key_access(KeyObservation::Revive { failure: ReviveFailure::Missing, write: Some(None) });
+    let refusal = key_access(KeyObservation::Revive { failure: ReviveFailure::Missing, write: Some(Some(true)) });
+    let timeout = key_access(KeyObservation::Outcome { state: Some("waiting"), revive: false, guidance: Some(true), deadline: true });
+    let pending = key_access(KeyObservation::Outcome { state: Some("missing"), revive: true, guidance: None, deadline: true });
+    assert(pending is ReadGuidance);
+    let reason = key_access(KeyObservation::Outcome { state: Some("missing"), revive: true, guidance: Some(true), deadline: true });
+    assert(lost is LostClaim && error == KeyAction::RetryAfter(1u64) && refusal is Fatal);
+    assert(timeout == KeyAction::End(AccessEnd::TimedOut) && reason == KeyAction::End(AccessEnd::MissingService));
+}
 }
