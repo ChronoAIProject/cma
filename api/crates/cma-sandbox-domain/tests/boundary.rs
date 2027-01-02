@@ -941,3 +941,6 @@ fn retirement_credential_evidence_boundaries() {
         );
     }
 }
+
+#[path = "boundary/first_message_validation.rs"]
+mod first_message_validation;

@@ -1485,3 +1485,16 @@ items = [
     "lease::startup_claim_scope::ClaimScope::protocol",
     "lease::startup_claim_scope::claim_scope_admits",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate original first-message fields before delivery state."
+items = [
+    "first_message_validation",
+    "first_message_validation::FirstMessageValidation",
+    "first_message_validation::FirstMessageValidation::InvalidDelivery",
+    "first_message_validation::FirstMessageValidation::InvalidFields",
+    "first_message_validation::FirstMessageValidation::ReadDigest",
+    "first_message_validation::FirstMessageValidation::Valid",
+    "first_message_validation::first_message_validation",
+]
