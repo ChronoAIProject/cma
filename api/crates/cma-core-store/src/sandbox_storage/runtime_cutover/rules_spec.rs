@@ -9,11 +9,11 @@ pub open spec fn cutover_step_rule(initialized: bool, retained: Option<bool>, st
     }
 }
 
-pub open spec fn retained_row_rule<T>(quarantined: bool, decoded: Option<T>, row: RetainedRow<T>) -> bool {
+pub open spec fn retained_row_rule<T, E>(quarantined: bool, decoded: &Result<T, E>, row: &RetainedRow<T, E>) -> bool {
     match row {
         RetainedRow::Held => quarantined,
-        RetainedRow::Ready(value) => !quarantined && decoded == Some(value),
-        RetainedRow::Damaged => !quarantined && decoded is None,
+        RetainedRow::Ready(value) => !quarantined && *decoded == Ok(*value),
+        RetainedRow::Refused(error) => !quarantined && *decoded == Err(*error),
     }
 }
 

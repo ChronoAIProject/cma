@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules_spec.rs
++++ b/src/agent_log_storage/recovery_rules_spec.rs
+@@ -29,3 +29,3 @@
+         Some(Ok(entry)) => *read == Ok(Some(*entry)),
+-        Some(Err(error)) => *read == Err(*error),
++        Some(Err(_)) => *read is Err,
+     }

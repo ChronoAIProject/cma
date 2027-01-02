@@ -192,7 +192,7 @@ impl<Host: RouteHost> RetainedRoutes<'_, Host> {
                 CutoverProof::default()
             };
             for row in batch {
-                let Some(sandbox) = retained_candidate(self, row).await? else {
+                let Some(sandbox) = retained_candidate(&row, self.schema)? else {
                     continue;
                 };
                 let running = sandbox.runtime.is_some();
