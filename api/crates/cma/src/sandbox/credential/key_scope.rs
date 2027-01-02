@@ -67,3 +67,39 @@ pub(crate) fn credential_key_scope(sandbox: &Sandbox) -> CredentialKeyScope<'_> 
         consent: scope.consent.into_iter().map(ServiceId::new).collect(),
     }
 }
+
+// formal: blocked — Observe binding ID syntax and optional endpoint text separately. | cross-crate call | cma-auth proves retirement_custody::material_authority. CMA passes the source, provider ID bytes, state version and expiry. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
+pub(crate) fn material_authority(
+    source: &layer2_core::sandbox::SandboxCredentialSource,
+    authority: &layer2_core::sandbox::SandboxCredentialAuthority,
+) -> Option<cma_auth::retirement_custody::MaterialKind> {
+    use cma_auth::retirement_custody::MaterialSource;
+    use layer2_core::sandbox::SandboxCredentialSource as Source;
+    let observed = match source {
+        Source::Managed => MaterialSource::Managed,
+        Source::ManagedConnection { .. } => MaterialSource::ManagedConnection,
+        Source::Binding {
+            binding_id,
+            tool_endpoint,
+        } => {
+            let valid_id = (1..=128).contains(&binding_id.len())
+                && binding_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+            let endpoint = tool_endpoint.as_deref().filter(|_| valid_id).map(|value| {
+                !value.is_empty()
+                    && value.len() <= 4096
+                    && !value.chars().any(char::is_whitespace)
+                    && !value.chars().any(char::is_control)
+            });
+            MaterialSource::Binding { valid_id, endpoint }
+        }
+        Source::Provided { key_sha256 } => MaterialSource::Provided(key_sha256.as_bytes()),
+    };
+    cma_auth::retirement_custody::material_authority(
+        observed,
+        authority.provider_key_id.as_bytes(),
+        authority.provider_state_version,
+        &authority.expires_at,
+    )
+}

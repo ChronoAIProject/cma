@@ -1,6 +1,11 @@
 use cma_auth::access_retirement::*;
 use cma_auth::person_access::StoredAccess;
-use cma_auth::retirement_custody::{custody, issuance_digest, issuance_mint_id, material_matches, MaterialKind, Custody, Inventory, Local, Material, Row};
+use cma_auth::retirement_custody::{
+    connection_matches, custody, generation_floor, issuance_digest, issuance_mint_id,
+    issuance_mint_rule, issuance_reference, material_authority, material_matches, one_mint_answer,
+    owned_material, revival, Connection, Custody, Inventory, Local, Material, MaterialKind,
+    MaterialSource, Reference, Row,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -161,7 +166,7 @@ pub fn check_seal(bytes: &[u8], uuid: bool, i: usize) {
 pub fn check_material(
     kind: MaterialKind, accepts: bool, route: bool, valid: Option<bool>, digest: Option<bool>,
 ) {
-    let actual = material_matches(kind, accepts, route, valid, digest);
+    let actual = material_matches(if accepts { Some(kind) } else { None }, route, valid, digest);
     let ghost managed = kind is Managed || kind is ManagedConnection;
     let ghost need_digest = accepts && !managed && !route && digest is None;
     let ghost approved = accepts && if managed {
@@ -173,6 +178,81 @@ pub fn check_material(
     assert((actual is CheckRoute) == (accepts && managed && route && valid is None));
     assert((actual is CompareProviderId) == (need_digest && kind is Binding)); // checks material_matches_rule with access_retirement_client::check_material in access_recovery::source_validation_requests_only_the_next_comparison
     assert((actual is CompareSuppliedDigest) == (need_digest && kind is Provided));
+}
+
+proof fn issuance_mint_id_has_one_answer<'a, F: FnOnce(&'a [u8]) -> bool>(
+    bytes: &'a [u8], parse: F, one: bool, other: bool,
+)
+    requires
+        one_mint_answer(bytes@, parse),
+        issuance_mint_rule(bytes@, parse, one),
+        issuance_mint_rule(bytes@, parse, other),
+    ensures one == other,
+{
+}
+
+pub fn check_authority(
+    hash: &[u8], id: &[u8], version: i64, expiry: &str, valid_id: bool, endpoint: Option<bool>,
+) {
+    let managed = material_authority(MaterialSource::Managed, id, version, expiry);
+    let binding = material_authority(MaterialSource::Binding { valid_id, endpoint }, id, version, expiry);
+    let supplied = material_authority(MaterialSource::Provided(hash), id, version, expiry);
+    let ghost prefix = seq![112u8,114u8,111u8,118u8,105u8,100u8,101u8,100u8,45u8].is_prefix_of(id@);
+    let ghost allowed = prefix && version == 1 && expiry@.len() == 0;
+    let digest = issuance_digest(hash);
+    assert((managed is Some) == (expiry@.len() > 0));
+    assert(binding is Some ==> allowed && valid_id && (endpoint is None || endpoint->0));
+    assert((supplied is Some) == (allowed && digest && id@.skip(9) == hash@)); // checks material_authority_rule with access_retirement_client::check_authority in access_recovery::authority_checks_every_source_before_reading_material
+}
+
+pub fn check_owner(actual: (&str, &str), expected: (&str, &str), same: bool, source: bool, link: bool) {
+    let ghost paired = actual.0@ == expected.0@ && actual.1@ == expected.1@;
+    let compare = owned_material(actual, expected, None, None, None);
+    let first = owned_material(actual, expected, Some(same), None, None);
+    let next = owned_material(actual, expected, Some(same), Some(source), None);
+    let end = owned_material(actual, expected, Some(same), Some(source), Some(link));
+    assert((compare is CompareSources) == paired);
+    assert((first is CheckSource) == (paired && same));
+    assert((next is CheckConnection) == (paired && same && source)); // checks owned_material_rule with access_retirement_client::check_owner in access_recovery::foreign_rows_stop_before_source_or_route
+    assert((end is Accept) == (paired && same && source && link));
+}
+
+pub fn check_connection(f: Connection, valid: bool) {
+    let first = connection_matches(f, None);
+    let end = connection_matches(f, Some(valid));
+    let ghost pair = f.selected is Some && f.route_id is Some
+        && (f.selected->0).0@ == f.github@ && (f.selected->0).1@ == f.route_id->0@;
+    let ghost absent = f.selected is None && f.route_id is None;
+    let ghost need = match (f.required, f.attached) {
+        (None, None) => true,
+        (Some((r, a)), Some((n, b))) => r@ == n@ && a == b,
+        _ => false,
+    };
+    assert((first is None) == pair);
+    assert(end == Some(absent || (pair && valid && need))); // checks connection_rule with access_retirement_client::check_connection in access_recovery::selection_and_repository_must_both_match
+}
+
+pub fn check_floor(revision: Option<u64>, last: Option<u64>) {
+    let floor = generation_floor(revision, last);
+    let ghost expected = match (revision, last) {
+        (Some(v), _) => v, (_, Some(v)) => v, _ => 0u64,
+    };
+    assert(floor == expected); // checks generation_floor_rule with access_retirement_client::check_floor in access_recovery::reference_and_revival_share_the_floor
+}
+
+pub fn check_reference(id: &str, digest: &[u8; 32], floor: u64, generation: u64, last: Option<u64>) {
+    let start = issuance_reference(Some(id), Some(digest), Some(floor), last, generation, None);
+    let end = issuance_reference(Some(id), Some(digest), Some(floor), last, generation, Some(digest));
+    assert((start is HashConsent) == (generation > floor));
+    assert((end is Selected) == (generation > floor)); // checks issuance_reference_rule with access_retirement_client::check_reference in access_recovery::reference_and_revival_share_the_floor
+    assert(end is Selected ==> end == Reference::Selected(id));
+}
+
+pub fn check_revival<S, T, C>(source: &S, services: &[T], selected: Option<&C>, revision: Option<u64>, last: Option<u64>, generation: u64) {
+    let guard = revival(source, services, selected, revision, last, generation);
+    let floor = generation_floor(revision, last);
+    assert(guard.scope == (source, services, selected, floor));
+    assert(guard.generation == generation); // checks revival_rule with access_retirement_client::check_revival in access_recovery::reference_and_revival_share_the_floor
 }
 
 }

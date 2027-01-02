@@ -163,7 +163,6 @@ impl MongoSandboxStore {
         }
     }
 
-    // formal: blocked — Compare the issued fingerprint with the scope before committing pending custody. | async, MongoDB | Decided by consent_targets::key_scope for the services contributing to the fingerprint. | sandbox::worker_tests::native_suspension_tests::service_access::hot_scope_keeps_original_native_request_until_explicit_resume_then_pins_new_request
     pub(crate) async fn stage_managed_credential(
         &self,
         before: &Sandbox,
@@ -175,10 +174,8 @@ impl MongoSandboxStore {
             || (before.credential.pending.is_some()
                 && !retained_pending_requires_replacement(before)?)
             || before.credential.next_generation() != Some(authority.generation)
-            || layer2_core::profiles::content_digest(
-                &crate::sandbox::credential_key_scope(before).services,
-            )
-            .map_err(unavailable)?
+            || layer2_core::profiles::content_digest(&before.credential.effective_reaches())
+                .map_err(unavailable)?
                 != authority.grant_fingerprint
         {
             return Err(SandboxStoreError::Conflict);

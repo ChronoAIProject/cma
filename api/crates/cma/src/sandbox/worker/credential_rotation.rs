@@ -73,7 +73,6 @@ impl CredentialMaintenanceGrant {
     }
 }
 
-// formal: blocked — Compare a retained pending fingerprint with the current service roster. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA hashes the services before consent substitution. | sandbox::credential::tests::legacy_admission_tests::pending_key_hashes_service_names_before_connection_substitution
 pub(crate) fn retained_pending_requires_replacement(
     sandbox: &Sandbox,
 ) -> Result<bool, SandboxStoreError> {
@@ -91,14 +90,12 @@ pub(crate) fn retained_pending_requires_replacement(
     {
         return Ok(false);
     }
-    let effective_scope = layer2_core::profiles::content_digest(
-        &crate::sandbox::credential_key_scope(sandbox).services,
-    )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let effective_scope =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(pending.grant_fingerprint != effective_scope)
 }
 
-// formal: blocked — Check the pending key against the current service roster before projecting delivery. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA hashes its service roster for comparison with the pending fingerprint. | sandbox::worker_tests::native_suspension_tests::service_access::hot_scope_keeps_original_native_request_until_explicit_resume_then_pins_new_request
 pub(crate) fn credential_delivery_projection(
     sandbox: &Sandbox,
     authority: &SandboxCredentialAuthority,
@@ -116,10 +113,9 @@ pub(crate) fn credential_delivery_projection(
     let Some(binding) = sandbox.runtime.as_ref() else {
         return Ok(None);
     };
-    let effective_scope = layer2_core::profiles::content_digest(
-        &crate::sandbox::credential_key_scope(sandbox).services,
-    )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let effective_scope =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     if authority.grant_fingerprint != effective_scope {
         return Ok(None);
     }

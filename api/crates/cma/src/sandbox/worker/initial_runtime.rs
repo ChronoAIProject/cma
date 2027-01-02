@@ -161,7 +161,6 @@ pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-// formal: blocked — Check the first managed key against the admitted services before testing expiry. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA hashes the service roster for comparison with the original key. | sandbox::worker_tests::base_credential_rotation::initial_delivery_refuses_a_managed_key_inside_the_expiry_margin
 pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
@@ -181,10 +180,9 @@ pub(super) fn bootstrap_credential(
             .unwrap_or_default();
         let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at)
             .ok_or(PhaseBError::Fatal)?;
-        let expected = layer2_core::profiles::content_digest(
-            &crate::sandbox::credential_key_scope(sandbox).services,
-        )
-        .map_err(|_| PhaseBError::Fatal)?;
+        let expected =
+            layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+                .map_err(|_| PhaseBError::Fatal)?;
         if material.authority.grant_fingerprint != expected {
             return Err(PhaseBError::Fatal);
         }
@@ -468,3 +466,92 @@ impl InitialRuntimeSelection {
 #[cfg(test)]
 #[path = "initial_runtime_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+use layer2_core::sandbox::{ProvisioningExecution, RuntimeBinding};
+#[cfg(test)]
+use layer3_adapter::SandboxAdapter;
+
+#[cfg(test)]
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn bootstrap_fixture_runtime(
+        adapter: &dyn SandboxAdapter,
+        parent: &mut Sandbox,
+        material: CredentialMaterial,
+        execution: ProvisioningExecution,
+        at: String,
+    ) -> RuntimeBinding {
+        use layer2_core::WorkspaceId;
+        use layer3_adapter::{RuntimeProvisionRequest, WorkspaceSource};
+        let admitted_at_ms = layer2_core::seconds_from_rfc3339(&at).unwrap() as i64 * 1_000;
+        let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+            None,
+            format!("create:{}", parent.id),
+            MajorOpKind::ProvisionSandbox,
+            "parent".into(),
+            admitted_at_ms,
+        )
+        .unwrap();
+
+        let spec = crate::sandbox::runtime_mapping::sandbox_spec(parent, "test").unwrap();
+        let runtime_version = spec.runtime_image.clone().unwrap_or_else(|| {
+            layer3_adapter::codex::CodexSandboxSpec::default()
+                .deployment
+                .image
+                .uri
+        });
+        let home_identity = spec.home_volume.as_ref().unwrap().identity().unwrap();
+        let handle = adapter
+            .provision_runtime(&RuntimeProvisionRequest::new(1, spec))
+            .await
+            .unwrap();
+        let boot_id = adapter.runtime_status(&handle).await.unwrap().boot_id;
+        let rt_op_id = lease
+            .effect_keys(parent.id.as_str())
+            .supervisor_operation_key("bootstrap-runtime")
+            .to_string();
+        let request = BootstrapRuntimeRequest::new_v4(
+            lease.op_fence,
+            BootstrapRuntimePayload {
+                rt_op_id,
+                credential: CredentialPlan {
+                    value: RuntimeCredential::new(material.value.expose()),
+                    custody_generation: Some(material.authority.generation),
+                    github_route: material.github_route,
+                },
+                install: CommandPlan {
+                    commands: parent.profile.content.software_install_commands.clone(),
+                    timeout_seconds: execution.command_timeout_seconds,
+                    total_timeout_seconds: execution.total_timeout_seconds,
+                    output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                },
+                default_workspace: WorkspacePlan {
+                    workspace_id: WorkspaceId::generate().to_string(),
+                    name: "bootstrap-seed".into(),
+                    source: WorkspaceSource::Init,
+                    clone_depth: execution.clone_depth,
+                    repository_connection_id: None,
+                },
+            },
+            MutationProvenance {
+                originating_fence: lease.originating_fence(),
+                runtime: RuntimeIdentity {
+                    sandbox_id: parent.id.to_string(),
+                    generation: 1,
+                    home_identity,
+                    boot_id: boot_id.clone(),
+                },
+                workspace_id: None,
+            },
+        );
+        adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+        parent.hydrate_operation_lease(Some(lease));
+        RuntimeBinding {
+            boot_id: Some(boot_id),
+            runtime_id: handle.0,
+            runtime_version,
+            provision_generation: Some(1),
+            bound_at: at,
+        }
+    }
+}

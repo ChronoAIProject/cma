@@ -229,17 +229,35 @@ fn renewal_authority_error(error: CommandAuthorizationError) -> CredentialError 
     }
 }
 
-// formal: blocked — Compare the issuance generation and stored digest to the current consent set. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA projects its selected connection and hashes its consent targets. | store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence
+// formal: blocked — Compare the issuance generation and stored digest to the current consent set. | cross-crate call | cma-auth proves consent_targets::key_scope, retirement_custody::issuance_reference and retirement_custody::generation_floor. CMA hashes the consent targets only on request. | store::native_retirement_action::capture::tests::seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fence
 pub(crate) fn issuance_connection_ref(
     sandbox: &Sandbox,
     issuance: &crate::sandbox::CredentialIssuance,
 ) -> Option<String> {
     let scope = credential_key_scope(sandbox);
-    let selected = scope.connection?;
-    let original = issuance.owner_authority?;
-    let generation_floor = sandbox.credential.service_access_generation_floor();
-    (issuance.generation > generation_floor && original.scope == retirement_scope(&scope.consent))
-        .then_some(selected.connection_id)
+    use cma_auth::retirement_custody::{issuance_reference, Reference};
+    let state = &sandbox.credential;
+    let mut digest = None;
+    loop {
+        match issuance_reference(
+            scope.connection.as_ref().map(|s| s.connection_id.as_str()),
+            issuance.owner_authority.as_ref().map(|a| &a.scope),
+            state
+                .service_scope
+                .as_ref()
+                .map(|s| s.credential_generation_floor),
+            state
+                .service_grants
+                .last()
+                .map(|g| g.credential_generation_floor),
+            issuance.generation,
+            digest.as_ref(),
+        ) {
+            Reference::Absent => return None,
+            Reference::HashConsent => digest = Some(retirement_scope(&scope.consent)),
+            Reference::Selected(id) => return Some(id.to_owned()),
+        }
+    }
 }
 
 // formal: no decision — Forward the consent set for the two retirement observations.

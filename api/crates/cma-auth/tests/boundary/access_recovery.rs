@@ -349,9 +349,165 @@ fn source_validation_requests_only_the_next_comparison() {
                             _ => CompareSuppliedDigest,
                         };
                         assert_eq!(
-                            material_matches(kind, accepts, route, valid, digest),
+                            material_matches(accepts.then_some(kind), route, valid, digest),
                             expected
                         );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn authority_checks_every_source_before_reading_material() {
+    use cma_auth::retirement_custody::{
+        material_authority, material_matches, MaterialKind, MaterialSource, SourceCheck,
+    };
+    let hash = [b'f'; 64];
+    let id = [b"provided-".as_slice(), &hash].concat();
+    for version in [0, 1, 2] {
+        for expiry in ["", "present"] {
+            for valid_id in [false, true] {
+                for endpoint in [None, Some(false), Some(true)] {
+                    let valid = version == 1 && expiry.is_empty();
+                    for (source, expected) in [
+                        (
+                            MaterialSource::Managed,
+                            (!expiry.is_empty()).then_some(MaterialKind::Managed),
+                        ),
+                        (
+                            MaterialSource::ManagedConnection,
+                            (!expiry.is_empty()).then_some(MaterialKind::ManagedConnection),
+                        ),
+                        (
+                            MaterialSource::Binding { valid_id, endpoint },
+                            (valid && valid_id && endpoint != Some(false))
+                                .then_some(MaterialKind::Binding),
+                        ),
+                        (
+                            MaterialSource::Provided(&hash),
+                            valid.then_some(MaterialKind::Provided),
+                        ),
+                        (MaterialSource::Provided(&[b'a'; 64]), None),
+                    ] {
+                        let kind = material_authority(source, &id, version, expiry);
+                        assert_eq!(kind, expected);
+                        if kind.is_none() {
+                            assert_eq!(
+                                material_matches(kind, false, None, None),
+                                SourceCheck::Reject
+                            );
+                            assert_eq!(
+                                material_matches(kind, true, Some(true), Some(true)),
+                                SourceCheck::Reject
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn foreign_rows_stop_before_source_or_route() {
+    use cma_auth::retirement_custody::{owned_material, Ownership::*};
+    let owner = ("owner", "box");
+    for actual in [owner, ("foreign", "box"), ("owner", "other")] {
+        let step = |same, source, link| owned_material(actual, owner, same, source, link);
+        if actual != owner {
+            assert_eq!(step(None, None, None), Refuse);
+            assert_eq!(step(Some(true), Some(true), Some(true)), Refuse);
+            continue;
+        }
+        assert_eq!(step(None, None, None), CompareSources);
+        assert_eq!(step(Some(false), None, None), Refuse);
+        assert_eq!(step(Some(true), None, None), CheckSource);
+        assert_eq!(step(Some(true), Some(false), None), Refuse);
+        assert_eq!(step(Some(true), Some(true), None), CheckConnection);
+        assert_eq!(step(Some(true), Some(true), Some(false)), Refuse);
+        assert_eq!(step(Some(true), Some(true), Some(true)), Accept);
+    }
+}
+
+#[test]
+fn selection_and_repository_must_both_match() {
+    use cma_auth::retirement_custody::{connection_matches, Connection, RepositoryAccess::*};
+    let repos = [
+        None,
+        Some(("a", Public)),
+        Some(("a", Private)),
+        Some(("b", Public)),
+    ];
+    for selected in [
+        None,
+        Some(("git", "x")),
+        Some(("model", "x")),
+        Some(("git", "y")),
+    ] {
+        for route_id in [None, Some("x"), Some("y")] {
+            for required in repos {
+                for attached in repos {
+                    let facts = Connection {
+                        github: "git",
+                        selected,
+                        route_id,
+                        required,
+                        attached,
+                    };
+                    let pair = route_id.is_some_and(|id| selected == Some(("git", id)));
+                    let empty = selected.is_none() && route_id.is_none();
+                    assert_eq!(connection_matches(facts, None), (!pair).then_some(empty));
+                    for valid in [false, true] {
+                        assert_eq!(
+                            connection_matches(facts, Some(valid)),
+                            Some(empty || pair && valid && required == attached)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reference_and_revival_share_the_floor() {
+    use cma_auth::retirement_custody::{
+        generation_floor, issuance_reference, revival, Reference::*,
+    };
+    let source = "original";
+    let services = ["git", "model"];
+    let connection = ("git", "exact");
+    let digest = [3; 32];
+    for revision in [None, Some(0), Some(3), Some(10)] {
+        for last in [None, Some(7)] {
+            let floor = revision.or(last).unwrap_or(0);
+            assert_eq!(generation_floor(revision, last), floor);
+            for generation in [0, floor, floor + 1, u64::MAX] {
+                for selected in [None, Some(&connection)] {
+                    let guard = revival(&source, &services, selected, revision, last, generation);
+                    assert_eq!(guard.scope, (&source, services.as_slice(), selected, floor));
+                    assert_eq!(guard.generation, generation);
+                    for original in [None, Some(&digest)] {
+                        let check = |observed| {
+                            issuance_reference(
+                                selected.map(|p| p.1),
+                                original,
+                                revision,
+                                last,
+                                generation,
+                                observed,
+                            )
+                        };
+                        let eligible =
+                            generation > floor && selected.is_some() && original.is_some();
+                        assert_eq!(check(None), if eligible { HashConsent } else { Absent });
+                        assert_eq!(
+                            check(Some(&digest)),
+                            if eligible { Selected("exact") } else { Absent }
+                        );
+                        assert_eq!(check(Some(&[4; 32])), Absent);
                     }
                 }
             }

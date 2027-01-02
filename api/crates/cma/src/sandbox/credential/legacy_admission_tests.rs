@@ -312,3 +312,65 @@ fn material_checks_use_the_route_or_the_source_specific_digest() {
         assert!(!row.matches_source());
     }
 }
+
+#[test]
+fn ownership_and_connection_both_guard_retained_material() {
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialSource,
+        ServiceConnectionSelection,
+    };
+    use layer3_adapter::{GithubRepositoryScope, GithubRepositoryScopeNeed};
+    let mut parent = sandbox();
+    let mut row = material(parent.owner.clone(), "provider");
+    let accepts = |m: &CredentialMaterial, s: &layer2_core::sandbox::Sandbox| {
+        owned_material(m.clone(), s).is_ok()
+    };
+    assert!(accepts(&row, &parent));
+    row.github_route = Some(primary_route());
+    assert!(!accepts(&row, &parent));
+    parent.credential.source = SandboxCredentialSource::ManagedConnection {
+        initial: InitialServiceConnection {
+            selection: ServiceConnectionSelection {
+                service: ServiceId::new(crate::trigger::GITHUB_SERVICE),
+                connection_id: "git-1".into(),
+            },
+            requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+            repository: "owner/repo".into(),
+        },
+    };
+    row.source = parent.credential.source.clone();
+    assert!(!accepts(&row, &parent));
+    let mut route = primary_route();
+    route.repository_scope = Some(GithubRepositoryScope {
+        repository: "owner/repo".into(),
+        required_scope: GithubRepositoryScopeNeed::Repo,
+        manage_url: "https://example.invalid/keys/git-1".into(),
+    });
+    row.github_route = Some(route.clone());
+    assert!(accepts(&row, &parent));
+    for i in 0..8 {
+        let mut bad = row.clone();
+        match i {
+            0 => bad.owner = SubjectId::new("foreign"),
+            1 => bad.sandbox_id = SandboxId("other".into()),
+            2 => bad.source = SandboxCredentialSource::Managed,
+            3 => bad.authority.expires_at.clear(),
+            4 => bad.github_route = None,
+            _ => {
+                let mut wrong = route.clone();
+                let scope = wrong.repository_scope.as_mut().unwrap();
+                match i {
+                    5 => {
+                        wrong.service_id = "git-2".into();
+                        scope.manage_url = "https://example.invalid/keys/git-2".into();
+                    }
+                    6 => scope.repository = "owner/other".into(),
+                    _ => scope.required_scope = GithubRepositoryScopeNeed::PublicRepo,
+                }
+                assert!(wrong.is_valid());
+                bad.github_route = Some(wrong);
+            }
+        }
+        assert!(!accepts(&bad, &parent));
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/retirement_custody.rs
++++ b/src/retirement_custody.rs
+@@ -247,3 +247,3 @@
+         MaterialKind::Managed | MaterialKind::ManagedConnection => !expiry.is_empty(),
+-        MaterialKind::Binding | MaterialKind::Provided => version == 1 && expiry.is_empty(),
++        MaterialKind::Binding | MaterialKind::Provided => version >= 1 && expiry.is_empty(),
+     };

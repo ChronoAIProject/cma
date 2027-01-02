@@ -14,6 +14,9 @@ mod http_projection_fixture;
 mod sandbox;
 
 #[cfg(test)]
+mod key_authority_tests;
+
+#[cfg(test)]
 #[path = "../../cma/src/composition/personal_services/reader.rs"]
 mod personal_services_fixture;
 

@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -156,3 +156,3 @@
+     else if !source->0 { result is Refuse }
+-    else if connection is None { result is CheckConnection }
++    else if connection is None { result is CheckConnection || result is Accept }
+     else if connection->0 { result is Accept }

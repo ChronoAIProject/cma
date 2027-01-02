@@ -1,0 +1,7 @@
+--- a/src/retirement_custody_spec.rs
++++ b/src/retirement_custody_spec.rs
+@@ -197,3 +197,3 @@
+ ) -> bool {
+-    result.generation == generation
++    (result.generation == generation || result.generation == 0)
+         && result.scope.0 == source && result.scope.1 == services && result.scope.2 == selection

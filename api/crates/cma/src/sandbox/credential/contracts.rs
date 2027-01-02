@@ -16,57 +16,61 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    // formal: blocked — Compare retained route material with the selected connection and repository requirement. | cross-crate call | cma-auth proves consent_targets::key_scope. CMA compares its selected pair and retained repository with the stored route. | store::sandbox_mongo_integration_tests::released_runtime_revival_tests::revive_successor_tests::cleared_connection_uses_only_revised_services_for_consent_and_mint
+    // formal: blocked — Validate only a paired GitHub route before checking the repository. | cross-crate call | cma-auth proves consent_targets::key_scope and retirement_custody::connection_matches. cma-runtime-wire proves runtime::route::credential_route_valid. | sandbox::credential::tests::legacy_admission_tests::ownership_and_connection_both_guard_retained_material
     pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
-        let scope = super::owner_tokens::credential_key_scope(sandbox);
-        let expected = scope.connection.as_ref();
-        match (expected, &self.github_route) {
-            (None, None) => true,
-            (Some(selection), Some(route)) => {
-                selection.service.as_str() == crate::trigger::GITHUB_SERVICE
-                    && selection.connection_id == route.service_id
-                    && route.is_valid()
-                    && match (scope.repository, &route.repository_scope) {
-                        (None, None) => true,
-                        (Some(initial), Some(scope)) => {
-                            use layer2_core::sandbox::RepositoryCredentialRequirement as Need;
-                            scope.repository == initial.repository
-                                && matches!(
-                                    (initial.requirement, scope.required_scope),
-                                    (
-                                        Need::PublicRepositoryWrite,
-                                        layer3_adapter::GithubRepositoryScopeNeed::PublicRepo
-                                    ) | (
-                                        Need::PrivateRepositoryRead,
-                                        layer3_adapter::GithubRepositoryScopeNeed::Repo
-                                    )
-                                )
-                        }
-                        _ => false,
-                    }
+        use cma_auth::retirement_custody::{connection_matches, Connection, RepositoryAccess};
+        use layer2_core::sandbox::RepositoryCredentialRequirement as Need;
+        use layer3_adapter::GithubRepositoryScopeNeed as Attached;
+
+        let scope = super::key_scope::credential_key_scope(sandbox);
+        let route = self.github_route.as_ref();
+        let facts = Connection {
+            github: crate::trigger::GITHUB_SERVICE,
+            selected: scope
+                .connection
+                .as_ref()
+                .map(|s| (s.service.as_str(), s.connection_id.as_str())),
+            route_id: route.map(|r| r.service_id.as_str()),
+            required: scope.repository.map(|r| {
+                (
+                    r.repository.as_str(),
+                    match r.requirement {
+                        Need::PublicRepositoryWrite => RepositoryAccess::Public,
+                        Need::PrivateRepositoryRead => RepositoryAccess::Private,
+                    },
+                )
+            }),
+            attached: route.and_then(|r| r.repository_scope.as_ref()).map(|r| {
+                (
+                    r.repository.as_str(),
+                    match r.required_scope {
+                        Attached::PublicRepo => RepositoryAccess::Public,
+                        Attached::Repo => RepositoryAccess::Private,
+                    },
+                )
+            }),
+        };
+        let mut valid = None;
+        loop {
+            if let Some(ok) = connection_matches(facts, valid) {
+                return ok;
             }
-            _ => false,
+            valid = Some(route.is_some_and(|r| r.is_valid()));
         }
     }
 
-    // formal: blocked — Observe authority, then only the requested route or digest comparison. | cross-crate call | cma-auth proves retirement_custody::material_matches and cma-runtime-wire proves runtime::route::credential_route_valid. CMA passes the source kind and Boolean observations. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
+    // formal: blocked — Observe authority, then only the requested route or digest comparison. | cross-crate call | cma-auth proves retirement_custody::material_authority and retirement_custody::material_matches and cma-runtime-wire proves runtime::route::credential_route_valid. CMA passes the authorized kind and Boolean observations. | sandbox::credential::tests::legacy_admission_tests::material_checks_use_the_route_or_the_source_specific_digest
     pub(crate) fn matches_source(&self) -> bool {
-        use cma_auth::retirement_custody::{material_matches, MaterialKind, SourceCheck};
+        use cma_auth::retirement_custody::{material_matches, SourceCheck};
         use layer2_core::sandbox::SandboxCredentialSource as Source;
         use sha2::{Digest, Sha256};
 
-        let accepts = self.source.accepts(&self.authority);
-        let kind = match &self.source {
-            Source::Managed => MaterialKind::Managed,
-            Source::ManagedConnection { .. } => MaterialKind::ManagedConnection,
-            Source::Binding { .. } => MaterialKind::Binding,
-            Source::Provided { .. } => MaterialKind::Provided,
-        };
+        let authority = super::key_scope::material_authority(&self.source, &self.authority);
         let route = self.github_route.as_ref();
         let mut valid_route = None;
         let mut digest_matches = None;
         loop {
-            match material_matches(kind, accepts, route.is_some(), valid_route, digest_matches) {
+            match material_matches(authority, route.is_some(), valid_route, digest_matches) {
                 SourceCheck::Accept => return true,
                 SourceCheck::Reject => return false,
                 SourceCheck::CheckRoute => {
