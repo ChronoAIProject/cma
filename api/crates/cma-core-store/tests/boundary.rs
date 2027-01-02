@@ -1628,3 +1628,9 @@ mod delete_settlement_rules;
 mod operation_step_rules;
 #[path = "boundary/sandbox_claim_rules.rs"]
 mod sandbox_claim_rules;
+
+#[path = "boundary/retry_observations.rs"]
+mod retry_observations;
+
+#[path = "boundary/publication_control_error.rs"]
+mod publication_control_error;

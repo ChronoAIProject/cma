@@ -8478,3 +8478,29 @@ items = [
     "sandbox_transactions::receiver_incarnation_rules::EpochOutOfRange",
     "sandbox_transactions::receiver_incarnation_rules::expected_receiver_epoch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retained Agent checkout, retry and publication observations."
+items = [
+    "control_publication_error::control_store",
+    "control_publication_error::control_store::PublicationControlError",
+    "control_publication_error::control_store::PublicationControlError::Conflict",
+    "control_publication_error::control_store::PublicationControlError::Corrupt",
+    "control_publication_error::control_store::PublicationControlError::Corrupt::0",
+    "control_publication_error::control_store::PublicationControlError::Driver",
+    "control_publication_error::control_store::PublicationControlError::Driver::0",
+    "control_publication_error::control_store::PublicationControlError::Missing",
+    "control_publication_error::control_store::PublicationControlError::TurnUnsettled",
+    "control_publication_error::control_store::PublicationControlError::Unavailable",
+    "control_publication_error::control_store::PublicationControlError::Unavailable::0",
+    "control_publication_error::control_store::PublicationStoreError",
+    "control_publication_error::control_store::PublicationStoreError::Corrupt",
+    "control_publication_error::control_store::PublicationStoreError::Corrupt::0",
+    "control_publication_error::control_store::PublicationStoreError::Missing",
+    "control_publication_error::control_store::PublicationStoreError::Other",
+    "control_publication_error::control_store::PublicationStoreError::Other::0",
+    "control_publication_error::control_store::publication_control_error",
+    "operation_rules::retry_observations",
+    "operation_rules::retry_observations::control_retry_observed_hash",
+]

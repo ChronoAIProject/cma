@@ -1,0 +1,9 @@
+--- a/src/control_publication_error/control_store.rs
++++ b/src/control_publication_error/control_store.rs
+@@ -41,4 +41,4 @@
+         }
+-        ControlFailure::Domain(PublicationStoreError::Other(error)) => {
+-            PublicationControlError::Unavailable(error)
++        ControlFailure::Domain(PublicationStoreError::Other(_)) => {
++            PublicationControlError::Conflict
+         }

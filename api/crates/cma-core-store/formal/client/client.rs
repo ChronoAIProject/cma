@@ -1175,3 +1175,7 @@ mod operation_phase_client;
 mod operation_step_rules_client;
 mod phase_write_client;
 mod receiver_incarnation_client;
+
+mod retry_observations_client;
+
+mod publication_control_error_client;

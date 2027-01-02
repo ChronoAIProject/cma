@@ -1,0 +1,7 @@
+--- a/src/operation_rules/retry_observations.rs
++++ b/src/operation_rules/retry_observations.rs
+@@ -29,3 +29,3 @@
+         expected_digest,
+-        ordinary_decoded_row(raw_head),
++        Some(expected_head),
+         expected_head,

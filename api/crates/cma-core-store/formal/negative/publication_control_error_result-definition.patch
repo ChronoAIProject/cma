@@ -1,0 +1,10 @@
+--- a/src/control_publication_error/control_store_spec.rs
++++ b/src/control_publication_error/control_store_spec.rs
+@@ -15,5 +15,4 @@
+                 && detail == original,
+-        PublicationControlError::Unavailable(observed) =>
+-            error matches Publication::Log(StorageFailure::Domain(PublicationStoreError::Other(original)))
+-                && observed == original,
++        PublicationControlError::Unavailable(_) =>
++            error matches Publication::Log(StorageFailure::Domain(PublicationStoreError::Other(_))),
+         PublicationControlError::Driver(observed) =>

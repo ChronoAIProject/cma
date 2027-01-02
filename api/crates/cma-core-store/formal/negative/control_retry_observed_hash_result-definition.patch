@@ -1,0 +1,7 @@
+--- a/src/operation_rules/retry_observations_spec.rs
++++ b/src/operation_rules/retry_observations_spec.rs
+@@ -8,3 +8,3 @@
+     let same_head = raw_head matches Ok(bytes) && bytes@ == expected_head@;
+-    &&& (matches ==> same_digest && same_head && head == sequence)
++    &&& (matches ==> same_digest && head == sequence)
+     &&& (same_digest && same_head && head == sequence ==> matches)
