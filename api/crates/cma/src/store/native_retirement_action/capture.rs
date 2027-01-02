@@ -5,6 +5,10 @@ use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::{
     atomic_retire::RetirePrefetch, ApplyError as RetirementApplyError,
 };
+use cma_core_store::sandbox_storage::retirement_parent_custody::rules::{
+    retirement_debt_expectation_valid, retirement_debt_groups_valid, RetirementDebtExpectation,
+    RetirementDebtReference,
+};
 #[cfg(test)]
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -55,36 +59,47 @@ struct DebtPlan<'a> {
     no_effect: Vec<RetirementNoEffectProof>,
 }
 
+// formal: core — Validate the original credential, channel and Home debt groups in order. | original outbox keys and debt references | The reached group keeps its exact no-effect identifier or all original keys, kinds and fences. Also decided by cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_expectation_valid. | cma_core_store::sandbox_storage::retirement_parent_custody::rules::retirement_debt_groups_valid
 pub(in crate::store) fn validate_expected_debts(
     origin: &Origin,
     expected: &ExpectedDebtGroups,
 ) -> Result<(), RetirementApplyError> {
-    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
-    for (kind, group) in [
-        (CredentialRevoke, &expected.credential),
-        (ChannelUnbind, &expected.channel),
-        (HomeStorageRelease, &expected.home),
-    ] {
+    let validate = |group: &ExpectedDebtGroup, kind| {
         let admitted_key = origin.debt_key(kind);
-        let valid = match group {
+        match group {
             ExpectedDebtGroup::NoEffect { evidence_id } => {
-                evidence_id == &no_effect_id(origin, kind)
+                retirement_debt_expectation_valid(RetirementDebtExpectation::NoEffect {
+                    observed: evidence_id,
+                    expected: &no_effect_id(origin, kind),
+                })
             }
             ExpectedDebtGroup::Debts { debts } => {
-                let keys: BTreeSet<_> = debts.iter().map(|debt| &debt.key).collect();
-                !debts.is_empty()
-                    && keys.len() == debts.len()
-                    && debts.iter().all(|debt| {
-                        debt.kind == kind
-                            && (debt.key != admitted_key || debt.origin_fence == origin.op_fence)
+                let references: Vec<_> = debts
+                    .iter()
+                    .map(|debt| RetirementDebtReference {
+                        key: &debt.key,
+                        kind: debt.kind,
+                        origin_fence: debt.origin_fence,
                     })
+                    .collect();
+                retirement_debt_expectation_valid(RetirementDebtExpectation::Debts {
+                    references: &references,
+                    kind,
+                    admitted_key: &admitted_key,
+                    admitted_fence: origin.op_fence,
+                })
             }
-        };
-        if !valid {
-            return Err(invalid(
-                "retirement expected debts disagree with the admitted operation",
-            ));
         }
+    };
+    if !retirement_debt_groups_valid(
+        &expected.credential,
+        &expected.channel,
+        &expected.home,
+        validate,
+    ) {
+        return Err(invalid(
+            "retirement expected debts disagree with the admitted operation",
+        ));
     }
     Ok(())
 }

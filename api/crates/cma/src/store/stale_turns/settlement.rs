@@ -9,11 +9,10 @@ use layer2_core::{
     AgentId,
 };
 
-use super::{ProofBudget, StaleTurnStore};
+use super::{StaleTurnStore, TurnReading};
 use crate::store::{
     agent_commands::targeted_control,
-    agent_log_segments::conversation::checkpoint,
-    agent_log_segments::{capture::stale_turn_segment_bytes, conversation::applied},
+    agent_log_segments::conversation::{applied, checkpoint},
     agents, budget, sandboxes, MongoSandboxStore,
 };
 
@@ -22,7 +21,7 @@ impl StaleTurnStore {
     pub(crate) async fn settle(
         &self,
         proof: &StaleTurnSettlement,
-        budget: &mut ProofBudget,
+        reading: &TurnReading,
     ) -> Result<(), SandboxStoreError> {
         SettlementStore {
             client: &self.store.client,
@@ -48,15 +47,6 @@ impl StaleTurnStore {
             writer: TurnWriter {
                 store: self.store.as_ref(),
                 lock: lock_writers,
-                segment_bytes: |store, scope, agent, row, remaining| {
-                    Box::pin(stale_turn_segment_bytes(
-                        store.logs(),
-                        agent,
-                        row,
-                        remaining,
-                        scope,
-                    ))
-                },
                 publish: |store, scope, proof| {
                     Box::pin(checkpoint::apply_stale_turn(store, proof, scope))
                 },
@@ -65,7 +55,7 @@ impl StaleTurnStore {
                 },
             },
         }
-        .settle(proof, budget)
+        .settle(proof, reading)
         .await
     }
 }

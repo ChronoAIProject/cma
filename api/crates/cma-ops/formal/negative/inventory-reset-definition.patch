@@ -1,7 +1,0 @@
---- a/src/decisions_spec.rs
-+++ b/src/decisions_spec.rs
-@@ -107,3 +107,3 @@
- pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> bool {
--    reset == !(kind is Other)
-+    reset ==> !(kind is Other)
- }

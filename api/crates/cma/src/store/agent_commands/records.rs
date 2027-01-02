@@ -225,7 +225,7 @@ pub(super) async fn require_interrupted_turn_budget(
     let Some(turn) = agent.conversation.active_turn else {
         return Ok(());
     };
-    let Some(row) = crate::store::stale_turns::find_with_proof_budget(
+    let Some(row) = cma_core_store::session_point::find_in_session(
         &store.model_budget,
         doc! {"_id": super::super::budget::turn_key(agent, turn)},
         tx,

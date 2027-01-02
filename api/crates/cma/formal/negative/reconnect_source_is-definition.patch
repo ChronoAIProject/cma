@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/selection_spec.rs
++++ b/src/sandbox/live_agents/recovery/selection_spec.rs
+@@ -6,3 +6,3 @@
+         Some(ConnectionEnd::ReconnectRequest) => channel_matches.is_none(),
+-        None => matches!(channel_matches, Some(false)),
++        None => matches!(channel_matches, Some(false) | Some(true)),
+     }

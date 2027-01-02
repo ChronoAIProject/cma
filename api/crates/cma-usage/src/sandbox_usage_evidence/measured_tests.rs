@@ -186,6 +186,56 @@ fn historical_cross_owner_physical_overlap_is_not_filtered_away() {
 }
 
 #[test]
+fn measured_binding_validation_preserves_the_first_refusal() {
+    let requested = binding(BindingKind::Home);
+    let mut wrong_owner = requested.clone();
+    wrong_owner.owner_subject = "wrong-owner".into();
+    let mut empty = requested.clone();
+    empty.id.clear();
+    let mut revision = requested.clone();
+    revision.revision = 0;
+    let mut schema = requested.clone();
+    schema.schema_version = 2;
+    let mut proof = requested.clone();
+    proof.proof_version = 2;
+    let mut range = requested.clone();
+    range.valid_from = 181;
+    let mut changed = requested.clone();
+    changed.volume_uid = "different-home".into();
+    let mut overlap = requested.clone();
+    overlap.id = "foreign-binding".into();
+    overlap.sandbox_id = "foreign-sandbox".into();
+    overlap.owner_subject = "foreign-owner".into();
+    for invalid in [empty, revision, schema, proof, range] {
+        let mut invalid_and_wrong = invalid.clone();
+        invalid_and_wrong.owner_subject = wrong_owner.owner_subject.clone();
+        for (rows, error) in [
+            (
+                vec![invalid_and_wrong, wrong_owner.clone()],
+                MeasuredError::Invalid,
+            ),
+            (
+                vec![wrong_owner.clone(), invalid.clone()],
+                MeasuredError::Attribution,
+            ),
+            (
+                vec![overlap.clone(), requested.clone(), invalid.clone()],
+                MeasuredError::Invalid,
+            ),
+            (
+                vec![requested.clone(), changed.clone(), invalid],
+                MeasuredError::Attribution,
+            ),
+        ] {
+            assert_eq!(freeze_measured(expected(), rows, vec![], true), Err(error));
+        }
+    }
+    let mut foreign = overlap;
+    foreign.volume_uid = "unrelated-volume".into();
+    assert!(freeze_measured(expected(), vec![requested, foreign], vec![], true).is_ok());
+}
+
+#[test]
 fn concurrent_physical_bindings_and_unbound_time_both_count_in_expectations() {
     let mut first = binding(BindingKind::Compute);
     first.valid_until = Some(30);

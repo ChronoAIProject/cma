@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -159,1 +159,1 @@
+-            (_, _) if !reader.verifier => Err(Unauthorized),
++            (_, _) if !reader.verifier => Ok(ReaderAction::ReadyStatement),

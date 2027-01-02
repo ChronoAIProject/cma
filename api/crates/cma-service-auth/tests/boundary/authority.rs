@@ -272,6 +272,19 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
         ),
         ("nyx_valid", &key, json!({}), &[][..]),
         (
+            "nyx_proxy_last",
+            &key,
+            json!({"scope": "read Proxy\tproxy"}),
+            &[][..],
+        ),
+        (
+            "nyx_proxy_first",
+            &key,
+            json!({"scope": "proxy\tProxy proxy:read"}),
+            &[][..],
+        ),
+        ("nyx_empty_scope", &key, json!({"scope": ""}), &[][..]),
+        (
             "nyx_valid_null_resource",
             &key,
             json!({"resource": null, "scope": "read\u{2003}proxy\twrite"}),
@@ -372,6 +385,8 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
     }
     for (token, expires_at) in [
         ("nyx_valid", None),
+        ("nyx_proxy_last", None),
+        ("nyx_proxy_first", None),
         ("nyx_valid_null_resource", None),
         ("nyx_valid_expiring", Some(u64::MAX)),
     ] {
@@ -387,6 +402,7 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
         ("nyx_wrong_audience", AuthError::Unauthenticated),
         ("nyx_wrong_type", AuthError::Unauthenticated),
         ("nyx_wrong_scope", AuthError::Unauthenticated),
+        ("nyx_empty_scope", AuthError::Unauthenticated),
         ("nyx_has_resource", AuthError::Unauthenticated),
         ("nyx_no_active", AuthError::Unavailable),
         ("nyx_inactive", AuthError::Unauthenticated),

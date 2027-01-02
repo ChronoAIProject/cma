@@ -1,6 +1,10 @@
-//! Real worker/control roots after adoption, including later domain aborts.
+//! Scoped Stop retry and scheduling on an adopted log.
 use super::*;
-use layer2_core::sandbox::{store::*, *};
+use crate::store::sandbox_mongo_integration_tests::agent_transaction_tests::capacity_tests::mongo::ScopedControl;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, store::*, *};
+use mongodb::bson::{Bson, Document};
+use std::time::{Duration, SystemTime};
 
 async fn hierarchy(f: &Fixture) {
     lifecycle_caller::parent(f).await;
@@ -22,113 +26,182 @@ async fn hierarchy(f: &Fixture) {
         .unwrap();
 }
 
-async fn claim_fixture(f: &mut Fixture) {
-    hierarchy(f).await;
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-
-    f.agent
-        .request_stop(AgentStopReason::Owner, NOW.into())
-        .unwrap();
-    f.agent.work.ready_at = NOW.into();
-    let admitted_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-    let lease = ActiveOpLease::successor(
-        f.agent.operation_lease(),
-        "stop-publication".into(),
-        MajorOpKind::StopAgent,
-        "worker".into(),
-        admitted_ms,
-    )
-    .unwrap();
-    f.agent.hydrate_operation_lease(Some(lease.clone()));
-    let mut fields = agent_replacement_fields(&f.agent).unwrap();
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_bson(&lease).unwrap(),
-    );
-    let updated = f
-        .store
-        .agents
-        .update_one(doc! {"_id":f.agent.id.as_str()}, doc! {"$set":fields})
-        .await
-        .unwrap();
-    assert_eq!(updated.matched_count, 1);
-}
-
-async fn retry(f: &Fixture) -> AgentWorkMutation {
-    let agent = &f.agent;
-    let lease = agent.operation_lease().expect("numbered Stop custody");
-    let last = f
-        .store
-        .agent_log_entry(&agent.id, agent.conversation.last_seq)
-        .await
-        .unwrap();
-    AgentWorkMutation::plan_scoped_retry(
-        agent,
-        lease,
-        last.as_ref(),
-        last.as_ref(),
-        NOW,
-        "2026-11-11T00:02:00Z",
-    )
-    .unwrap()
-}
-
-async fn unknown(admin: &mongodb::Client, app: &str) {
-    admin.database("admin").run_command(doc! {
-        "configureFailPoint":"failCommand","mode":{"times":5_i32},
-        "data":{"failCommands":["commitTransaction"],"appName":app,
-        "writeConcernError":{"code":50_i32,"codeName":"MaxTimeMSExpired","errmsg":"injected uncertainty"}}
-    }).await.unwrap();
-}
-
-async fn clear(admin: &mongodb::Client) {
+async fn unknown(admin: &mongodb::Client, app: &str, mode: Bson) -> Document {
     admin
         .database("admin")
-        .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": mode,
+            "data": {
+                "failCommands": ["commitTransaction"],
+                "appName": app,
+                "writeConcernError": {
+                    "code": 50_i32, "codeName": "MaxTimeMSExpired", "errmsg": "injected uncertainty"
+                }
+            }
+        })
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn clear(admin: &mongodb::Client) -> Document {
+    admin
+        .database("admin")
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap()
+}
+
+fn attempts(response: &Document) -> i64 {
+    response
+        .get_i64("count")
+        .or_else(|_| response.get_i32("count").map(i64::from))
+        .expect("commit failpoint counter")
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn worker_root_settles_segmented_publication_and_aborts_later_domain_refusal() {
     let mut f = fixture(2).await;
-    claim_fixture(&mut f).await;
-    let mutation = retry(&f).await;
-    assert!(mutation.agent_logs.is_empty());
-    assert_eq!(mutation.agent.work.attempts, f.agent.work.attempts + 1);
+    hierarchy(&f).await;
+    let request = AgentStopRequest {
+        target: AgentControlTarget::from(&f.agent),
+        reason: AgentStopReason::Owner,
+        requested_at: layer2_core::now_rfc3339(),
+    };
+    assert!(matches!(
+        f.store.schedule_agent_stop(request).await.unwrap(),
+        AgentControlResult::Scheduled(_)
+    ));
+    let control = ScopedControl::new(&f.agent);
+    let (current, _, _, _, lease) = control.claim(&f.store, SystemTime::now()).await;
+    assert_eq!(current.status, AgentStatus::Stopping);
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    let before = collection(&f.store, PUBLICATIONS)
+        .count_documents(doc! {})
+        .await
+        .unwrap();
+    let log_len = current.conversation.last_seq;
+    let tail = f
+        .store
+        .agent_log_entry(&current.id, log_len)
+        .await
+        .unwrap()
+        .unwrap();
+    // A retry cannot publish against a substituted aggregate or a different tail.
+    let mut wrong_tail = tail.clone();
+    wrong_tail.seq -= 1;
+    let failure_class = "agent_runtime_unavailable";
+    let delay = Duration::from_secs(1);
+    let mut altered = current.clone();
+    altered.title = Some("foreign domain change".into());
     assert_eq!(
-        mutation.agent.conversation.last_seq,
-        f.agent.conversation.last_seq
+        control
+            .authority
+            .run(f.store.retry_scoped_agent_control(
+                &altered,
+                &lease,
+                Some(&tail),
+                failure_class,
+                delay,
+            ))
+            .await
+            .unwrap()
+            .unwrap(),
+        TransitionOutcome::Superseded
     );
-    let mut invalid = mutation.clone();
-    invalid.agent.title = Some("foreign domain change".into());
-    assert!(f.store.commit_agent_work(invalid).await.is_err());
-    unchanged(&f).await;
+    assert_eq!(
+        control
+            .authority
+            .run(f.store.retry_scoped_agent_control(
+                &current,
+                &lease,
+                Some(&wrong_tail),
+                failure_class,
+                delay,
+            ))
+            .await
+            .unwrap(),
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        f.store.get_agent(&current.id).await.unwrap().as_ref(),
+        Some(&current)
+    );
+    assert_eq!(
+        f.store.agent_log.count_documents(doc! {}).await.unwrap(),
+        log_len
+    );
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
             .count_documents(doc! {})
             .await
             .unwrap(),
-        0
+        before
     );
+
     let (admin, app) = keyed_restart::isolated(&mut f).await;
-    unknown(&admin, &app).await;
-    let result = f.store.commit_agent_work(mutation.clone()).await;
-    clear(&admin).await;
-    result.unwrap();
+    let armed = unknown(&admin, &app, Bson::String("alwaysOn".into())).await;
+    let result = control
+        .authority
+        .run(f.store.retry_scoped_agent_control(
+            &current,
+            &lease,
+            Some(&tail),
+            failure_class,
+            delay,
+        ))
+        .await;
+    let disarmed = clear(&admin).await;
+    // Every attempted commit receives an uncertain reply until the caller returns.
+    assert!(attempts(&disarmed) - attempts(&armed) >= 5);
+    assert_eq!(result.unwrap().unwrap(), TransitionOutcome::Applied);
+
+    let saved = f.store.get_agent(&current.id).await.unwrap().unwrap();
+    assert_eq!(saved.operation_lease(), Some(&lease));
+    assert_eq!(current.work.attempts, 0);
     assert_eq!(
-        f.store.get_agent(&f.agent.id).await.unwrap(),
-        Some(mutation.agent)
+        layer2_core::seconds_from_rfc3339(&saved.work.ready_at),
+        Some(layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap() + 1)
     );
-    assert_eq!(f.store.agent_log.count_documents(doc! {}).await.unwrap(), 2);
+    let mut expected = current.clone();
+    expected.revision += 1;
+    expected.work.attempts += 1;
+    expected.conversation.last_seq += 1;
+    expected.updated_at = saved.updated_at.clone();
+    expected.work.ready_at = saved.work.ready_at.clone();
+    assert_eq!(saved, expected);
+    assert_eq!(
+        f.store.agent_log.count_documents(doc! {}).await.unwrap(),
+        log_len + 1
+    );
+    assert_eq!(
+        f.store.agent_log_entry(&current.id, log_len).await.unwrap(),
+        Some(tail)
+    );
+    let retry = f
+        .store
+        .agent_log_entry(&current.id, log_len + 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        retry.kind,
+        AgentLogKind::ControlOperationFailed {
+            op_kind: MajorOpKind::StopAgent,
+            op_id,
+            originating_fence,
+            failure,
+        } if op_id == lease.op_id
+            && originating_fence == lease.originating_fence()
+            && failure.class == failure_class
+    ));
     assert_eq!(
         collection(&f.store, PUBLICATIONS)
             .count_documents(doc! {})
             .await
             .unwrap(),
-        1
+        before + 1
     );
     f.destroy().await;
 }
@@ -155,7 +228,7 @@ async fn control_root_updates_segmented_head_and_exact_original_receipt() {
         0
     );
     let (admin, app) = keyed_restart::isolated(&mut f).await;
-    unknown(&admin, &app).await;
+    unknown(&admin, &app, Bson::Document(doc! { "times": 5_i32 })).await;
     let result = f.store.schedule_agent_stop(request.clone()).await;
     clear(&admin).await;
     let AgentControlResult::Scheduled(next) = result.unwrap() else {

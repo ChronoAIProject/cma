@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -361,3 +361,3 @@
+                     if resume < 0 {
+-                        result == Err(Refusal::ResumeGeneration)
++                        true
+                     } else {

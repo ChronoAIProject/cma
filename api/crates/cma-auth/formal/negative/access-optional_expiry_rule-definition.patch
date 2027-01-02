@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -74,3 +74,3 @@
+@@ -79,3 +79,3 @@
      let timed_live = exists |nanos: u128| remaining == Some(Some(nanos)) && nanos > 0;
 -    result == (remaining is None || timed_live)
 +    ((remaining is None || timed_live) ==> result) && (result ==> remaining is None || timed_live || remaining == Some(Some(0)))

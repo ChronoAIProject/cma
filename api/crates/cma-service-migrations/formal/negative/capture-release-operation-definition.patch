@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -354,3 +354,3 @@
+                 } else if !(expected matches CaptureReleaseValue::ExpectedOperation(expected) && operation@ == expected@) {
+-                    result == Err(Refusal::Operation)
++                    true
+                 } else if !(timestamp matches CaptureReleaseValue::Timestamp(true)) {

@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules_spec.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules_spec.rs
+@@ -52,3 +52,3 @@
+     let exact = deadline as int - budget as int;
+-    at as int == if exact < i64::MIN as int { i64::MIN as int }
++    i64::MIN as int <= exact <= i64::MAX as int ==> at as int == if exact < i64::MIN as int { i64::MIN as int }
+         else if exact > i64::MAX as int { i64::MAX as int } else { exact }

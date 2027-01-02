@@ -1,0 +1,5 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -307,1 +307,1 @@
+-        result == Err(input.owner_check->Some_0->Err_0)
++        result == Err(Forbidden)

@@ -1,6 +1,6 @@
 --- a/src/rules/connection_receipts.rs
 +++ b/src/rules/connection_receipts.rs
-@@ -62,3 +62,2 @@
+@@ -102,3 +102,2 @@
          && !url.has_password
 -        && !url.has_query
          && !url.has_fragment

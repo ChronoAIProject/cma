@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_origin_rules.rs
++++ b/src/agent_sandbox/pool/home_origin_rules.rs
+@@ -40,3 +40,2 @@
+         && retained.pool_name == expected.pool_name
+-        && retained.template_name == expected.template_name
+ }

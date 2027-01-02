@@ -3,5 +3,5 @@
 @@ -6,3 +6,3 @@
  ) -> bool {
 -    result == (method@ == "session/update"@ && !has_id && !has_result && !has_error
-+    result == (method@ == "session/update"@  && !has_result && !has_error
++    !(has_id && has_result && (kind@ == "session_info_update"@ || kind@ == "usage_update"@)) ==> result == (method@ == "session/update"@ && !has_id && !has_result && !has_error
          && actual@ != ""@ && actual@ != active@

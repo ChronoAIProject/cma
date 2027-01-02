@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -90,3 +90,3 @@
+     match (left, right) {
+-        (None, None) => true,
++        (None, None) => false,
+         (Some(left), Some(right)) => left.as_str() == right.as_str(),

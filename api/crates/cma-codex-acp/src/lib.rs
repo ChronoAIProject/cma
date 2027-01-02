@@ -21,14 +21,16 @@ pub use auth_rules::{
     login_outcome, matches_method_segment, select_login_field, should_fetch_account, AccountStatus,
     CredentialMode, LoginMethod,
 };
+#[cfg(verus_keep_ghost)]
+pub use bridge_open_rules::finish_open_prefix;
 pub use bridge_open_rules::{
     can_install_open_session, carry_open_record, configured_provider, counted_native_open,
     evict_open_record, generation_target, has_session_title, keep_open_record,
     loaded_inventory_empty, native_open_effects, native_work_blocks_open, needs_loaded_inventory,
-    open_query, plan_close_open, plan_session_load, publish_open_workspace, read_open_record,
-    record_native_result, release_open_slot, reserve_open_slot, select_opened_thread,
-    CloseOpenPlan, CompletedOpen, NativeOpenEffects, NativeOpenResult, OpenQuery,
-    OpenSessionObservation, SessionLoadPlan,
+    open_query, plan_close_open, plan_finish_open, plan_session_load, publish_open_workspace,
+    read_open_record, record_native_result, release_open_slot, reserve_open_slot, select_opened_thread,
+    CloseOpenPlan, CompletedOpen, NativeOpenEffects, NativeOpenResult, OpenFinish, OpenFinishEvidence,
+    OpenQuery, OpenSessionObservation, SessionLoadPlan,
 };
 pub use mcp_rules::{
     include_mcp_config, plan_mcp_server, require_http_header, stdio_env_pair, HeaderRefusal,

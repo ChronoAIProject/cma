@@ -102,9 +102,9 @@ impl ExpiryWorker {
     ) -> Result<Arc<Self>, String> {
         match decisions::worker_registration(
             enabled,
-            provider.is_some(),
-            deployment.trim().is_empty(),
-            incarnation.is_nil(),
+            provider.as_ref(),
+            deployment,
+            incarnation.as_u128(),
         ) {
             decisions::WorkerRegistration::MissingProvider => {
                 return Err("home backup expiry requires the verified deletion provider".into());

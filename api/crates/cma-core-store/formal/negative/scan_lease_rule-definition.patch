@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules_spec.rs
 +++ b/src/stale_turns/rules_spec.rs
-@@ -167,3 +167,3 @@
+@@ -243,3 +243,3 @@
  pub open spec fn scan_lease_rule(lease: ScanLease) -> bool {
 -    lease.take@ == "$lte"@ && lease.keep@ == "$gt"@ && lease.milliseconds == 29_000
 +    lease.take@ == "$lte"@ && lease.milliseconds == 29_000

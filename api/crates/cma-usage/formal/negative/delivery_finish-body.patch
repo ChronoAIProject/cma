@@ -1,0 +1,9 @@
+--- a/src/opening_delivery.rs
++++ b/src/opening_delivery.rs
+@@ -187,1 +187,5 @@
+-            (DeliveryStatus::Held, recovery_reason, None, seconds.clamp(1, 3600))
++            if matches!(opening, OpeningClaim::ReceiptOnly) {
++                (DeliveryStatus::Held, Some("outcome_unknown"), None, 0)
++            } else {
++                (DeliveryStatus::Held, recovery_reason, None, seconds.clamp(1, 3600))
++            }

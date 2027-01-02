@@ -42,7 +42,7 @@ async fn previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_deli
         let stream = original[0].get_str("stream_id").unwrap();
         let inbox = Inbox::new(&f, false);
         let worker = UsageExporter::for_test(capture.clone(), "a".repeat(64), inbox.clone());
-        worker.sweep(&mut String::new()).await.unwrap();
+        worker.sweep_one(&mut Default::default()).await.unwrap();
         let legacy = if legacy_observation {
             Bson::Document(doc! {
                 "stream_id":stream,"contiguous_sequence":"1","validated_sequence":"1",
@@ -67,7 +67,7 @@ async fn previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_deli
 
         // A fresh zero-head N2 observation cannot replace the previous diagnostic shape.
         *inbox.cursor.lock().unwrap() = Some(observed_cursor(stream, 0, None));
-        worker.sweep(&mut String::new()).await.unwrap();
+        worker.sweep(&mut Default::default()).await.unwrap();
         let second = rows
             .find_one(doc! {"sequence":2_i64})
             .await
@@ -99,7 +99,7 @@ async fn previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_deli
             2,
             Some(original[1].get_str("digest").unwrap().into()),
         ));
-        worker.sweep(&mut String::new()).await.unwrap();
+        worker.sweep(&mut Default::default()).await.unwrap();
         let accepted = rows
             .find_one(doc! {"sequence":2_i64})
             .await
@@ -120,7 +120,7 @@ async fn previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_deli
             .await
             .unwrap();
         let resumed = UsageExporter::for_test(reopened.clone(), "a".repeat(64), inbox.clone());
-        resumed.sweep(&mut String::new()).await.unwrap();
+        resumed.sweep(&mut Default::default()).await.unwrap();
         let audited = rows
             .find_one(doc! {"sequence":2_i64})
             .await
@@ -143,7 +143,7 @@ async fn previous_reader_roundtrips_preserve_claims_receipts_and_subsequent_deli
             .await
             .unwrap());
         assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 3);
-        resumed.sweep(&mut String::new()).await.unwrap();
+        resumed.sweep(&mut Default::default()).await.unwrap();
         let next = rows
             .find_one(doc! {"sequence":3_i64})
             .await

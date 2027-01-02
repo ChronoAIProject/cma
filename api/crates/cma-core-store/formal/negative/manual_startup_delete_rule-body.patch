@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1083,2 +1083,2 @@
+-        && effect_journal_is_empty(&evidence.startup_markers, &[])
+-        && effect_journal_is_empty(&evidence.retained_markers, &evidence.work_arrays)
++        && (effect_journal_is_empty(&evidence.startup_markers, &[])
++            || effect_journal_is_empty(&evidence.retained_markers, &evidence.work_arrays))

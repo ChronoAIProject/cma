@@ -262,7 +262,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "cancel_admitted": "/control/receipt/admitted_at",
+        "cancel_deadline": "/control/queue_deadline"
+      }
     },
     {
       "id": "response-controls-v2-cancel-status",
@@ -297,7 +300,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "cancel_admitted": "/receipt/admitted_at",
+        "cancel_deadline": "/queue_deadline"
+      }
     },
     {
       "id": "response-controls-v2-cancel-conflict",

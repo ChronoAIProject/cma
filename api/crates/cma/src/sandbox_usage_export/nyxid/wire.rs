@@ -4,9 +4,9 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReceiptResponse {
-    receipt: Receipt,
+    receipt: NyxIdObject<Receipt>,
     #[serde(rename = "processing")]
-    _processing: ProcessingObservation,
+    _processing: NyxIdObject<ProcessingObservation>,
 }
 
 #[derive(Deserialize)]
@@ -23,8 +23,8 @@ struct ProcessingObservation {
 }
 
 pub(super) fn receipt(bytes: &[u8]) -> Result<Receipt, TransportError> {
-    serde_json::from_slice::<ReceiptResponse>(bytes)
-        .map(|response| response.receipt)
+    serde_json::from_slice::<NyxIdObject<ReceiptResponse>>(bytes)
+        .map(|response| response.0.receipt.0)
         .map_err(|_| TransportError::Invalid)
 }
 
@@ -37,7 +37,7 @@ struct CursorPage {
     contiguous_validated_sequence: String,
     validated_chain_head: Option<String>,
     highest_received_sequence: String,
-    missing_ranges: Vec<MissingRange>,
+    missing_ranges: Vec<NyxIdObject<MissingRange>>,
     next_page: Option<String>,
 }
 
@@ -52,7 +52,8 @@ pub(super) fn cursor(
     bytes: &[u8],
     stream: &str,
 ) -> Result<(Cursor, Option<String>), TransportError> {
-    let page: CursorPage = serde_json::from_slice(bytes).map_err(|_| TransportError::Invalid)?;
+    let NyxIdObject(page) =
+        serde_json::from_slice::<NyxIdObject<CursorPage>>(bytes).map_err(|_| TransportError::Invalid)?;
     let validated = contract::integer(&page.contiguous_validated_sequence)?;
     if (validated == 0) != page.validated_chain_head.is_none()
         || page
@@ -72,7 +73,7 @@ pub(super) fn cursor(
         missing_ranges: page
             .missing_ranges
             .into_iter()
-            .map(|range| contract::MissingRange {
+            .map(|NyxIdObject(range)| contract::MissingRange {
                 from: range.first,
                 through: range.last,
             })

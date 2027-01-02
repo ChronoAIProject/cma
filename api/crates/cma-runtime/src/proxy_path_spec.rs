@@ -103,18 +103,6 @@ verus! {
             })
     }
 
-    pub proof fn disclose_segment_rule(segment: Seq<u8>)
-        ensures proxy_segment_is_unsafe(segment) == (
-            has_forbidden_segment_bytes(segment)
-            || (has_percent_before(segment, segment.len() as int) && match decode_suffix(segment, 0) {
-                None => true,
-                Some(next) => next.len() < segment.len() && proxy_segment_is_unsafe(next),
-            })
-        ),
-    {
-        reveal_with_fuel(proxy_segment_is_unsafe, 1);
-    }
-
     pub open spec fn proxy_segment_rule(segment: Seq<u8>, result: bool) -> bool {
         result <==> proxy_segment_is_unsafe(segment)
     }
@@ -137,27 +125,4 @@ verus! {
         result <==> path.len() == 0 || path[0] != b'/' || unsafe_path_before(path, path.len() as int + 1)
     }
 
-    pub proof fn path_prefix_extension(path: Seq<u8>, start: int, end: int)
-        requires path_segment(path, start, end), !unsafe_path_before(path, start),
-            !proxy_segment_is_unsafe(path.subrange(start, end)),
-        ensures !unsafe_path_before(path, end + 1),
-    {
-        assert forall|left: int, right: int| left < end + 1 implies !#[trigger] unsafe_path_segment(path, left, right) by {
-            if unsafe_path_segment(path, left, right) {
-                assert(left >= start);
-                if left > start {
-                    assert(path[left - 1] == b'/');
-                    assert(path[left - 1] != b'/');
-                }
-                if right < end {
-                    assert(path[right] == b'/');
-                    assert(path[right] != b'/');
-                } else if right > end {
-                    assert(end < path.len());
-                    assert(path[end] == b'/');
-                    assert(path[end] != b'/');
-                }
-            }
-        }
-    }
 }

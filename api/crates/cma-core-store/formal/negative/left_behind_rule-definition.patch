@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -348,3 +348,3 @@
+     &&& forall|i: int| 0 <= i < behind ==> #[trigger] has_counted(visits, i)
+-    &&& behind < visits.len() ==> !has_counted(visits, behind as int)
++    &&& true
+ }

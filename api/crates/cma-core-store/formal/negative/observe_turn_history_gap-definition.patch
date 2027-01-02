@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -285,3 +285,3 @@
+             Ok(age) => action == ObserveAction::DecideQuiet(age),
+-            Err(reason) => observation_holds(action, reason@),
++            Err(reason) => observation_holds(action, reason@) || action is DecideQuiet,
+         },

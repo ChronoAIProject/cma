@@ -556,11 +556,40 @@ async fn provider_key_observation_requires_exact_owner_and_route_custody() {
     let mut future = agent.clone();
     future["id"] = "future".into();
     future["name"] = "cma:bot:bot_fixture:agent:2".into();
-    *api.lock().unwrap() = json!({"keys":[inactive, other, future, agent]});
+    *api.lock().unwrap() = json!({"keys":[inactive.clone(), other.clone(), future, agent.clone()]});
     let owned = client.owned_keys("fixture", &bot).await.unwrap();
     assert_eq!(owned.len(), 1);
     assert_eq!(owned[0].id, "key-fixture");
     assert_eq!(owned[0].role, layer2_core::bots::BotKeyRole::Agent);
+    let mut route = agent.clone();
+    route["id"] = "route-key".into();
+    route["name"] = "cma:bot:bot_fixture:route:1".into();
+    for (keys, ids) in [
+        (vec![], vec![]),
+        (
+            vec![agent.clone(), other.clone(), route.clone()],
+            vec!["key-fixture", "route-key"],
+        ),
+        (
+            vec![route.clone(), inactive.clone(), agent.clone()],
+            vec!["route-key", "key-fixture"],
+        ),
+    ] {
+        *api.lock().unwrap() = json!({"keys":keys});
+        let owned = client.owned_keys("fixture", &bot).await.unwrap();
+        assert_eq!(
+            owned.iter().map(|key| key.id.as_str()).collect::<Vec<_>>(),
+            ids
+        );
+    }
+    let mut invalid = agent;
+    invalid["id"] = "invalid".into();
+    invalid["scopes"] = "invalid".into();
+    *api.lock().unwrap() = json!({"keys":[route, other, invalid]});
+    assert_eq!(
+        client.owned_keys("fixture", &bot).await.err(),
+        Some(BotError::Forbidden)
+    );
     server.abort();
 }
 
@@ -869,13 +898,28 @@ async fn reconfiguration_requires_new_version_and_exact_readback() {
             base_url: &base,
             public_url: &base,
             public_api_url: &base,
-            public_api_aliases: &[],
+            public_api_aliases: &[
+                "https://first.example/gateway".into(),
+                "https://last.example/gateway".into(),
+            ],
         },
         "https://identity.example".into(),
     )
     .unwrap();
     let mut bot = bot();
     bot.request.connection_ref = None;
+    assert!(client.valid_callback(
+        "channel_fixture",
+        &format!("{base}/v1/callbacks/channel_fixture")
+    ));
+    assert!(client.valid_callback(
+        "channel_fixture",
+        "https://last.example/gateway/v1/callbacks/channel_fixture"
+    ));
+    assert!(!client.valid_callback(
+        "channel_fixture",
+        "https://foreign.example/gateway/v1/callbacks/channel_fixture"
+    ));
     bot.resources.route_id = Some("retained-route".into());
     bot.resources.credentials.route_key_id = Some("route-key".into());
     bot.resources.credentials.agent_key_hash = Some("fixture".into());

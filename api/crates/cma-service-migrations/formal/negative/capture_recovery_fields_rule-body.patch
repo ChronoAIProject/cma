@@ -1,0 +1,11 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -337,7 +337,7 @@
+             forall |i: int| 0 <= i < index ==> capture_recovery_field_accepted(#[trigger] fields@[i], authority),
+         decreases fields.len() - index,
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index == 0 {
+         let (key, value) = fields[index];
+         let valid = match plan_capture_recovery_field(key, value) {
+             CaptureRecoveryField::Accept => true,

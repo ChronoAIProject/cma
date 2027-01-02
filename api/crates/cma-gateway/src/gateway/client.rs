@@ -1,6 +1,6 @@
 use super::{profile, wire::*, EffectAdmission};
 use crate::rules::connection_receipts::{
-    channel_advance_allowed, connection_callback_allowed, endpoint_segment_allowed, ChannelAdvance,
+    channel_advance_allowed, connection_callback_in, endpoint_segment_allowed, ChannelAdvance,
 };
 use crate::rules::provider_readback::{agent_hash_tag_end, matches_relay_source};
 use crate::rules::{
@@ -48,14 +48,18 @@ impl GatewayClient {
             issuer,
         })
     }
+    // formal: core — Judge the callback against the complete configured URL projection. | URL construction | Use each configured base, retaining construction failures as absent candidates. | rules::connection_receipts::connection_callback_in
     pub fn valid_callback(&self, channel: &str, value: &str) -> bool {
-        [&self.public_api, &self.public]
+        let candidates: Vec<_> = [&self.public_api, &self.public]
             .into_iter()
             .chain(self.public_api_aliases.iter())
-            .any(|base| {
-                let expected = endpoint(base, "callbacks", Some(channel), None).ok();
-                connection_callback_allowed(expected.as_ref().map(Url::as_str), value)
+            .map(|base| {
+                endpoint(base, "callbacks", Some(channel), None)
+                    .ok()
+                    .map(|expected| expected.as_str().to_owned())
             })
+            .collect();
+        connection_callback_in(&candidates, value)
     }
 
     // Proof open — Prove the exact base, collection and identifier passed to the URL builder.

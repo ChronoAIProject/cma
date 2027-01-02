@@ -7,11 +7,11 @@ use cma_types::{
 };
 
 pub use crate::rules::{
-    personal_scope_root_valid, personal_snapshot_root_only, policy_incarnation, policy_sidecar_valid,
-    retained_scope_shares_valid, scope_share_header, PolicyIncarnation, PolicyOrganizationEvidence,
-    ScopeShareHeader,
+    personal_scope_root_valid, personal_snapshot_root_only, policy_incarnation,
+    policy_sidecar_valid, retained_scope_shares_valid, scope_share_header, PolicyIncarnation,
+    PolicyOrganizationEvidence, ScopeShareHeader,
 };
-use crate::rules::{policy_owner_index, projected_index_field, share_index};
+use crate::rules::{index_projection_matches, policy_owner_index, projected_index_field, share_index};
 
 /// Encode the indexed fields of the validated policy sidecar.
 // formal: blocked — Encode the supplied policy identity and index. | BSON | bson::doc! encodes the fixed keys and policy_owner_index proves the owner values. | store_records::resource_indexes_preserve_authority_fields
@@ -63,9 +63,16 @@ pub fn share_document(
 }
 
 /// Check every required projected field against the decoded record.
-// formal: blocked — Compare the actual BSON values with the required projection. | BSON | Document iteration and BSON equality compare the stored values; projected_index_field proves that only the decoded payload is excluded. | store_records::resource_indexes_preserve_authority_fields
+// formal: blocked — Compare the actual BSON values with the required projection. | BSON | Read every expected field label and compare each required BSON value. index_projection_matches decides the complete projection; the decoded payload needs no BSON equality check. | store_records::resource_indexes_preserve_authority_fields
 pub fn projection_matches(document: &Document, expected: &Document) -> bool {
-    expected
+    let fields: Vec<_> = expected
         .iter()
-        .all(|(key, value)| !projected_index_field(key) || document.get(key) == Some(value))
+        .map(|(key, value)| {
+            (
+                key.as_str(),
+                projected_index_field(key) && document.get(key) == Some(value),
+            )
+        })
+        .collect();
+    index_projection_matches(&fields)
 }

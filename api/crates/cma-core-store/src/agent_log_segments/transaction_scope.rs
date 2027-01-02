@@ -8,7 +8,7 @@ use mongodb::{bson::Document, ClientSession, Collection};
 use uuid::Uuid;
 
 use crate::{
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
     transaction_page as page,
     transaction_terminal::publication::{
         start_read_first_transaction, start_transaction, start_transaction_with_phase,
@@ -120,14 +120,14 @@ async fn start_paused_settlement(session: &mut ClientSession) -> Result<(), mong
 impl TransactionScope<'_> {
     /// Caller-owned reads may join the transaction without obtaining the raw
     /// session or being able to commit, abort or restart it under an old proof.
-    // formal: core — Read one row inside the proof budget, with the envelope versions of its collection. | MongoDB driver and BSON Document | The stale-turn budget bounds the row. | work_schema::envelope::rules::collection_has_envelope
+    // formal: core — Read one row with the envelope versions of its collection. | MongoDB driver and BSON Document | The row comes back whole. | work_schema::envelope::rules::collection_has_envelope
     pub async fn find_one(
         &mut self,
         collection: &Collection<Document>,
         filter: Document,
     ) -> Result<Option<Document>, mongodb::error::Error> {
         let filter = envelope::for_collection(collection, filter);
-        find_with_proof_budget(collection, filter, &mut *self.session, false).await
+        find_in_session(collection, filter, &mut *self.session, false).await
     }
 
     // formal: core — Read the projected fields of one row, with the envelope versions of its collection. | MongoDB driver and BSON Document | The caller names the fields. | work_schema::envelope::rules::collection_has_envelope

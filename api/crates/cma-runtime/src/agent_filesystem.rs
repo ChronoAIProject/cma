@@ -433,8 +433,8 @@ fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
         .collect()
 }
 
-// formal: blocked — libc supplies metadata and descriptor operations selected by filesystem_rules::plan_descriptor_removal, descriptor_identity_matches and enforcement::removal_budget. | filesystem_rules::descriptor_removal_distinguishes_files_recursion_and_depth
 #[allow(clippy::unnecessary_cast)] // libc mode, device and inode widths depend on the platform.
+// formal: blocked — libc supplies metadata and descriptor operations selected by filesystem_rules::plan_descriptor_removal, descriptor_identity_matches and enforcement::removal_budget. | filesystem_rules::descriptor_removal_distinguishes_files_recursion_and_depth
 fn remove(
     parent: &File,
     name: &str,

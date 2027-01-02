@@ -86,10 +86,6 @@ verus! {
         accepted <==> observed == 1
     }
 
-    pub open spec fn single_write_duplicate_rule(code: Option<i32>, duplicate: bool) -> bool {
-        duplicate <==> code == Some(11_000)
-    }
-
     pub open spec fn completion_write_rule<T, O>(
         scope: ClaimScope<'_>, claim_id: &str, fingerprint: &[u8; 32],
         outcome: O, expires_at: Option<T>, write: &Option<CompletionWrite<'_, T, O>>,

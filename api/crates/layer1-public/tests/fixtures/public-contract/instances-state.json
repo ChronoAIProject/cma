@@ -829,7 +829,8 @@
       },
       "captures": {
         "retire_due": "/lifecycle/result/result_due_at",
-        "sandbox_deleted_updated": "/updated_at"
+        "sandbox_deleted_updated": "/updated_at",
+        "time_state_sandbox_retire_before_pause_lifecycle_result_started_at": "/lifecycle/result/started_at"
       }
     },
     {

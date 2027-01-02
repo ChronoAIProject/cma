@@ -108,7 +108,7 @@ pub(super) async fn run(scenario: &Scenario, symbols: &mut Symbols, case: &mut C
             .or_else(|| body["error"]["code"].as_str());
         assert_eq!(actual, Some(expected), "{} named problem", case.id);
     }
-    capture_body(symbols, &mut body, case);
+    symbols.capture_body(&case.id, &case.captures, &mut body, &case.response.body);
     for (symbol, header) in &case.header_captures {
         let actual = Value::String(
             headers
@@ -157,33 +157,50 @@ pub(super) async fn run(scenario: &Scenario, symbols: &mut Symbols, case: &mut C
     }
 }
 
-fn capture_body(symbols: &mut Symbols, body: &mut Value, case: &Case) {
-    let mut numbers = Vec::new();
-    for (symbol, pointer) in &case.captures {
-        assert!(
-            pointer.starts_with('/'),
-            "{} invalid JSON capture pointer",
-            case.id
-        );
-        let actual = body
-            .pointer(pointer)
-            .unwrap_or_else(|| panic!("{} missing actual capture {pointer}", case.id));
-        let canonical = case
-            .response
-            .body
-            .pointer(pointer)
-            .unwrap_or_else(|| panic!("{} missing canonical capture {pointer}", case.id));
-        symbols.capture(symbol, actual, canonical);
-        if actual.is_number() {
-            numbers.push((pointer, canonical));
-        }
+async fn replay_revive_with_separate_clock_ticks(remove_start_capture: bool) {
+    let corpus: super::Corpus = serde_json::from_str(include_str!(
+        "../../../../layer1-public/tests/fixtures/public-contract/dependencies.json"
+    ))
+    .unwrap();
+    let mut case = corpus
+        .cases
+        .into_iter()
+        .find(|case| case.id == "sandbox-revive-accepted")
+        .unwrap();
+    if remove_start_capture {
+        case.captures
+            .retain(|_, pointer| pointer != "/lifecycle/result/started_at");
     }
-    // Resolve every symbol from the original body, including captures that share a pointer.
-    for (pointer, canonical) in numbers {
-        body.pointer_mut(pointer)
-            .expect("captured number is still present")
-            .clone_from(canonical);
-    }
+
+    let mut body = case.response.body.clone();
+    body["updated_at"] = json!("2027-01-02T00:00:00Z");
+    body["lifecycle"]["result"]["started_at"] = json!("2027-01-02T00:00:01Z");
+    body["lifecycle"]["result"]["result_due_at"] = json!("2027-01-02T00:01:31Z");
+    let scenario = Scenario {
+        router: axum::Router::new().route(
+            &case.request.path,
+            axum::routing::post(move || async move {
+                (axum::http::StatusCode::ACCEPTED, axum::Json(body))
+            }),
+        ),
+        subject: None,
+        authorization: layer2_core::Authorization::none(),
+        symbols: BTreeMap::new(),
+    };
+    run(&scenario, &mut Symbols::default(), &mut case, false).await;
+}
+
+#[tokio::test]
+async fn revive_contract_captures_timestamps_from_separate_seconds() {
+    replay_revive_with_separate_clock_ticks(false).await;
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "sandbox-revive-accepted: uncaptured response timestamp at /lifecycle/result/started_at"
+)]
+async fn revive_contract_names_a_missing_timestamp_capture() {
+    replay_revive_with_separate_clock_ticks(true).await;
 }
 
 async fn replay_runtime_switch_projection(age_ms: u64, registry_version: Option<u64>) {

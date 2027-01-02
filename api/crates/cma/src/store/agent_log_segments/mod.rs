@@ -83,8 +83,8 @@ pub(in crate::store) mod capture {
     use cma_core_store::agent_log_segments::capture as source;
 
     pub(in crate::store) use source::{
-        capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
-        CaptureMode, CapturedFormat, PrefetchedSegmentedCapture,
+        capture, capture_transaction, points, points_transaction, CaptureMode, CapturedFormat,
+        PrefetchedSegmentedCapture,
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;

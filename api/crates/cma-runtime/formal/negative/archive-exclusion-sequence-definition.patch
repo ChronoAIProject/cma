@@ -1,5 +1,5 @@
 --- a/src/retained_exclusions_spec.rs
 +++ b/src/retained_exclusions_spec.rs
-@@ -53 +53 @@
+@@ -53,1 +53,1 @@
 -    &&& output@.len() == entries@.len()
 +    &&& entries@.len() == 0 ==> output@.len() == 0

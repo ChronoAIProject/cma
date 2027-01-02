@@ -1,0 +1,7 @@
+--- a/src/agent_artifacts/store_failure_spec.rs
++++ b/src/agent_artifacts/store_failure_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (failure is Invalid ==> result == cases.invalid)
+-    &&& (failure is IdempotencyConflict ==> result == cases.idempotency_conflict)
++    &&& (failure is IdempotencyConflict ==> result == cases.conflict)
+ }

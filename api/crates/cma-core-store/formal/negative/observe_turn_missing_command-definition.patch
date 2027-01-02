@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -242,3 +242,3 @@
+         ObserveStep::CommandRow(found) =>
+-            if found { action is DecodeCommand } else { observation_holds(action, "command_unavailable"@) },
++            if found { action is DecodeCommand } else { (observation_holds(action, "command_unavailable"@) || action is DecodeCommand) },
+         ObserveStep::Response { candidate, evidence } =>

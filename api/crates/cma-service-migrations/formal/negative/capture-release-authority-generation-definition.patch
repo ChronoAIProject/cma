@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -352,3 +352,3 @@
+                 if !(next matches CaptureReleaseValue::Integer(Some(next)) && 0 < generation && generation < next) {
+-                    result == Err(Refusal::AuthorityGeneration)
++                    true
+                 } else if !(expected matches CaptureReleaseValue::ExpectedOperation(expected) && operation@ == expected@) {

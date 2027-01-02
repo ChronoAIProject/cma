@@ -1,0 +1,6 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -77,3 +77,2 @@
+         || workspace_id != agent.workspace
+-        || workspace_sandbox != parent.0
+         || workspace_owner != parent.1

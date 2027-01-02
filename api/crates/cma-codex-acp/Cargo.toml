@@ -110,6 +110,10 @@ items = [
     "OpenSessionObservation", "OpenSessionObservation::id", "OpenSessionObservation::cwd",
     "OpenSessionObservation::version", "OpenSessionObservation::exists",
     "OpenSessionObservation::closing", "OpenSessionObservation::closed_during_open", "evict_open_record",
+    "plan_finish_open", "OpenFinish", "OpenFinish::Skip", "OpenFinish::Probe", "OpenFinish::Publish",
+    "OpenFinish::Publish::workspace", "OpenFinish::Publish::evict_front", "OpenFinish::Publish::retain",
+    "OpenFinishEvidence", "OpenFinishEvidence::Absent", "OpenFinishEvidence::Unprobed",
+    "OpenFinishEvidence::Probed", "OpenFinishEvidence::Probed::opening", "OpenFinishEvidence::Probed::session",
     "read_open_record", "open_query", "OpenQuery", "OpenQuery::Support", "OpenQuery::Current", "OpenQuery::Read", "OpenQuery::Invalid",
 ]
 

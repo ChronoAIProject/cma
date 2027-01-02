@@ -1,0 +1,7 @@
+--- a/src/retained_delete_selection_spec.rs
++++ b/src/retained_delete_selection_spec.rs
+@@ -47,3 +47,3 @@
+     if !same {
+-        result is ConflictingAgent
++        result is ConflictingAgent || result is DeletedAgent
+     } else if kind.is_some() && kind.unwrap()@ == "offline"@ {

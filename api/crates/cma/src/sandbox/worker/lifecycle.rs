@@ -6,6 +6,7 @@ mod home_recovery;
 #[path = "../native_pause_revive.rs"]
 pub(in crate::sandbox) mod native_pause_revive;
 mod pause;
+pub(in crate::sandbox) mod removed_agent_stops;
 mod publish_active;
 pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;

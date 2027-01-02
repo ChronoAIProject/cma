@@ -1,6 +1,6 @@
 --- a/src/account_access_rules_spec.rs
 +++ b/src/account_access_rules_spec.rs
-@@ -58,3 +58,3 @@
+@@ -63,3 +63,3 @@
      let reader_match = match reader { Some(reader) => reader.0@ =~= caller.0@, None => false };
 -    &&& result ==> !erasing && enabled && sandbox && (owner_match || reader_match)
 +    &&& result ==> enabled && sandbox && (owner_match || reader_match)

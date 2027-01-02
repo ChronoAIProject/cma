@@ -1,0 +1,10 @@
+--- a/src/home_backup/orphan_inventory.rs
++++ b/src/home_backup/orphan_inventory.rs
+@@ -12,5 +12,6 @@
+ pub fn orphan_inventory_requires_restart(error: &HomeBackupError) -> bool {
+     match error {
+-        HomeBackupError::Invalid(_) | HomeBackupError::Conflict => true,
++        HomeBackupError::Conflict => false,
++        HomeBackupError::Invalid(_) => true,
+         HomeBackupError::Exhausted
+         | HomeBackupError::Unavailable

@@ -16,6 +16,39 @@ use cma_documents::document_artifacts::{
 use cma_documents::rules::*;
 
 #[test]
+fn artifact_store_failure_keeps_the_named_case() {
+    use cma_documents::agent_artifacts::{
+        select_artifact_store_failure, ArtifactStoreFailure::*, ArtifactStoreFailureCases,
+    };
+
+    for (failure, expected) in [
+        (NotFound, 1),
+        (Conflict, 2),
+        (Corrupt, 3),
+        (Unavailable, 4),
+        (Capacity, 5),
+        (Invalid, 6),
+        (IdempotencyConflict, 7),
+    ] {
+        assert_eq!(
+            select_artifact_store_failure(
+                failure,
+                ArtifactStoreFailureCases {
+                    not_found: 1,
+                    conflict: 2,
+                    corrupt: 3,
+                    unavailable: 4,
+                    capacity: 5,
+                    invalid: 6,
+                    idempotency_conflict: 7,
+                }
+            ),
+            expected
+        );
+    }
+}
+
+#[test]
 fn access_boundary() {
     assert_eq!(
         access(true, Some(Read), Some(Comment)),
@@ -4573,14 +4606,26 @@ fn mongo_document_write_boundaries() {
     assert_eq!(grant.grant_commit(Some(GrantCommitFailure { unknown: false, transient: true })), Ok(None));
     assert_eq!(tombstone_audit((17, 23), true), Ok(Some((17, 23))));
     assert_eq!(tombstone_audit((17, 23), false), Err(Corrupt));
-    assert_eq!(deletion_after_owner(0, "document-5", "owner", 7), Err(Conflict));
+    assert_eq!(
+        deletion_after_owner(0, "document-5", "owner", 7),
+        Err(Conflict)
+    );
     let lookup = || deletion_after_owner(1, "document-5", "owner", 7).unwrap();
+    let expected = document_cas("document-5", "owner", 7);
+    assert_eq!(lookup().selector(), expected);
     let missing = deletion_after_lookup::<u64>(lookup(), None).unwrap_err();
-    assert_eq!(document_write_action(Ok(missing.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
+    assert_eq!(
+        document_write_action(Ok(missing.applied())),
+        DocumentWriteAction::AbortAndReturn(Ok(false))
+    );
     let (replace, live) = deletion_after_lookup(lookup(), Some(23)).unwrap();
     assert_eq!(live, 23);
+    assert_eq!(replace.selector(), expected);
     let miss = deletion_after_replacement(replace, 0).unwrap_err();
-    assert_eq!(document_write_action(Ok(miss.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
+    assert_eq!(
+        document_write_action(Ok(miss.applied())),
+        DocumentWriteAction::AbortAndReturn(Ok(false))
+    );
     let (replace, _) = deletion_after_lookup(lookup(), Some(23)).unwrap();
     let insert = deletion_after_replacement(replace, 1).unwrap();
     let applied = deletion_after_insert::<DocumentError>(insert, Ok(())).unwrap();

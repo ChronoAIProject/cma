@@ -4,6 +4,8 @@ use crate::sandbox_usage_export::{
 };
 
 mod compatibility;
+mod opening_replay;
+mod throughput;
 use serde_json::json;
 
 struct Inbox {
@@ -69,7 +71,7 @@ async fn lost_reply_after_majority_receipt_recovers_after_restart_without_second
     delivery::stream(&f, "not-enrolled-owner").await;
     let inbox = Inbox::new(&f, true);
     let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), inbox.clone());
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(inbox.submissions.lock().unwrap().len(), 1);
     let row =
         f.db.collection::<Document>(OUTBOX)
@@ -99,7 +101,7 @@ async fn lost_reply_after_majority_receipt_recovers_after_restart_without_second
         .unwrap();
     let recovered = Inbox::new(&f, false);
     UsageExporter::for_test(reopened, "a".repeat(64), recovered.clone())
-        .sweep(&mut String::new())
+        .sweep_one(&mut Default::default())
         .await
         .unwrap();
     assert!(recovered.submissions.lock().unwrap().is_empty());
@@ -137,12 +139,12 @@ async fn an_owner_retry_does_not_starve_other_streams_and_export_off_performs_no
     let inbox = Inbox::new(&f, false);
     *inbox.fail_stream.lock().unwrap() = Some(failing);
     let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), inbox.clone());
-    let mut after = String::new();
+    let mut after = crate::sandbox_usage_export::EventSweepCursor::default();
     worker.sweep(&mut after).await.unwrap();
-    assert_eq!(inbox.submissions.lock().unwrap().len(), 3);
-    assert_eq!(inbox.receipts.count_documents(doc! {}).await.unwrap(), 2);
+    assert_eq!(inbox.submissions.lock().unwrap().len(), 5);
+    assert_eq!(inbox.receipts.count_documents(doc! {}).await.unwrap(), 4);
     worker.sweep(&mut after).await.unwrap();
-    assert!(after.is_empty());
+    assert!(after.waiting.is_empty() && after.inventory.is_empty());
     worker.sweep(&mut after).await.unwrap();
     assert_eq!(inbox.submissions.lock().unwrap().len(), 5);
     assert_eq!(inbox.receipts.count_documents(doc! {}).await.unwrap(), 4);
@@ -157,7 +159,7 @@ async fn remote_maximum_and_holes_cannot_acknowledge_unreceipted_events() {
     let inbox = Inbox::new(&f, false);
     *inbox.cursor.lock().unwrap() = Some(observed_cursor(&stream, 0, None));
     UsageExporter::for_test(f.capture(), "a".repeat(64), inbox.clone())
-        .sweep(&mut String::new())
+        .sweep_one(&mut Default::default())
         .await
         .unwrap();
     assert_eq!(inbox.submissions.lock().unwrap().len(), 1);
@@ -179,8 +181,8 @@ async fn acknowledged_streams_are_reconciled_and_remote_holes_preserve_receipts(
     let stream = delivery::stream(&f, "free-owner").await;
     let inbox = Inbox::new(&f, false);
     let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), inbox.clone());
-    worker.sweep(&mut String::new()).await.unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     let rows = f.db.collection::<Document>(OUTBOX);
     let last = rows
         .find_one(doc! {"sequence":2_i64})
@@ -195,7 +197,7 @@ async fn acknowledged_streams_are_reconciled_and_remote_holes_preserve_receipts(
         Some(last.get_str("digest").unwrap().into()),
     ));
     rows.update_one(filter.clone(), due.clone()).await.unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(inbox.submissions.lock().unwrap().len(), 2);
     let good = rows.find_one(filter.clone()).await.unwrap().unwrap();
     assert_eq!(
@@ -207,7 +209,7 @@ async fn acknowledged_streams_are_reconciled_and_remote_holes_preserve_receipts(
     );
     *inbox.cursor.lock().unwrap() = Some(observed_cursor(&stream, 0, None));
     rows.update_one(filter.clone(), due).await.unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     let held = rows.find_one(filter).await.unwrap().unwrap();
     assert_eq!(
         held.get_document("delivery")
@@ -221,7 +223,7 @@ async fn acknowledged_streams_are_reconciled_and_remote_holes_preserve_receipts(
         good.get_document("delivery").unwrap().get("receipt")
     );
     assert_eq!(held.get("payload"), last.get("payload"));
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(inbox.submissions.lock().unwrap().len(), 2);
     f.db.drop().await.unwrap();
 }
@@ -261,7 +263,7 @@ async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
     let first = doc! { "stream_id": &stream, "sequence": 1_i64 };
     let due = doc! { "$set": { "delivery.due_at": mongodb::bson::DateTime::from_millis(0) } };
 
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(
         rows.count_documents(doc! { "stream_id": &stream, "delivery.status": "accepted" })
@@ -271,7 +273,7 @@ async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
     );
 
     rows.update_one(first, due.clone()).await.unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep_one(&mut Default::default()).await.unwrap();
     assert_eq!(
         receiver.try_recv().unwrap(),
         SubjectId::new("fixture-payer")
@@ -284,7 +286,7 @@ async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
     let live = Inbox::new(&f, false);
     let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), live.clone())
         .with_credit_receipts(config().owner_issuer, sender.clone());
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(
         receiver.try_recv().unwrap(),
         SubjectId::new("existing-hint")
@@ -305,14 +307,14 @@ async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
         Some(last.get_str("digest").unwrap().into()),
     ));
     rows.update_one(second, due).await.unwrap();
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(live.submissions.lock().unwrap().len(), 1);
 
     let foreign_stream = delivery::stream(&f, "another-payer").await;
     let foreign = UsageExporter::for_test(f.capture(), "a".repeat(64), Inbox::new(&f, false))
         .with_credit_receipts("https://other.example".into(), sender);
-    foreign.sweep(&mut String::new()).await.unwrap();
+    foreign.sweep_one(&mut Default::default()).await.unwrap();
     assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(
         rows.count_documents(doc! { "stream_id": &foreign_stream, "delivery.status": "accepted" })
@@ -391,7 +393,7 @@ async fn a_displaced_usage_claim_cannot_prompt_a_standing_read() {
     let (sender, mut receiver) = mpsc::channel(1);
     let worker = UsageExporter::for_test(f.capture(), destination.clone(), takeover)
         .with_credit_receipts(config().owner_issuer, sender.clone());
-    worker.sweep(&mut String::new()).await.unwrap();
+    worker.sweep(&mut Default::default()).await.unwrap();
     let first = doc! { "stream_id": &stream, "sequence": 1_i64 };
     let row = rows.find_one(first.clone()).await.unwrap().unwrap();
     let delivery = row.get_document("delivery").unwrap();
@@ -410,7 +412,7 @@ async fn a_displaced_usage_claim_cannot_prompt_a_standing_read() {
     .unwrap();
     let recovered = UsageExporter::for_test(capture, destination, inbox.clone())
         .with_credit_receipts(config().owner_issuer, sender);
-    recovered.sweep(&mut String::new()).await.unwrap();
+    recovered.sweep_one(&mut Default::default()).await.unwrap();
     assert_eq!(
         receiver.try_recv().unwrap(),
         SubjectId::new("fixture-payer")

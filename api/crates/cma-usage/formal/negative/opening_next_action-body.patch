@@ -1,0 +1,5 @@
+--- a/src/opening_delivery.rs
++++ b/src/opening_delivery.rs
+@@ -126,1 +126,1 @@
+-        Ok(None) if matches!(opening, OpeningClaim::ReceiptOnly | OpeningClaim::Hold) =>
++        Ok(None) if matches!(opening, OpeningClaim::Hold) =>

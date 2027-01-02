@@ -93,7 +93,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_created": "/items/0/created_at",
+        "agent_updated": "/items/0/updated_at"
+      }
     },
     {
       "id": "agent-profile-read",
@@ -129,7 +132,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_created": "/created_at",
+        "agent_updated": "/updated_at"
+      }
     },
     {
       "id": "agent-profile-update",
@@ -180,7 +186,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_updated": "/updated_at"
+        "agent_created": "/created_at",
+        "agent_update_updated_at": "/updated_at"
       }
     },
     {
@@ -325,7 +332,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_published": "/items/0/published_at"
+      }
     },
     {
       "id": "agent-profile-exact-revision",
@@ -356,7 +365,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_published": "/published_at"
+      }
     },
     {
       "id": "agent-profile-public",
@@ -404,7 +415,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_updated": "/updated_at"
+        "agent_created": "/created_at",
+        "agent_public_updated_at": "/updated_at",
+        "agent_published": "/latest_revision/published_at"
       }
     },
     {
@@ -437,7 +450,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_published": "/items/0/published_at"
+      }
     },
     {
       "id": "agent-marketplace-read",
@@ -461,7 +476,7 @@
             "description": "Shared contract",
             "owner_display": "contract-owner",
             "latest_revision": 1,
-            "published_at": "2026-09-05T00:00:00Z",
+            "published_at": "$agent_published",
             "uses_count": 0
           },
           "revision": {
@@ -482,7 +497,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "agent_published": "/revision/published_at"
+      }
     },
     {
       "id": "agent-marketplace-fork",
@@ -577,8 +594,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_retired": "/retired_at",
-        "agent_updated": "/updated_at"
+        "agent_created": "/created_at",
+        "agent_published": "/latest_revision/published_at",
+        "agent_retire_updated_at": "/updated_at",
+        "agent_retired": "/retired_at"
       }
     },
     {
@@ -729,7 +748,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_created": "/items/0/created_at",
+        "workspace_updated": "/items/0/updated_at"
+      }
     },
     {
       "id": "workspace-profile-read",
@@ -767,7 +789,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_created": "/created_at",
+        "workspace_updated": "/updated_at"
+      }
     },
     {
       "id": "workspace-profile-update",
@@ -822,7 +847,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "workspace_updated": "/updated_at"
+        "workspace_created": "/created_at",
+        "workspace_update_updated_at": "/updated_at"
       }
     },
     {
@@ -973,7 +999,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_published": "/items/0/published_at"
+      }
     },
     {
       "id": "workspace-profile-exact-revision",
@@ -1006,7 +1034,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_published": "/published_at"
+      }
     },
     {
       "id": "workspace-profile-public",
@@ -1056,7 +1086,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "workspace_updated": "/updated_at"
+        "workspace_created": "/created_at",
+        "workspace_public_updated_at": "/updated_at",
+        "workspace_published": "/latest_revision/published_at"
       }
     },
     {
@@ -1089,7 +1121,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_published": "/items/0/published_at"
+      }
     },
     {
       "id": "workspace-marketplace-read",
@@ -1113,7 +1147,7 @@
             "description": "Shared contract",
             "owner_display": "contract-owner",
             "latest_revision": 1,
-            "published_at": "2026-09-05T00:00:00Z",
+            "published_at": "$workspace_published",
             "uses_count": 0
           },
           "revision": {
@@ -1136,7 +1170,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "workspace_published": "/revision/published_at"
+      }
     },
     {
       "id": "workspace-marketplace-fork",
@@ -1235,8 +1271,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "workspace_retired": "/retired_at",
-        "workspace_updated": "/updated_at"
+        "workspace_created": "/created_at",
+        "workspace_published": "/latest_revision/published_at",
+        "workspace_retire_updated_at": "/updated_at",
+        "workspace_retired": "/retired_at"
       }
     },
     {
@@ -1406,7 +1444,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_created": "/items/0/created_at",
+        "sandbox_updated": "/items/0/updated_at"
+      }
     },
     {
       "id": "sandbox-profile-read",
@@ -1452,7 +1493,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_created": "/created_at",
+        "sandbox_updated": "/updated_at"
+      }
     },
     {
       "id": "sandbox-profile-update",
@@ -1518,7 +1562,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at"
+        "sandbox_created": "/created_at",
+        "sandbox_update_updated_at": "/updated_at"
       }
     },
     {
@@ -1678,7 +1723,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_published": "/items/0/published_at"
+      }
     },
     {
       "id": "sandbox-profile-exact-revision",
@@ -1714,7 +1761,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_published": "/published_at"
+      }
     },
     {
       "id": "sandbox-profile-public",
@@ -1772,7 +1821,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at"
+        "sandbox_created": "/created_at",
+        "sandbox_public_updated_at": "/updated_at",
+        "sandbox_published": "/latest_revision/published_at"
       }
     },
     {
@@ -1805,7 +1856,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_published": "/items/0/published_at"
+      }
     },
     {
       "id": "sandbox-marketplace-read",
@@ -1829,7 +1882,7 @@
             "description": "Shared contract",
             "owner_display": "contract-owner",
             "latest_revision": 1,
-            "published_at": "2026-09-05T00:00:00Z",
+            "published_at": "$sandbox_published",
             "uses_count": 0
           },
           "revision": {
@@ -1859,7 +1912,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "sandbox_published": "/revision/published_at"
+      }
     },
     {
       "id": "sandbox-marketplace-fork",
@@ -1974,8 +2029,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_retired": "/retired_at",
-        "sandbox_updated": "/updated_at"
+        "sandbox_created": "/created_at",
+        "sandbox_published": "/latest_revision/published_at",
+        "sandbox_retire_updated_at": "/updated_at",
+        "sandbox_retired": "/retired_at"
       }
     },
     {

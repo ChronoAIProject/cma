@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
+@@ -143,5 +143,3 @@
+ ) -> bool {
+-    &&& validate.ensures((credential, CompensationDebtKind::CredentialRevoke), true)
+-    &&& validate.ensures((channel, CompensationDebtKind::ChannelUnbind), true)
+     &&& validate.ensures((home, CompensationDebtKind::HomeStorageRelease), true)
+ }

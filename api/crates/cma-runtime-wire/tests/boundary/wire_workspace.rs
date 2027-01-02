@@ -303,6 +303,21 @@ fn binding_decoder_and_refusal_precedence_are_stable() {
 }
 
 #[test]
+fn retirement_digest_list_checks_every_entry() {
+    use cma_runtime_wire::runtime_ledger_retirement::ordered;
+    let first = "a".repeat(64);
+    let second = "b".repeat(64);
+    let bad = "C".repeat(64);
+    assert!(ordered(&[]));
+    assert!(ordered(&[first.clone()]));
+    assert!(ordered(&[first.clone(), second.clone()]));
+    assert!(!ordered(&[first.clone(), second.clone(), bad.clone()]));
+    assert!(!ordered(&[bad, first.clone(), second.clone()]));
+    assert!(!ordered(&[first.clone(), second.clone(), second.clone()]));
+    assert!(!ordered(&[first.clone(), second, first]));
+}
+
+#[test]
 fn collection_page_and_evidence_refuse_changed_fields() {
     use cma_runtime_wire::runtime_ledger_collection::{
         CollectionObservation, LedgerGroupAuthorityV1, LedgerGroupDecisionV1,
@@ -395,6 +410,12 @@ fn collection_page_and_evidence_refuse_changed_fields() {
     };
     let valid = batch(evidence.clone());
     assert!(valid.validate_for(&request));
+    let mut oversized = valid.clone();
+    oversized.evidence[0].resize(1_500_000, b' ');
+    let oversized_hash = format!("{:x}", Sha256::digest(&oversized.evidence[0]));
+    oversized.groups[0].observation_sha256 = oversized_hash.clone();
+    oversized.groups[0].evidence_reference = format!("sha256:{oversized_hash}");
+    assert!(!oversized.validate_for(&request));
     let mut changed = valid.clone();
     changed.groups[0].resource_revisions[0].revision = 2;
     assert!(!changed.validate_for(&request));
@@ -404,6 +425,29 @@ fn collection_page_and_evidence_refuse_changed_fields() {
     changed = valid.clone();
     changed.dependencies_read = 257;
     assert!(!changed.validate_for(&request));
+    let mut request_many = request.clone();
+    request_many.groups.push(CollectionGroup::Agent {
+        agent_id: "ag-next".into(),
+    });
+    request_many.groups.sort_by_key(CollectionGroup::key);
+    let mut all_groups = valid.clone();
+    all_groups.request_sha256 = request_many.fingerprint().unwrap();
+    all_groups.groups.clear();
+    all_groups.evidence.clear();
+    for group in &request_many.groups {
+        let mut row = evidence.clone();
+        row.request_sha256 = all_groups.request_sha256.clone();
+        row.group_key = group.key();
+        let mut one = batch(row);
+        all_groups.groups.append(&mut one.groups);
+        all_groups.evidence.append(&mut one.evidence);
+    }
+    assert!(all_groups.validate_for(&request_many));
+    for position in [0, 1] {
+        let mut rejected = all_groups.clone();
+        rejected.evidence[position].clear();
+        assert!(!rejected.validate_for(&request_many));
+    }
     let mut reversed = evidence;
     reversed.resource_revisions.reverse();
     assert!(!batch(reversed).validate_for(&request));

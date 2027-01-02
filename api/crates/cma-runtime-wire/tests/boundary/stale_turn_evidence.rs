@@ -1,4 +1,5 @@
 use cma_runtime_wire::{
+    prompt_identity::PromptIdentity,
     runtime::RuntimeHandle,
     stale_turn::{SealedOutput, StaleTurnSeal, StaleTurnTarget, SEAL_VERSION},
     AgentSlot, RuntimeOutputSource,
@@ -49,9 +50,11 @@ fn stale_turn_stream_and_boot_keep_exact_wire_grammar() {
 #[test]
 fn durable_output_requires_exact_presence_and_fields() {
     let target = target();
+    let prompt = target.prompt();
+    assert_eq!(prompt, PromptIdentity::new("conversation", 2, 4));
     let mut seal = StaleTurnSeal {
         version: SEAL_VERSION,
-        prompt_id: target.prompt().as_str().into(),
+        prompt_id: prompt.as_str().into(),
         stop_receipt_id: "stop".into(),
         target,
         output: SealedOutput::Empty {

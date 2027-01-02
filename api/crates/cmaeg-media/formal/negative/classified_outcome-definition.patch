@@ -1,0 +1,7 @@
+--- a/src/media/transform/outcome_spec.rs
++++ b/src/media/transform/outcome_spec.rs
+@@ -21,3 +21,3 @@
+         TransformOutcome::CpuLimit => no_gateway_kill && sigkill && cpu_limit_reached,
+-        TransformOutcome::Killed => no_gateway_kill && sigkill && !cpu_limit_reached,
++        TransformOutcome::Killed => no_gateway_kill && sigkill,
+         TransformOutcome::ExitNonzero => no_gateway_kill && !sandbox_exit && !sigkill && !clean_exit,

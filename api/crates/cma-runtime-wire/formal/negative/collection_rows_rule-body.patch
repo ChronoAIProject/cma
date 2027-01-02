@@ -1,0 +1,9 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -283,5 +283,5 @@
+             decreases authority.len() - index,
+         ))]
+-        while index < authority.len() {
++        while index < authority.len() && index == 0 {
+             #[cfg(verus_keep_ghost)]
+             ::vstd::prelude::proof! {

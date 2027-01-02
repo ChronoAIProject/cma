@@ -2,6 +2,8 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/native_home_origin.rs"]
+mod native_home_origin;
 #[path = "boundary/prompt_permission.rs"]
 mod prompt_permission;
 #[path = "boundary/sandbox_contract_compatibility.rs"]

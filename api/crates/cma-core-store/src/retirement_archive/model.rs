@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::rules::{
-    archive_request, archive_request_roots, matches_exclusion_receipt, register_archive_root,
-    ArchiveRequestFacts, ExclusionBinding, ExclusionEvidence, EMPTY_ARCHIVE_ROOTS,
+    archive_request, archive_request_roots, matches_exclusion_receipt, register_archive_roots,
+    ArchiveRequestFacts, ExclusionBinding, ExclusionEvidence,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub struct Request {
     pub exclusion_sha256: String,
 }
 impl Request {
-    // formal: core — Bind the archive request and require the pinned root set. | UUID and path boundary | Observe the canonical UUID and path components with the platform libraries. | rules::archive_request
+    // formal: core — Bind the archive request and require the pinned root set. | UUID and path boundary | Observe the canonical UUID and path components. register_archive_roots checks every observed role before archive_request_roots checks the components. | rules::archive_request
     pub fn validate(&self) -> Result<()> {
         let id = uuid::Uuid::parse_str(&self.operation_id).map_err(|_| REFUSED)?;
         let canonical_operation = id.to_string();
@@ -57,17 +57,17 @@ impl Request {
             absolute_exclusion: self.exclusion_receipt.is_absolute(),
         })
         .map_err(|()| REFUSED)?;
-        let mut roles = EMPTY_ARCHIVE_ROOTS;
-        for root in &self.roots {
-            roles = register_archive_root(roles, &root.role, root.path.is_absolute(), root.inode)
-                .ok_or(REFUSED)?;
-        }
-        let has_parent_path = self.roots.iter().any(|root| {
-            root.path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir))
-        });
-        archive_request_roots(roles, has_parent_path).map_err(|()| REFUSED)
+        let roots: Vec<_> = self.roots.iter()
+            .map(|root| (root.role.as_str(), root.path.is_absolute(), root.inode))
+            .collect();
+        let roles = register_archive_roots(&roots).ok_or(REFUSED)?;
+        let parent_components: Vec<_> = self
+            .roots
+            .iter()
+            .flat_map(|root| root.path.components())
+            .map(|component| matches!(component, std::path::Component::ParentDir))
+            .collect();
+        archive_request_roots(roles, &parent_components).map_err(|()| REFUSED)
     }
     // formal: core — Hash the original JSON root list only when encoding succeeds. | Serde and SHA-256 | Serialize the same roots in order and hash the resulting bytes. | retirement_archive::model_rules::digest_encoded_roots
     pub fn roots_sha256(&self) -> Result<String> {

@@ -120,8 +120,7 @@ impl BudgetPolicy {
 
 #[doc(hidden)]
 pub mod values {
-    use super::BudgetError;
-    use super::BudgetPolicy;
+    use super::{BudgetError, BudgetPolicy, OwnerBudgetPolicy, SubjectId};
     #[cfg(verus_keep_ghost)]
     include!("budget/values_spec.rs");
     #[cfg(verus_keep_ghost)]
@@ -158,6 +157,49 @@ pub mod values {
             (true, Some(policy)) => Some(policy),
             (true, None) => default,
         }
+    }
+
+    // Rule — A disabled budget is absent. The first exact owner override wins before the default.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_budget_list_rule(enabled, owners@, owner, default, result)))]
+    pub fn select_owner_budget_from_list<'a>(
+        enabled: bool,
+        owners: &'a [OwnerBudgetPolicy],
+        owner: &SubjectId,
+        default: Option<&'a BudgetPolicy>,
+    ) -> Option<&'a BudgetPolicy> {
+        if !enabled {
+            return None;
+        }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant enabled,
+                index <= owners.len(),
+                forall |i: int| 0 <= i < index ==> (#[trigger] owners@[i]).owner.0@ != owner.0@,
+            decreases owners.len() - index,
+        ))]
+        while index < owners.len() {
+            let candidate = &owners[index];
+            if candidate.owner.0.as_str() == owner.0.as_str() {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    let selected = Some(&candidate.policy);
+                    let matched = index as int;
+                    assert(0 <= matched < owners@.len());
+                    assert(owners@[matched].owner.0@ == owner.0@);
+                    assert(selected == Some(&owners@[matched].policy));
+                    assert(exists |i: int| 0 <= i < owners@.len()
+                        && (#[trigger] owners@[i]).owner.0@ == owner.0@);
+                    assert(exists |i: int| 0 <= i < owners@.len()
+                        && (#[trigger] owners@[i]).owner.0@ == owner.0@
+                        && selected == Some(&owners@[i].policy)
+                        && forall |earlier: int| 0 <= earlier < i
+                            ==> (#[trigger] owners@[earlier]).owner.0@ != owner.0@);
+                }
+                return Some(&candidate.policy);
+            }
+            index += 1;
+        }
+        default
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_model_policy_rule(model_bytes, trimmed, overhead, result)))]
@@ -231,8 +273,10 @@ pub struct BudgetSettings {
     pub request_models: Vec<RequestModelPolicy>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OwnerBudgetPolicy {
     pub owner: SubjectId,
     pub policy: BudgetPolicy,
@@ -298,17 +342,14 @@ impl BudgetSettings {
         Ok(())
     }
 
-    // Open proof — Bind the SubjectId lookup to the first matching owner policy.
+    // formal: core — Bind the SubjectId lookup to the first matching owner policy. | budget::values::select_owner_budget_from_list
     pub fn for_owner(&self, owner: &SubjectId) -> Option<&BudgetPolicy> {
-        let selected = if self.enabled {
-            self.owners
-                .iter()
-                .find(|entry| &entry.owner == owner)
-                .map(|entry| &entry.policy)
-        } else {
-            None
-        };
-        values::select_owner_budget(self.enabled, selected, self.default_policy.as_ref())
+        values::select_owner_budget_from_list(
+            self.enabled,
+            &self.owners,
+            owner,
+            self.default_policy.as_ref(),
+        )
     }
 }
 

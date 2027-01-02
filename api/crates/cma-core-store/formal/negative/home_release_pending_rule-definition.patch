@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
++++ b/src/sandbox_storage/retirement_parent_custody/rules_spec.rs
+@@ -120,3 +120,2 @@
+     pending == (!prior_home
+-        && home_history_coverage_rule(history, target, covers, false)
+         && home_history_coverage_rule(unpaid, target, same_target, false))

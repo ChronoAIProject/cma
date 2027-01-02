@@ -232,6 +232,7 @@ items = [
     "home_backup::HomeBackupStore::save_capture",
     "home_backup::decide_orphan",
     "home_backup::increment",
+    "home_backup::orphan_inventory_requires_restart",
     "home_backup::retention",
     "home_backup::retention::ReadyPoint",
     "home_backup::retention::ReadyPoint::backup_id",

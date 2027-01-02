@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -271,3 +271,3 @@
+             } else if !conversation_present {
+-                observation_holds(action, "identity_changed"@)
++                observation_holds(action, "identity_changed"@) || action is ReadParent
+             } else {

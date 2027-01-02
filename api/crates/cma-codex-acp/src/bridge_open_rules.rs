@@ -231,6 +231,77 @@ pub fn publish_open_workspace<'a>(
     Some(opened.carried_cwd.unwrap_or(opened.binding_cwd))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OpenFinishEvidence<'a, 'b> {
+    Absent,
+    Unprobed,
+    Probed {
+        opening: Option<CompletedOpen<'a>>,
+        session: OpenSessionObservation<'b>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OpenFinish<'a> {
+    Skip,
+    Probe,
+    Publish {
+        workspace: &'a str,
+        evict_front: Option<usize>,
+        retain: Vec<usize>,
+    },
+}
+
+/// Rule — Plan the probe, exact publication and ordered record replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures finish_open_rule(&evidence, process_alive, dead, records, capacity, order@, &result),
+))]
+pub fn plan_finish_open<'a>(
+    evidence: OpenFinishEvidence<'a, '_>,
+    process_alive: bool,
+    dead: bool,
+    records: usize,
+    capacity: usize,
+    order: &[&str],
+) -> OpenFinish<'a> {
+    let (opening, session) = match evidence {
+        OpenFinishEvidence::Absent => return OpenFinish::Skip,
+        OpenFinishEvidence::Unprobed => return OpenFinish::Probe,
+        OpenFinishEvidence::Probed {
+            opening: Some(opening),
+            session,
+        } => (opening, session),
+        OpenFinishEvidence::Probed { opening: None, .. } => return OpenFinish::Skip,
+    };
+    let name = session.id;
+    let Some(workspace) = publish_open_workspace(opening, session, process_alive, dead) else {
+        return OpenFinish::Skip;
+    };
+    let evict_front = if evict_open_record(records, capacity) && !order.is_empty() {
+        Some(0)
+    } else {
+        None
+    };
+    let mut retain = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= order.len(),
+            retain@ == finish_open_prefix(order@, name, evict_front.is_some(), index as nat),
+        decreases order.len() - index,
+    ))]
+    while index < order.len() {
+        if (index != 0 || evict_front.is_none()) && keep_open_record(order[index], name) {
+            retain.push(index);
+        }
+        index += 1;
+    }
+    OpenFinish::Publish {
+        workspace,
+        evict_front,
+        retain,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evict_open_rule(records, capacity, result)))]
 pub fn evict_open_record(records: usize, capacity: usize) -> bool {
     records >= capacity

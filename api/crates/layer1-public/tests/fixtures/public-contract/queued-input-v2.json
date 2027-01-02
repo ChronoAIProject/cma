@@ -191,7 +191,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "queued_edit_at": "/edit/receipt/admitted_at",
+        "queued_edit_deadline": "/edit/queue_deadline"
+      }
     },
     {
       "id": "queued-input-v2-owner-after-edit",
@@ -274,7 +277,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "queued_edit_at": "/receipt/admitted_at",
+        "queued_edit_deadline": "/queue_deadline"
+      }
     },
     {
       "id": "queued-input-v2-changed-command",
@@ -925,7 +931,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "queued_edit_at": "/edit/receipt/admitted_at",
+        "queued_edit_deadline": "/edit/queue_deadline"
+      }
     },
     {
       "id": "queued-input-v2-latest-list",

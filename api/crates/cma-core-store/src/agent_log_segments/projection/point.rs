@@ -1,4 +1,4 @@
-use super::{find_with_proof_budget, PreviewBudget, ReadPort, TransactionLogError};
+use super::{find_in_session, PreviewBudget, ReadPort, TransactionLogError};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
@@ -67,13 +67,13 @@ impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
             .await
     }
 
-    // formal: blocked — Measure the original point query on the caller session. | MongoDB driver and the measurement of the caller | No choice here. Decided by stale_turns::rules::point_read and stale_turns::rules::point_row. | stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
+    // formal: no decision — Measure the original point query on the caller session.
     async fn measured_point(
         &mut self,
         filter: Document,
         snapshot: bool,
     ) -> Result<Option<Document>, TransactionLogError> {
-        let query = find_with_proof_budget(self.collection, filter, self.session, snapshot);
+        let query = find_in_session(self.collection, filter, self.session, snapshot);
         P::measure_segmented_point(query)
             .await
             .map_err(TransactionLogError::Driver)

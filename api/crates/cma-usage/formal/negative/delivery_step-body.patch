@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep.rs
++++ b/src/delivery_sweep.rs
+@@ -136,1 +136,1 @@
+-    if visited < limit && visited < EVENTS_PER_VISIT && !audit && recorded
++    if visited < limit && visited < EVENTS_PER_VISIT && !audit

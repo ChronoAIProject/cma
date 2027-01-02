@@ -1,5 +1,23 @@
 verus! {
 
+pub open spec fn observed_session_list_supersession(
+    total: usize, sample: Option<(usize, bool)>, result: SessionScan,
+) -> bool {
+    if sample is Some && sample->Some_0.1 {
+        result is Superseded
+    } else {
+        let visited = if sample is Some { sample->Some_0.0 as int + 1 } else { 0 };
+        if visited < total {
+            match result {
+                SessionScan::Read(position) => position as int == visited,
+                _ => false,
+            }
+        } else {
+            result is Clear
+        }
+    }
+}
+
 pub open spec fn owner_coordinates_match(left: ObservedOwner<'_>, right: ObservedOwner<'_>) -> bool {
     let same_target = match (left.identity, right.identity) {
         (OwnerIdentity::Agent { agent: a }, OwnerIdentity::Agent { agent: b }) => a@ == b@,

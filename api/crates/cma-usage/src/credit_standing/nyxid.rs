@@ -4,7 +4,7 @@ use super::{
     bind_standing_response, exhausted_credit_reason, valid_restricted_episode, StandingEvidence,
     StandingResponseIdentity,
 };
-use crate::completeness_contract::Number;
+use crate::{completeness_contract::Number, nyxid_object::NyxIdObject};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use std::time::Duration;
@@ -38,7 +38,7 @@ pub enum NyxIdStandingError {
 struct StandingResponse {
     schema_version: u32,
     service_id: String,
-    owner_ref: OwnerRef,
+    owner_ref: NyxIdObject<OwnerRef>,
     funding_state: String,
     reason_code: String,
     standing_revision: Number,
@@ -101,8 +101,8 @@ impl NyxIdStandingClient {
         let body = cma_kit_http::outgoing::bounded_body(response, MAX_RESPONSE_BYTES, true)
             .await
             .map_err(|_| NyxIdStandingError::Invalid)?;
-        let row: StandingResponse =
-            serde_json::from_slice(&body).map_err(|_| NyxIdStandingError::Invalid)?;
+        let NyxIdObject(row) = serde_json::from_slice::<NyxIdObject<StandingResponse>>(&body)
+            .map_err(|_| NyxIdStandingError::Invalid)?;
         self.bind_answer(row, payer)
     }
 
@@ -120,11 +120,11 @@ impl NyxIdStandingClient {
             },
             StandingResponseIdentity {
                 service: &row.service_id,
-                issuer: &row.owner_ref.issuer,
-                payer: &row.owner_ref.subject,
+                issuer: &row.owner_ref.0.issuer,
+                payer: &row.owner_ref.0.subject,
             },
             row.schema_version,
-            &row.owner_ref.kind,
+            &row.owner_ref.0.kind,
             &row.funding_state,
             &row.reason_code,
             row.low,
@@ -176,10 +176,19 @@ mod tests {
         });
 
         let read = |wire| {
-            let row = serde_json::from_value(wire).map_err(|_| NyxIdStandingError::Invalid)?;
+            let NyxIdObject(row) = serde_json::from_value::<NyxIdObject<StandingResponse>>(wire)
+                .map_err(|_| NyxIdStandingError::Invalid)?;
             client.bind_answer(row, "payer")
         };
         let answer = read(wire.clone()).unwrap();
+        let mut array_owner = wire.clone();
+        array_owner["owner_ref"] = json!(["https://identity.example", "user", "payer"]);
+        assert!(matches!(read(array_owner), Err(NyxIdStandingError::Invalid)));
+        assert!(matches!(
+            read(json!([1, "fixture-service", wire["owner_ref"], "restricted",
+                "credits_exhausted", "42", "39", "1000", "31000", true])),
+            Err(NyxIdStandingError::Invalid)
+        ));
         assert_eq!(
             answer.evidence,
             StandingEvidence {

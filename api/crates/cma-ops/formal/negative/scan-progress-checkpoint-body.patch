@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -720,3 +720,3 @@
+             progress.pages = pages;
+-            progress.cursor = Some(cursor);
++            progress.cursor = None;
+             count

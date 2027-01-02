@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -201,2 +201,2 @@
+-            None => Ok(ReaderAction::ReadLogin(reader.cookie->Some_0)),
+-            Some(Err(())) => Err(Unavailable),
++            None => Ok(ReaderAction::ReadLogin(reader.cookie->Some_0)),
++            Some(Err(())) => Err(Unauthorized),

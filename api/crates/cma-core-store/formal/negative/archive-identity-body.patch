@@ -1,11 +1,13 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -622,7 +622,7 @@
+@@ -644,9 +644,9 @@
+                 assert(archive_control_at(bytes@, index as int));
+                 assert(exists |i: int| 0 <= i < bytes.len()
+                     && #[trigger] archive_control_at(bytes@, i));
+             }
+             return false;
          }
          index += 1;
      }
 -    true
 +    bytes.len() < 512
- }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_request_roots_rule(roles, has_parent_path, result)))]

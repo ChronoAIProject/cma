@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep.rs
++++ b/src/delivery_sweep.rs
+@@ -81,1 +81,1 @@
+-    if already_visited {
++    if already_visited && elapsed_ms == TICK_BUDGET_MS {

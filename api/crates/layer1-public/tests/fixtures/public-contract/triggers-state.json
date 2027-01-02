@@ -758,7 +758,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "unavailable_reference_updated_at": "/updated_at"
       }
     },
     {
@@ -891,7 +892,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "valid_reference_updated_at": "/updated_at"
       }
     },
     {
@@ -2342,8 +2344,9 @@
         "bodyKind": "json"
       },
       "captures": {
+        "created_at": "/created_at",
         "retired_at": "/retired_at",
-        "updated_at": "/updated_at"
+        "retired_trigger_updated_at": "/updated_at"
       }
     },
     {

@@ -153,8 +153,9 @@ pub struct ActorWakeupCandidate {
 }
 
 /// Encrypted by the auth store. The confirmation secret is retained only as a hash.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ActorLinkRecord {
     pub actor_key: String,
     pub actor: EventActor,
@@ -169,13 +170,13 @@ pub struct ActorLinkRecord {
     pub active: bool,
     pub revoked: bool,
     pub renewed_at: u64,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub activation: ActorActivation,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub browser_consent: Option<ActorBrowserConsent>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub origin: Option<ActorLinkOrigin>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub wakeup: Option<ActorWakeup>,
 }
 impl std::fmt::Debug for ActorLinkRecord {

@@ -1,0 +1,9 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -46,5 +46,5 @@
+     has_digest: bool, valid_digest: bool, valid: bool,
+ ) -> bool {
+-    valid == (nonzero_stream && same_stream && acknowledged + 1 == retained && acknowledged <= observed
++    valid ==> (nonzero_stream && same_stream && acknowledged + 1 == retained && acknowledged <= observed
+         && (if acknowledged == 0 { !has_digest } else { valid_digest }))
+ }

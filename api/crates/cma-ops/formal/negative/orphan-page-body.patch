@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -284,3 +284,3 @@
+     ))]
+-    while index < entries.len() {
++    while index + 1 < entries.len() {
+         let row = &entries[index];

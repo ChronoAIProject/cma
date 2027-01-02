@@ -35,7 +35,7 @@ mod connection;
 mod connection_recovery_progress;
 mod connection_retry;
 use cma_sandbox_ops::agent_worker::create_completion;
-pub(super) use connection_recovery_progress::same_recovery_observation;
+pub(crate) use connection_recovery_progress::same_recovery_observation;
 mod inspection_park;
 mod ledger_telemetry;
 mod live_skills;

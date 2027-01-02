@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -29,3 +29,3 @@
+     let live_coordinates = (attached.runtime@, attached.provision_generation, attached.conversation@, attached.boot@, attached.operation@, attached.fence, attached.generation);
+-    result == (saved_coordinates == live_coordinates
++    result ==> (saved_coordinates == live_coordinates
+         && saved.generation as int == agent_generation as int

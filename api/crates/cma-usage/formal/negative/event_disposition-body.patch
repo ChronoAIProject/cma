@@ -1,0 +1,5 @@
+--- a/src/opening_delivery.rs
++++ b/src/opening_delivery.rs
+@@ -150,1 +150,1 @@
+-        Err(TransportError::MissingFinalReceipt) => EventDisposition::Hold("outcome_unknown"),
++        Err(TransportError::MissingFinalReceipt) => EventDisposition::Retry { delay: None, reason: "outcome_unknown" },

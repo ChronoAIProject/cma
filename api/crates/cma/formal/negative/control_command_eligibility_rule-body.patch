@@ -1,0 +1,8 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -284,4 +284,4 @@
+     expired: bool,
+ ) -> bool {
+-    agent == command_agent && command_owner == Some(owner) && queued && !dispatched && !expired
++    agent == command_agent && command_owner == Some(owner) && queued  && !expired
+ }

@@ -565,6 +565,7 @@ async fn fence_context(
                     original_writer(boundary, native.clone(), &interrupted),
                     receive,
                     updates.clone(),
+                    false,
                 )
                 .unwrap();
         })

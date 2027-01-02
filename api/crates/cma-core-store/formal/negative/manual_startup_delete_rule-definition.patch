@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -583,3 +583,2 @@
+             &&& empty_effect_journal_evidence(evidence.startup_markers@, Seq::empty(), true)
+-            &&& empty_effect_journal_evidence(evidence.retained_markers@, evidence.work_arrays@, true)
+         }

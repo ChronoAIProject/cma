@@ -163,6 +163,42 @@ async fn connection_receipt_binds_the_request_and_confines_setup_urls() {
             "{value}"
         );
     }
+    for (changed, expected) in [
+        (
+            json!({"connection_ref":"..", "status":"ready", "url":"http://channel.example"}),
+            BotError::Unavailable,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"", "setup_url":"https://other.example/"}),
+            BotError::Unavailable,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"ready", "label":"é".repeat(129), "url":"http://channel.example"}),
+            BotError::Unavailable,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"ready", "setup_url":"bad", "url":"http://channel.example"}),
+            BotError::Unavailable,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"ready", "setup_url":"https://other.example/", "url":"bad"}),
+            BotError::Forbidden,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"ready", "url":"bad"}),
+            BotError::Unavailable,
+        ),
+        (
+            json!({"connection_ref":requested, "status":"ready", "url":"https://a:b@channel.example"}),
+            BotError::Forbidden,
+        ),
+    ] {
+        *response.lock().unwrap() = changed;
+        assert_eq!(
+            client.get("fixture", &owner, requested).await.err(),
+            Some(expected)
+        );
+    }
     let client = client
         .with_public_api_aliases(&["https://alias.example/path/".into()])
         .unwrap();

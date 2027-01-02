@@ -505,3 +505,34 @@ pub fn check_ascending_revision_pair(revisions: &[collection::LedgerResourceRevi
     assert(actual == collection::revision_order(revisions@[index as int - 1], revisions@[index as int])); // checks revisions_ascending_at with check_ascending_revision_pair in wire_workspace::collection_page_and_evidence_refuse_changed_fields
 }
 }
+// Whole retirement digest sequences use the same exact order as collection keys.
+verus! {
+pub fn check_retirement_digest_order(values: &[String]) {
+    use cma_runtime_wire::runtime_ledger_retirement::{
+        ordered, retirement_digest_less, retirement_digest_valid,
+    };
+    let accepted = ordered(values);
+    let ghost malformed = exists |i: int| 0 <= i < values@.len()
+        && !retirement_digest_valid(#[trigger] values@[i]);
+    let ghost out_of_order = exists |i: int| 0 < i < values@.len()
+        && !retirement_digest_less(values@[i - 1], #[trigger] values@[i]);
+    assert(accepted == (values@.len() <= 16_384 && !malformed && !out_of_order)); // checks retirement_digest_order with check_retirement_digest_order in wire_workspace::retirement_digest_list_checks_every_entry
+}
+
+pub fn retirement_digest_examples(first: String, second: String, bad: String)
+    requires
+        cma_runtime_wire::runtime_ledger_retirement::retirement_digest_valid(first),
+        cma_runtime_wire::runtime_ledger_retirement::retirement_digest_valid(second),
+        cma_runtime_wire::runtime_ledger_retirement::retirement_digest_less(first, second),
+        !cma_runtime_wire::runtime_ledger_retirement::retirement_digest_valid(bad),
+{
+    use cma_runtime_wire::runtime_ledger_retirement::ordered;
+    let empty = ordered(&[]);
+    let one = ordered(&[first.clone()]);
+    let valid = ordered(&[first.clone(), second.clone()]);
+    let bad_tail = ordered(&[first.clone(), second.clone(), bad.clone()]);
+    let bad_head = ordered(&[bad, first.clone(), second.clone()]);
+    let reversed = ordered(&[second, first]);
+    assert(empty && one && valid && !bad_tail && !bad_head && !reversed);
+}
+}

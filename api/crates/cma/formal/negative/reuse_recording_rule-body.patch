@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/input_rule.rs
++++ b/src/sandbox/live_agents/input_rule.rs
+@@ -181,3 +181,3 @@
+ ) -> bool {
+-    allowed && same_owner && recorder_running && sender_open
++    allowed && same_owner && recorder_running
+ }

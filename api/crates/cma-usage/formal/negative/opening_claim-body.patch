@@ -1,0 +1,7 @@
+--- a/src/opening_replay.rs
++++ b/src/opening_replay.rs
+@@ -47,3 +47,3 @@
+     }
+-    if generation < 4 {
++    if generation <= 4 {
+         OpeningClaim::ReplayAfter(30)

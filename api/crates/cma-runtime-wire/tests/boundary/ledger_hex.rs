@@ -546,3 +546,25 @@ fn ledger_collection_cursor_keeps_optional_4096_byte_envelope() {
         );
     }
 }
+#[test]
+fn ledger_receipt_lists_validate_every_present_digest() {
+    use cma_runtime_wire::runtime_ledger_maintenance::ledger_receipt_digests_valid;
+    let value = "a".repeat(64);
+    let good = Some(value.as_str());
+    let bad = Some("invalid");
+    assert!(ledger_receipt_digests_valid(&[]));
+    assert!(ledger_receipt_digests_valid(&[good]));
+    assert!(ledger_receipt_digests_valid(&[good, None, good]));
+    assert!(!ledger_receipt_digests_valid(&[good, None, bad]));
+    assert!(!ledger_receipt_digests_valid(&[bad, None, good]));
+}
+
+#[test]
+fn native_home_identifier_list_validates_all_labels() {
+    use cma_runtime_wire::agent_sandbox::model::dns_label_list;
+    assert!(dns_label_list(&[]));
+    assert!(dns_label_list(&["claim"]));
+    assert!(dns_label_list(&["claim", "sandbox", "storage"]));
+    assert!(!dns_label_list(&["claim", "sandbox", "Storage"]));
+    assert!(!dns_label_list(&["Claim", "sandbox", "storage"]));
+}

@@ -48,7 +48,8 @@ async fn prepared_public_page_projection_bounds_all_commands_and_documents() {
             assert_eq!(reads, commands, "profiler must cover every driver command");
             assert_eq!(checkouts, commands as u64);
             assert_eq!(page.len(), if after == history { 0 } else { 200 });
-            assert_eq!(examined, page.len() as i64 + 3);
+            // One Agent document and one proof tail precede the ordered window.
+            assert_eq!(examined, page.len() as i64 + 2);
             assert!(examined <= if page.is_empty() { 20 } else { 250 });
             for (offset, row) in page.iter().enumerate() {
                 assert_eq!(row.seq, after + offset as u64 + 1);
@@ -56,17 +57,18 @@ async fn prepared_public_page_projection_bounds_all_commands_and_documents() {
             eprintln!("public_projection history={history} after={after} rows={} commands={commands} checkouts={checkouts} docs_examined={examined}", page.len());
             profiles.drop().await.unwrap();
         }
-        f.store
+        let deleted = f
+            .store
             .agent_log
             .delete_one(doc! {"agent_id":f.id.as_str(),"seq":100_i64})
             .await
             .unwrap();
+        assert_eq!(deleted.deleted_count, 1);
         let before = f.reset_commands();
-        assert!(f
-            .store
-            .agent_log_page_projection(&agent, 0, 200)
-            .await
-            .is_err());
+        assert_eq!(
+            f.store.agent_log_page_projection(&agent, 0, 200).await,
+            Err(SandboxStoreError::SequenceConflict)
+        );
         f.assert_read_only();
         assert!(f.checkouts.load(Ordering::SeqCst) > before);
         f.cleanup().await;

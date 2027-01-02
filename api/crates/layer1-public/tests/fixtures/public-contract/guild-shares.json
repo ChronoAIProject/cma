@@ -337,6 +337,7 @@
       },
       "captures": {
         "created_at": "/created_at",
+        "created_share_updated_at": "/updated_at",
         "share_id": "/share_id"
       }
     },
@@ -375,7 +376,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at",
+        "created_share_updated_at": "/updated_at"
+      }
     },
     {
       "id": "guild-share-read-created",
@@ -406,7 +410,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at",
+        "created_share_updated_at": "/updated_at"
+      }
     },
     {
       "id": "guild-share-list-created",
@@ -442,7 +449,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/items/0/created_at",
+        "created_share_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "guild-share-create-foreign-agent",
@@ -1199,7 +1209,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "changed_at": "/updated_at"
+      }
     },
     {
       "id": "guild-share-cancel-switch-off",

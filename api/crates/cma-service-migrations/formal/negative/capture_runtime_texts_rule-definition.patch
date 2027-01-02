@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -106,3 +106,3 @@
+ pub open spec fn capture_runtime_texts_rule(fields: Seq<Option<&str>>) -> bool {
+-    forall |i: int| 0 <= i < fields.len() ==> capture_text_rule(#[trigger] fields[i], true)
++    forall |i: int| 0 <= i < fields.len() && i + 1 == fields.len() ==> capture_text_rule(#[trigger] fields[i], true)
+ }

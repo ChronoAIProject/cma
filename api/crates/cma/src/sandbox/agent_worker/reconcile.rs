@@ -393,6 +393,7 @@ impl AgentWorker {
         }
     }
 
+    // formal: blocked — Astra, managed context and retained runtime IO. Only the usable published input enters the attached maintenance path. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_keeps_active_output_and_reconnects_for_the_waiting_message
     async fn reconcile_candidate(
         &self,
         candidate: layer2_core::sandbox::store::AgentConnectionRecoveryCandidate,
@@ -403,7 +404,7 @@ impl AgentWorker {
         let attached = execution_authority().is_some_and(|authority| {
             self.dependencies
                 .registry
-                .owned_target_is_recording(target, &authority.token)
+                .owned_input_is_usable(target, &authority.token)
         });
         if attached {
             self.clear_on_demand_attachment(&candidate.agent_id);

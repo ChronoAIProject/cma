@@ -1,0 +1,6 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -208,2 +208,2 @@
+-    positions == retained_approval_positions_prefix(approval_ids, current, pending, approval_ids.len())
++    positions.is_prefix_of(retained_approval_positions_prefix(approval_ids, current, pending, approval_ids.len()))
+ }

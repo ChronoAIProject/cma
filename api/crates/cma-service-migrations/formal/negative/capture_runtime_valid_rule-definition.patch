@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -255,3 +255,3 @@
+     accepted == (capture_runtime_texts_rule(identity@) && timestamp.ensures((), true)
+-        && capture_runtime_generation_rule(generation, true) && capture_boot_evidence_valid(boot, generation)
++        && capture_runtime_generation_rule(generation, true)
+         && capture_projected_keys_known(keys, CaptureKeySet::Runtime))

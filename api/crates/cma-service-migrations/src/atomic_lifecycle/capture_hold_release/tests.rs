@@ -448,3 +448,124 @@ async fn refuses_malformed_capture_holds_without_changing_checkpoint_history() {
     }
     db.drop().await.unwrap();
 }
+
+#[test]
+fn retirement_recovery_checks_original_grant_and_recovery_fields() {
+    let mut admitted = doc! {
+        "grant": vec![1_i32; 16],
+        "scope": vec![2_i32; 32],
+        "granted_at_ms": 5_i64,
+        "token_generation": 0_i64,
+    };
+    let mut recovery = doc! {
+        "expected_scope": vec![2_i32; 32],
+        "newer_than_ms": 4_i64,
+        "admitted": admitted.clone(),
+    };
+    assert!(valid_retirement_recovery(&recovery));
+    recovery.insert("foreign", Bson::Null);
+    assert!(!valid_retirement_recovery(&recovery));
+    recovery.remove("foreign");
+    admitted.insert("foreign", Bson::Null);
+    recovery.insert("admitted", admitted.clone());
+    assert!(!valid_retirement_recovery(&recovery));
+    admitted.remove("foreign");
+    admitted.insert("grant", vec![1_i32; 15]);
+    recovery.insert("admitted", admitted);
+    assert!(!valid_retirement_recovery(&recovery));
+}
+
+#[test]
+fn capture_runtime_and_release_token_keep_original_bson_guards() {
+    let id = "runtime-release-guard";
+    let row = predecessor(id, "resume_writers", 2);
+    let record = row.get_document("record").unwrap();
+    let lifecycle = record.get_document("lifecycle").unwrap();
+    let hold = lifecycle.get_document("checkpoint_capture").unwrap();
+    let runtime = hold.get_document("runtime").unwrap();
+    assert_eq!(validate_runtime(runtime), Ok(()));
+    let mut malformed_runtime = runtime.clone();
+    malformed_runtime.insert("boot_id", "A".repeat(32));
+    assert_eq!(validate_runtime(&malformed_runtime), Err(INVALID_HOLD));
+    malformed_runtime = runtime.clone();
+    malformed_runtime.insert("foreign", Bson::Null);
+    assert_eq!(validate_runtime(&malformed_runtime), Err(INVALID_HOLD));
+
+    let authority = hold.get_document("authority").unwrap();
+    assert_eq!(
+        release_token(id, lifecycle, hold),
+        authority
+            .get_str("writer_resume_token")
+            .map_err(|_| INVALID_HOLD)
+    );
+    assert_eq!(
+        release_token("different", lifecycle, hold),
+        Err(INVALID_HOLD)
+    );
+    let mut malformed_hold = hold.clone();
+    let malformed_authority = malformed_hold.get_document_mut("authority").unwrap();
+    malformed_authority.insert("requested_at", "2026-02-30T00:00:00Z");
+    assert_eq!(
+        release_token(id, lifecycle, &malformed_hold),
+        Err(INVALID_HOLD)
+    );
+    malformed_hold = hold.clone();
+    malformed_hold
+        .get_document_mut("authority")
+        .unwrap()
+        .insert("foreign", Bson::Null);
+    assert_eq!(
+        release_token(id, lifecycle, &malformed_hold),
+        Err(INVALID_HOLD)
+    );
+}
+
+#[test]
+fn release_token_refuses_each_original_guard() {
+    let id = "release-token-guards";
+    let row = predecessor(id, "resume_writers", 2);
+    let lifecycle = row
+        .get_document("record")
+        .unwrap()
+        .get_document("lifecycle")
+        .unwrap();
+    let hold = lifecycle.get_document("checkpoint_capture").unwrap();
+    let authority = hold.get_document("authority").unwrap();
+    let expected = authority.get_str("writer_resume_token").unwrap();
+    assert!(std::ptr::eq(release_token(id, lifecycle, hold).unwrap(), expected));
+
+    for (field, invalid) in [
+        ("generation", Bson::String("3".into())),
+        ("generation", Bson::Int64(4)),
+        ("operation_id", Bson::String(String::new())),
+        ("operation_id", Bson::String("sandbox-lifecycle-v1:other:3".into())),
+        ("requested_at", Bson::String("2026-02-30T00:00:00Z".into())),
+        ("foreign", Bson::Null),
+        ("writer_resume_generation", Bson::Null),
+        ("writer_resume_generation", Bson::Int64(-1)),
+        ("writer_resume_token", Bson::String(String::new())),
+        ("writer_resume_token", Bson::String("different".into())),
+    ] {
+        let mut changed_hold = hold.clone();
+        changed_hold.get_document_mut("authority").unwrap().insert(field, invalid);
+        assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD), "{field}");
+    }
+    let mut changed_hold = hold.clone();
+    changed_hold.insert("foreign", Bson::Null);
+    assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD));
+    changed_hold.remove("foreign");
+    changed_hold.insert("authority", Bson::Null);
+    assert_eq!(release_token(id, lifecycle, &changed_hold), Err(INVALID_HOLD));
+
+    let mut changed_lifecycle = lifecycle.clone();
+    changed_lifecycle.remove("next_authority");
+    assert_eq!(release_token(id, &changed_lifecycle, hold), Err(INVALID_HOLD));
+
+    let mut initial_hold = hold.clone();
+    let initial = initial_hold.get_document_mut("authority").unwrap();
+    initial.remove("writer_resume_generation");
+    let operation = initial.get_str("operation_id").unwrap();
+    let initial_token = format!("{:x}", Sha256::digest(operation.as_bytes()));
+    initial.insert("writer_resume_token", initial_token.clone());
+    assert_eq!(release_token(id, lifecycle, &initial_hold), Ok(initial_token.as_str()));
+}

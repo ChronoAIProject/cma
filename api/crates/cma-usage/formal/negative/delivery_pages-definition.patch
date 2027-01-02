@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep_spec.rs
++++ b/src/delivery_sweep_spec.rs
+@@ -5,1 +5,1 @@
+-        result.0 is Inventory && result.1 is Waiting
++        result.1 is Inventory || result.1 is Waiting

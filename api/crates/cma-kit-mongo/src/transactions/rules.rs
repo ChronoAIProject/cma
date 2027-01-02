@@ -29,16 +29,55 @@ pub fn reported_driver_code(source: DriverCodeSource) -> Option<i32> {
 pub enum DuplicateKeySource {
     Write(i32),
     Command(i32),
+    Batch {
+        codes: Vec<i32>,
+        write_concern_failed: bool,
+        has_source_error: bool,
+    },
     WriteConcern,
     Other,
 }
 
-/// Rule — Code 11000 is a duplicate key only on a command or a write error.
+/// Rule — Require code 11000 on a command or single write, or on every member of a nonempty batch with no write concern or additional driver error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures duplicate_key_rule(source, result)))]
 pub fn duplicate_key(source: DuplicateKeySource) -> bool {
-    match source {
+    match &source {
         DuplicateKeySource::Write(code) | DuplicateKeySource::Command(code) => {
-            code == DUPLICATE_KEY
+            *code == DUPLICATE_KEY
+        }
+        DuplicateKeySource::Batch {
+            codes,
+            write_concern_failed,
+            has_source_error,
+        } => {
+            if *write_concern_failed || *has_source_error || codes.is_empty() {
+                return false;
+            }
+
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant index <= codes.len(),
+                    source == (DuplicateKeySource::Batch {
+                        codes: *codes,
+                        write_concern_failed: *write_concern_failed,
+                        has_source_error: *has_source_error,
+                    }),
+                    !*write_concern_failed, !*has_source_error, codes.len() > 0,
+                    forall |i: int| 0 <= i < index ==> #[trigger] codes@[i] == DUPLICATE_KEY,
+                decreases codes.len() - index,
+            ))]
+            while index < codes.len() {
+                if codes[index] != DUPLICATE_KEY {
+                    #[cfg(verus_keep_ghost)]
+                    ::vstd::prelude::proof! {
+                        assert(codes@[index as int] != 11_000);
+                        assert(!(forall |i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11_000));
+                    }
+                    return false;
+                }
+                index += 1;
+            }
+            true
         }
         DuplicateKeySource::WriteConcern | DuplicateKeySource::Other => false,
     }
@@ -173,6 +212,7 @@ pub fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> b
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const COMMIT_ATTEMPTS: usize = 5;
+// MongoDB server error codes: https://www.mongodb.com/docs/manual/reference/error-codes/
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const DUPLICATE_KEY: i32 = 11_000;
 

@@ -1,0 +1,8 @@
+--- a/src/retained_delete_selection.rs
++++ b/src/retained_delete_selection.rs
+@@ -99,2 +99,5 @@
+ pub fn removed_agent_positions(markers: &[RemovedAgentMarker]) -> Option<Vec<usize>> {
++    if markers.len() == 3 {
++        return Some(Vec::new());
++    }
+     let mut positions = Vec::new();

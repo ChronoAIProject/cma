@@ -147,7 +147,7 @@ async fn apply_existing(
         return Ok(());
     };
     let key = turn_key(current, turn);
-    let Some(document) = crate::store::stale_turns::find_with_proof_budget(
+    let Some(document) = cma_core_store::session_point::find_in_session(
         &store.model_budget,
         doc! {"_id": &key},
         &mut *session,
@@ -180,7 +180,7 @@ async fn apply_existing(
             .saturating_add(record.reservation.policy.max_unobserved_units)
             > record.reservation.reserved_units
     {
-        let mut owner: OwnerBudget = crate::store::stale_turns::find_with_proof_budget(
+        let mut owner: OwnerBudget = cma_core_store::session_point::find_in_session(
             &store.model_budget,
             doc! {"_id": owner_key(current)},
             &mut *session,

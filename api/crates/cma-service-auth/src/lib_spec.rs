@@ -2,7 +2,7 @@ pub use permissions::{allows_permission, permission_result};
 pub use evidence::{
     access_evidence_rule, check_access_evidence, check_key_evidence, is_proxy_scope,
     key_evidence_rule, key_identity_matches, matches_key_identity, EvidenceRefusal, KeyClaims,
-    KeyIdentity,
+    KeyIdentity, proxy_scope_membership, proxy_scope_present,
 };
 pub use bearer::{accepts_bearer_header, accepts_token, bearer_header_rule, bearer_token_rule, unique_bearer_suffix, unique_bearer_suffix_rule};
 pub use nyx::{auth_refusal, auth_refusal_rule, bearer_admin, bearer_grants, bearer_introspection_rule, bearer_requirement, validate_introspection, Introspection};

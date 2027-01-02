@@ -245,7 +245,7 @@ async fn real_receiver_child() {
         "interrupt" | "recover" | "initial" | "events" | "statement" | "deliver"
     ));
     if matches!(phase.as_str(), "interrupt" | "recover") {
-        exporter.sweep(&mut String::new()).await.unwrap();
+        exporter.sweep(&mut Default::default()).await.unwrap();
         assert_eq!(
             phase, "recover",
             "receiver must hold the response until the sender is killed"
@@ -292,8 +292,10 @@ async fn real_receiver_child() {
     let expected_allocated = allocated_minutes(&manifest);
     let mut cursor = SweepCursor::default();
     for _ in 0..(MAX_EVENTS * 4) {
-        if matches!(phase.as_str(), "initial" | "events") {
-            exporter.sweep(&mut String::new()).await.unwrap();
+        if phase == "initial" {
+            exporter.sweep_one(&mut Default::default()).await.unwrap();
+        } else if phase == "events" {
+            exporter.sweep(&mut Default::default()).await.unwrap();
         } else {
             exporter.tick(&mut cursor).await.unwrap();
         }

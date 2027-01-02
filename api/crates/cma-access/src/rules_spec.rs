@@ -181,6 +181,11 @@ pub open spec fn projected_index_field_result(field: &str, out: bool) -> bool {
     out <==> field@ != "record"@
 }
 
+pub open spec fn index_projection_result(fields: Seq<(&str, bool)>, out: bool) -> bool {
+    out <==> forall |index: int| 0 <= index < fields.len()
+        ==> (#[trigger] fields[index]).0@ == "record"@ || fields[index].1
+}
+
 pub open spec fn manual_startup_authority_result(
     envelope: &StartupEnvelope<'_>, operation: &str, out: bool,
 ) -> bool {
@@ -1077,6 +1082,24 @@ pub open spec fn revocation_read_result<T, O, E>(
 pub open spec fn persisted_millis(millis: u128, out: Option<u64>) -> bool {
     &&& (out.is_some() <==> millis <= i64::MAX)
     &&& (out.is_some() ==> out.unwrap() as int == millis as int)
+}
+
+#[verifier::prophetic]
+pub open spec fn one_access_answer<T, F: FnOnce() -> T>(observe: F) -> bool {
+    &&& observe.requires(())
+    &&& forall |left: T, right: T| #[trigger] observe.ensures((), left) && #[trigger] observe.ensures((), right)
+        ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn binding_session_answer<'a, T, F: FnOnce(&'a T) -> bool>(
+    candidate: Option<&'a T>, caller_matches: F,
+) -> bool {
+    candidate is Some ==> {
+        let args = (candidate->Some_0,);
+        &&& caller_matches.requires(args)
+        &&& !(caller_matches.ensures(args, true) && caller_matches.ensures(args, false))
+    }
 }
 
 #[verifier::prophetic]

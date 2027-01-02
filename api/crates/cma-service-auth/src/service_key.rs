@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::HeaderMap;
 use serde_json::Value;
 
-use crate::evidence::{check_key_evidence, is_proxy_scope, KeyClaims, KeyIdentity};
+use crate::evidence::{check_key_evidence, proxy_scope_present, KeyClaims, KeyIdentity};
 use crate::nyx::auth_refusal;
 use crate::{bounded_text, permissions::allows_permission, AuthError, NyxIdAuth};
 
@@ -119,7 +119,10 @@ impl ServiceKeyAuth {
                 proxy_scope: evidence
                     .get("scope")
                     .and_then(Value::as_str)
-                    .is_some_and(|scope| scope.split_whitespace().any(is_proxy_scope)),
+                    .is_some_and(|scope| {
+                        let scopes: Vec<_> = scope.split_whitespace().collect();
+                        proxy_scope_present(&scopes)
+                    }),
                 has_resource: evidence
                     .get("resource")
                     .is_some_and(|value| !value.is_null()),

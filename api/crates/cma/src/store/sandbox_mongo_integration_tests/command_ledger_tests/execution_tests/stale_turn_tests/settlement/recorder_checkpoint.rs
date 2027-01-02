@@ -172,7 +172,7 @@ async fn exercise_checkpoint(lose_worker: bool) {
         &name,
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         parent,
-        Some((competing::history_rows(None), false)),
+        Some((EARLIER_ROWS, false)),
         Some((input, CONVERSATION.into())),
     )
     .await;
@@ -279,8 +279,9 @@ async fn exercise_checkpoint(lose_worker: bool) {
         assert_eq!(Candidate::early_hold(&row, true), None);
     }
     let scan = StaleTurnStore::new(reader.clone());
+    let mut reading = candidate.reading();
     let Observation::Quiet { evidence, .. } = scan
-        .observe(&candidate, future, &mut ProofBudget::default())
+        .observe(&candidate, future, &mut reading)
         .await
         .unwrap()
     else {
@@ -359,14 +360,9 @@ async fn exercise_checkpoint(lose_worker: bool) {
     let proof = prepare(synthetic_seal).unwrap();
     owner
         .run(async {
-            scan.settle(&proof, &mut ProofBudget::default())
-                .await
-                .unwrap();
+            scan.settle(&proof, &reading).await.unwrap();
             let retry = StaleTurnStore::new(writer.clone());
-            retry
-                .settle(&proof, &mut ProofBudget::default())
-                .await
-                .unwrap();
+            retry.settle(&proof, &reading).await.unwrap();
         })
         .await
         .unwrap();

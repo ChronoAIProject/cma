@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn callback_url_membership(expected: Seq<Option<String>>, received: &str) -> bool {
+-    exists |i: int| 0 <= i < expected.len() && callback_matches_at(#[trigger] expected[i], received)
++    exists |i: int| 0 <= i < expected.len() && i + 1 == expected.len() && callback_matches_at(#[trigger] expected[i], received)
+ }

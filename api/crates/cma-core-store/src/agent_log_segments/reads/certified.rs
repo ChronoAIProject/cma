@@ -18,7 +18,7 @@ use crate::{
         read_observation::ReadPort,
         Head, TransactionLogError,
     },
-    stale_turns::proof_budget::find_with_proof_budget,
+    session_point::find_in_session,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
@@ -93,8 +93,7 @@ where
         end,
         head.active_start_seq as u64,
     ) {
-        let query =
-            find_with_proof_budget(store.agents, doc! {"_id":&head.agent_id}, session, snapshot);
+        let query = find_in_session(store.agents, doc! {"_id":&head.agent_id}, session, snapshot);
         let row = measure_evidence_read(EvidenceRead::Agent, query)
             .await
             .map_err(TransactionLogError::Driver)?

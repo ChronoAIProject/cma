@@ -32,7 +32,7 @@ use super::{
     restart_publication::RecordedRestart,
 };
 
-const EFFECT_WITNESSES: &[&str] = &[
+const EFFECT_WITNESSES: &[&str; 6] = &[
     "startup_open_payload",
     "startup_open_provenance",
     "startup_ready_receipt",
@@ -47,22 +47,37 @@ pub(in crate::store) fn no_open_record(row: &Document, agent: &Agent) -> bool {
     agent.has_no_runtime_effects() && empty_effect_journal(row, agent)
 }
 
+// formal: blocked — Require all retained effect witnesses to be absent and both BSON work arrays to exist and be empty. | MongoDB BSON | effect_journal_is_empty checks the typed markers, BSON field presence and required array lengths supplied by this adapter. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
 pub(super) fn empty_effect_journal(row: &Document, agent: &Agent) -> bool {
-    agent.work.original_open.is_none()
-        && agent.work.worktree_recoveries.is_empty()
-        && agent.work.cleanup_not_before.is_none()
-        && agent.work.pre_restart_command_order.is_none()
-        && EFFECT_WITNESSES
-            .iter()
-            .all(|field| !row.contains_key(*field))
-        && row
-            .get_document("record")
-            .and_then(|record| record.get_document("work"))
-            .is_ok_and(|work| {
-                ["receipts", "cleanup_debt"]
-                    .into_iter()
-                    .all(|field| work.get_array(field).is_ok_and(Vec::is_empty))
-            })
+    let (markers, arrays) = journal_observations(row, agent);
+    cma_core_store::rules::effect_journal_is_empty(&markers, &arrays)
+}
+
+// formal: blocked — Read the exact retained effect markers and array lengths. | MongoDB BSON | effect_journal_is_empty consumes these unchanged observations. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_paused_delete_cascades_without_runtime
+pub(super) fn journal_observations(row: &Document, agent: &Agent) -> ([bool; 10], [Option<usize>; 2]) {
+    let [open_payload, open_provenance, ready, purge, failure, stop_ack] =
+        EFFECT_WITNESSES.map(|field| row.contains_key(field));
+    let markers = [
+        agent.work.original_open.is_some(),
+        !agent.work.worktree_recoveries.is_empty(),
+        agent.work.cleanup_not_before.is_some(),
+        agent.work.pre_restart_command_order.is_some(),
+        open_payload,
+        open_provenance,
+        ready,
+        purge,
+        failure,
+        stop_ack,
+    ];
+    let work = row
+        .get_document("record")
+        .and_then(|record| record.get_document("work"))
+        .ok();
+    let arrays = ["receipts", "cleanup_debt"].map(|field| {
+        work.and_then(|work| work.get_array(field).ok())
+            .map(Vec::len)
+    });
+    (markers, arrays)
 }
 
 pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {

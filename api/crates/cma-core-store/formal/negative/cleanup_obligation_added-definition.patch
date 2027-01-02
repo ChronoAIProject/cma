@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -549,1 +549,1 @@
+-        added == (exists |i: int| 0 <= i < next.len() && !retained_cleanup_obligation(previous, #[trigger] next[i]))
++        added == (exists |i: int| 0 <= i < next.len() && i + 1 == next.len() && !retained_cleanup_obligation(previous, #[trigger] next[i]))

@@ -74,6 +74,7 @@ async fn live_owner_context_recovery(target_only: bool) {
                     writer.clone(),
                     receive,
                     fixture.harness.updates.clone(),
+                    false,
                 )
                 .unwrap();
             assert!(matches!(

@@ -568,6 +568,7 @@ mod sandbox_credit_admission_rules;
 mod sandbox_credentials;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;
+mod retained_delete_stops;
 mod sandbox_mongo;
 #[cfg(test)]
 mod sandbox_mongo_integration_tests;

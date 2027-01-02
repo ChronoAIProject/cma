@@ -63,7 +63,7 @@ use layer2_core::AgentId;
 use layer3_adapter::wire::v4::{
     AgentFault, AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, Reopened,
     RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
-    RuntimeIdentity,
+    RuntimeIdentity, StopAgentReceipt, StopAgentRequest, StopAgentResponse,
 };
 use layer3_adapter::{
     AdapterError, AgentSlot, ConversationId, RuntimeAdoptionRequest, RuntimeCredential,
@@ -160,6 +160,8 @@ struct Interposer {
     held: Mutex<Option<Hold>>,
     delivered: AtomicUsize,
     lost: AtomicUsize,
+    removed_agent: Option<AgentId>,
+    stops: Mutex<Vec<StopAgentRequest>>,
 }
 
 struct Hold {
@@ -183,6 +185,8 @@ impl Interposer {
             held: Mutex::new(None),
             delivered: AtomicUsize::new(0),
             lost: AtomicUsize::new(0),
+            removed_agent: None,
+            stops: Mutex::new(Vec::new()),
         }
     }
 
@@ -388,11 +392,54 @@ impl SandboxAdapter for Interposer {
         Ok(inspected)
     }
 
+    async fn stop_agent(
+        &self,
+        handle: &RuntimeHandle,
+        request: &StopAgentRequest,
+    ) -> layer3_adapter::Result<StopAgentResponse> {
+        let Some(removed) = &self.removed_agent else {
+            return self.inner.stop_agent(handle, request).await;
+        };
+        assert_eq!(request.request.slot.as_str(), removed.as_str());
+        let mut stops = self.stops.lock().unwrap();
+        stops.push(request.clone());
+        if stops.len() == 1 {
+            return Err(AdapterError::Unavailable(
+                "fixture lost the applied Stop reply".into(),
+            ));
+        }
+        assert_eq!(
+            stops.first(),
+            Some(request),
+            "replay must use one exact Stop"
+        );
+        Ok(StopAgentResponse::new(
+            request.authority_fence,
+            StopAgentReceipt {
+                rt_op_id: request.request.rt_op_id.clone(),
+                slot: request.request.slot.clone(),
+                live_processes: 0,
+            },
+        ))
+    }
+
     async fn restore_and_reopen_batch(
         &self,
         handle: &RuntimeHandle,
         request: &RestoreAndReopenBatchRequest,
     ) -> layer3_adapter::Result<RestoreAndReopenBatchResponse> {
+        if let Some(removed) = &self.removed_agent {
+            if self.stops.lock().unwrap().len() < 2 {
+                return Err(AdapterError::Unavailable(
+                    "retained_tombstone_writer_unconfirmed".into(),
+                ));
+            }
+            assert!(!request
+                .request
+                .agents
+                .iter()
+                .any(|agent| agent.agent_id.as_str() == removed.as_str()));
+        }
         let applied = self.inner.restore_and_reopen_batch(handle, request).await?;
         if self.lose_next.swap(false, Ordering::SeqCst) {
             self.lost.fetch_add(1, Ordering::SeqCst);
@@ -536,6 +583,13 @@ struct Snapshot {
 
 impl Revival {
     async fn admit(command: bool) -> Self {
+        Self::admit_with_removal(command, None).await.0
+    }
+
+    async fn admit_with_removal(
+        command: bool,
+        remove_workspace: Option<bool>,
+    ) -> (Self, Option<Agent>) {
         let (client, db, store) = database().await;
         let store = Arc::new(store);
         let (sandbox, update) = store
@@ -558,6 +612,19 @@ impl Revival {
         assert_eq!(runtime.update(&update).await, Outcome::Published);
         let active = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         let (paused, pause) = runtime.pause(&active).await;
+        let removed = match remove_workspace {
+            Some(workspace) => Some(
+                store
+                    .remove_agent_from_paused_reopen_fixture(&paused, workspace)
+                    .await,
+            ),
+            None => None,
+        };
+        let paused = if removed.is_some() {
+            store.get_sandbox(&paused.id).await.unwrap().unwrap()
+        } else {
+            paused
+        };
         let revive = store
             .admit_updated_sandbox_revive_fixture(
                 &paused,
@@ -586,18 +653,21 @@ impl Revival {
             "worker-stack revive admitted sandbox={} operation={} fence={} generation={}",
             reviving.id, revive.lease.op_id, revive.lease.op_fence, revive.runtime_generation
         );
-        Self {
-            client,
-            db,
-            store,
-            custody,
-            runtime,
-            reviving,
-            agent,
-            command,
-            revive,
-            before,
-        }
+        (
+            Self {
+                client,
+                db,
+                store,
+                custody,
+                runtime,
+                reviving,
+                agent,
+                command,
+                revive,
+                before,
+            },
+            removed,
+        )
     }
 
     async fn snapshot(&self) -> Snapshot {
@@ -863,6 +933,105 @@ fn revive_publication_refuses_a_changed_parent_on_two_mib_workers() {
     assert_eq!(revival.provider().3, 1, "exactly one provider batch");
     on_fixture_thread(&setup, move || revival.remove());
     workers.verify(sites);
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn revive_after_offline_workspace_removal_replays_lost_stop() {
+    revive_after_offline_removal_replays_lost_stop(true);
+}
+
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+fn revive_after_offline_agent_delete_replays_lost_stop() {
+    revive_after_offline_removal_replays_lost_stop(false);
+}
+
+fn revive_after_offline_removal_replays_lost_stop(remove_workspace: bool) {
+    let setup = setup_runtime();
+    let (revival, removed) = on_fixture_thread(&setup, || {
+        Revival::admit_with_removal(false, Some(remove_workspace))
+    });
+    let removed = removed.unwrap();
+    let mut adapter = Interposer::new(revival.runtime.adapter.clone(), None);
+    adapter.removed_agent = Some(removed.id.clone());
+    let adapter = Arc::new(adapter);
+    let (worker, _) = on_fixture_thread(&setup, || {
+        production_worker(&revival.store, &revival.custody, &adapter)
+    });
+    let workers = Workers::new(TWO_MIB);
+    let (applied, _) = on_workers(
+        &workers,
+        "removed-agent-stop",
+        sweep(&worker, &revival.revive),
+    );
+    assert_eq!(applied.unwrap(), 1);
+    let (dispatch, retry) = on_fixture_thread(&setup, || async {
+        let row = revival.row().await;
+        assert_eq!(row.get_str("status").unwrap(), "reviving");
+        assert!(!row.contains_key("op_revive_receipt_sha256"));
+        let dispatch = row.get_document("op_revive_dispatch").unwrap().clone();
+        let count = if remove_workspace { 3 } else { 2 };
+        assert_eq!(dispatch.get_array("tombstones").unwrap().len(), count);
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap().len(),
+            count
+        );
+        let retry = wait_for_retry(&revival.store, &revival.revive).await;
+        (dispatch, retry)
+    });
+    let first = {
+        let stops = adapter.stops.lock().unwrap();
+        let [stop] = stops.as_slice() else {
+            panic!("the first sweep must attempt the removed Agent's Stop before reopen");
+        };
+        assert_eq!(stop.authority_fence, removed.operation_fence());
+        let provenance = stop.provenance.as_ref().unwrap();
+        assert_eq!(provenance.originating_fence, removed.operation_fence());
+        assert_eq!(
+            provenance.workspace_id.as_deref(),
+            Some(removed.workspace_id.as_str())
+        );
+        assert_eq!(
+            provenance.runtime.boot_id,
+            dispatch.get_str("boot_id").unwrap()
+        );
+        stop.clone()
+    };
+    assert_eq!(adapter.replies(), (0, 0));
+
+    let (applied, _) = on_workers(&workers, "removed-agent-replay", sweep(&worker, &retry));
+    assert_eq!(applied.unwrap(), 1);
+    assert_eq!(
+        adapter.stops.lock().unwrap().as_slice(),
+        &[first.clone(), first]
+    );
+    assert_eq!(adapter.replies(), (1, 0));
+    on_fixture_thread(&setup, || async {
+        let row = revival.row().await;
+        assert_eq!(row.get_str("status").unwrap(), "active");
+        assert_eq!(row.get_document("op_revive_dispatch").unwrap(), &dispatch);
+        assert!(row
+            .get_array("pending_dir_tombstones")
+            .map_or(true, Vec::is_empty));
+        assert!(row.get_str("op_revive_receipt_sha256").is_ok());
+        assert_eq!(
+            revival.store.get_agent(&removed.id).await.unwrap(),
+            Some(removed)
+        );
+        let sibling = revival
+            .store
+            .get_agent(&revival.agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sibling.status, AgentStatus::Ready);
+        assert_eq!(
+            sibling.conversation.conversation_id,
+            revival.agent.conversation.conversation_id
+        );
+        revival.remove().await;
+    });
 }
 
 /// A second wake command is admitted against the same Revive while

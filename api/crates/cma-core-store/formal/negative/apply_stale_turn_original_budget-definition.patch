@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -141,3 +141,3 @@
+         SettlementStep::LastLogRow(found) => if found { action is ReadBudget } else { action is Conflict },
+-        SettlementStep::OriginalBudget(found) => if found { action is ValidateOriginalBudget } else { action is Publish },
++        SettlementStep::OriginalBudget(found) => if found { action is ValidateOriginalBudget } else { (action is Publish || action is ValidateOriginalBudget) },
+         SettlementStep::Published(found) => if found { action is ReadSettledBudget } else { action is EncodeReceipt },

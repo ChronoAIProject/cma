@@ -1075,8 +1075,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "agent_retired": "/retired_at",
-        "agent_updated": "/updated_at"
+        "agent_created": "/created_at",
+        "agent_published": "/latest_revision/published_at",
+        "agent_retire_updated_at": "/updated_at",
+        "agent_retired": "/retired_at"
       }
     },
     {
@@ -1161,8 +1163,10 @@
         "bodyKind": "json"
       },
       "captures": {
-        "workspace_retired": "/retired_at",
-        "workspace_updated": "/updated_at"
+        "workspace_created": "/created_at",
+        "workspace_published": "/latest_revision/published_at",
+        "workspace_retire_updated_at": "/updated_at",
+        "workspace_retired": "/retired_at"
       }
     },
     {
@@ -1678,7 +1682,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "sandbox_updated": "/updated_at"
+        "sandbox_created": "/created_at",
+        "sandbox_published": "/latest_revision/published_at",
+        "sandbox_visibility_updated_at": "/updated_at"
       }
     },
     {

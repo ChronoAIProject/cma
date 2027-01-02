@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn historical_checkpoint_keys_rule(keys: Seq<&str>) -> bool {
+-    forall |i: int| 0 <= i < keys.len() ==> checkpoint_key_rule(#[trigger] keys[i], true)
++    forall |i: int| 0 <= i < keys.len() && i + 1 == keys.len() ==> checkpoint_key_rule(#[trigger] keys[i], true)
+ }

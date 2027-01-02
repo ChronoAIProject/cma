@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -356,3 +356,3 @@
+                 } else if !(timestamp matches CaptureReleaseValue::Timestamp(true)) {
+-                    result == Err(Refusal::Timestamp)
++                    true
+                 } else if !(keys matches CaptureReleaseValue::AuthorityKeys(keys) && capture_keys_known_rule(keys@, CaptureKeySet::Authority)) {

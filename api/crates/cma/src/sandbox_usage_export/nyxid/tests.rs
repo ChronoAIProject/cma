@@ -5,6 +5,90 @@ use serde_json::json;
 mod compatibility;
 mod safety;
 
+#[tokio::test]
+async fn only_a_future_clock_rejection_on_the_event_post_is_recoverable() {
+    let future = r#"{"error":"produced_at_in_future"}"#;
+    for (status, body, expected) in [
+        (400, future, TransportError::ProducedAtInFuture),
+        (
+            400,
+            r#"{"error":"invalid_request"}"#,
+            TransportError::InvalidRequest,
+        ),
+        (
+            400,
+            r#"{"error":"produced_at_in_future","extra":true}"#,
+            TransportError::Invalid,
+        ),
+        (
+            400,
+            r#"{"error":"produced_at_in_future","error":"invalid_request"}"#,
+            TransportError::Invalid,
+        ),
+        (400, r#"["produced_at_in_future"]"#, TransportError::Invalid),
+        (201, future, TransportError::Invalid),
+        (409, future, TransportError::Conflict),
+    ] {
+        let server = Server::new(vec![issued("fixture", 3600), (status, body.into())]).await;
+        assert_eq!(transport(&server).submit(&event()).await, Err(expected));
+    }
+    let server = Server::new(vec![issued("fixture", 3600), (400, future.into())]).await;
+    assert_eq!(
+        transport(&server).receipt(&event().event_id).await,
+        Err(TransportError::Invalid)
+    );
+}
+
+#[tokio::test]
+async fn usage_receipts_and_cursor_records_require_json_objects() {
+    let event = event();
+    let valid: serde_json::Value = serde_json::from_str(&receipt(&event)).unwrap();
+    let row = &valid["receipt"];
+    let positional_receipt = json!([
+        row["receipt_id"], row["event_id"], row["stream_id"], row["sequence"],
+        row["payload_digest"], row["accepted_at_ms"], row["custody"],
+    ]);
+    let processing = json!(["pending", null, "owner_unresolved", "nonbillable_shadow"]);
+    let mut nested = valid.clone();
+    nested["receipt"] = positional_receipt;
+    let mut nested_processing = valid.clone();
+    nested_processing["processing"] = processing;
+    for body in [json!([valid["receipt"], valid["processing"]]), nested, nested_processing] {
+        let server = Server::new(vec![issued("fixture", 3600), (200, body.to_string())]).await;
+        assert_eq!(
+            transport(&server).receipt(&event.event_id).await,
+            Err(TransportError::Invalid)
+        );
+    }
+    let mut array_range = cursor(&event);
+    array_range["missing_ranges"] = json!([["1", "1"]]);
+    let server = Server::new(vec![issued("fixture", 3600), (200, array_range.to_string())]).await;
+    assert_eq!(
+        transport(&server).cursor(&event.stream_id).await,
+        Err(TransportError::Invalid)
+    );
+}
+
+#[test]
+fn completeness_receipt_requires_outer_and_inner_objects() {
+    let record = json!({
+        "statement_id": "statement", "receipt_id": "receipt",
+        "statement_digest": "digest", "accepted_at_ms": "1", "custody": "persisted",
+    });
+    let validation = json!({"status": "pending"});
+    let object = json!({"receipt": record, "validation": validation});
+    assert!(completeness_response(object.to_string().as_bytes()).is_ok());
+    for value in [
+        json!([record, validation]),
+        json!({"receipt": ["statement", "receipt", "digest", "1", "persisted"],
+            "validation": validation}),
+        json!({"receipt": record, "validation": ["pending"]}),
+    ] {
+        assert!(matches!(completeness_response(value.to_string().as_bytes()),
+            Err(TransportError::Invalid)));
+    }
+}
+
 fn event() -> FrozenUsageEvent {
     let payload =
         include_bytes!("../../../tests/fixtures/cma_usage_v1/allocated.canonical.json").to_vec();
@@ -15,6 +99,8 @@ fn event() -> FrozenUsageEvent {
         stream_id: value["stream_id"].as_str().unwrap().into(),
         namespace: value["producer_namespace"].as_str().unwrap().into(),
         sequence: value["sequence"].as_str().unwrap().parse().unwrap(),
+        kind: value["kind"].as_str().map(str::to_owned),
+        part: None,
         produced_at_ms: value["produced_at_ms"].as_str().unwrap().parse().unwrap(),
         digest: format!("{:x}", Sha256::digest(&payload)),
         payload,

@@ -96,6 +96,7 @@ fn required_refresh_lease<'de, D: serde::Deserializer<'de>>(
 /// a separate concern owned by the replacement resource service.
 pub struct MongoAuthStore {
     client: Client,
+    sign_in_wake: std::sync::OnceLock<tokio::sync::mpsc::Sender<SubjectId>>,
     browser_logins: Collection<BrowserLoginDoc>,
     login_attempts: Collection<LoginAttemptDoc>,
     subjects: Collection<SubjectDoc>,
@@ -106,6 +107,15 @@ pub struct MongoAuthStore {
 }
 
 impl MongoAuthStore {
+    // formal: no decision — Hand out the one receiver. The cell refuses a second one.
+    pub(crate) fn sign_in_wakes(&self) -> Result<tokio::sync::mpsc::Receiver<SubjectId>, String> {
+        let (send, receive) = tokio::sync::mpsc::channel(32);
+        self.sign_in_wake
+            .set(send)
+            .map_err(|_| "browser sign-in receiver already installed".to_owned())?;
+        Ok(receive)
+    }
+
     #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
@@ -172,6 +182,7 @@ impl MongoAuthStore {
     ) -> Result<Self, StoreError> {
         Ok(Self {
             client: database.client().clone(),
+            sign_in_wake: Default::default(),
             browser_logins: majority_collection(database, BROWSER_LOGINS),
             login_attempts: majority_collection(database, LOGIN_ATTEMPTS),
             subjects: majority_collection(database, SUBJECTS),
@@ -286,14 +297,26 @@ impl AuthStore for MongoAuthStore {
     ) -> Result<bool, StoreError> {
         self.renew_browser_login_record(binding, expires_at).await
     }
+    // formal: blocked — MongoDB commit and Tokio try_send. Use cma_sandbox_ops::sign_in_wake::committed_sign_in_wake for the exact subject and queue. | store::auth::browser_review_tests::sign_in_wake_only_on_commit_and_never_blocks_on_a_full_or_closed_queue
     async fn complete_browser_login(
         &self,
         binding: &SecretDigest,
         login: BrowserLogin,
         explicit_started_at: Option<SystemTime>,
     ) -> Result<bool, StoreError> {
-        self.complete_browser_login_record(binding, login, explicit_started_at)
-            .await
+        let subject = login.subject.clone();
+        let committed = self
+            .complete_browser_login_record(binding, login, explicit_started_at)
+            .await?;
+        // Discovery is optional. A full or closed queue leaves the durable retry in place.
+        if let Some((wake, subject)) = cma_sandbox_ops::sign_in_wake::committed_sign_in_wake(
+            committed,
+            self.sign_in_wake.get(),
+            subject,
+        ) {
+            let _ = wake.try_send(subject);
+        }
+        Ok(committed)
     }
     async fn revoke_browser_binding(&self, id: &SecretDigest) -> Result<(), StoreError> {
         self.revoke_browser_custody(id, true, true).await

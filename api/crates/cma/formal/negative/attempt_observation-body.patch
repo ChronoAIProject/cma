@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -35,3 +35,3 @@
+     if let Some(applied_at) = applied_at {
+-        if applied_at > attempted_at {
++        if applied_at >= attempted_at {
+             return false;

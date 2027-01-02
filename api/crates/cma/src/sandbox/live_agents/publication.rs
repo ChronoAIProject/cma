@@ -1,3 +1,4 @@
+use super::input_rule::can_reuse_recording;
 use super::*;
 
 impl LiveAgentRegistry {
@@ -9,17 +10,24 @@ impl LiveAgentRegistry {
         }
     }
 
+    // formal: blocked — Astra, local registry observation. Read published identity for the newer-fence refusal even while its sender is closed. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     pub(crate) fn published_attachment(
         &self,
         target: &LiveAgentTarget,
     ) -> Option<LiveAgentAttachment> {
         let state = self.lock();
-        if !target_matches_published(&state.entries, target) {
-            return None;
-        }
         state
             .entries
             .get(&target.agent_id)
+            .filter(|entry| {
+                entry.published
+                    && entry.conversation_id == target.conversation_id
+                    && entry.runtime_generation == target.runtime_generation
+                    && entry
+                        .manager_authority
+                        .as_ref()
+                        .is_none_or(|owner| owner.is_current())
+            })
             .map(|entry| attachment(&target.agent_id, entry, false))
     }
 
@@ -63,16 +71,20 @@ impl LiveAgentRegistry {
         Self::publish_locked(&mut state, attachment)
     }
 
+    // formal: blocked — Astra, local recorder activation. Recheck the task and writer before reusing the same published nonce; staged activation still publishes only its own entry. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     pub(super) fn publish_locked(
         state: &mut RegistryState,
         attachment: &LiveAgentAttachment,
     ) -> Result<(), LiveAgentRegistryError> {
         if let Some(entry) = exact_entry(&state.entries, attachment) {
-            return entry
-                .input
-                .sender()
-                .map(|_| ())
-                .ok_or(LiveAgentRegistryError::NotAttached);
+            return can_reuse_recording(
+                true,
+                true,
+                !entry.task.is_finished(),
+                !entry.input.input.is_closed(),
+            )
+            .then_some(())
+            .ok_or(LiveAgentRegistryError::NotAttached);
         }
         if exact_entry(&state.staged, attachment).is_none() {
             return Err(LiveAgentRegistryError::NotAttached);

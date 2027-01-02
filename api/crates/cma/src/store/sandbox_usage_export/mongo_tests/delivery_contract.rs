@@ -139,7 +139,7 @@ pub(super) async fn recover_actual_events(fixture: &Fixture) {
             Arc::new(Token(format!("fixture-token-{iteration}"))),
         );
         UsageExporter::for_test(capture, "a".repeat(64), transport)
-            .sweep(&mut String::new())
+            .sweep(&mut Default::default())
             .await
             .unwrap();
         outbox

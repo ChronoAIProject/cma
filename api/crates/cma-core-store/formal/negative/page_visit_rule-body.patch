@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -524,3 +524,3 @@
+         VisitStep::BeforeRow { ready, made, limit } => {
+-            if !ready || made == limit {
++            if made == limit {
+                 VisitAction::Stop

@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -85,3 +85,3 @@
+     ))]
+-    while index < shares.len() {
++    while index < shares.len() && index == 0 {
+         let share = &shares[index];

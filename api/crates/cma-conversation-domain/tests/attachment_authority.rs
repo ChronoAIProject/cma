@@ -129,6 +129,65 @@ fn owner_or_accepted_write_link() {
 }
 
 #[test]
+fn snapshot_authority_keeps_all_selected_revisions() {
+    use cma_conversation_domain::allows_snapshot_attachment_upload;
+    use cma_types::{
+        resource_access::{
+            AgentShareAudience, AgentShareLink, ResourceActor, ResourceOwner, ResourceSelector,
+            ResourceShare, ShareMode,
+        },
+        AgentId, SubjectId,
+    };
+
+    let subject = SubjectId("recipient".into());
+    let share = |id: &str, mode, revision, accepted: &SubjectId| ResourceShare {
+        id: id.into(),
+        owner: ResourceOwner::Person {
+            subject: SubjectId("owner".into()),
+        },
+        selector: ResourceSelector::Agent {
+            agent_id: AgentId("agent".into()),
+        },
+        target_org_id: SubjectId(String::new()),
+        link: Some(AgentShareLink {
+            audience: AgentShareAudience::Public,
+            token_sha256: "a".repeat(64),
+            accepted_subjects: vec![accepted.clone()],
+        }),
+        mode,
+        issuer_actor: ResourceActor::Human {
+            subject: SubjectId("owner".into()),
+        },
+        created_at: "2026-01-01T00:00:00Z".into(),
+        revoked_at: None,
+        revision,
+    };
+    let selected = [("view".into(), 4), ("exact".into(), 8), ("other".into(), 1)];
+    let good = share("exact", ShareMode::ViewWrite, 8, &subject);
+    let stale = share("exact", ShareMode::ViewWrite, 7, &subject);
+    let view = share("view", ShareMode::View, 4, &subject);
+    let other = share(
+        "other",
+        ShareMode::ViewWrite,
+        1,
+        &SubjectId("different".into()),
+    );
+    for (owns_home, shares, expected) in [
+        (false, vec![], false),
+        (true, vec![], true),
+        (false, vec![good.clone()], true),
+        (false, vec![view.clone(), stale.clone(), good.clone()], true),
+        (false, vec![good, view.clone(), other.clone()], true),
+        (false, vec![view, stale, other], false),
+    ] {
+        assert_eq!(
+            allows_snapshot_attachment_upload(owns_home, &shares, &selected, &subject),
+            expected,
+        );
+    }
+}
+
+#[test]
 fn deliverable_status_keeps_every_wire_label() {
     use cma_conversation_domain::DeliverableStatus::*;
 

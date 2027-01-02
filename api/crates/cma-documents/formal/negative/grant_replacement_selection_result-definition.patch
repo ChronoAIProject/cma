@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -266,3 +266,3 @@
+ pub open spec fn grant_replacement_selection_result<'a>(stage: GrantReplacement<'a>, result: DocumentCas<'a>) -> bool {
+-    result == grant_replacement_selection(stage)
++    result == grant_replacement_selection(stage) || result == DocumentCas { expected_revision: 0, ..grant_replacement_selection(stage) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -75,3 +75,3 @@
+     ))]
+-    while index < prefixes.len() {
++    while index < prefixes.len() && index == 0 {
+         if connection_setup_prefix(bytes, prefixes[index].as_str().as_bytes()) {

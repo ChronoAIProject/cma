@@ -20,31 +20,27 @@ use mongodb::{
 };
 
 use super::{
-    evidence::{other_controls, rules::unconfirmed_turn, MAX_DOCUMENT_BYTES, MAX_TURN_ROWS},
-    positive, progress,
-    proof_budget::ProofBudget,
-    ScanError,
+    evidence::{other_controls, rules::unconfirmed_turn},
+    progress::TurnReading,
+    rules::TurnKey,
 };
 use crate::agent_commands::records;
 use crate::agent_log_codec::{log_event, log_id, read_entry};
-use crate::agent_log_segments::{
-    read_format, transaction_scope::TransactionScope, TransactionLogError,
-};
+use crate::agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError};
 use crate::compared::rules::{same_values, Compared};
 use crate::conversation_checkpoint_storage;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
-use crate::worktrees::rules::cas_matched_one;
 use crate::DOCUMENT_SCHEMA_VERSION;
 use cma_kit_mongo::{signed, transactions::is_transient};
 
 pub mod rules;
 use rules::{
-    apply_answer, approval_step, budget_evidence, command_receipt_terms, event_confirms_receipt,
-    every_approval_is_answered, parent_fence_terms, receipt_is_of_this_proof, settled_revision,
-    settlement_owner_is_current, source_is_unsettled, term_path, turn_end_position, turn_length,
-    ApplyAnswer, ApplyFailure, ApprovalEvent, ApprovalStep, BudgetEvidence, SettlementOwner,
-    SettlementTerm, SourceCommand, StoredEvent, StoredReceipt,
+    apply_answer, apply_stale_turn, budget_evidence, command_receipt_terms, event_confirms_receipt,
+    parent_fence_terms, receipt_is_of_this_proof, settled_revision, settlement_owner_is_current,
+    source_is_unsettled, term_path, turn_end_position, ApplyAnswer, ApplyFailure, BudgetEvidence,
+    SettlementAction, SettlementOwner, SettlementStep, SettlementTerm, SourceCommand, StoredEvent,
+    StoredReceipt,
 };
 
 const RECEIPT: &str = "stale_turn_publication";
@@ -89,15 +85,6 @@ pub type LockWriters<C> = for<'a> fn(
     &'a AgentConversationMutation,
 ) -> BoxFuture<'a, WriterGuards<'a>>;
 
-/// Size the log segment that the writer will hash, with the bytes that the proof may still read.
-pub type SegmentBytes<C> = for<'a, 's> fn(
-    &'a C,
-    &'a mut TransactionScope<'s>,
-    &'a AgentId,
-    &'a Document,
-    i64,
-) -> BoxFuture<'a, Result<i64, TransactionLogError>>;
-
 /// Write the end of the turn, its budget and its response in this transaction.
 pub type PublishTurnEnd<C> = for<'a, 's> fn(
     &'a C,
@@ -109,7 +96,6 @@ pub type PublishTurnEnd<C> = for<'a, 's> fn(
 pub struct TurnWriter<'c, C> {
     pub store: &'c C,
     pub lock: LockWriters<C>,
-    pub segment_bytes: SegmentBytes<C>,
     pub publish: PublishTurnEnd<C>,
     /// Count the published end of the turn.
     pub published: fn(&[AgentLogEntry], &'static str),
@@ -162,7 +148,7 @@ impl<C: Sync> SettlementStore<'_, C> {
     pub async fn settle(
         &self,
         proof: &StaleTurnSettlement,
-        budget: &mut ProofBudget,
+        reading: &TurnReading,
     ) -> Result<(), SandboxStoreError> {
         let token = proof.ownership();
         let authority = execution_authority();
@@ -174,7 +160,7 @@ impl<C: Sync> SettlementStore<'_, C> {
         }
         drop(authority);
         let (_, event) = terminal_event(proof).map_err(store_error)?;
-        if self.confirm(proof, None, budget).await? {
+        if self.confirm(proof, None).await? {
             log_confirmation(proof, event.seq, "existing_receipt");
             return Ok(());
         }
@@ -184,13 +170,13 @@ impl<C: Sync> SettlementStore<'_, C> {
         let mut scope = TransactionScope::start(&mut session)
             .await
             .map_err(unavailable)?;
-        let applied = Box::pin(self.apply(proof, &mut scope, budget)).await;
+        let applied = Box::pin(self.apply(proof, &mut scope, reading)).await;
         let session = scope.release();
         if let Err(error) = applied {
             if let Err(error) = session.abort_guarded().await {
                 tracing::warn!(target: "cma::store::stale_turns::settlement", %error, "stale-turn transaction abort unconfirmed");
             }
-            return Err(failed(error, Some(budget.remaining())));
+            return Err(store_error(error));
         }
         match commit_transaction(session).await {
             CommitOutcome::Committed => {
@@ -204,11 +190,11 @@ impl<C: Sync> SettlementStore<'_, C> {
                 // progress to confirm a receipt absent from that snapshot.
                 let operation_time = session.operation_time();
                 let confirmed = if let Some(time) = operation_time {
-                    self.confirm(proof, Some(time), budget).await?
+                    self.confirm(proof, Some(time)).await?
                 } else {
                     false
                 };
-                if confirmed || self.confirm(proof, None, budget).await? {
+                if confirmed || self.confirm(proof, None).await? {
                     log_confirmation(proof, event.seq, "reconciled");
                     (self.writer.published)(&proof.checkpoint().outcome.appended, "reconciled");
                     Ok(())
@@ -221,20 +207,50 @@ impl<C: Sync> SettlementStore<'_, C> {
         }
     }
 
-    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::settlement::rules::settled_revision, stale_turns::evidence::rules::unconfirmed_turn, worktrees::rules::cas_matched_one. | stale_turns::settlement::rules::source_is_unsettled
+    // formal: core — Refuse at the first changed turn, command, parent, control, Agent, checkpoint, log, budget or receipt and preserve the transaction order. | MongoDB driver and counts, BSON codecs, Layer 2 aggregate equality, exact-Stop and budget validation callbacks | A missing or changed record produces Conflict. Original decoder and writer errors still pass through their original boundary. Also decided by stale_turns::settlement::rules::turn_end_position, stale_turns::rules::history_settles, stale_turns::settlement::rules::source_is_unsettled, stale_turns::settlement::rules::settled_revision, stale_turns::evidence::rules::unconfirmed_turn. | stale_turns::settlement::rules::apply_stale_turn
     async fn apply(
         &self,
         proof: &StaleTurnSettlement,
         scope: &mut TransactionScope<'_>,
-        budget: &mut ProofBudget,
+        reading: &TurnReading,
     ) -> Result<(), TransactionLogError> {
+        // A refusal aborts before the next database effect.
+        macro_rules! next {
+            ($step:expr => $advance:ident) => {
+                let SettlementAction::$advance = next!($step) else {
+                    unreachable!("the rule returned an action for another step")
+                };
+            };
+            ($step:expr) => {
+                match apply_stale_turn($step) {
+                    SettlementAction::Conflict => return Err(CONFLICT),
+                    action => action,
+                }
+            };
+        }
+
         let parent = proof.parent();
         let agent = &proof.snapshot().agent;
         let command = proof.command();
         let id = &command.receipt.envelope.command_id;
-        let row = read_scoped(scope, self.agent_commands, id.as_str(), budget)
-            .await?
-            .ok_or(CONFLICT)?;
+        let SettlementAction::LocateTerminal(turn) =
+            next!(SettlementStep::ActiveTurn(agent.conversation.active_turn))
+        else {
+            unreachable!("the settlement rule accepted an active turn")
+        };
+        let event = terminal_event_for_turn(proof, turn);
+        next!(SettlementStep::Terminal(event.is_some()) => ReadHistory);
+        let event = event.expect("the settlement rule found a terminal event");
+        let head = agent.conversation.last_seq;
+        let ended = TurnKey {
+            agent: agent.id.as_str(),
+            command: id.as_str(),
+            turn,
+        };
+        next!(SettlementStep::History(reading.settles(ended, head)) => ReadSource);
+        let row = read_scoped(scope, self.agent_commands, id.as_str()).await?;
+        next!(SettlementStep::SourceRow(row.is_some()) => DecodeSource);
+        let row = row.expect("the settlement rule selected a source row");
         let stored = records::read(&row).map_err(|_| CONFLICT)?;
         let source = SourceCommand {
             command: Compared {
@@ -245,17 +261,18 @@ impl<C: Sync> SettlementStore<'_, C> {
             has_receipt: row.contains_key(RECEIPT),
             is_sealed: row.contains_key("channel_history_seal"),
         };
-        if !source_is_unsettled(source) {
-            return Err(CONFLICT);
-        }
-        let row = read_scoped(scope, self.sandboxes, parent.id.as_str(), budget)
-            .await?
-            .ok_or(CONFLICT)?;
-        if (self.readers.sandbox)(&row)? != *parent {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::SourceUnsettled(source_is_unsettled(source)) => ReadParent);
+        let row = read_scoped(scope, self.sandboxes, parent.id.as_str()).await?;
+        next!(SettlementStep::ParentRow(row.is_some()) => DecodeParent);
+        let row = row.expect("the settlement rule selected a parent row");
+        next!(SettlementStep::ParentMatches(
+            !((self.readers.sandbox)(&row)? != *parent)
+        ) => FenceParent);
         // This transaction writes all three rows shared with targeted control
         // admission: the Agent, the Sandbox and the original response command.
+        // The reading of the log is from before it. A new log row changes the
+        // Agent, and the erasure of an account waits for a retired Sandbox, so
+        // the comparison of both whole rows keeps that reading current.
         let locked = scope
             .update_one(
                 self.sandboxes,
@@ -264,16 +281,18 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if !cas_matched_one(locked.matched_count) {
-            return Err(CONFLICT);
-        }
-        if let Some(stop) = proof.interrupt() {
-            let row = read_scoped(scope, self.agent_commands, stop.as_str(), budget)
-                .await?
-                .ok_or(CONFLICT)?;
-            if !(self.readers.requested_stop)(&row, agent, command, stop) {
-                return Err(CONFLICT);
-            }
+        next!(SettlementStep::ParentFence(locked.matched_count) => CheckStop);
+        let interrupt = proof.interrupt();
+        if let SettlementAction::ReadStop =
+            next!(SettlementStep::StopRequested(interrupt.is_some()))
+        {
+            let stop = interrupt.expect("the settlement rule selected a Stop");
+            let row = read_scoped(scope, self.agent_commands, stop.as_str()).await?;
+            next!(SettlementStep::StopRow(row.is_some()) => CheckStopIdentity);
+            let row = row.expect("the settlement rule selected a Stop row");
+            next!(SettlementStep::StopMatches((self.readers.requested_stop)(
+                &row, agent, command, stop
+            )) => ReadControls);
         }
         let active = agent.conversation.active_turn;
         let unconfirmed = unconfirmed_turn(true, proof.never_received(), active);
@@ -285,62 +304,40 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if pending.is_some() {
-            return Err(CONFLICT);
-        }
-        let row = read_scoped(scope, self.agents, agent.id.as_str(), budget)
-            .await?
-            .ok_or(CONFLICT)?;
+        next!(SettlementStep::PendingControls(pending.is_some()) => ReadAgent);
+        let row = read_scoped(scope, self.agents, agent.id.as_str()).await?;
+        next!(SettlementStep::AgentRow(row.is_some()) => DecodeAgent);
+        let row = row.expect("the settlement rule selected an Agent row");
         let actual_agent = (self.readers.agent)(&row)?;
         let checkpoint = conversation_checkpoint_storage::read(&row)?;
-        if actual_agent != *agent || checkpoint.as_ref() != proof.snapshot().checkpoint.as_ref() {
-            return Err(CONFLICT);
-        }
-        let ordinary = read_format(&row)?.is_none();
-        let segment_bytes = if ordinary {
-            0
-        } else {
-            budget
-                .with_writer((self.writer.segment_bytes)(
-                    self.writer.store,
-                    scope,
-                    &agent.id,
-                    &row,
-                    budget.remaining(),
-                ))
-                .await?
-        };
-        if segment_bytes > 0 {
-            budget.charge(segment_bytes).map_err(proof_read_error)?;
-        }
-        if ordinary {
-            // Charge the exact key used by the ordinary integrity reader.
-            let tail = scope
-                .find_projected(
-                    self.agent_log,
-                    doc! {"_id": log_id(&agent.id, agent.conversation.last_seq)},
-                    doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
-                )
-                .await
-                .map_err(TransactionLogError::Driver)?
-                .ok_or(CONFLICT)?;
-            budget.charge_row(&tail).map_err(proof_read_error)?;
-        }
-        let (turn, event) = terminal_event(proof)?;
-        self.require_no_approvals(proof, turn, scope, budget)
-            .await?;
+        next!(SettlementStep::AgentMatches(!(actual_agent != *agent)) => CheckCheckpoint);
+        next!(SettlementStep::CheckpointMatches(
+            !(checkpoint.as_ref() != proof.snapshot().checkpoint.as_ref())
+        ) => ReadLastLog);
+        let last = log_id(&agent.id, head);
+        let last = scope
+            .find_projected(self.agent_log, doc! {"_id": last}, doc! {"_id": 1})
+            .await
+            .map_err(TransactionLogError::Driver)?;
+        next!(SettlementStep::LastLogRow(last.is_some()) => ReadBudget);
         let key = (self.reservations.turn_key)(agent, turn);
-        let reservation = read_scoped(scope, self.model_budget, &key, budget).await?;
-        if let Some(row) = &reservation {
+        let reservation = read_scoped(scope, self.model_budget, &key).await?;
+        if let SettlementAction::ValidateOriginalBudget =
+            next!(SettlementStep::OriginalBudget(reservation.is_some()))
+        {
             // A pending budget stop already has its own failure disposition.
+            let row = reservation
+                .as_ref()
+                .expect("the settlement rule selected the original budget row");
             (self.reservations.validate)(row, agent, turn, false)?;
         }
-        let published = (self.writer.publish)(self.writer.store, scope, proof);
-        Box::pin(budget.with_writer(published)).await?;
-        let budget_key = if reservation.is_some() {
-            let row = read_scoped(scope, self.model_budget, &key, budget)
-                .await?
-                .ok_or(CONFLICT)?;
+        (self.writer.publish)(self.writer.store, scope, proof).await?;
+        let budget_key = if let SettlementAction::ReadSettledBudget =
+            next!(SettlementStep::Published(reservation.is_some()))
+        {
+            let row = read_scoped(scope, self.model_budget, &key).await?;
+            next!(SettlementStep::SettledBudgetRow(row.is_some()) => ValidateSettledBudget);
+            let row = row.expect("the settlement rule selected the settled budget row");
             (self.reservations.validate)(&row, agent, turn, true)?;
             Some(key)
         } else {
@@ -358,8 +355,11 @@ impl<C: Sync> SettlementStore<'_, C> {
         // Ledger transitions $set their own fields and preserve this sidecar.
         // The same transaction settles the targeted cancellation and advances
         // its original response exactly once before attaching this receipt.
-        let revision =
-            settled_revision(command.revision, proof.interrupt().is_some()).ok_or(CONFLICT)?;
+        let SettlementAction::WriteReceipt(revision) = next!(SettlementStep::ReceiptRevision(
+            settled_revision(command.revision, proof.interrupt().is_some())
+        )) else {
+            unreachable!("the settlement rule accepted a receipt revision")
+        };
         let updated = scope
             .update_one(
                 self.agent_commands,
@@ -368,63 +368,7 @@ impl<C: Sync> SettlementStore<'_, C> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if !cas_matched_one(updated.matched_count) {
-            return Err(CONFLICT);
-        }
-        Ok(())
-    }
-
-    // formal: core — Read the whole open turn and refuse a gap, an end or an open approval. | MongoDB transaction and BSON rows | The budget charges every row before it is read. Also decided by stale_turns::settlement::rules::turn_length, stale_turns::settlement::rules::approval_step. | stale_turns::settlement::rules::every_approval_is_answered
-    async fn require_no_approvals(
-        &self,
-        proof: &StaleTurnSettlement,
-        turn: u64,
-        scope: &mut TransactionScope<'_>,
-        budget: &mut ProofBudget,
-    ) -> Result<(), TransactionLogError> {
-        let agent = &proof.snapshot().agent;
-        let head = agent.conversation.last_seq;
-        let length = turn_length(turn, head, MAX_TURN_ROWS).ok_or(CONFLICT)?;
-        let history = scope
-            .find_projected_page(
-                self.agent_log,
-                doc! {
-                    "agent_id": agent.id.as_str(),
-                    "seq": {
-                        "$gte": signed(turn, "stale-turn start").map_err(|_| CONFLICT)?,
-                        "$lte": signed(head, "stale-turn head").map_err(|_| CONFLICT)?,
-                    },
-                },
-                doc! {"seq": 1},
-                length as u32,
-                Some(progress::projection()),
-            )
-            .await
-            .map_err(TransactionLogError::Driver)?;
-        if history.len() != length as usize {
-            return Err(CONFLICT);
-        }
-        let mut approvals = Vec::new();
-        for (offset, row) in history.iter().enumerate() {
-            budget.charge_row(row).map_err(proof_read_error)?;
-            let kind = row.get_str("kind").map_err(|_| CONFLICT)?;
-            if positive(row, "seq") != Some(turn + offset as u64) {
-                return Err(CONFLICT);
-            }
-            match approval_step(kind, offset) {
-                step @ (ApprovalStep::Open | ApprovalStep::Close) => {
-                    approvals.push(ApprovalEvent {
-                        step,
-                        approval: row.get_str("approval").map_err(|_| CONFLICT)?,
-                    })
-                }
-                ApprovalStep::Keep => {}
-                ApprovalStep::Refuse => return Err(CONFLICT),
-            }
-        }
-        if !every_approval_is_answered(&approvals) {
-            return Err(CONFLICT);
-        }
+        next!(SettlementStep::ReceiptWrite(updated.matched_count) => Complete);
         Ok(())
     }
 
@@ -435,7 +379,6 @@ impl<C: Sync> SettlementStore<'_, C> {
         &self,
         proof: &StaleTurnSettlement,
         at: Option<Timestamp>,
-        budget: &mut ProofBudget,
     ) -> Result<bool, SandboxStoreError> {
         let (turn, event) = terminal_event(proof).map_err(store_error)?;
         let agent = &proof.snapshot().agent;
@@ -450,15 +393,11 @@ impl<C: Sync> SettlementStore<'_, C> {
         let row = self
             .agent_commands
             .find_one(doc! {"_id": id.as_str()})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
+            .projection(doc! {"_id": 0, RECEIPT: 1})
             .read_concern(ReadConcern::snapshot())
             .max_time(READ_DEADLINE)
             .session(&mut session)
             .await
-            .map_err(unavailable)?;
-        let row = row
-            .map(|row| budget.take_row(row))
-            .transpose()
             .map_err(unavailable)?;
         let Some(value) = row.and_then(|row| row.get(RECEIPT).cloned()) else {
             return Ok(false);
@@ -477,15 +416,10 @@ impl<C: Sync> SettlementStore<'_, C> {
         let stored = self
             .agent_log
             .find_one(doc! {"_id": log_id(&agent.id, event.seq)})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
             .read_concern(ReadConcern::snapshot())
             .max_time(READ_DEADLINE)
             .session(&mut session)
             .await
-            .map_err(unavailable)?;
-        let stored = stored
-            .map(|row| budget.take_row(row))
-            .transpose()
             .map_err(unavailable)?;
         let entry = stored.as_ref().map(read_entry).transpose()?;
         let confirmed = match &entry {
@@ -512,15 +446,10 @@ impl<C: Sync> SettlementStore<'_, C> {
         let reservation = self
             .model_budget
             .find_one(doc! {"_id": &key})
-            .projection(budget.projection(MAX_DOCUMENT_BYTES))
             .read_concern(ReadConcern::snapshot())
             .max_time(READ_DEADLINE)
             .session(&mut session)
             .await
-            .map_err(unavailable)?;
-        let reservation = reservation
-            .map(|row| budget.take_row(row))
-            .transpose()
             .map_err(unavailable)?;
         match budget_evidence(receipt.budget_key, reservation) {
             BudgetEvidence::Check(row) => {
@@ -575,28 +504,16 @@ pub fn command_receipt_filter(id: &str, revision: u64) -> Result<Document, Trans
     Ok(settlement_filter(&command_receipt_terms(), id, revision))
 }
 
-// formal: no decision — Read one row under the remaining proof budget.
+// formal: no decision — Read one whole row in this transaction.
 async fn read_scoped(
     scope: &mut TransactionScope<'_>,
     collection: &Collection<Document>,
     id: &str,
-    budget: &mut ProofBudget,
 ) -> Result<Option<Document>, TransactionLogError> {
     scope
-        .find_projected(
-            collection,
-            doc! {"_id": id},
-            budget.projection(MAX_DOCUMENT_BYTES),
-        )
+        .find_one(collection, doc! {"_id": id})
         .await
-        .map_err(TransactionLogError::Driver)?
-        .map(|row| budget.take_row(row).map_err(proof_read_error))
-        .transpose()
-}
-
-// formal: no decision — Report a failed budgeted read as unavailable.
-fn proof_read_error(error: ScanError) -> TransactionLogError {
-    TransactionLogError::Domain(unavailable(error))
+        .map_err(TransactionLogError::Driver)
 }
 
 // formal: core — Find the event of the proof that ends its turn. | Domain event | The shared translation of the log codec names each event with its turn, and the rule gives the place of the first match. | stale_turns::settlement::rules::turn_end_position
@@ -609,32 +526,30 @@ fn terminal_event(
         .conversation
         .active_turn
         .ok_or(CONFLICT)?;
+    terminal_event_for_turn(proof, turn)
+        .map(|event| (turn, event))
+        .ok_or(CONFLICT)
+}
+
+// formal: core — Select the proof event that ended this exact turn. | Layer 2 AgentLogKind and slice access | Translate each event with the shared log codec, then carry the original row at the proved position. | stale_turns::settlement::rules::turn_end_position
+fn terminal_event_for_turn(proof: &StaleTurnSettlement, turn: u64) -> Option<&AgentLogEntry> {
     let appended = &proof.checkpoint().outcome.appended;
     let events: Vec<_> = appended
         .iter()
         .map(|event| log_event(&event.kind))
         .collect();
-    turn_end_position(&events, turn, proof.interrupt().is_some())
-        .and_then(|at| appended.get(at))
-        .map(|event| (turn, event))
-        .ok_or(CONFLICT)
-}
-
-// formal: no decision — Answer a failure for which the read budget is no reason.
-fn store_error(error: TransactionLogError) -> SandboxStoreError {
-    failed(error, None)
+    turn_end_position(&events, turn, proof.interrupt().is_some()).and_then(|at| appended.get(at))
 }
 
 // formal: core — Keep a refusal, and report a driver error as a conflict or as unavailable. | MongoDB driver error | The Kit reads the label of the driver error. | stale_turns::settlement::rules::apply_answer
-fn failed(error: TransactionLogError, remaining: Option<i64>) -> SandboxStoreError {
+fn store_error(error: TransactionLogError) -> SandboxStoreError {
     let failure = match &error {
         TransactionLogError::Domain(_) => ApplyFailure::Refused,
         TransactionLogError::Driver(error) => ApplyFailure::Driver {
             transient: is_transient(error),
         },
     };
-    match (apply_answer(failure, remaining), error) {
-        (ApplyAnswer::SpentBudget, _) => unavailable(ScanError::ProofBudget),
+    match (apply_answer(failure), error) {
         (ApplyAnswer::Conflict, _) => SandboxStoreError::Conflict,
         (_, TransactionLogError::Domain(error)) => error,
         (_, TransactionLogError::Driver(error)) => unavailable(error),

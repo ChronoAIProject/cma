@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -446,4 +446,4 @@
+     pub open spec fn cleanup_log_presence(logs: Seq<CleanupLog>, out: (bool, bool)) -> bool {
+-        &&& out.0 == (exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is TurnStarted)
+-        &&& out.1 == (exists |i: int| 0 <= i < logs.len() && #[trigger] logs[i] is OwnerMessage)
++        &&& out.0 == (exists |i: int| 0 <= i < logs.len() && i + 1 == logs.len() && #[trigger] logs[i] is TurnStarted)
++        &&& out.1 == (exists |i: int| 0 <= i < logs.len() && i + 1 == logs.len() && #[trigger] logs[i] is OwnerMessage)
+     }

@@ -386,6 +386,16 @@ impl SandboxWorker {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
         {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => {
+                super::removed_agent_stops::stop_removed_agents(
+                    store,
+                    self.dependencies.adapter.as_ref(),
+                    self.lifecycle_renewal.get().map(std::sync::Arc::as_ref),
+                    ctx,
+                    runtime,
+                    &dispatch,
+                    &batch,
+                )
+                .await?;
                 let dispatched = self
                     .send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
                     .await?;

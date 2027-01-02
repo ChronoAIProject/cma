@@ -1031,6 +1031,7 @@ items = [
     "budget::values::policy_values_valid",
     "budget::values::quote_request",
     "budget::values::select_owner_budget",
+    "budget::values::select_owner_budget_from_list",
     "budget::values::validate_request_model_policy",
     "rules",
     "rules::ActivityQueryIndex",

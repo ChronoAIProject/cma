@@ -1,0 +1,7 @@
+--- a/src/sandbox/retained_operation_recovery_spec.rs
++++ b/src/sandbox/retained_operation_recovery_spec.rs
+@@ -24,3 +24,3 @@
+     &&& (matches!(result, RecoveryAction::ReplayContext | RecoveryAction::ConfirmContext) == (blocked && context && !changed))
+-    &&& (blocked && context && !changed ==> matches!(result, RecoveryAction::ConfirmContext) == receipt)
++    &&& (blocked && context && !changed && !receipt ==> matches!(result, RecoveryAction::ReplayContext))
+     &&& (matches!(result, RecoveryAction::RetireContext) == (blocked && context && changed))

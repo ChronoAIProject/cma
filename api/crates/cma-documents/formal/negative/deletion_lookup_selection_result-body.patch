@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -364,3 +364,3 @@
+     pub fn selector(&self) -> DocumentCas<'a> {
+-        self.0
++        DocumentCas { expected_revision: 0, ..self.0 }
+     }

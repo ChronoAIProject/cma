@@ -1,4 +1,8 @@
 --- a/src/retained_exclusions_spec.rs
 +++ b/src/retained_exclusions_spec.rs
-@@ -14,1 +13,0 @@
--    &&& exclusion_bytes(rows[0]) == b".codex/tmp/arg0"@
+@@ -22,1 +22,4 @@
+-    &&& result matches Some(rows) ==> retained_slot_rows(slots@, slots@.len() as int, rows@)
++    &&& result matches Some(rows) ==> {
++        &&& rows@.len() == slots@.len() + 1
++        &&& retained_slot_rows(slots@, slots@.len() as int, rows@.update(0, (b".codex/tmp/arg0", b"", b"")))
++    }

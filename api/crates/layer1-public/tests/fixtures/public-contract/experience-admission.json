@@ -239,12 +239,12 @@
         "bodyKind": "sse"
       },
       "captures": {
-        "event_time_0": "/0/data/timestamp",
-        "event_time_1": "/1/data/timestamp",
-        "event_time_2": "/2/data/timestamp",
-        "event_time_3": "/3/data/timestamp",
-        "event_time_4": "/4/data/timestamp",
-        "event_time_5": "/5/data/timestamp"
+        "followup_event_time_0": "/0/data/timestamp",
+        "followup_event_time_1": "/1/data/timestamp",
+        "followup_event_time_2": "/2/data/timestamp",
+        "followup_event_time_3": "/3/data/timestamp",
+        "followup_event_time_4": "/4/data/timestamp",
+        "followup_event_time_5": "/5/data/timestamp"
       },
       "headerCaptures": {
         "agui_followup_run_completes_command": "x-cma-command-id",

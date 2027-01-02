@@ -180,4 +180,32 @@ pub open spec fn renewal_revocation_debt_result(
     })
 }
 
+
+pub open spec fn retained_approval_positions_prefix(
+    approval_ids: Seq<&str>, current: Option<&str>, pending: Seq<String>,
+    end: nat,
+) -> Seq<usize>
+    recommends end <= approval_ids.len(),
+    decreases end,
+{
+    if end == 0 {
+        seq![]
+    } else {
+        let index = (end - 1) as int;
+        let retained = retained_approval_positions_prefix(approval_ids, current, pending, index as nat);
+        if renewal_evidence_retention(approval_ids[index], current, pending, true) {
+            retained.push(index as usize)
+        } else {
+            retained
+        }
+    }
+}
+
+
+pub open spec fn retained_approval_positions_rule(
+    approval_ids: Seq<&str>, current: Option<&str>, pending: Seq<String>, positions: Seq<usize>,
+) -> bool {
+    positions == retained_approval_positions_prefix(approval_ids, current, pending, approval_ids.len())
+}
+
 }

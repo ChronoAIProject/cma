@@ -111,6 +111,53 @@ pub open spec fn publish_open_rule(
     )
 }
 
+pub open spec fn finish_open_prefix(
+    order: Seq<&str>,
+    session: &str,
+    evict_front: bool,
+    end: nat,
+) -> Seq<usize>
+    recommends end <= order.len(),
+    decreases end,
+{
+    if end == 0 {
+        seq![]
+    } else {
+        let index = (end - 1) as usize;
+        let prior = finish_open_prefix(order, session, evict_front, (end - 1) as nat);
+        if (index == 0 && evict_front) || order[index as int]@ == session@ {
+            prior
+        } else {
+            prior.push(index)
+        }
+    }
+}
+
+pub open spec fn finish_open_rule(
+    evidence: &OpenFinishEvidence<'_, '_>,
+    process_alive: bool,
+    dead: bool,
+    records: usize,
+    capacity: usize,
+    order: Seq<&str>,
+    result: &OpenFinish<'_>,
+) -> bool {
+    match evidence {
+        OpenFinishEvidence::Absent => result is Skip,
+        OpenFinishEvidence::Unprobed => result is Probe,
+        OpenFinishEvidence::Probed { opening: None, .. } => result is Skip,
+        OpenFinishEvidence::Probed { opening: Some(opening), session } => {
+            &&& !(result is Probe)
+            &&& (result is Skip ==> publish_open_rule(opening, session, process_alive, dead, None))
+            &&& (result matches OpenFinish::Publish { workspace, evict_front, retain } ==> {
+                &&& publish_open_rule(opening, session, process_alive, dead, Some(*workspace))
+                &&& *evict_front == (if records >= capacity && order.len() != 0 { Some(0usize) } else { None })
+                &&& retain@ == finish_open_prefix(order, session.id, *evict_front is Some, order.len())
+            })
+        },
+    }
+}
+
 pub open spec fn evict_open_rule(records: usize, capacity: usize, result: bool) -> bool {
     !result <==> records < capacity
 }

@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -559,1 +559,1 @@
+-    while index < roots.len() {
++    while index < roots.len() && index == 0 {

@@ -178,14 +178,8 @@ async fn repeated_minimal_agent_creation_has_distinct_sandboxes_and_replays_afte
     );
     let (first, second) = (first.unwrap(), second.unwrap());
     assert_ne!(first.id, second.id);
-    assert_eq!(
-        first.name,
-        "New agent sandbox 00000000000040008000000000000001"
-    );
-    assert_eq!(
-        second.name,
-        "New agent sandbox 00000100000040008000000000000002"
-    );
+    assert_eq!(first.name, "New agent sandbox 000000");
+    assert_eq!(second.name, "New agent sandbox 000001");
     assert_eq!(first, duplicate.unwrap());
 
     // No available quota or credentials are required to recover a committed
@@ -247,22 +241,22 @@ async fn lifecycle_sandbox_names_preserve_full_operation_identity_with_maximum_u
     for (title, prefix, operation_id) in [
         (
             "a".repeat(64),
-            "a".repeat(23),
+            "a".repeat(49),
             "00000000000040008000000000000011",
         ),
         (
             "测".repeat(64),
-            "测".repeat(7),
+            "测".repeat(16),
             "00000000000040008000000000000012",
         ),
         (
             "🦀".repeat(64),
-            "🦀".repeat(5),
+            "🦀".repeat(12),
             "00000000000040008000000000000013",
         ),
         (
             format!("a{}", "🦀".repeat(63)),
-            format!("a{}", "🦀".repeat(5)),
+            format!("a{}", "🦀".repeat(12)),
             "00000000000040008000000000000014",
         ),
     ] {
@@ -280,7 +274,7 @@ async fn lifecycle_sandbox_names_preserve_full_operation_identity_with_maximum_u
         .await
         .unwrap();
         assert!(sandbox.name.len() <= 64);
-        assert_eq!(sandbox.name, format!("{prefix} sandbox {operation_id}"));
+        assert_eq!(sandbox.name, format!("{prefix} sandbox 000000"));
         assert_eq!(sandbox.origin, request.origin);
     }
 }
@@ -406,15 +400,21 @@ async fn lifecycle_name_rollout_preserves_name_conflict_from_another_operation()
     );
     let caller = owner();
     let operation_id = "00000000000040008000000000000031";
-    let mut conflicting = admission(&profiles, &caller, "New agent", operation_id).await;
-    let profile = conflicting.profile.clone();
-    conflicting.origin = SandboxOrigin::Lifecycle {
-        operation_id: "another-operation".into(),
-    };
-    let original = service
-        .create_for_lifecycle(&caller, conflicting)
+    let other_id = "00000000000040008000000000000032";
+    let first = admission(&profiles, &caller, "New agent", other_id).await;
+    let original = create_sandbox(
+        &service,
+        &caller,
+        first.profile,
+        "New agent",
+        &lease(other_id),
+    )
+    .await
+    .unwrap();
+    assert_eq!(original.name, "New agent sandbox 000000");
+    let profile = admission(&profiles, &caller, "New agent", operation_id)
         .await
-        .unwrap();
+        .profile;
     assert!(matches!(
         create_sandbox(
             &service,

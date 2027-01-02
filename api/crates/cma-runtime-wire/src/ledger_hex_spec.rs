@@ -8,6 +8,18 @@ pub open spec fn ledger_hex_sha256_rule(bytes: Seq<u8>) -> bool {
     ledger_hex_rule(bytes, 64)
 }
 
+pub open spec fn ledger_receipt_digest_valid(value: Option<&str>) -> bool {
+    match value {
+        Some(text) => ledger_hex_sha256_rule(text.spec_bytes()),
+        None => true,
+    }
+}
+
+pub open spec fn ledger_receipt_digests_rule(values: Seq<Option<&str>>, accepted: bool) -> bool {
+    accepted == (forall |i: int| 0 <= i < values.len()
+        ==> ledger_receipt_digest_valid(#[trigger] values[i]))
+}
+
 }
 
 verus! {

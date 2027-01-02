@@ -1,0 +1,7 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -73,3 +73,3 @@
+         && saved.boot == attached.boot
+-        && saved.operation == attached.operation
++        && saved.operation != attached.operation
+         && saved.fence == attached.fence

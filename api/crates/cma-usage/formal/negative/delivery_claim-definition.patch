@@ -1,0 +1,5 @@
+--- a/src/opening_delivery_spec.rs
++++ b/src/opening_delivery_spec.rs
+@@ -39,1 +39,1 @@
+-            DeliveryClaim::Skip => !matching_delivery(previous, destination, audit),
++            DeliveryClaim::Skip => !matching_delivery(previous, destination, audit) || previous.status is Held,

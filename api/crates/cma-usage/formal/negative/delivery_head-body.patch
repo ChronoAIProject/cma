@@ -1,0 +1,5 @@
+--- a/src/delivery_sweep.rs
++++ b/src/delivery_sweep.rs
+@@ -114,1 +114,1 @@
+-        None if matches!(page, DeliveryPage::Inventory) && visited == 0 => DeliveryRead::Audit,
++        None if matches!(page, DeliveryPage::Inventory) => DeliveryRead::Audit,

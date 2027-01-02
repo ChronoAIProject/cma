@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -184,3 +184,3 @@
+ pub open spec fn index_projection_result(fields: Seq<(&str, bool)>, out: bool) -> bool {
+-    out <==> forall |index: int| 0 <= index < fields.len()
++    out <==> forall |index: int| 0 <= index < fields.len() && index + 1 == fields.len()
+         ==> (#[trigger] fields[index]).0@ == "record"@ || fields[index].1
