@@ -303,3 +303,6 @@ mod start_agent_rules;
 mod remove_workspace_boundary;
 
 mod startup_rollback_rules;
+
+#[path = "boundary/agent_cleanup_retry.rs"]
+mod agent_cleanup_retry;

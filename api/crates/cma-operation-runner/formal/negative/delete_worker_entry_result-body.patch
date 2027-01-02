@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules/entry.rs
++++ b/src/fenced_timeout/delete_agent_rules/entry.rs
+@@ -59,3 +59,3 @@
+     let Some(observed) = observed else {
+-        return DeleteWorkerEntry::Superseded;
++        return DeleteWorkerEntry::MismatchedProof;
+     };

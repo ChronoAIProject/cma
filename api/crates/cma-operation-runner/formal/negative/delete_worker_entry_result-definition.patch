@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules/entry_spec.rs
++++ b/src/fenced_timeout/delete_agent_rules/entry_spec.rs
+@@ -24,3 +24,3 @@
+     &&& (result matches DeleteWorkerEntry::Inspect { agent, slot: target } ==>
+-        (observed matches Some(row) && row.agent == agent) && slot == Some(target))
++        (observed matches Some(row) && row.agent == agent) && slot == slot)
+ }
