@@ -8276,3 +8276,11 @@ items = [
     "delete_publication::receipt_route::DeleteReceiptSubject::status",
     "delete_publication::receipt_route::check_claimed_delete_receipt",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the exact stored dispatch and publication receipt digests before replaying Active publication."
+items = [
+    "retained_provider_readback::revive_forward_replay::revive_forward_replay_matches",
+    "retained_provider_readback::revive_forward_replay::revive_forward_replay_row_matches",
+]
