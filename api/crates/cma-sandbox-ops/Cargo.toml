@@ -41,6 +41,30 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Classify the retained credential custody error for issuance and Image reopen."
+items = [
+    "credential_custody_error",
+    "credential_custody_error::CredentialCustodyError",
+    "credential_custody_error::CredentialCustodyError::Duplicate",
+    "credential_custody_error::CredentialCustodyError::Unavailable",
+    "credential_custody_error::CredentialCustodyError::Unavailable::0",
+    "credential_custody_error::CredentialCustodyError::Corrupt",
+    "credential_custody_error::CredentialCustodyError::Corrupt::0",
+    "credential_custody_error::CustodyRefusal",
+    "credential_custody_error::CustodyRefusal::Unavailable",
+    "credential_custody_error::CustodyRefusal::Unavailable::0",
+    "credential_custody_error::CustodyRefusal::Security",
+    "credential_custody_error::CustodyRefusal::Security::0",
+    "credential_custody_error::ImageCustodyRefusal",
+    "credential_custody_error::ImageCustodyRefusal::RetryAfterSeconds",
+    "credential_custody_error::ImageCustodyRefusal::RetryAfterSeconds::0",
+    "credential_custody_error::ImageCustodyRefusal::Fatal",
+    "credential_custody_error::credential_custody_error",
+    "credential_custody_error::image_credential_custody_error",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify the retained key source and its exact selected connection and repository."
 items = [
     "credential_checks",

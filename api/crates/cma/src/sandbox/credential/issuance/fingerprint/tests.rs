@@ -354,3 +354,21 @@ fn connection_qualification_uses_the_exact_retained_route() {
     });
     assert!(material.matches_connection(&sandbox));
 }
+
+#[test]
+fn issuance_custody_error_keeps_the_exact_class_and_detail() {
+    assert_eq!(
+        custody_error(CredentialCustodyError::Unavailable(
+            "retry the visible detail".into()
+        )),
+        CredentialError::Unavailable("retry the visible detail".into()),
+    );
+    assert_eq!(
+        custody_error(CredentialCustodyError::Duplicate),
+        CredentialError::Unavailable("credential generation conflict".into()),
+    );
+    assert_eq!(
+        custody_error(CredentialCustodyError::Corrupt("invalid stored row".into())),
+        CredentialError::Security("invalid stored row".into()),
+    );
+}
