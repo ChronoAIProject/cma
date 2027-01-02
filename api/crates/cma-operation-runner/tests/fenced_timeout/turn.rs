@@ -2192,3 +2192,37 @@ fn completed_entry_requires_the_actual_completion_variant() {
     assert_eq!(observe(LogKind::Usage(Some(7))), None);
     assert_eq!(observe(LogKind::Usage(None)), None);
 }
+
+#[test]
+fn continuation_requires_exact_parent_fields_and_bounded_proof() {
+    let fingerprint = [b'a'; 64];
+    let header = |parent, response, digest, binding, source, expiry, artifact, object| {
+        turn_continuation_validation(ContinuationValidation::Header {
+            parent,
+            response,
+            fingerprint: digest,
+            binding_generation: binding,
+            source_generation: source,
+            source_expiry: expiry,
+            artifact,
+            proof_object: object,
+        })
+    };
+    assert!(header("parent", "response", &fingerprint, 1, None, 1, b" ", true));
+    assert!(header("parent", "response", &fingerprint, 1, Some(1), 1, "ƅ".as_bytes(), true));
+    assert!(!header("", "response", &fingerprint, 1, None, 1, b"x", true));
+    assert!(!header("parent", "", &fingerprint, 1, None, 1, b"x", true));
+    assert!(!header("parent", "response", &[b'A'; 64], 1, None, 1, b"x", true));
+    assert!(!header("parent", "response", &fingerprint, 0, None, 1, b"x", true));
+    assert!(!header("parent", "response", &fingerprint, 1, Some(0), 1, b"x", true));
+    assert!(!header("parent", "response", &fingerprint, 1, None, 0, b"x", true));
+    assert!(!header("parent", "response", &fingerprint, 1, None, 1, b"", true));
+    assert!(!header("parent", "response", &fingerprint, 1, None, 1, &[b'x'; 129], true));
+    for artifact in ["\0", "\u{7f}", "\u{85}", "\u{9f}"] {
+        assert!(!header("parent", "response", &fingerprint, 1, None, 1, artifact.as_bytes(), true));
+    }
+    assert!(!header("parent", "response", &fingerprint, 1, None, 1, b"x", false));
+    for (encoded, expected) in [(None, false), (Some(16_384), true), (Some(16_385), false)] {
+        assert_eq!(turn_continuation_validation(ContinuationValidation::Encoded(encoded)), expected);
+    }
+}

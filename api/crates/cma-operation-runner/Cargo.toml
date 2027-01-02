@@ -5131,3 +5131,14 @@ text = "Use the actual completion event and original Turn coordinates."
 items = [
     "fenced_timeout::turn_rules::turn_completed_entry",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the original Turn continuation provenance and encoding bound."
+items = [
+    "fenced_timeout::turn_rules::ContinuationValidation",
+    "fenced_timeout::turn_rules::ContinuationValidation::Encoded",
+    "fenced_timeout::turn_rules::ContinuationValidation::Encoded::0",
+    "fenced_timeout::turn_rules::ContinuationValidation::Header",
+    "fenced_timeout::turn_rules::turn_continuation_validation",
+]

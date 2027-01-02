@@ -1211,8 +1211,7 @@ pub open spec fn turn_retained_record_result(record: RetainedRecord<'_>, valid: 
             valid <==> order > 0 && admission is Some && (response is None && !message
                 || (response matches Some(id) && id@.len() > 0)),
         RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry } =>
-            valid <==> key@.len() == 64 && revision > 0
-                && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i]))
+            valid <==> retained_key_shape(key) && revision > 0
                 && (admission matches Some(start) && deadline matches Some(end) && start < end
                     && (source_expiry is None || (source_expiry matches Some(source)
                         && end <= source && end as int - start as int <= 86_400))),
@@ -1310,6 +1309,36 @@ pub open spec fn turn_completed_entry_result<'entry, 'tag, T, F: Fn(&'tag T, &'t
         Some(sequence) => (completion && result == Some((agent, sequence)))
             || (!completion && result is None),
         None => result is None,
+    }
+}
+
+pub open spec fn retained_key_shape(key: &[u8]) -> bool {
+    key@.len() == 64 && (forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i]))
+}
+
+pub open spec fn artifact_control_at(artifact: &[u8], i: int) -> bool {
+    let byte = artifact@[i];
+    byte < 32 || byte == 127 || (byte == 0xc2 && i + 1 < artifact@.len()
+        && 0x80 <= artifact@[i + 1] <= 0x9f)
+}
+
+pub open spec fn continuation_fields(parent: &str, response: &str, fingerprint: &[u8],
+    binding_generation: u64, source_generation: Option<u64>, source_expiry: i64, artifact: &[u8],
+) -> bool {
+    parent@.len() > 0 && response@.len() > 0 && retained_key_shape(fingerprint)
+        && binding_generation > 0 && source_generation != Some(0) && source_expiry > 0
+        && 0 < artifact@.len() <= 128
+}
+
+pub open spec fn turn_continuation_validation_result(input: ContinuationValidation<'_>, valid: bool) -> bool {
+    match input {
+        ContinuationValidation::Header {
+            parent, response, fingerprint, binding_generation, source_generation,
+            source_expiry, artifact, proof_object,
+        } => valid <==> continuation_fields(parent, response, fingerprint, binding_generation,
+            source_generation, source_expiry, artifact) && proof_object
+            && (forall |i: int| 0 <= i < artifact@.len() ==> !#[trigger] artifact_control_at(artifact, i)),
+        ContinuationValidation::Encoded(bytes) => valid <==> bytes is Some && bytes.unwrap() <= 16_384,
     }
 }
 }

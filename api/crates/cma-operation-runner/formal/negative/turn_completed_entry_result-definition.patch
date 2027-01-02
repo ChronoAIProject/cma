@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout/turn_rules_spec.rs
 +++ b/src/fenced_timeout/turn_rules_spec.rs
-@@ -1309,3 +1309,3 @@
+@@ -1308,3 +1308,3 @@
      match turn {
 -        Some(sequence) => (completion && result == Some((agent, sequence)))
 +        Some(sequence) => (completion && (result == Some((agent, sequence)) || result is None))

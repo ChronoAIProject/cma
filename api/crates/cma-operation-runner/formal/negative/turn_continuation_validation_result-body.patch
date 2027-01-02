@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/turn_rules.rs
++++ b/src/fenced_timeout/turn_rules.rs
+@@ -3934,4 +3934,4 @@
+         }
+-        ContinuationValidation::Encoded(bytes) => matches!(bytes, Some(bytes) if bytes <= 16_384),
+-    }
+-}
++        ContinuationValidation::Encoded(bytes) => matches!(bytes, Some(bytes) if bytes < 16_384),
++    }
++}

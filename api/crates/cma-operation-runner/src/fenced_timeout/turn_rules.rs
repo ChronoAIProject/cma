@@ -3616,29 +3616,8 @@ pub fn turn_retained_record(record: RetainedRecord<'_>) -> bool {
             if key.len() != 64 || revision == 0 {
                 return false;
             }
-            let mut index = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    record == (RetainedRecord::Lifetime { key, revision, admission, deadline, source_expiry }),
-                    index <= key.len(),
-                    key.len() == 64,
-                    revision > 0,
-                    forall |i: int| 0 <= i < index ==> #[trigger] retained_key_byte(key@[i]),
-                decreases key.len() - index,
-            ))]
-            while index < key.len() {
-                let byte = key[index];
-                if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
-                    #[cfg(verus_keep_ghost)]
-                    proof! {
-                        assert(!retained_key_byte(key@[index as int]));
-                        assert(!(forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i])));
-                    }
-                    return false;
-                }
-                #[cfg(verus_keep_ghost)]
-                proof! { assert(retained_key_byte(key@[index as int])); }
-                index += 1;
+            if !retained_key_matches(key) {
+                return false;
             }
             match (admission, deadline) {
                 (Some(start), Some(end)) =>
@@ -3854,5 +3833,105 @@ pub fn turn_completed_entry<'entry, 'tag, T, F: Fn(&'tag T, &'tag T) -> bool>(
         }
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures valid <==> retained_key_shape(key),
+))]
+fn retained_key_matches(key: &[u8]) -> bool {
+    if key.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= key.len(),
+            key.len() == 64,
+            forall |i: int| 0 <= i < index ==> #[trigger] retained_key_byte(key@[i]),
+        decreases key.len() - index,
+    ))]
+    while index < key.len() {
+        let byte = key[index];
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!retained_key_byte(key@[index as int]));
+                assert(!(forall |i: int| 0 <= i < key@.len() ==> #[trigger] retained_key_byte(key@[i])));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(retained_key_byte(key@[index as int])); }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ContinuationValidation<'a> {
+    Header {
+        parent: &'a str,
+        response: &'a str,
+        fingerprint: &'a [u8],
+        binding_generation: u64,
+        source_generation: Option<u64>,
+        source_expiry: i64,
+        artifact: &'a [u8],
+        proof_object: bool,
+    },
+    Encoded(Option<usize>),
+}
+
+// Rule — Require the stored continuation header and a bounded encoded proof object.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures turn_continuation_validation_result(input, valid),
+))]
+pub fn turn_continuation_validation(input: ContinuationValidation<'_>) -> bool {
+    match input {
+        ContinuationValidation::Header {
+            parent, response, fingerprint, binding_generation, source_generation,
+            source_expiry, artifact, proof_object,
+        } => {
+            if parent.is_empty() || response.is_empty() || !retained_key_matches(fingerprint)
+                || binding_generation == 0 || source_generation == Some(0) || source_expiry <= 0
+                || artifact.is_empty() || artifact.len() > 128
+            {
+                return false;
+            }
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    input == (ContinuationValidation::Header {
+                        parent, response, fingerprint, binding_generation, source_generation,
+                        source_expiry, artifact, proof_object,
+                    }),
+                    continuation_fields(parent, response, fingerprint, binding_generation,
+                        source_generation, source_expiry, artifact),
+                    index <= artifact.len(),
+                    forall |i: int| 0 <= i < index ==> !#[trigger] artifact_control_at(artifact, i),
+                decreases artifact.len() - index,
+            ))]
+            while index < artifact.len() {
+                let byte = artifact[index];
+                // Unicode Cc comprises U+0000..U+001F and U+007F..U+009F.
+                // In UTF-8 the non-ASCII range is C2 followed by 80..9F.
+                let control = matches!(byte, 0..=31 | 127)
+                    || (byte == 0xc2 && index + 1 < artifact.len()
+                        && matches!(artifact[index + 1], 0x80..=0x9f));
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(control == artifact_control_at(artifact, index as int)); }
+                if control {
+                    #[cfg(verus_keep_ghost)]
+                    proof! { assert(exists |i: int| 0 <= i < artifact@.len()
+                        && #[trigger] artifact_control_at(artifact, i)); }
+                    return false;
+                }
+                index += 1;
+            }
+            proof_object
+        }
+        ContinuationValidation::Encoded(bytes) => matches!(bytes, Some(bytes) if bytes <= 16_384),
     }
 }
