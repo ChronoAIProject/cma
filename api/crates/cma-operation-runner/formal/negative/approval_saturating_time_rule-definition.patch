@@ -1,12 +1,7 @@
 --- a/src/fenced_timeout/turn_approval_time_rules_spec.rs
 +++ b/src/fenced_timeout/turn_approval_time_rules_spec.rs
-@@ -203,5 +203,5 @@
+@@ -203,3 +203,3 @@
  pub open spec fn approval_saturating_time_rule(value: i128, result: i64) -> bool {
 -    result == approval_saturated(value as int)
--}
--
--}
 +    value <= i64::MAX ==> result == approval_saturated(value as int)
-+}
-+
-+}
+ }
