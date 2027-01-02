@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -674,4 +674,3 @@
+             || fields.target_stop
+-            || fields.anchor_launch
+-            || fields.anchor_stop)
++            || fields.anchor_launch)
+ }

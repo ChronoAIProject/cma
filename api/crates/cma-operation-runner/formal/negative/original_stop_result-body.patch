@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -34,3 +34,3 @@
+         Ok(Some(_)) => Ok(OriginalStop::ReserveTarget),
+-        Ok(None) => Ok(OriginalStop::SuspendThenReserve),
++        Ok(None) => Ok(OriginalStop::ReserveTarget),
+         Err(error) => Err(error),

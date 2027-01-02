@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -368,3 +368,2 @@
+         || a.uid != b.uid
+-        || a.version != b.version
+         || !matches!(

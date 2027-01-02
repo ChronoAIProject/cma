@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -34,3 +34,3 @@
+         TargetStop::StopTarget { closed_launch: retained } =>
+-            observed is Err && closed_launch == Some(retained),
++            observed is Err,
+         TargetStop::StopOriginal =>

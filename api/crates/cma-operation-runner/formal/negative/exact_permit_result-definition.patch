@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -181,3 +181,3 @@
+ pub open spec fn exact_permit_result(left: PermitPin<'_>, right: PermitPin<'_>, same: bool) -> bool {
+-    same <==> same_pin(left, right)
++    same ==> same_pin(left, right)
+ }

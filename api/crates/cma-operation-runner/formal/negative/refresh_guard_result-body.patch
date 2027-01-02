@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -289,3 +289,3 @@
+ ) -> Option<RefreshGuard> {
+-    if later.anchor_launch {
++    if later.anchor_launch && later.rollback {
+         return None;

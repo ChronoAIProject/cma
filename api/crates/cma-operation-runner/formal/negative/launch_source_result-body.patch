@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -443,3 +443,3 @@
+ ) -> bool {
+-    let image = if transition.generation == target_generation {
++    let image = if transition.generation != target_generation {
+         target_image

@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -155,5 +155,5 @@
+     let target = kind is SuspendTarget;
+-    &&& (guard matches Some(RefreshGuard::BeforeRollback) <==> target && !later.rollback && !later.anchor_launch)
++    &&& (guard matches Some(RefreshGuard::BeforeRollback) ==> target && !later.anchor_launch)
+     &&& (guard matches Some(RefreshGuard::BeforeLaunch) <==> source && unlaunched && !later.target_launch && !later.anchor_launch)
+-    &&& (guard is None <==> later.anchor_launch || !(target && !later.rollback || source && unlaunched && !later.target_launch))
++    &&& (later.anchor_launch ==> guard is None)
+ }

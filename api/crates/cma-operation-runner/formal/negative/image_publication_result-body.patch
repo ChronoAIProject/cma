@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -558,3 +558,3 @@
+         (true, SandboxStatus::Active) => Some(ImagePublication::Restored),
+-        (true, SandboxStatus::Paused) => Some(ImagePublication::Paused),
++        (false, SandboxStatus::Paused) => Some(ImagePublication::Paused),
+         _ => None,

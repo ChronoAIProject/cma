@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -419,3 +419,2 @@
+         || expected.uid != observed.uid
+-        || observed.version.is_empty()
+     {

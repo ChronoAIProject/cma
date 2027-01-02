@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -261,3 +261,3 @@
+         ImagePermitKind::SuspendTarget => PermitSource::Target,
+-        ImagePermitKind::StartAnchor => PermitSource::Suspended,
++        ImagePermitKind::StartAnchor => PermitSource::Anchor,
+         ImagePermitKind::SuspendAnchor => PermitSource::Anchor,

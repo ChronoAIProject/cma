@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -161,3 +161,3 @@
+ pub open spec fn reuse_permit_result<P>(kind: ImagePermitKind, prior: Option<P>, result: Result<P, Option<P>>) -> bool {
+-    &&& (result is Ok <==> prior is Some && !(kind is SuspendTarget))
++    &&& (result is Ok ==> prior is Some)
+     &&& (result matches Ok(saved) ==> prior == Some(saved))
