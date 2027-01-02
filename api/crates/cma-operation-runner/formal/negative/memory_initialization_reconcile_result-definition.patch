@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -12,3 +12,3 @@
+         },
+-        MemoryReconcileObservation::Target(Ok(target)) => next == MemoryReconcileNext::Compare(Some(target)),
++        MemoryReconcileObservation::Target(Ok(_)) => next matches MemoryReconcileNext::Compare(Some(_)),
+         MemoryReconcileObservation::Target(Err(MemoryReconcileTargetError::Conflict)) => next == MemoryReconcileNext::Compare(None),

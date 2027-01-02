@@ -1008,3 +1008,9 @@ mod receiver_custody_rules;
 
 #[path = "turn_dispatch_client.rs"]
 mod turn_dispatch_client;
+
+#[path = "create_workspace_memory_lifecycle_client.rs"]
+mod create_workspace_memory_lifecycle_client;
+
+#[path = "create_workspace_memory_finish_client.rs"]
+mod create_workspace_memory_finish_client;

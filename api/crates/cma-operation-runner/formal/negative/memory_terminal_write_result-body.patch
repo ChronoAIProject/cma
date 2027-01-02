@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_finish.rs
++++ b/src/fenced_timeout/create_workspace_memory_finish.rs
+@@ -65,3 +65,3 @@
+             result: Ok(()),
+-        } => MemoryTerminalAction::Append { workspace, event },
++        } => MemoryTerminalAction::Install(workspace),
+         MemoryTerminalObservation::Appended {

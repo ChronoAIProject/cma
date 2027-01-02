@@ -3,7 +3,88 @@ use crate::profiles::WorkspaceProfileRef;
 use crate::sandbox::lifecycle::OpExecPhase;
 use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
 use crate::sandbox::store::workspace_worker::tests::{bind_home, workspace};
+use crate::sandbox::SandboxModelError;
 use crate::WorkspaceProfileId;
+
+#[test]
+fn memory_terminal_frame_appends_before_installing_the_row() {
+    let parent = crate::sandbox::tests::sandbox();
+    let mut workspace = crate::sandbox::tests::workspace();
+    workspace.status = WorkspaceStatus::Removing;
+    workspace.work.attempts = 3;
+    let mut state = State::default();
+    state
+        .workspaces
+        .insert(workspace.id.clone(), workspace.clone());
+    let at = "2026-12-01T00:00:00Z";
+    let event = SandboxEventKind::WorkspaceRemoved {
+        workspace_id: workspace.id.clone(),
+    };
+
+    assert_eq!(
+        finish_memory_effect(
+            &mut state,
+            workspace.clone(),
+            WorkspaceStatus::Removed,
+            None,
+            at,
+            event.clone()
+        ),
+        Err(SandboxStoreError::NotFound),
+    );
+    assert_eq!(state.workspaces[&workspace.id], workspace);
+    assert!(!state.sandbox_events.contains_key(&parent.id));
+
+    let mut exhausted = workspace.clone();
+    exhausted.revision = u64::MAX;
+    let exhausted = finish_memory_effect(
+        &mut state,
+        exhausted,
+        WorkspaceStatus::Removed,
+        None,
+        at,
+        event.clone(),
+    );
+    assert_eq!(
+        exhausted,
+        Err(SandboxStoreError::Corrupt(
+            SandboxModelError::invalid_value("workspace.revision").to_string()
+        ))
+    );
+    assert_eq!(state.workspaces[&workspace.id], workspace);
+    assert!(!state.sandbox_events.contains_key(&parent.id));
+
+    let parent_id = parent.id.clone();
+    state.sandboxes.insert(parent_id.clone(), parent);
+    let existing = append_sandbox_event(
+        &mut state,
+        &parent_id,
+        NOW.into(),
+        SandboxEventKind::Created,
+    )
+    .unwrap();
+    let removed = finish_memory_effect(
+        &mut state,
+        workspace.clone(),
+        WorkspaceStatus::Removed,
+        None,
+        at,
+        event.clone(),
+    )
+    .unwrap();
+    assert_eq!(state.workspaces[&workspace.id], removed);
+    assert_eq!(removed.revision, workspace.revision + 1);
+    assert_eq!(removed.removed_at.as_deref(), Some(at));
+    assert_eq!(removed.work.ready_at, at);
+    assert_eq!(removed.work.attempts, 0);
+    let events = &state.sandbox_events[&parent_id];
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0], existing);
+    assert_eq!(events[1].sandbox_id, parent_id);
+    assert_eq!(events[1].seq, 2);
+    assert_eq!(events[1].appended_at, at);
+    assert_eq!(events[1].kind, event);
+}
 
 #[tokio::test]
 async fn workspace_removal_preempts_memory_create_once() {

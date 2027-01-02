@@ -359,3 +359,7 @@ mod turn_publication;
 
 #[path = "boundary/pause_effect_receipts.rs"]
 mod pause_effect_receipts;
+
+mod create_workspace_memory_lifecycle;
+
+mod create_workspace_memory_finish;

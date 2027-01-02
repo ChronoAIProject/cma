@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn memory_numbered_expiry_result(expiry: i64, value: Option<u64>) -> bool {
+-    if expiry < 0 { value is None } else { value == Some(expiry as u64) }
++    if expiry < 0 { value is None } else { value is Some }
+ }

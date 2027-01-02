@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -54,3 +54,3 @@
+     match (phase, effect) {
+-        (Some(phase), Some(effect)) => write == Some((effect, phase)),
++        (Some(phase), Some(_)) => write matches Some((_, actual)) && actual == phase,
+         _ => write is None,

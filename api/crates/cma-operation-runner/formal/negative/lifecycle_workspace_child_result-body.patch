@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -194,3 +194,3 @@
+         && !child.failed
+-        && !child.removed
++        && child.removed
+ }

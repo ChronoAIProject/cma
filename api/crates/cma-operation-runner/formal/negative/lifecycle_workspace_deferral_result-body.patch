@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -210,3 +210,3 @@
+         && matches!(status, WorkspaceStatus::Preparing)
+-        && !recovery
++        && recovery
+         && (!credential || !runtime)

@@ -50,7 +50,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok((effect.lease.clone(), effect.originating_fence))
     }
 
-    // formal: blocked — Read the exact claim and both Runtime pins under the store lock. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::workspace_recovery_without_physical_stop_does_not_dispatch_to_a_successor
+    // formal: blocked — Read the exact claim and both Runtime pins under the store lock, using memory_initialization_reconcile and workspace_displacement. | Shared aggregate custody and attached Home identity | No pin continues without a parent read; a pinned operation verifies the parent owner/status before the actual target observation. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::workspace_recovery_without_physical_stop_does_not_dispatch_to_a_successor
     async fn reconcile_workspace_initialization(
         &self,
         claimed: &Workspace,
@@ -62,32 +62,57 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         cma_operation_runner::workspace::displacement::WorkspaceDisplacement,
         SandboxStoreError,
     > {
+        use cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::{
+            memory_initialization_reconcile, MemoryReconcileNext as Next,
+            MemoryReconcileObservation as Observation, MemoryReconcileTargetError,
+        };
         use cma_operation_runner::workspace::displacement::{
             workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
         };
 
         let state = self.lock();
         let effect = check_memory_operation(&state, claimed, lease, workspace_clock_ms()?)?;
-        let Some(pinned) = &effect.target else {
-            return Ok(WorkspaceDisplacement::Continue);
+        let pinned = match memory_initialization_reconcile::<
+            _,
+            &Sandbox,
+            WorkspaceEffectTarget,
+            SandboxStoreError,
+        >(Observation::Pin(effect.target.as_ref()))
+        {
+            Next::ReadParent(pinned) => pinned,
+            Next::Continue => return Ok(WorkspaceDisplacement::Continue),
+            _ => unreachable!("a pin observation only requests its parent or continues"),
         };
         let parent = state
             .sandboxes
             .get(&claimed.sandbox_id)
-            .ok_or(SandboxStoreError::Conflict)?;
-        if parent.owner != claimed.owner {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if matches!(
-            parent.status,
-            SandboxStatus::Retiring | SandboxStatus::Retired
-        ) {
-            return Ok(WorkspaceDisplacement::Continue);
-        }
+            .map(|parent| (parent.owner.as_str(), parent.status, parent));
+        let (pinned, parent) = match memory_initialization_reconcile::<
+            _,
+            _,
+            WorkspaceEffectTarget,
+            SandboxStoreError,
+        >(Observation::Parent {
+            pin: pinned,
+            owner: claimed.owner.as_str(),
+            parent,
+        }) {
+            Next::CheckTarget { pin, parent } => (pin, parent),
+            Next::Continue => return Ok(WorkspaceDisplacement::Continue),
+            Next::Conflict => return Err(SandboxStoreError::Conflict),
+            _ => unreachable!("a parent observation cannot return a target result"),
+        };
         let observed = match WorkspaceEffectTarget::from_parent(claimed, parent) {
-            Ok(target) => Some(target),
-            Err(SandboxStoreError::Conflict) => None,
-            Err(error) => return Err(error),
+            Ok(target) => Ok(target),
+            Err(SandboxStoreError::Conflict) => Err(MemoryReconcileTargetError::Conflict),
+            Err(error) => Err(MemoryReconcileTargetError::Other(error)),
+        };
+        let observed = match memory_initialization_reconcile::<&WorkspaceEffectTarget, &Sandbox, _, _>(
+            Observation::Target(observed),
+        ) {
+            Next::Compare(observed) => observed,
+            Next::Error(error) => return Err(error),
+            _ => unreachable!("a target observation only compares or returns its error"),
         };
         Ok(workspace_displacement(
             Some(WorkspaceRuntimePin {
@@ -133,23 +158,21 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
     }
 
-    // formal: blocked — Apply the selected rollback phase under the memory lock. | Locked aggregate lookup and clock sample | Only current executing custody at or after the deadline advances the selected phase. | sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_removal_first_memory_pin_requires_a_live_deadline
+    // formal: blocked — Apply the selected rollback phase under the memory lock. | Locked aggregate lookup and clock sample | Only current executing custody at or after the deadline advances the selected phase through memory_expiry_write. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_expiry_fence_updates_only_current_phase, sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_removal_first_memory_pin_requires_a_live_deadline
     async fn fence_expired_workspace_effect(
         &self,
         claimed: &Workspace,
         lease: &ActiveOpLease,
     ) -> Result<(), SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::memory_expiry_write;
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         check_memory_operation(&state, claimed, lease, now)?;
-        let phase = memory_workspace_expiry_fence(lease, now)
-            .ok_or(SandboxStoreError::Conflict)?;
-        state
-            .workspace_effects
-            .get_mut(&claimed.id)
-            .ok_or(SandboxStoreError::Conflict)?
-            .lease
-            .phase = phase;
+        let phase = memory_workspace_expiry_fence(lease, now).ok_or(SandboxStoreError::Conflict)?;
+        let (effect, phase) =
+            memory_expiry_write(Some(phase), state.workspace_effects.get_mut(&claimed.id))
+                .ok_or(SandboxStoreError::Conflict)?;
+        effect.lease.phase = phase;
         Ok(())
     }
 
@@ -197,7 +220,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok(())
     }
 
-    // formal: blocked — Apply the admitted Ready source and commit through the locked memory aggregate and event port. | Legacy aggregate and state lock | Preserve exact admitted identity, source and normalized commit, then publish one Ready event. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_publication_refuses_candidate_drift
+    // formal: blocked — Apply the admitted Ready source and commit through the locked memory aggregate and event port. | Legacy aggregate and state lock | Preserve exact admitted identity, source and normalization result through memory_ready_commit, then publish one Ready event. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_publication_refuses_candidate_drift
     async fn publish_workspace_initialization(
         &self,
         claimed: &Workspace,
@@ -206,6 +229,9 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         initialized: Workspace,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::{
+            memory_ready_commit, MemoryReadyCommitError,
+        };
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         authorize_memory_publication(&state, claimed, parent, lease, now)?;
@@ -225,12 +251,15 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut next = claimed.clone();
         next.source = source.clone();
         let resolved_commit = resolved.clone();
-        next.record_resolved_commit(resolved_commit)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let resolved_commit = next
-            .resolved_commit
-            .clone()
-            .ok_or(SandboxStoreError::Conflict)?;
+        let normalized = next.record_resolved_commit(resolved_commit);
+        let resolved_commit = memory_ready_commit(normalized, next.resolved_commit.as_ref())
+            .map_err(|error| match error {
+                MemoryReadyCommitError::Invalid(error) => {
+                    SandboxStoreError::Corrupt(error.to_string())
+                }
+                MemoryReadyCommitError::Missing => SandboxStoreError::Conflict,
+            })?
+            .clone();
         next.settle_prepare_recovery(&lease.op_id, None);
         finish_memory_effect(
             &mut state,
@@ -245,7 +274,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         )
     }
 
-    // formal: blocked — Apply the admitted discard and original numbered witness through memory settlement. | Legacy aggregate and state lock | The exact current creation lease binds the discarded witness and one failure event. | sandbox::store::memory::workspace_lifecycle::renewal_tests::prepare_recovery_refuses_an_older_discard_at_the_same_timestamp
+    // formal: blocked — Apply the admitted discard and original numbered witness through memory settlement. | Legacy aggregate and state lock | The exact current creation lease binds the discarded witness and one failure event; memory_discard_write only installs the witness after successful publication. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_discard_keeps_original_effect_on_transition_failure, sandbox::store::memory::workspace_lifecycle::renewal_tests::prepare_recovery_refuses_an_older_discard_at_the_same_timestamp
     async fn publish_workspace_initialization_discard(
         &self,
         claimed: &Workspace,
@@ -253,24 +282,32 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         lease: &ActiveOpLease,
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::memory_discard_write;
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
-        let mut settled_effect =
+        let settled_effect =
             authorize_memory_publication(&state, claimed, parent, lease, now)?.clone();
         let failure = TypedFailure {
             class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
         let publication = memory_create_workspace_publication::<(), (), _>(
-            memory_publication_fields(claimed), lease, now,
+            memory_publication_fields(claimed),
+            lease,
+            now,
             MemoryCreateWorkspaceEffect::Discard { failure },
         );
-        let MemoryCreateWorkspacePublication::Discard { failure, operation, fence } = publication else {
+        let MemoryCreateWorkspacePublication::Discard {
+            failure,
+            operation,
+            fence,
+        } = publication
+        else {
             return Err(SandboxStoreError::Conflict);
         };
         let mut next = claimed.clone();
         next.settle_prepare_recovery(operation, Some(&failure));
-        let workspace = finish_memory_effect(
+        let published = finish_memory_effect(
             &mut state,
             next,
             WorkspaceStatus::Failed,
@@ -280,7 +317,9 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 workspace_id: claimed.id.clone(),
                 failure,
             },
-        )?;
+        );
+        let (workspace, mut settled_effect, operation, fence) =
+            memory_discard_write(published, settled_effect, operation, fence)?;
         settled_effect.discarded_initialization = Some((operation.to_owned(), fence));
         state
             .workspace_effects
@@ -553,9 +592,9 @@ fn memory_publication_fields(workspace: &Workspace) -> WorkspacePublicationField
 }
 
 fn workspace_timestamp_ms(at: &str) -> Result<i64, SandboxStoreError> {
-    crate::seconds_from_rfc3339(at)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_mul(1_000))
+    cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::memory_timestamp_millis(
+        crate::seconds_from_rfc3339(at),
+    )
         .ok_or(SandboxStoreError::Conflict)
 }
 

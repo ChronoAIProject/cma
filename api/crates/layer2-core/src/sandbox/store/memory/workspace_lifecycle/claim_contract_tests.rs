@@ -148,11 +148,67 @@ async fn workspace_recovery_without_physical_stop_does_not_dispatch_to_a_success
             .reconcile_workspace_initialization(&claimed, &lease, &now, &adapter, "fixture")
     };
     assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    let original_parent = f.store.lock().sandboxes.remove(&f.parent.id).unwrap();
+    assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), original_parent.clone());
     f.store
         .pin_workspace_initialization_target(&claimed, &lease, &f.parent, None)
         .await
         .unwrap();
     assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    let events = f.events().await;
+    let pin = f.store.lock().workspace_effects[&claimed.id].target.clone();
+    f.store.lock().sandboxes.remove(&f.parent.id).unwrap();
+    assert_eq!(observe().await, Err(SandboxStoreError::Conflict));
+    let mut wrong_owner = original_parent.clone();
+    wrong_owner.owner = crate::SubjectId::new("foreign-owner");
+    wrong_owner.status = SandboxStatus::Retired;
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), wrong_owner);
+    assert_eq!(observe().await, Err(SandboxStoreError::Conflict));
+    for status in [SandboxStatus::Retiring, SandboxStatus::Retired] {
+        let mut retired = original_parent.clone();
+        retired.status = status;
+        f.store
+            .lock()
+            .sandboxes
+            .insert(f.parent.id.clone(), retired);
+        assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::Continue);
+    }
+    let mut missing_target = original_parent.clone();
+    missing_target.runtime = None;
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), missing_target);
+    assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::WaitForStop);
+    let mut corrupt = original_parent.clone();
+    corrupt
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .request_sha256 = "foreign".into();
+    let Err(error) = WorkspaceEffectTarget::from_parent(&claimed, &corrupt) else {
+        panic!("the corrupt Home must fail validation");
+    };
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), corrupt);
+    assert_eq!(observe().await, Err(error));
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), original_parent);
     {
         let mut state = f.store.lock();
         let parent = state.sandboxes.get_mut(&f.parent.id).unwrap();
@@ -162,7 +218,10 @@ async fn workspace_recovery_without_physical_stop_does_not_dispatch_to_a_success
         runtime.boot_id = Some("b".repeat(32));
     }
     assert_eq!(observe().await.unwrap(), WorkspaceDisplacement::WaitForStop);
-    assert_eq!(f.row().await.status, WorkspaceStatus::Preparing);
+    assert_eq!(f.row().await, claimed);
+    assert_eq!(f.operation(), lease);
+    assert!(f.store.lock().workspace_effects[&claimed.id].target == pin);
+    assert_eq!(f.events().await, events);
 }
 
 #[tokio::test]
@@ -340,7 +399,7 @@ async fn create_workspace_memory_publication_refuses_candidate_drift() {
     let pin = f.store.lock().workspace_effects[&claimed.id].target.clone();
     let events = f.events().await;
     let mut initialized = claimed.clone();
-    initialized.resolved_commit = Some("b".repeat(40));
+    initialized.resolved_commit = Some("B".repeat(40));
     let mut wrong_name = initialized.clone();
     wrong_name.name.push_str("-other");
     let mut wrong_path = initialized.clone();
@@ -361,6 +420,21 @@ async fn create_workspace_memory_publication_refuses_candidate_drift() {
         assert!(f.store.lock().workspace_effects[&claimed.id].target == pin);
         assert_eq!(f.events().await, events);
     }
+    let mut invalid_commit = initialized.clone();
+    invalid_commit.resolved_commit = Some("invalid".into());
+    assert_eq!(
+        f.store
+            .publish_workspace_initialization(&claimed, &f.parent, &lease, invalid_commit, &f.at(0))
+            .await,
+        Err(SandboxStoreError::Corrupt(
+            crate::sandbox::SandboxModelError::invalid_value("workspace.resolved_commit")
+                .to_string()
+        )),
+    );
+    assert_eq!(f.row().await, claimed);
+    assert_eq!(f.operation(), lease);
+    assert!(f.store.lock().workspace_effects[&claimed.id].target == pin);
+    assert_eq!(f.events().await, events);
     let ready = f
         .store
         .publish_workspace_initialization(&claimed, &f.parent, &lease, initialized, &f.at(0))
@@ -377,6 +451,116 @@ async fn create_workspace_memory_publication_refuses_candidate_drift() {
         SandboxEventKind::WorkspaceReady {
             workspace_id: claimed.id,
             resolved_commit: "b".repeat(40),
+        }
+    );
+}
+
+#[tokio::test]
+async fn create_workspace_memory_expiry_fence_updates_only_current_phase() {
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    let events = f.events().await;
+    assert_eq!(
+        f.store
+            .fence_expired_workspace_effect(&claimed, &lease)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(f.operation(), lease);
+    assert_eq!(f.row().await, claimed);
+    assert_eq!(f.events().await, events);
+    f.store
+        .lock()
+        .workspace_effects
+        .get_mut(&claimed.id)
+        .unwrap()
+        .lease
+        .deadline_at_ms = workspace_clock_ms().unwrap();
+    let expired = f.operation();
+    f.store
+        .fence_expired_workspace_effect(&claimed, &expired)
+        .await
+        .unwrap();
+    let mut fenced = expired;
+    fenced.phase = OpExecPhase::FencingRollback;
+    assert_eq!(f.operation(), fenced);
+    assert_eq!(
+        f.store
+            .fence_expired_workspace_effect(&claimed, &fenced)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(f.row().await, claimed);
+    assert_eq!(f.events().await, events);
+}
+
+#[tokio::test]
+async fn create_workspace_memory_discard_keeps_original_effect_on_transition_failure() {
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    f.store
+        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .await
+        .unwrap();
+    let pin = f.store.lock().workspace_effects[&claimed.id].target.clone();
+    let events = f.events().await;
+    let mut exhausted = claimed.clone();
+    exhausted.revision = u64::MAX;
+    f.store
+        .lock()
+        .workspaces
+        .insert(claimed.id.clone(), exhausted.clone());
+    assert_eq!(
+        f.store
+            .publish_workspace_initialization_discard(&exhausted, &f.parent, &lease, &f.at(0))
+            .await,
+        Err(SandboxStoreError::Corrupt(
+            crate::sandbox::SandboxModelError::invalid_value("workspace.revision").to_string()
+        )),
+    );
+    assert_eq!(f.row().await, exhausted);
+    assert_eq!(f.operation(), lease);
+    assert_eq!(f.events().await, events);
+    {
+        let state = f.store.lock();
+        let effect = &state.workspace_effects[&claimed.id];
+        assert!(effect.discarded_initialization.is_none());
+        assert!(effect.target == pin);
+    }
+    f.store
+        .lock()
+        .workspaces
+        .insert(claimed.id.clone(), claimed.clone());
+    let failed = f
+        .store
+        .publish_workspace_initialization_discard(&claimed, &f.parent, &lease, &f.at(0))
+        .await
+        .unwrap();
+    assert_eq!(failed.status, WorkspaceStatus::Failed);
+    assert_eq!(failed.revision, claimed.revision + 1);
+    assert_eq!(f.row().await, failed);
+    {
+        let state = f.store.lock();
+        let effect = &state.workspace_effects[&claimed.id];
+        assert_eq!(effect.lease, lease);
+        assert!(effect.target == pin);
+        assert_eq!(
+            effect.discarded_initialization,
+            Some((lease.op_id.clone(), lease.op_fence))
+        );
+    }
+    let published = f.events().await;
+    assert_eq!(&published[..events.len()], events.as_slice());
+    assert_eq!(published.len(), events.len() + 1);
+    assert_eq!(
+        published.last().unwrap().kind,
+        SandboxEventKind::WorkspaceFailed {
+            workspace_id: claimed.id,
+            failure: failed.failed.unwrap(),
         }
     );
 }
@@ -552,4 +736,85 @@ async fn create_workspace_memory_declines_before_lease_conflict_and_commits_neit
     assert_eq!(f.row().await, f.proposed);
     assert_eq!(f.operation(), before);
     assert_eq!(f.events().await, events);
+}
+
+async fn claimed_workspace() -> (ClaimFixture, Workspace, ActiveOpLease) {
+    let f = ClaimFixture::new(true).await;
+    let initial = f.due(0).await.remove(0);
+    let claimed = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+    let (lease, _) = f.store.workspace_operation(&claimed).await.unwrap();
+    (f, claimed, lease)
+}
+
+#[tokio::test]
+async fn check_memory_claim_requires_the_stored_effect_workspace_and_content() {
+    let (f, claimed, _) = claimed_workspace().await;
+    let now = super::workspace_clock_ms().unwrap();
+    {
+        let state = f.store.lock();
+        assert!(super::check_memory_claim(&state, &claimed, now).is_ok());
+        let mut renamed = claimed.clone();
+        renamed.name = "renamed-workspace".into();
+        assert_eq!(
+            super::check_memory_claim(&state, &renamed, now).err(),
+            Some(SandboxStoreError::Conflict),
+        );
+    }
+    {
+        let mut state = f.store.lock();
+        state.workspace_effects.remove(&claimed.id);
+        assert_eq!(
+            super::check_memory_claim(&state, &claimed, now).err(),
+            Some(SandboxStoreError::Conflict),
+        );
+    }
+
+    let (f, claimed, _) = claimed_workspace().await;
+    let now = super::workspace_clock_ms().unwrap();
+    let mut state = f.store.lock();
+    state.workspaces.remove(&claimed.id);
+    assert_eq!(
+        super::check_memory_claim(&state, &claimed, now).err(),
+        Some(SandboxStoreError::NotFound),
+    );
+}
+
+#[tokio::test]
+async fn check_memory_operation_requires_the_exact_numbered_lease() {
+    let (f, claimed, lease) = claimed_workspace().await;
+    let now = super::workspace_clock_ms().unwrap();
+    let state = f.store.lock();
+    assert!(super::check_memory_operation(&state, &claimed, &lease, now).is_ok());
+    let mut later_fence = lease.clone();
+    later_fence.op_fence = later_fence.op_fence.saturating_add(1);
+    assert_eq!(
+        super::check_memory_operation(&state, &claimed, &later_fence, now).err(),
+        Some(SandboxStoreError::Conflict),
+    );
+}
+
+#[tokio::test]
+async fn authorize_memory_publication_requires_the_pinned_target_and_parent() {
+    let (f, claimed, lease) = claimed_workspace().await;
+    {
+        let state = f.store.lock();
+        let now = super::workspace_clock_ms().unwrap();
+        assert_eq!(
+            super::authorize_memory_publication(&state, &claimed, &f.parent, &lease, now).err(),
+            Some(SandboxStoreError::Conflict),
+        );
+    }
+    f.store
+        .pin_workspace_effect_target(&claimed, &lease, &f.parent, &[])
+        .await
+        .unwrap();
+    let state = f.store.lock();
+    let now = super::workspace_clock_ms().unwrap();
+    assert!(super::authorize_memory_publication(&state, &claimed, &f.parent, &lease, now).is_ok());
+    let mut drifted = f.parent.clone();
+    drifted.revision = drifted.revision.saturating_add(1);
+    assert_eq!(
+        super::authorize_memory_publication(&state, &claimed, &drifted, &lease, now).err(),
+        Some(SandboxStoreError::Conflict),
+    );
 }

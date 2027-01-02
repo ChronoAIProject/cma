@@ -18,20 +18,28 @@ pub(super) fn bounded_events<T: Clone>(
         .collect())
 }
 
+// formal: blocked — Read the parent and exact event count and apply the selected sequence. | Locked memory collections | A missing parent or exhausted sequence writes no event; success appends exactly the selected next event. | sandbox::store::memory::workspace_lifecycle::renewal_tests::memory_terminal_frame_appends_before_installing_the_row
 pub(super) fn append_sandbox_event(
     state: &mut State,
     sandbox_id: &SandboxId,
     appended_at: String,
     kind: SandboxEventKind,
 ) -> Result<SandboxEvent, SandboxStoreError> {
-    if !state.sandboxes.contains_key(sandbox_id) {
-        return Err(SandboxStoreError::NotFound);
-    }
+    use cma_operation_runner::fenced_timeout::create_workspace_memory_finish::{
+        memory_event_sequence, MemoryEventSequenceError,
+    };
+    let seq = memory_event_sequence(
+        state.sandboxes.contains_key(sandbox_id),
+        state
+            .sandbox_events
+            .get(sandbox_id)
+            .map(|events| u64::try_from(events.len())),
+    )
+    .map_err(|error| match error {
+        MemoryEventSequenceError::MissingParent => SandboxStoreError::NotFound,
+        MemoryEventSequenceError::Exhausted => SandboxStoreError::SequenceConflict,
+    })?;
     let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
-    let seq = u64::try_from(events.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
     let event = SandboxEvent {
         sandbox_id: sandbox_id.clone(),
         seq,

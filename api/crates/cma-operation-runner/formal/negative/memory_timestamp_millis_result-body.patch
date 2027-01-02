@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -117,3 +117,3 @@
+     match seconds {
+-        Some(seconds) if seconds <= (i64::MAX as u64) / 1_000 => Some((seconds as i64) * 1_000),
++        Some(seconds) if seconds <= (i64::MAX as u64) / 1_000 => Some(seconds as i64),
+         _ => None,

@@ -21,7 +21,7 @@ use cma_operation_runner::writer::{
 use crate::sandbox::{SandboxModelError, WorkspaceWorkLease};
 
 impl InMemorySandboxStore {
-    // formal: blocked — Read and write both Workspace custody rows under the memory Store lock. | Locked Workspace and Sandbox aggregates, UTC codec and stored lease representation | Absent child precedes absent parent, then only the selected eligible operation writes the paired ordinary and numbered claims. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_missing_child_precedes_missing_parent
+    // formal: blocked — Read and write both Workspace custody rows under the memory Store lock. | Locked Workspace and Sandbox aggregates, UTC codec and stored lease representation | Absent child precedes absent parent, then memory_workspace_expectation, memory_claim_kind and memory_workspace_claim_route select the paired ordinary and numbered claims. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_missing_child_precedes_missing_parent, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_memory_declines_before_lease_conflict_and_commits_neither_lease
     pub(super) fn claim_workspace(
         &self,
         id: &WorkspaceId,
@@ -30,6 +30,9 @@ impl InMemorySandboxStore {
         now: &str,
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
+        use cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::{
+            memory_workspace_claim_route, memory_workspace_expectation, MemoryClaimRoute,
+        };
         let mut state = self.lock();
         let opening = memory_claim_lookup::<_, &Sandbox>(
             MemoryClaimLookup::Workspace(state.workspaces.get(id)),
@@ -45,7 +48,9 @@ impl InMemorySandboxStore {
             return Err(SandboxStoreError::NotFound);
         };
         let Some(kind) = memory_claim_kind(
-            expected.is_none_or(|expected| expected == current),
+            memory_workspace_expectation(expected, current, |expected, current| {
+                expected == current
+            }),
             ParentSnapshot {
                 parent_owner: parent.owner.as_str(),
                 workspace_owner: current.owner.as_str(),
@@ -63,35 +68,37 @@ impl InMemorySandboxStore {
         };
         let now_ms = workspace_timestamp_ms(now)?;
         let effect = state.workspace_effects.get(id);
-        let effect = if kind == MajorOpKind::CreateWorkspace {
-            let Some(effect) = claim_workspace_creation(current, effect, holder, now_ms)? else {
-                return Ok(None);
-            };
-            effect
-        } else {
-            let Some(effect) = effect else {
-                return Ok(None);
-            };
-            let plan = plan_removal(
-                RemovalSnapshot {
-                    workspace_status: current.status,
-                    lease: &effect.lease,
-                    custody: ObservedCustody::Memory,
-                    target_present: effect.target.is_some(),
-                    valid_removal: current.has_valid_removal_lease(&effect.lease),
-                    successor_id: current.removal_successor_id(&effect.lease),
-                },
-                ClaimRequest {
-                    holder: holder.to_owned(),
-                    now_ms,
-                },
-            );
-            let Some(effect) = apply_memory_effect(Some(effect.clone()), plan)
-                .map_err(|_| SandboxStoreError::Conflict)?
-            else {
-                return Ok(None);
-            };
-            effect
+        let effect = match memory_workspace_claim_route(Some(kind), effect) {
+            MemoryClaimRoute::Create(effect) => {
+                let Some(effect) = claim_workspace_creation(current, effect, holder, now_ms)?
+                else {
+                    return Ok(None);
+                };
+                effect
+            }
+            MemoryClaimRoute::Remove(effect) => {
+                let plan = plan_removal(
+                    RemovalSnapshot {
+                        workspace_status: current.status,
+                        lease: &effect.lease,
+                        custody: ObservedCustody::Memory,
+                        target_present: effect.target.is_some(),
+                        valid_removal: current.has_valid_removal_lease(&effect.lease),
+                        successor_id: current.removal_successor_id(&effect.lease),
+                    },
+                    ClaimRequest {
+                        holder: holder.to_owned(),
+                        now_ms,
+                    },
+                );
+                let Some(effect) = apply_memory_effect(Some(effect.clone()), plan)
+                    .map_err(|_| SandboxStoreError::Conflict)?
+                else {
+                    return Ok(None);
+                };
+                effect
+            }
+            MemoryClaimRoute::Decline => return Ok(None),
         };
         let numbered_expiry = operation_expiry(&effect.lease)?;
         let plan = plan_memory_write(
@@ -155,14 +162,15 @@ fn claim_workspace_creation(
 }
 
 pub(super) fn operation_expiry(lease: &ActiveOpLease) -> Result<String, SandboxStoreError> {
-    let millis = u64::try_from(lease.lease_until_ms).map_err(|_| SandboxStoreError::Conflict)?;
+    let millis = cma_operation_runner::fenced_timeout::create_workspace_memory_lifecycle::memory_numbered_expiry(lease.lease_until_ms)
+        .ok_or(SandboxStoreError::Conflict)?;
     let until = std::time::SystemTime::UNIX_EPOCH
         .checked_add(std::time::Duration::from_millis(millis))
         .ok_or(SandboxStoreError::Conflict)?;
     Ok(crate::rfc3339_at(until))
 }
 
-// formal: blocked — Resolve ordinary claim custody under the memory Store lock. | Locked aggregate equality and UTC parser | Effect and Workspace must exist, followed by matching work content before interpreting the ordinary expiry. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
+// formal: blocked — Resolve ordinary claim custody under the memory Store lock. | Locked aggregate equality and UTC parser | Effect and Workspace must exist, followed by matching work content before interpreting the ordinary expiry. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::check_memory_claim_requires_the_stored_effect_workspace_and_content, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_claim<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -199,7 +207,7 @@ pub(super) fn check_memory_claim<'a>(
     Ok(effect)
 }
 
-// formal: blocked — Apply the Runner authority check to the admitted ordinary claim. | Locked Workspace effect and aggregate check | Only the exact numbered operation and its originating fence can advance after the ordinary claim succeeds. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
+// formal: blocked — Apply the Runner authority check to the admitted ordinary claim. | Locked Workspace effect and aggregate check | Only the exact numbered operation and its originating fence can advance after the ordinary claim succeeds. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::check_memory_operation_requires_the_exact_numbered_lease, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_operation<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -237,7 +245,7 @@ pub(super) fn memory_target(
     Ok(target)
 }
 
-// formal: blocked — Resolve publication custody and the exact Runtime target under the memory Store lock. | Locked Workspace effect, Sandbox and attached Home | Operation custody and target agreement must both hold before comparison to the retained target pin. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
+// formal: blocked — Resolve publication custody and the exact Runtime target under the memory Store lock. | Locked Workspace effect, Sandbox and attached Home | Operation custody and target agreement must both hold before comparison to the retained target pin. | sandbox::store::memory::workspace_lifecycle::claim_contract_tests::authorize_memory_publication_requires_the_pinned_target_and_parent, sandbox::store::memory::workspace_lifecycle::claim_contract_tests::create_workspace_claim_orders_through_memory_store
 pub(super) fn authorize_memory_publication<'a>(
     state: &'a State,
     workspace: &Workspace,

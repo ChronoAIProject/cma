@@ -472,3 +472,7 @@ pub mod pause_store_rules;
 pub mod pause_effect_receipts;
 
 pub mod turn_dispatch_rules;
+
+pub mod create_workspace_memory_lifecycle;
+
+pub mod create_workspace_memory_finish;

@@ -940,6 +940,7 @@ pub(super) fn finish_memory_removal(
     )
 }
 
+// formal: blocked — Settle the detached Workspace clone and carry it through the ordered memory terminal write. | Locked aggregate and event collections | Only a successful transition authorizes the exact event; only its successful append authorizes installing the candidate. | sandbox::store::memory::workspace_lifecycle::renewal_tests::memory_terminal_frame_appends_before_installing_the_row, sandbox::store::memory::workspace_lifecycle::renewal_tests::workspace_removal_first_memory_pin_requires_a_live_deadline
 pub(super) fn finish_memory_effect(
     state: &mut State,
     mut workspace: Workspace,
@@ -948,12 +949,36 @@ pub(super) fn finish_memory_effect(
     at: &str,
     event: SandboxEventKind,
 ) -> Result<Workspace, SandboxStoreError> {
+    use cma_operation_runner::fenced_timeout::create_workspace_memory_finish::{
+        memory_terminal_write, MemoryTerminalAction, MemoryTerminalObservation,
+    };
     workspace.work.reset_schedule(at.to_owned());
     workspace.hydrate_operation_lease(None);
-    workspace
+    let transition = workspace
         .transition(status, at.to_owned(), failure)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    append_sandbox_event(state, &workspace.sandbox_id, at.to_owned(), event)?;
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()));
+    let (workspace, event) = match memory_terminal_write(MemoryTerminalObservation::Transition {
+        workspace,
+        event,
+        result: transition,
+    }) {
+        MemoryTerminalAction::Append { workspace, event } => (workspace, event),
+        MemoryTerminalAction::Refuse(error) => return Err(error),
+        MemoryTerminalAction::Install(_) => {
+            unreachable!("a transition is not an event acknowledgment")
+        }
+    };
+    let appended = append_sandbox_event(state, &workspace.sandbox_id, at.to_owned(), event);
+    let workspace = match memory_terminal_write(MemoryTerminalObservation::Appended {
+        workspace,
+        result: appended,
+    }) {
+        MemoryTerminalAction::Install(workspace) => workspace,
+        MemoryTerminalAction::Refuse(error) => return Err(error),
+        MemoryTerminalAction::Append { .. } => {
+            unreachable!("an event acknowledgment cannot request another append")
+        }
+    };
     state
         .workspaces
         .insert(workspace.id.clone(), workspace.clone());

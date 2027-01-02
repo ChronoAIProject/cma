@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_finish_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_finish_spec.rs
+@@ -7,3 +7,3 @@
+         match count {
+-            None => result == Ok(1),
++            None => result is Ok,
+             Some(Ok(count)) => if count < u64::MAX { result matches Ok(next) && next as int == count as int + 1 } else { result == Err(MemoryEventSequenceError::Exhausted) },

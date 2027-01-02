@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -21,3 +21,3 @@
+         (Some(MajorOpKind::CreateWorkspace), effect) => route == MemoryClaimRoute::Create(effect),
+-        (Some(_), Some(effect)) => route == MemoryClaimRoute::Remove(effect),
++        (Some(_), Some(_)) => route is Remove,
+         _ => route is Decline,

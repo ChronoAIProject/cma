@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -108,3 +108,3 @@
+     match expected {
+-        None => true,
++        None => false,
+         Some(expected) => same(expected, current),

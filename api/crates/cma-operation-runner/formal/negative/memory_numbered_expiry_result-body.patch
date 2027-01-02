@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle.rs
+@@ -93,3 +93,3 @@
+     } else {
+-        Some(expiry as u64)
++        Some(0)
+     }

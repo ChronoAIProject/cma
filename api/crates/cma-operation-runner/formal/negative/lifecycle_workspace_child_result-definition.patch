@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_lifecycle_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn lifecycle_workspace_child_result(child: LifecycleWorkspaceChild<'_>, allowed: bool) -> bool {
+-    allowed <==> child.parent_owner@ == child.child_owner@
++    allowed ==> child.parent_owner@ == child.child_owner@
+         && child.parent_id@ == child.child_parent@
