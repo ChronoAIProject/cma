@@ -187,6 +187,21 @@ pub open spec fn revive_rollback_claim_result(claim: ReviveRollbackClaim, result
     result <==> (current && allowed_restore)
 }
 
+pub open spec fn revive_rollback_source_result<B, H>(
+    claim: ReviveRollbackClaim, binding: Option<B>, home: Option<H>,
+    result: ReviveRollbackSourceDecision<B, H>,
+) -> bool {
+    if revive_rollback_claim_result(claim, true) {
+        match (binding, home) {
+            (None, _) => result is MissingRuntime,
+            (Some(_), None) => result is MissingHome,
+            (Some(binding), Some(home)) =>
+                result == ReviveRollbackSourceDecision::Stop { binding, home },
+        }
+    } else {
+        result is Yield
+    }
+}
 
 pub open spec fn forward_publication_result(
     before: SandboxStatus, after: SandboxStatus, plan: Option<ForwardPublication>,

@@ -1,6 +1,9 @@
 use cma_operation_runner::fenced_timeout::{
     revive::{stop_revive, ReviveRollbackPort},
-    revive_rules::{revive_restore_pin, revive_rollback_claim, ReviveRollbackClaim},
+    revive_rules::{
+        revive_restore_pin, select_revive_rollback_source, ReviveRollbackClaim,
+        ReviveRollbackSourceDecision,
+    },
 };
 
 use std::time::SystemTime;
@@ -265,7 +268,7 @@ pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &Operation
 impl SandboxWorker {
     /// Fence the original resume and confirm that the exact retained
     /// predecessor or attempted successor has no surviving compute.
-    // formal: core — Validate the rollback claim and use only the target Runner physically confirmed. | fenced_timeout::revive_rules::revive_rollback_claim
+    // formal: blocked — Stop only the runtime selected by the rollback source and use the physically confirmed target. | Provider awaits | fenced_timeout::revive_rules::select_revive_rollback_source orders the claim, retained runtime and Home decisions before stop_revive executes. | sandbox::worker_tests::home_restore_reader_tests::home_restore_pin_waits_before_revive_execution_and_rollback_effects
     pub(in crate::sandbox) async fn fence_retained_revive_for_rollback(
         &self,
         store: &MongoSandboxStore,
@@ -277,7 +280,7 @@ impl SandboxWorker {
             .home_restore
             .as_ref()
             .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some()));
-        if !revive_rollback_claim(ReviveRollbackClaim {
+        let claim = ReviveRollbackClaim {
             resource: &ctx.resource,
             claimed_sandbox: ctx.sandbox_id.as_str(),
             observed_sandbox: sandbox.id.as_str(),
@@ -288,17 +291,21 @@ impl SandboxWorker {
             high_water: sandbox.lifecycle.runtime_generation_high_water,
             operation: &ctx.lease.op_id,
             restore,
-        }) {
-            return Ok(None);
-        }
-        let binding = sandbox
-            .lifecycle
-            .suspended_runtime
-            .as_deref()
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained runtime is absent".into()))?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
+        };
+        let (binding, home) = match select_revive_rollback_source(
+            claim,
+            sandbox.lifecycle.suspended_runtime.as_deref(),
+            sandbox.retained_home_recovery(),
+        ) {
+            ReviveRollbackSourceDecision::Yield => return Ok(None),
+            ReviveRollbackSourceDecision::MissingRuntime => {
+                return Err(AdapterError::Rejected("Op 7 retained runtime is absent".into()));
+            }
+            ReviveRollbackSourceDecision::MissingHome => {
+                return Err(AdapterError::Rejected("Op 7 retained home is absent".into()));
+            }
+            ReviveRollbackSourceDecision::Stop { binding, home } => (binding, home),
+        };
         let proved = |suspended_generation| {
             tracing::info!(
                 sandbox_id = %sandbox.id,

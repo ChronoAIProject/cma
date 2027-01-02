@@ -494,6 +494,34 @@ pub fn revive_rollback_claim(claim: ReviveRollbackClaim<'_>) -> bool {
     !revive_restore_pin(claim.restore, claim.operation)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveRollbackSourceDecision<B, H> {
+    Yield,
+    MissingRuntime,
+    MissingHome,
+    Stop { binding: B, home: H },
+}
+
+// Rule — Confirm rollback custody before selecting the exact suspended runtime and Home in refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_rollback_source_result(claim, binding, home, result),
+))]
+pub fn select_revive_rollback_source<B, H>(
+    claim: ReviveRollbackClaim<'_>,
+    binding: Option<B>,
+    home: Option<H>,
+) -> ReviveRollbackSourceDecision<B, H> {
+    if !revive_rollback_claim(claim) {
+        return ReviveRollbackSourceDecision::Yield;
+    }
+    match (binding, home) {
+        (None, _) => ReviveRollbackSourceDecision::MissingRuntime,
+        (Some(_), None) => ReviveRollbackSourceDecision::MissingHome,
+        (Some(binding), Some(home)) => ReviveRollbackSourceDecision::Stop { binding, home },
+    }
+}
+
 /// The forward lifecycle transition to publish under current custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ForwardPublication {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -518,3 +518,3 @@
+     match (binding, home) {
+-        (None, _) => ReviveRollbackSourceDecision::MissingRuntime,
++        (None, _) => ReviveRollbackSourceDecision::MissingHome,
+         (Some(_), None) => ReviveRollbackSourceDecision::MissingHome,

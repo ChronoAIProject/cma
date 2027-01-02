@@ -905,6 +905,41 @@ fn revive_rollback_checks_the_actual_generation_and_restore() {
 }
 
 #[test]
+fn revive_rollback_source_preserves_refusal_order() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::{select_revive_rollback_source, ReviveRollbackClaim, ReviveRollbackSourceDecision},
+        OperationResource,
+    };
+    use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
+
+    let claim = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sandbox",
+        observed_sandbox: "sandbox",
+        kind: MajorOpKind::ReviveSandbox,
+        phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving,
+        generation: 8,
+        high_water: 8,
+        operation: "revive",
+        restore: None,
+    };
+    use ReviveRollbackSourceDecision::{MissingHome, MissingRuntime, Stop, Yield};
+    assert_eq!(
+        select_revive_rollback_source::<&str, &str>(
+            ReviveRollbackClaim { generation: 7, ..claim }, None, None,
+        ),
+        Yield
+    );
+    assert_eq!(select_revive_rollback_source::<&str, &str>(claim, None, None), MissingRuntime);
+    assert_eq!(select_revive_rollback_source::<&str, &str>(claim, Some("runtime"), None), MissingHome);
+    assert_eq!(
+        select_revive_rollback_source(claim, Some("runtime"), Some("home")),
+        Stop { binding: "runtime", home: "home" }
+    );
+}
+
+#[test]
 fn rollback_publication_rechecks_the_exact_retained_parent() {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,

@@ -25,6 +25,28 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn revive_rollback_selects_runtime_before_home(binding: u64, home: u64) {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        select_revive_rollback_source, ReviveRollbackSourceDecision,
+    };
+
+    let claim = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sandbox", observed_sandbox: "sandbox",
+        kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving, generation: 8, high_water: 8,
+        operation: "revive", restore: None,
+    };
+    let selected = select_revive_rollback_source(claim, Some(binding), Some(home));
+    let missing = select_revive_rollback_source::<u64, u64>(claim, None, None);
+    let no_home = select_revive_rollback_source::<u64, u64>(claim, Some(binding), None);
+    let stale = select_revive_rollback_source::<u64, u64>(
+        ReviveRollbackClaim { generation: 7, ..claim }, None, None,
+    );
+    assert(selected == (ReviveRollbackSourceDecision::Stop { binding, home }) // checks revive_rollback_source_result with revive_client::revive_rollback_selects_runtime_before_home in fenced_timeout::retained_revive::revive_rollback_source_preserves_refusal_order
+        && missing is MissingRuntime && no_home is MissingHome && stale is Yield);
+}
+
 pub fn revive_successor_preserves_wire_refusal(error: u8, observed: ReviveBoot<'_>) {
     use cma_operation_runner::fenced_timeout::revive_rules::{
         qualify_revive_successor, ReviveSuccessorRefusal,
