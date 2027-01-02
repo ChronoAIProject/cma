@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_custody.rs
++++ b/src/fenced_timeout/create_workspace_memory_custody.rs
+@@ -101,3 +101,3 @@
+         Ok(expiry) => expiry,
+-        Err(error) => return Err(MemoryWorkspaceCustodyError::Observation(error)),
++        Err(_) => return Err(MemoryWorkspaceCustodyError::Conflict),
+     };

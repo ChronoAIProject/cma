@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_claim_entry_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_entry_spec.rs
+@@ -35,3 +35,2 @@
+     &&& (result matches Ok(WorkspaceNumberedRoute::Removal(_)) <==> !(status is Preparing) && observed is Ok)
+-    &&& (result matches Ok(WorkspaceNumberedRoute::Creation(now)) ==> observed == Ok(now))
+     &&& (result matches Ok(WorkspaceNumberedRoute::Removal(now)) ==> observed == Ok(now))

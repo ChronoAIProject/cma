@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
++++ b/src/fenced_timeout/create_workspace_prepared_admission_spec.rs
+@@ -52,3 +52,3 @@
+         && parent.delivered && !parent.capturing && (parent.status is Provisioning || parent.status is Active);
+-    allowed <==> exact
++    exact ==> allowed
+ }

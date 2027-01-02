@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_claim_transaction.rs
++++ b/src/fenced_timeout/create_workspace_claim_transaction.rs
+@@ -94,3 +94,3 @@
+ ) -> Result<Option<WorkspaceClaimHydration<T>>, WorkspaceClaimHydrationError> {
+-    if !crate::writer::applied(numbered.observe().fence, returned) {
++    if returned.is_none() {
+         return Ok(None);

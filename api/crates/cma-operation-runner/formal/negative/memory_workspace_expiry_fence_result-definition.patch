@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_memory_terminal_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_terminal_spec.rs
+@@ -6,3 +6,3 @@
+     let facts=lease_facts(lease);
+-    &&& (phase == Some(OpExecPhase::FencingRollback) <==> facts.7 is Executing && now >= facts.6)
++    &&& (phase == Some(OpExecPhase::FencingRollback) ==> facts.7 is Executing && now >= facts.6)
+     &&& (phase is Some ==> phase == Some(OpExecPhase::FencingRollback))

@@ -1,0 +1,12 @@
+--- a/src/fenced_timeout/create_workspace_target_continuation.rs
++++ b/src/fenced_timeout/create_workspace_target_continuation.rs
+@@ -106,8 +106,3 @@
+             None => WorkspaceInitializationTargetAction::OwnerMissing,
+-            Some(owner) => WorkspaceInitializationTargetAction::Pin {
+-                parent,
+-                runtime,
+-                request,
+-                owner,
+-            },
++            Some(_) => WorkspaceInitializationTargetAction::OwnerMissing,
+         },

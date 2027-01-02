@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_write_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_write_frame_spec.rs
+@@ -53,3 +53,3 @@
+     &&& (action is Compare <==> observed matches Ok(Some(_)))
+-    &&& (action matches WorkspaceCommitReadback::Compare { observed: current, commit_error } ==> observed == Ok(Some(current)) && commit_error == original)
++    &&& (action matches WorkspaceCommitReadback::Compare { observed: current, commit_error } ==> observed == Ok(Some(current)) )
+ }

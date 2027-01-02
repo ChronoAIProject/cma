@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process.rs
++++ b/src/fenced_timeout/create_workspace_process.rs
+@@ -47,3 +47,3 @@
+     let home = attached?;
+-    let generation = generation?;
++    let generation = generation.unwrap_or(0);
+     Some(WorkspaceProcessHome {

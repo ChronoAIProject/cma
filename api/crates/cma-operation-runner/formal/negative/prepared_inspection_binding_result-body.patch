@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_prepared.rs
++++ b/src/fenced_timeout/create_workspace_prepared.rs
+@@ -333,3 +333,3 @@
+     match binding {
+-        Some(binding) => Ok(binding),
++        Some(_) => Err(PreparedInspectionAction::MissingBinding),
+         None => Err(PreparedInspectionAction::MissingBinding),

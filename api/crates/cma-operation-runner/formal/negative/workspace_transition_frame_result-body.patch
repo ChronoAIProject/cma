@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_terminal_frame.rs
++++ b/src/fenced_timeout/create_workspace_terminal_frame.rs
+@@ -30,3 +30,3 @@
+ ) -> Result<WorkspaceTransitionFrame<F, T>, SandboxModelError> {
+-    if matches!(next, WorkspaceStatus::Failed) != failure.is_some() {
++    if matches!(next, WorkspaceStatus::Failed) && failure.is_none() {
+         return Err(SandboxModelError::InvalidValue {

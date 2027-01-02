@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_write_frame_spec.rs
++++ b/src/fenced_timeout/create_workspace_write_frame_spec.rs
+@@ -29,3 +29,3 @@
+     &&& (action matches WorkspaceTerminalWrite::Discard { fields: actual, retained, retained_field, unset_lease, unset_claim, unset_target, unset_pod }
+-        ==> actual == fields && witness == WorkspaceDiscardWitness::Read(Ok(retained))
++        ==> actual == fields
+         && retained_field@ == "discarded_initialization_lease"@

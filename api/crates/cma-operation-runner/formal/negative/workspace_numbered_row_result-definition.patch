@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_claim_entry_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_entry_spec.rs
+@@ -27,3 +27,2 @@
+     &&& (result matches Err(WorkspaceNumberedReadError::Driver(_)) <==> observed is Err)
+-    &&& (result matches Err(WorkspaceNumberedReadError::Driver(error)) ==> observed == Err(error))
+ }

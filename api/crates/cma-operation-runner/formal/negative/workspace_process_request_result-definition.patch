@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_process_spec.rs
++++ b/src/fenced_timeout/create_workspace_process_spec.rs
+@@ -18,3 +18,3 @@
+     &&& (result is Some <==> selected.home is Ok)
+-    &&& (result matches Some(plan) ==> selected.sandbox@ == plan.sandbox@ && selected.generation == plan.generation && selected.home == Ok(plan.home))
++    &&& (result matches Some(plan) ==> selected.sandbox@ == plan.sandbox@ && selected.generation == plan.generation)
+ }

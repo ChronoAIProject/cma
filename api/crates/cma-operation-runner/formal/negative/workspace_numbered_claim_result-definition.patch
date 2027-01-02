@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_claim_transaction_spec.rs
++++ b/src/fenced_timeout/create_workspace_claim_transaction_spec.rs
+@@ -23,3 +23,2 @@
+     &&& (result matches Err(WorkspaceClaimFailure::Driver(_)) <==> observed matches Err(WorkspaceNumberedFault::Driver { transient: false, .. }))
+-    &&& (result matches Err(WorkspaceClaimFailure::Driver(error)) ==> observed == Err(WorkspaceNumberedFault::Driver { error, transient: false }))
+     &&& !(result matches Ok(WorkspaceClaimStage::ParentMissing(_)))

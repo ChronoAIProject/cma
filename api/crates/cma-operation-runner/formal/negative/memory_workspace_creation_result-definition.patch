@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_workspace_memory_creation_spec.rs
++++ b/src/fenced_timeout/create_workspace_memory_creation_spec.rs
+@@ -6,3 +6,2 @@
+     exists|id:String| #[trigger] memory_creation_result(preparation, incumbent, id, request, result)
+-        && id@ == "workspace:"@ + workspace@ + ":create"@
+ }

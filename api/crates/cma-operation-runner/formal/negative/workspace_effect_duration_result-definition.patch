@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_runtime_spec.rs
++++ b/src/fenced_timeout/create_workspace_runtime_spec.rs
+@@ -69,3 +69,3 @@
+     let maximum = u64::MAX as int * 1_000_000_000 + 999_999_999;
+-    &&& (result is Some <==> 0 <= distance <= maximum)
++    &&& (result is Some ==> 0 <= distance <= maximum)
+     &&& (result matches Some((seconds,nanos)) ==> nanos < 1_000_000_000

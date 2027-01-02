@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_workspace_provenance.rs
++++ b/src/fenced_timeout/create_workspace_provenance.rs
+@@ -45,3 +45,3 @@
+                 Ok(identity) => identity,
+-                Err(error) => return Err(WorkspaceProvenanceError::Corrupt(error)),
++                Err(_) => return Err(WorkspaceProvenanceError::NotReady),
+             };
