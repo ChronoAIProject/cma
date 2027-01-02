@@ -37,6 +37,7 @@ pub fn only_failed_create_kinds_can_supply_slot_release(kind: MajorOpKind) {
 }
 
 pub fn release_text_has_existing_boundaries() {
+    proof { reveal_strlit(""); }
     let empty = retirement_slot_operation_allowed(SlotOperation::Text(""));
     let missing = retirement_slot_operation_allowed(SlotOperation::Missing);
     let wrong_type = retirement_slot_operation_allowed(SlotOperation::WrongType);
@@ -45,12 +46,16 @@ pub fn release_text_has_existing_boundaries() {
     assert(exact); // checks retirement_slot_operation_result with retirement_slot_client::release_text_has_existing_boundaries in retirement_slot::slot_acknowledgement_preserves_exact_null_text_and_first_refusal
 }
 
-pub fn ack_keeps_exact_first_refusal() {
+pub fn ack_keeps_exact_first_refusal(op: &str, foreign: &str)
+    requires
+        retirement_slot_operation_result(SlotOperation::Text(op), true),
+        op@ != foreign@,
+{
     use SlotField::*;
     use SlotOperation as Operation;
-    let missing = retirement_slot_ack::<u8>(Operation::Text("op"), 2, Missing);
-    let bad = retirement_slot_ack::<u8>(Operation::Text("op"), 2, Value((Operation::Text("another"), Err(7))));
-    let reached = retirement_slot_ack::<u8>(Operation::Text("op"), 2, Value((Operation::Text("op"), Err(7))));
+    let missing = retirement_slot_ack::<u8>(Operation::Text(op), 2, Missing);
+    let bad = retirement_slot_ack::<u8>(Operation::Text(op), 2, Value((Operation::Text(foreign), Err(7))));
+    let reached = retirement_slot_ack::<u8>(Operation::Text(op), 2, Value((Operation::Text(op), Err(7))));
     let exact_null = retirement_slot_ack::<u8>(Operation::Null, 2, Value((Operation::Null, Ok(2))));
     let no_null = retirement_slot_ack::<u8>(Operation::Null, 2, Value((Operation::Missing, Ok(2))));
     let zero = retirement_slot_ack::<u8>(Operation::Null, 0, Value((Operation::Null, Err(8))));
