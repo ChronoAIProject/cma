@@ -1,0 +1,78 @@
+name: Verify retained Layer 2 validation
+on:
+  push:
+    branches: ["proof-replay/20270102-r034-layer2-activation-d49513b5ef0"]
+permissions:
+  contents: read
+jobs:
+  native:
+    name: Compile and test Layer 2 validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: 33554432
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind the exact source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "d49513b5ef0c8e13bdf5d71330bbeeaf22281c2d"
+          test "$(git rev-parse HEAD^^{tree})" = "434ada95b69c7b7d19a5a8375409af87016eb984"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/validation-layer2-native.yml"
+          git rev-parse HEAD^ | tee "$RUNNER_TEMP/layer2-native.log"
+      - name: Read the pinned compiler
+        id: toolchain
+        run: python3 -c 'import os,tomllib; v=tomllib.load(open("api/rust-toolchain.toml","rb"))["toolchain"]["channel"]; open(os.environ["GITHUB_OUTPUT"],"a").write("channel="+v+"\n")'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: api
+          save-if: "false"
+      - name: Bind Cargo to the test checkout
+        shell: bash
+        working-directory: api
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$PWD/target"
+          cat > "$RUNNER_TEMP/bin/own-target" <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          : "${CARGO_TARGET_DIR:?missing Cargo target}"
+          exec 9>"$CARGO_TARGET_DIR/.own-target.lock"
+          flock 9
+          stamp="$CARGO_TARGET_DIR/.built-from"
+          if [ -e "$stamp" ]; then
+            test "$(cat "$stamp")" = "$PWD"
+          fi
+          printf '%s\n' "$PWD" > "$stamp"
+          "$@"
+          BASH
+          chmod 755 "$RUNNER_TEMP/bin/own-target"
+          printf '%s\n' "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          printf 'CARGO_TARGET_DIR=%s\n' "$PWD/target" >> "$GITHUB_ENV"
+      - name: Compile the containing Layer 2 library tests
+        working-directory: api
+        shell: bash
+        run: own-target cargo test --locked -p layer2-core --lib --no-run 2>&1 | tee -a "$RUNNER_TEMP/layer2-native.log"
+      - name: Replay the named tests
+        working-directory: api
+        shell: bash
+        run: |
+          own-target cargo test --locked -p layer2-core --lib 'sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress' -- --exact 2>&1 | tee -a "$RUNNER_TEMP/layer2-native.log"
+          grep -Fxq 'test sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress ... ok' "$RUNNER_TEMP/layer2-native.log"
+          own-target cargo test --locked -p layer2-core --lib 'sandbox::agent_capacity_recovery::tests::recovery_restart::current::activation_comparison_matches_the_original_record_equality' -- --exact 2>&1 | tee -a "$RUNNER_TEMP/layer2-native.log"
+          grep -Fxq 'test sandbox::agent_capacity_recovery::tests::recovery_restart::current::activation_comparison_matches_the_original_record_equality ... ok' "$RUNNER_TEMP/layer2-native.log"
+      - name: Upload exact test output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: layer2-validation-native
+          path: "${{ runner.temp }}/layer2-native.log"
+          retention-days: 1
+          if-no-files-found: error
