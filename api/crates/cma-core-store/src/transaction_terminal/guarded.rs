@@ -34,7 +34,8 @@ use super::command_timing::CommandTiming;
 use super::quarantine;
 use super::terminal_rules::{
     admission_cleanup, admitted_permit, cleanup_covered, guard_arming, guard_release,
-    member_admitted, member_mismatched, terminal_drop, MemberAdmission, SessionRelease, TerminalDrop,
+    member_admitted, member_mismatched, terminal_drop, MemberAdmission, SessionRelease,
+    TerminalDrop,
 };
 use cma_kit_mongo::transactions::acknowledged_abort_reply;
 use mongodb::{
@@ -459,7 +460,7 @@ impl<'a> TerminalSession<'a> {
 }
 
 impl Drop for TerminalSession<'_> {
-    // formal: open — End the original session when its command was dropped. | Rust Drop and MongoDB session | transaction_terminal::terminal_rules::terminal_drop supplies the exact spare that replaces the cancelled session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    // formal: core — End the original session when its command was dropped. | Rust Drop and MongoDB session | Only the spare that the rule returns replaces the cancelled session. | transaction_terminal::terminal_rules::terminal_drop
     fn drop(&mut self) {
         if let TerminalDrop::Replace(mut retained) = terminal_drop(self.spare.take()) {
             std::mem::swap(self.session, retained.as_mut());

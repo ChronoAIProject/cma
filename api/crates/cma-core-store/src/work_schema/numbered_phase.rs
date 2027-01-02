@@ -39,7 +39,7 @@ fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     doc! { (guard.comparison): [field_type, accepted] }
 }
 
-// formal: open — Encode the phase query and report the original first refusal. | BSON and Serde | work_schema::numbered_phase::rules::{plan,phase_filter_field_error,scalar_guards} select custody, refusal and ordered predicates. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
+// formal: core — Encode the phase query and report the original first refusal. | BSON and Serde | Write the ordered predicates. Also decided by work_schema::numbered_phase::rules::phase_filter_field_error and work_schema::numbered_phase::rules::scalar_guards. | work_schema::numbered_phase::rules::plan
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,

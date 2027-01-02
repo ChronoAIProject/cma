@@ -36,7 +36,7 @@ tokio::task_local! {
     static QUARANTINED_SESSION: Document;
 }
 
-// formal: open — Compare the session with the quarantine scope of this task. | Tokio task local and BSON equality | transaction_terminal::terminal_rules::{quarantine_session_pair,scoped_quarantine} bind exact BSON equality and decline an absent scope or another session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+// formal: core — Compare the session with the quarantine scope of this task. | Tokio task local and BSON equality | The scope supplies its session. Also decided by transaction_terminal::terminal_rules::quarantine_session_pair. | transaction_terminal::terminal_rules::scoped_quarantine
 pub(super) fn session_is_quarantined(session: &Document) -> bool {
     scoped_quarantine(
         QUARANTINED_SESSION.try_with(|id| quarantine_session_pair(id, session, Document::eq)),
@@ -279,7 +279,7 @@ impl QuarantinedSession {
         Self::with_admission(session, epoch, slot, None)
     }
 
-    // formal: open — Move the admissions into the single cleanup owner. | MongoDB driver and owned cleanup slot | transaction_terminal::terminal_rules::quarantine_admission carries the exact admission and its ordered permits. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
+    // formal: core — Move the admissions into the single cleanup owner. | MongoDB driver and owned cleanup slot | The owner takes the exact admission and its ordered permits. | transaction_terminal::terminal_rules::quarantine_admission
     pub fn with_admission(
         session: ClientSession,
         epoch: Arc<IsolatedClientEpoch>,
@@ -413,7 +413,7 @@ impl QuarantinedSession {
     }
 }
 
-// formal: open — Keep the original session out of the active pool and retire its client epoch before releasing capacity and admissions. | MongoDB driver and Tokio owned semaphore permit | transaction_terminal::terminal_rules::ambiguous_session supplies the exact session for stashing before epoch retirement. | transaction_terminal::ambiguous_cleanup_retires_the_epoch_before_releasing_admission
+// formal: core — Keep the original session out of the active pool and retire its client epoch before releasing capacity and admissions. | MongoDB driver and Tokio owned semaphore permit | The body stashes the session that the rule returns, then retires the epoch. | transaction_terminal::terminal_rules::ambiguous_session
 fn finish_ambiguous_kill(
     capacity: &QuarantineCapacity,
     epoch: Arc<IsolatedClientEpoch>,
@@ -452,7 +452,7 @@ fn finish_ambiguous_kill(
 }
 
 impl Drop for QuarantinedSession {
-    // formal: open — Start one quarantine cleanup on an armed drop and transfer every held permit. | Rust Drop, Tokio task and MongoDB driver | transaction_terminal::terminal_rules::quarantine_drop selects whether the destructor transfers the held permits. | transaction_terminal::dropping_an_armed_quarantine_ends_only_its_session
+    // formal: core — Start one quarantine cleanup on an armed drop and transfer every held permit. | Rust Drop, Tokio task and MongoDB driver | The destructor hands over the permits only when the rule says so. | transaction_terminal::terminal_rules::quarantine_drop
     fn drop(&mut self) {
         if let QuarantineDrop::CarryPermits = quarantine_drop(self.armed) {
             let permits = std::mem::take(&mut self.permits);

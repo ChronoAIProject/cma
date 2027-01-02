@@ -366,7 +366,7 @@ pub fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> 
     }
 }
 
-// formal: open — Encode the Agent while preserving the stored identity, log sequence, schema and title. | BSON document | sandbox_storage::agent_records::rules::agent_replacement_retained_fields and agent_title_state::mutation::rules::retained_title_fields choose the exact names to omit. | agent_records::agent_replacement_keeps_the_original_identity_sequence_and_schema
+// formal: core — Encode the Agent while preserving the stored identity, log sequence, schema and title. | BSON document | Omit exactly the named fields. Also decided by agent_title_state::mutation::rules::retained_title_fields. | sandbox_storage::agent_records::rules::agent_replacement_retained_fields
 pub fn agent_replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
     let mut document = agent_document(agent)?;
     for field in rules::agent_replacement_retained_fields() {

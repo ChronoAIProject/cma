@@ -7,13 +7,13 @@ use crate::work_lease_renewal::rules::renewal_expiry_millis;
 
 pub mod rules;
 use rules::{
-    acquisition_deadline, availability_plan, held_expiry_plan, held_work_fence, ordinary_ledger_guard,
-    server_time_test, AcquisitionDeadline, StoredTime,
+    acquisition_deadline, availability_plan, held_expiry_plan, held_work_fence,
+    ordinary_ledger_guard, server_time_test, AcquisitionDeadline, StoredTime,
 };
 
 pub use rules::LEDGER_MAINTENANCE_FIELD;
 
-// formal: open — Admit ordinary work only without a maintenance hold. | MongoDB filter | work_claim_authority::rules::ordinary_ledger_guard supplies the exact field, operator and absence requirement. | work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
+// formal: core — Admit ordinary work only without a maintenance hold. | MongoDB filter | Write the exact field, operator and absence requirement. | work_claim_authority::rules::ordinary_ledger_guard
 pub fn without_ledger_maintenance(mut filter: Document) -> Document {
     let guard = ordinary_ledger_guard();
     filter.insert(guard.field, doc! {(guard.operator): guard.exists});

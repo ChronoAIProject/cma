@@ -1,8 +1,8 @@
 use cma_core_store::retained_provider_readback::permit_readback_rules::{
-    WorkspaceStopCommitFilter, decoded_retained_target, require_forward_controller,
-    workspace_stop_commit_terms,
+    decoded_retained_target, require_forward_controller, workspace_stop_commit_terms,
+    WorkspaceStopCommitFilter,
 };
-use mongodb::bson::{self, Bson, doc};
+use mongodb::bson::{self, doc, Bson};
 
 #[test]
 fn forward_controller_requires_the_original_authority() {
