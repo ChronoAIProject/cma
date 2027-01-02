@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/provision_runtime_binding_rules.rs
++++ b/src/fenced_timeout/provision_runtime_binding_rules.rs
+@@ -61,1 +61,1 @@
+-        Err(error) => Err(error),
++        Err(_) => Ok(parent),

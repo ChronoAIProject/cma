@@ -24,6 +24,9 @@ mod prepared_create_store_client;
 #[path = "provision_sandbox_client.rs"]
 mod provision_sandbox_client;
 
+#[path = "provision_runtime_binding_client.rs"]
+mod provision_runtime_binding_client;
+
 #[path = "retire_sandbox_client.rs"]
 mod retire_sandbox_client;
 

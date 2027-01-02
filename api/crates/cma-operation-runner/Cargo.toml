@@ -3003,6 +3003,35 @@ check = "exports"
 text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
 items = ["receiver_renewal", "receiver_renewal::accepts_pinned_receiver_offer", "receiver_renewal::pinned_renewal_challenge", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Order cold runtime status readback and persist the original successful binding."
+items = [
+    "fenced_timeout::provision_runtime_binding",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::Error",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::Parent",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::ProviderError",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::Request",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::apply",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::bound_at",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::missing_status",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::provider_failure",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::save",
+    "fenced_timeout::provision_runtime_binding::ProvisionRuntimeBindingPort::status",
+    "fenced_timeout::provision_runtime_binding::bind_provision_runtime",
+    "fenced_timeout::provision_runtime_binding_rules",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction::Bind",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction::Bind::0",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction::Missing",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction::ProviderFailure",
+    "fenced_timeout::provision_runtime_binding_rules::ProvisionRuntimeStatusAction::ProviderFailure::0",
+    "fenced_timeout::provision_runtime_binding_rules::provision_runtime_binding",
+    "fenced_timeout::provision_runtime_binding_rules::provision_runtime_saved",
+    "fenced_timeout::provision_runtime_binding_rules::provision_runtime_status_action",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, runtime effects, and transactional writes."
