@@ -19,13 +19,13 @@ pub open spec fn numbered_lifecycle_result(
 ) -> bool {
     let numbered = held matches Some(lease) && numbered_lifecycle_kind(lease.op_kind);
     let transitional = numbered_lifecycle_status(status);
-    &&& ((result matches Ok(NumberedLifecycle::Required(lease))) ==> held == Some(lease))
-    &&& ((result matches Ok(NumberedLifecycle::Required(_))) <==> numbered && transitional)
-    &&& ((result matches Ok(NumberedLifecycle::Outside(lease))) ==> (
-        (numbered ==> lease == held) && (!numbered ==> lease is None)
-    ))
-    &&& ((result matches Ok(NumberedLifecycle::Outside(_))) <==> !transitional)
-    &&& (result is Err <==> !numbered && transitional)
+    match result {
+        Ok(NumberedLifecycle::Required(lease)) => numbered && transitional && held == Some(lease),
+        Ok(NumberedLifecycle::Outside(selected)) => !transitional && (
+            (numbered && selected == held) || (!numbered && selected is None)
+        ),
+        Err(()) => !numbered && transitional,
+    }
 }
 
 pub open spec fn numbered_lifecycle_lease_result(lease: &LeaseObservation<'_>, valid: bool) -> bool {

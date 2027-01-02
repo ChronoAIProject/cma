@@ -21,9 +21,10 @@ pub open spec fn sandbox_runtime_binding_result(binding: &RuntimeBinding, at: &s
 pub open spec fn sandbox_boot_home_result(runtime: Option<&RuntimeBinding>, result: Result<bool, ()>) -> bool {
     let malformed = runtime matches Some(value) && runtime_boot_id_shape_rule(value, false);
     let booted = runtime matches Some(value) && value.boot_id is Some;
-    &&& (result is Ok <==> !malformed)
-    &&& ((result matches Ok(required)) ==> required == booted)
-    &&& (result is Err <==> malformed)
+    match result {
+        Ok(required) => !malformed && required == booted,
+        Err(()) => malformed,
+    }
 }
 
 pub open spec fn sandbox_generation_result(

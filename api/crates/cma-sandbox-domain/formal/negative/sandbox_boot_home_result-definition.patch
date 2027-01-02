@@ -1,7 +1,7 @@
 --- a/src/sandbox_runtime_validation_spec.rs
 +++ b/src/sandbox_runtime_validation_spec.rs
 @@ -24,3 +24,3 @@
-     &&& (result is Ok <==> !malformed)
--    &&& ((result matches Ok(required)) ==> required == booted)
-+    &&& ((result matches Ok(required)) ==> (booted ==> required))
-     &&& (result is Err <==> malformed)
+     match result {
+-        Ok(required) => !malformed && required == booted,
++        Ok(required) => !malformed && (booted ==> required),
+         Err(()) => malformed,
