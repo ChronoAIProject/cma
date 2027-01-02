@@ -335,7 +335,7 @@ fn body_error(error: EvidenceReadError) -> ExchangeError {
         _ => invalid(),
     }
 }
-// formal: core — Keep missing, unreadable and multipart content types distinct. | access_renewal::exchange_step
+// formal: blocked — Decode Content-Type, trim whitespace and check the multipart prefix ignoring ASCII case. | reqwest::header::HeaderMap | Decided by access_renewal::exchange_step from header presence, decoding and prefix evidence. | auth::refresh::exchange::handle_tests::renewal_rejects_multipart_or_unreadable_headers_even_with_a_valid_token
 fn multipart(headers: &reqwest::header::HeaderMap) -> bool {
     let multipart = headers.get(reqwest::header::CONTENT_TYPE).map(|value| {
         value

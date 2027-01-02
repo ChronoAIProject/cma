@@ -46,10 +46,14 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new(replies: Vec<(u16, &str)>) -> Self {
-        Self::serve(replies, None).await
+        Self::serve(replies, None, b"application/json").await
     }
 
-    async fn serve(replies: Vec<(u16, &str)>, interrupted: Option<usize>) -> Self {
+    async fn serve(
+        replies: Vec<(u16, &str)>,
+        interrupted: Option<usize>,
+        content_type: &'static [u8],
+    ) -> Self {
         let replies = replies
             .into_iter()
             .map(|(s, b)| (s, b.to_owned()))
@@ -71,7 +75,10 @@ impl Fixture {
                     };
                     async move {
                         let mut headers = HeaderMap::new();
-                        headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                        headers.insert(
+                            header::CONTENT_TYPE,
+                            header::HeaderValue::from_bytes(content_type).unwrap(),
+                        );
                         if status == 429 {
                             headers.insert(header::RETRY_AFTER, "2".parse().unwrap());
                         }
@@ -313,9 +320,36 @@ async fn unclear_binding_answers_preserve_custody_and_each_retry_has_a_new_proof
 }
 
 #[tokio::test]
+async fn renewal_rejects_multipart_or_unreadable_headers_even_with_a_valid_token() {
+    for (value, rejected) in [
+        (b" \tMuLtiPaRt/mixed; boundary=fixture ".as_slice(), true),
+        (b"\xff".as_slice(), true),
+        (b"application/json".as_slice(), false),
+    ] {
+        // HTTP transport can strip surrounding whitespace before delivery.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_bytes(value).unwrap(),
+        );
+        assert_eq!(multipart(&headers), rejected);
+
+        let f = Fixture::serve(vec![(200, SUCCESS)], None, value).await;
+        let initial = f.seed().await;
+        let result = run(&f.auth, &initial).await;
+        if rejected {
+            assert!(matches!(result, Err(ExchangeError::Invalid(_))));
+        } else {
+            assert!(matches!(result, Ok(Some(_))));
+        }
+        assert_eq!(f.calls.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn interrupted_response_with_a_complete_json_prefix_keeps_renewal_due() {
     for reply in [(400, ENDED), (200, SUCCESS)] {
-        let f = Fixture::serve(vec![reply, (200, SUCCESS)], Some(0)).await;
+        let f = Fixture::serve(vec![reply, (200, SUCCESS)], Some(0), b"application/json").await;
         let mut state = f.seed().await;
         let initial = state.clone();
         assert!(refresh_if_needed(&f.auth, &mut state).await.is_err());
