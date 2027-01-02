@@ -1065,6 +1065,46 @@ items = [
     "runtime_image::managed_image_lane",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the immutable custom runtime origin, numbered migration and permitted successor binding."
+items = [
+    "custom_runtime_validation",
+    "custom_runtime_validation::CustomBindingAction",
+    "custom_runtime_validation::CustomBindingAction::CheckSuccessor",
+    "custom_runtime_validation::CustomBindingAction::Keep",
+    "custom_runtime_validation::CustomBindingAction::Refuse",
+    "custom_runtime_validation::CustomRuntimeState",
+    "custom_runtime_validation::CustomRuntimeState::completion",
+    "custom_runtime_validation::CustomRuntimeState::effective",
+    "custom_runtime_validation::CustomRuntimeState::expected",
+    "custom_runtime_validation::CustomRuntimeState::target",
+    "custom_runtime_validation::RuntimeProfileIdentity",
+    "custom_runtime_validation::RuntimeProfileIdentity::digest",
+    "custom_runtime_validation::RuntimeProfileIdentity::image",
+    "custom_runtime_validation::RuntimeProfileIdentity::owner",
+    "custom_runtime_validation::RuntimeProfileIdentity::profile",
+    "custom_runtime_validation::RuntimeProfileIdentity::revision",
+    "custom_runtime_validation::RuntimeProfileIdentity::sandbox",
+    "custom_runtime_validation::RuntimeUpdateRequest",
+    "custom_runtime_validation::RuntimeUpdateRequest::automatic",
+    "custom_runtime_validation::RuntimeUpdateRequest::completed",
+    "custom_runtime_validation::RuntimeUpdateRequest::image",
+    "custom_runtime_validation::custom_admitted_update_valid",
+    "custom_runtime_validation::custom_binding_action",
+    "custom_runtime_validation::custom_home_identity",
+    "custom_runtime_validation::custom_migration_request",
+    "custom_runtime_validation::custom_origin_identity",
+    "custom_runtime_validation::custom_pending_update_valid",
+    "custom_runtime_validation::custom_repository",
+    "custom_runtime_validation::custom_repository_matches",
+    "custom_runtime_validation::custom_repository_size",
+    "custom_runtime_validation::custom_runtime_validation",
+    "custom_runtime_validation::custom_state_source",
+    "custom_runtime_validation::custom_state_valid",
+    "custom_runtime_validation::retained_custom_binding",
+]
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use layer2-core for aggregate operations and the existing public paths."

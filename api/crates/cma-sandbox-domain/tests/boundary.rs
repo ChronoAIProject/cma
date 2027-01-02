@@ -944,3 +944,6 @@ fn retirement_credential_evidence_boundaries() {
 
 #[path = "runtime_image.rs"]
 mod runtime_image;
+
+#[path = "custom_runtime_validation_cases.rs"]
+mod custom_runtime_validation_cases;

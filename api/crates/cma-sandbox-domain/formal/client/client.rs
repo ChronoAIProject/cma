@@ -253,3 +253,5 @@ include!("pause_client.rs");
 mod answer_context_client;
 
 mod runtime_image_client;
+
+mod custom_runtime_validation_client;

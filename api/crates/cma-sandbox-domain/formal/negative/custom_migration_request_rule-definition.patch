@@ -1,0 +1,7 @@
+--- a/src/custom_runtime_validation_spec.rs
++++ b/src/custom_runtime_validation_spec.rs
+@@ -34,2 +34,2 @@
+-    valid <==> {
+-        &&& 0 < revision <= current_revision
++    valid ==> {
++        &&& 0 < revision <= current_revision
