@@ -66,8 +66,43 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
     wrongly_linked.agent_id = None;
     state.worktrees.insert(tree.id.clone(), wrongly_linked);
     assert!(!victims_match(&state, &workspace, &effect));
-    state.worktrees.insert(tree.id.clone(), tree);
+    state.worktrees.insert(tree.id.clone(), tree.clone());
     assert!(victims_match(&state, &workspace, &effect));
+    assert_eq!(
+        observed_claimed_roster(&state, &workspace, &effect),
+        MemoryRemovalRoster::Matched
+    );
+    assert!(!claimed_victims_are_terminal(&state, &workspace, &effect));
+
+    let mut wrong_reverse = tree.clone();
+    wrong_reverse.agent_id = Some(AgentId("agt_different".into()));
+    state.worktrees.insert(tree.id.clone(), wrong_reverse);
+    assert_eq!(
+        observed_claimed_roster(&state, &workspace, &effect),
+        MemoryRemovalRoster::Corrupt
+    );
+    let child = state
+        .agents
+        .get_mut(&AgentId("agt_original".into()))
+        .unwrap();
+    child.status = AgentStatus::Deleted;
+    assert_eq!(
+        observed_claimed_roster(&state, &workspace, &effect),
+        MemoryRemovalRoster::Conflict
+    );
+
+    let mut foreign = tree;
+    foreign.owner = crate::SubjectId("different-owner".into());
+    state.worktrees.insert(foreign.id.clone(), foreign);
+    effect.agents.clear();
+    let roster = observed_claimed_roster(&state, &workspace, &effect);
+    assert_eq!(roster, MemoryRemovalRoster::Corrupt);
+    assert_eq!(
+        claimed_roster_evidence(&state, &effect, roster, true),
+        Err(SandboxStoreError::Corrupt(
+            "workspace child lineage is inconsistent".into()
+        ))
+    );
 }
 
 #[test]
@@ -450,6 +485,17 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
             }
         }
 
+        let mut stale_parent = parent.clone();
+        stale_parent.revision += 1;
+        assert_eq!(
+            store
+                .advance_workspace_removal_children(&claimed, &stale_parent, &lease, NOW)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        if !terminal {
+            assert_eq!(store.lock().agents.get(&child.id), Some(&child));
+        }
         let result = store
             .advance_workspace_removal_children(&claimed, &parent, &lease, NOW)
             .await;

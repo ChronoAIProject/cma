@@ -226,35 +226,28 @@ impl Workspace {
         Ok(())
     }
 
+    // formal: blocked — Install the exact proved transition frame into the legacy aggregate, including original stamps. | sandbox::tests::transition_contract::workspace_lifecycle_matches_the_transition_contract
     pub fn transition(
         &mut self,
         next: WorkspaceStatus,
         at: String,
         failure: Option<TypedFailure>,
     ) -> Result<(), SandboxModelError> {
-        if (next == WorkspaceStatus::Failed) != failure.is_some() {
-            return Err(SandboxModelError::invalid_value("workspace.failed"));
-        }
-        let status = self.status.transition(next)?;
-        if next == WorkspaceStatus::Ready && self.resolved_commit.is_none() {
-            return Err(SandboxModelError::invalid_value(
-                "workspace.resolved_commit",
-            ));
-        }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("workspace.revision"))?;
-        self.status = status;
-        self.failed = failure;
-        match next {
-            WorkspaceStatus::Ready => {
-                self.ready_at = Some(at.clone());
-            }
-            WorkspaceStatus::Removed => self.removed_at = Some(at.clone()),
-            _ => {}
-        }
-        self.revision = revision;
+        let frame = cma_operation_runner::fenced_timeout::create_workspace_terminal_frame::workspace_transition_frame(
+            self.status,
+            next,
+            self.revision,
+            self.resolved_commit.is_some(),
+            failure,
+            at,
+            self.ready_at.clone(),
+            self.removed_at.clone(),
+        )?;
+        self.status = frame.status;
+        self.failed = frame.failure;
+        self.revision = frame.revision;
+        self.ready_at = frame.ready_at;
+        self.removed_at = frame.removed_at;
         Ok(())
     }
 }

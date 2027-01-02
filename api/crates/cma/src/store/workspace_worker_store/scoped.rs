@@ -437,41 +437,44 @@ fn claim_workspace_creation(
     outcome.map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: blocked — Reuse the Domain removal identity and preserve the exact Runner removal result. | BSON | Runner proves plan_scoped_removal. This function decodes the incumbent and passes it with the observed Workspace and target. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
+// formal: blocked — Decode the exact numbered incumbent and pass it with the observed Workspace, target and server clock to the Core Store removal rule. | BSON | Keep a decoder error distinct from a refused write. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
     holder: &str,
     now: i64,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
+    use cma_core_store::operation_rules::workspace_claim_rules::{
+        workspace_removal_claim, WorkspaceRemovalClaim, WorkspaceRemovalClaimError,
+    };
+
     let binding_matches = binding(
         row.contains_key("workspace_operation_claim"),
         row.get_bool("incumbent_matches_claim").ok(),
     );
-    let Some((lease, custody)) =
-        decode_removal_incumbent(row.get("op_lease"), binding_matches, |raw| {
-            decode_incumbent(raw).map(|lease| (lease, mongo_custody(binding_matches, raw)))
-        })?
-    else {
-        return Ok(None);
-    };
-    let plan = scoped_evidence::lease_choice::plan_scoped_removal(
-        workspace.id.as_str(),
-        workspace.status,
-        workspace.revision,
-        &lease,
-        custody,
-        row.contains_key("workspace_effect_target"),
-        ClaimRequest {
-            holder: holder.to_owned(),
-            now_ms: now,
+    let observed = decode_removal_incumbent(row.get("op_lease"), binding_matches, |raw| {
+        decode_incumbent(raw).map(|lease| (lease, mongo_custody(binding_matches, raw)))
+    });
+    workspace_removal_claim(
+        observed,
+        WorkspaceRemovalClaim {
+            workspace: workspace.id.as_str(),
+            status: workspace.status,
+            revision: workspace.revision,
+            target_present: row.contains_key("workspace_effect_target"),
+            request: ClaimRequest {
+                holder: holder.to_owned(),
+                now_ms: now,
+            },
         },
-    );
-    scoped_evidence::lease_choice::removal_result(plan)
-        .map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
+    )
+    .map_err(|error| match error {
+        WorkspaceRemovalClaimError::Decode(error) => error,
+        WorkspaceRemovalClaimError::Conflict => ApplyError::Domain(SandboxStoreError::Conflict),
+    })
 }
 
-// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | BSON | Core Store proves admitted_origin_present. This function passes it the raw value and keeps the binding answer. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | BSON | Core Store proves admitted_origin_present. This function passes it the raw value and keeps the binding answer. | store::workspace_worker_store::scoped::tests::mongo_removal_claim_distinguishes_missing_and_null_admitted_fence
 fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     ObservedCustody::Mongo {
         binding_matches,
@@ -490,6 +493,66 @@ fn decode_incumbent(value: &Bson) -> Result<ActiveOpLease, ApplyError> {
 mod tests {
     use super::*;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
+
+    #[test]
+    fn mongo_removal_claim_distinguishes_missing_and_null_admitted_fence() {
+        let mut workspace = crate::auth::test_resources::workspace(
+            "wks_removal_origin",
+            "sbx_removal_origin",
+            "owner",
+        );
+        workspace.status = WorkspaceStatus::Removing;
+        workspace.revision = 8;
+
+        let mut incumbent = ActiveOpLease::successor(
+            None,
+            "workspace:wks_removal_origin:remove:8".into(),
+            MajorOpKind::RemoveWorkspace,
+            "workspace-admission".into(),
+            0,
+        )
+        .unwrap();
+        incumbent.lease_until_ms = 0;
+        let absent = mongodb::bson::serialize_to_document(&incumbent).unwrap();
+        assert!(!absent.contains_key("admitted_fence"));
+        let mut present = absent.clone();
+        present.insert("admitted_fence", Bson::Null);
+
+        let absent = Bson::Document(absent);
+        let present = Bson::Document(present);
+        assert_eq!(decode_incumbent(&absent).ok().as_ref(), Some(&incumbent));
+        assert_eq!(decode_incumbent(&present).ok().as_ref(), Some(&incumbent));
+        assert!(matches!(
+            mongo_custody(None, &absent),
+            ObservedCustody::Mongo {
+                binding_matches: None,
+                origin_key_present: false,
+            }
+        ));
+        assert!(matches!(
+            mongo_custody(None, &present),
+            ObservedCustody::Mongo {
+                binding_matches: None,
+                origin_key_present: true,
+            }
+        ));
+
+        let absent = doc! { "op_lease": absent };
+        let present = doc! { "op_lease": present };
+        let Ok(Some(claimed)) = claim_workspace_removal(&workspace, &absent, "worker", 0) else {
+            panic!("canonical unbound removal with no origin key must transfer");
+        };
+        assert_eq!(claimed.op_id, incumbent.op_id);
+        assert_eq!(claimed.op_kind, MajorOpKind::RemoveWorkspace);
+        assert_eq!(claimed.op_fence, 2);
+        assert_eq!(claimed.originating_fence(), 1);
+        assert_eq!(claimed.owner_member, "worker");
+        assert_eq!(claimed.deadline_at_ms, incumbent.deadline_at_ms);
+        assert!(matches!(
+            claim_workspace_removal(&workspace, &present, "worker", 0),
+            Ok(None)
+        ));
+    }
 
     #[test]
     fn mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline() {

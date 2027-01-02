@@ -502,6 +502,16 @@ async fn workspace_target_pin_classifies_stale_fence_and_preserves_companions() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
+    uncertain_workspace_commit_confirms_the_terminal_lease(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn uncertain_removal_commit_confirms_the_numbered_lease_once() {
+    uncertain_workspace_commit_confirms_the_terminal_lease(true).await;
+}
+
+async fn uncertain_workspace_commit_confirms_the_terminal_lease(removing: bool) {
     use crate::store::workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::SandboxEventKind;
@@ -510,7 +520,12 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
     use tokio::sync::Notify;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let name = format!("workspace_discard_ack_{}", uuid::Uuid::new_v4().simple());
+    let (terminal, lease_field) = if removing {
+        (WorkspaceStatus::Removed, "op_lease")
+    } else {
+        (WorkspaceStatus::Failed, DISCARDED_INITIALIZATION_LEASE)
+    };
+    let name = format!("workspace_effect_ack_{}", uuid::Uuid::new_v4().simple());
     let mut options = ClientOptions::parse(uri).await.unwrap();
     let admin = Client::with_options(options.clone()).unwrap();
     options.app_name = Some(name.clone());
@@ -559,7 +574,7 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
     }));
     let traced = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&traced, &name).await.unwrap();
-    let f = Fixture::seed(admin, name, store, Arc::default(), false, true).await;
+    let f = Fixture::seed(admin, name, store, Arc::default(), removing, true).await;
 
     f.store
         .pin_workspace_effect_target(&f.claimed, &f.lease, &f.parent, &[])
@@ -594,7 +609,7 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
                 "failCommands": ["commitTransaction"],
                 "writeConcernError": {
                     "code": 50_i32, "codeName": "MaxTimeMSExpired",
-                    "errmsg": "synthetic uncertain Workspace discard commit",
+                    "errmsg": "synthetic uncertain Workspace effect commit",
                 },
             },
         })
@@ -606,14 +621,16 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
     let parent = f.parent.clone();
     let completed = rollback.clone();
     let publish = tokio::spawn(async move {
-        store
-            .publish_workspace_initialization_discard(
-                &claimed,
-                &parent,
-                &completed,
-                &layer2_core::now_rfc3339(),
-            )
-            .await
+        let now = layer2_core::now_rfc3339();
+        if removing {
+            store
+                .publish_workspace_removal(&claimed, &parent, &completed, &now)
+                .await
+        } else {
+            store
+                .publish_workspace_initialization_discard(&claimed, &parent, &completed, &now)
+                .await
+        }
     });
     // An injected write-concern error can return before replication.
     let peer = f
@@ -623,7 +640,7 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
     let visible = tokio::time::timeout(Duration::from_secs(5), async {
         reached.notified().await;
         while peer
-            .find_one(doc! {"_id": child_id.as_str(), "status": "failed"})
+            .find_one(doc! {"_id": child_id.as_str(), "status": terminal.name()})
             .read_concern(ReadConcern::majority())
             .await?
             .is_none()
@@ -645,28 +662,40 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
     f.drop_database().await;
 
     visible
-        .expect("the discarded Workspace must become majority visible")
+        .expect("the terminal Workspace must become majority visible")
         .unwrap();
     let confirmed = result
         .unwrap()
-        .expect("the uncertain commit must confirm the same durable discard");
-    assert_eq!(confirmed.status, WorkspaceStatus::Failed);
+        .expect("the uncertain commit must confirm the same durable Workspace");
+    assert_eq!(confirmed.status, terminal);
     assert_eq!(
         crate::store::workspaces::read_workspace(&stored).unwrap(),
         confirmed
     );
-    assert!(!stored.contains_key("op_lease"));
     assert_eq!(
-        stored.get_document(DISCARDED_INITIALIZATION_LEASE).unwrap(),
+        stored.get_document(lease_field).unwrap(),
         before.get_document("op_lease").unwrap(),
     );
     assert_eq!(events.len(), previous_events.len() + 1);
-    assert!(matches!(
-        &events.last().unwrap().kind,
-        SandboxEventKind::WorkspaceFailed { workspace_id, failure }
+    let event = &events.last().unwrap().kind;
+    if removing {
+        assert!(
+            matches!(event, SandboxEventKind::WorkspaceRemoved { workspace_id }
+            if workspace_id == &child_id)
+        );
+        assert!(!stored.contains_key(DISCARDED_INITIALIZATION_LEASE));
+        assert_eq!(
+            stored.get_document("workspace_effect_target").unwrap(),
+            before.get_document("workspace_effect_target").unwrap(),
+        );
+    } else {
+        assert!(!stored.contains_key("op_lease"));
+        assert!(
+            matches!(event, SandboxEventKind::WorkspaceFailed { workspace_id, failure }
             if workspace_id == &child_id
-                && failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS
-    ));
+                && failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+        );
+    }
 
     let commits: Vec<_> = commands
         .iter()
@@ -694,18 +723,103 @@ async fn uncertain_discard_commit_confirms_the_retained_lease_once() {
             .unwrap(),
         "majority"
     );
-    let mut filter = doc! {"_id": child_id.as_str(), "status": "failed"};
+    let mut filter = doc! {"_id": child_id.as_str(), "status": terminal.name()};
+    filter.insert(format!("{lease_field}.op_id"), &rollback.op_id);
     filter.insert(
-        format!("{DISCARDED_INITIALIZATION_LEASE}.op_id"),
-        &rollback.op_id,
-    );
-    filter.insert(
-        format!("{DISCARDED_INITIALIZATION_LEASE}.op_fence"),
+        format!("{lease_field}.op_fence"),
         i64::try_from(rollback.op_fence).unwrap(),
     );
     filter.insert(
-        format!("{DISCARDED_INITIALIZATION_LEASE}.owner_member"),
+        format!("{lease_field}.owner_member"),
         &rollback.owner_member,
     );
     assert_eq!(readback.get_document("filter").unwrap(), &filter);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn claimed_workspace_removal_settles_paused_and_retired_parents() {
+    use layer2_core::sandbox::{lifecycle::MajorOpKind, SandboxEventKind};
+
+    for status in [SandboxStatus::Paused, SandboxStatus::Retired] {
+        let f = Fixture::new(true).await;
+        let mut offline = sandbox(
+            f.parent.id.as_str(),
+            f.parent.owner.as_str(),
+            &f.parent.name,
+            SandboxStatus::Paused,
+            "fixture",
+        );
+        if status == SandboxStatus::Paused {
+            retain_test_home(&mut offline);
+        } else {
+            offline.status = SandboxStatus::Retired;
+            offline.retired_at = Some(NOW.into());
+            offline.lifecycle.checkpoints.latest = None;
+        }
+        offline.validate().unwrap();
+        let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&offline).unwrap();
+        if status == SandboxStatus::Paused {
+            let lease = ActiveOpLease::successor(
+                None,
+                "fixture-pause".into(),
+                MajorOpKind::PauseSandbox,
+                "fixture-member".into(),
+                0,
+            )
+            .unwrap();
+            fields.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_bson(&lease).unwrap(),
+            );
+        }
+        update(
+            &f.store.sandboxes,
+            f.parent.id.as_str(),
+            doc! {"$set": fields},
+        )
+        .await;
+        let fresh = f.store.get_sandbox(&f.parent.id).await.unwrap().unwrap();
+        assert_eq!(fresh.status, status);
+        assert_eq!(
+            fresh.workspace_offline_pause_fence().is_some(),
+            status == SandboxStatus::Paused
+        );
+        let settled = f
+            .store
+            .settle_offline_workspace_work(&f.claimed, layer2_core::now_rfc3339())
+            .await
+            .unwrap();
+        assert!(settled);
+        let (row, parent, tree, events) = f.snapshot().await;
+        let removed = crate::store::workspaces::read_workspace(&row).unwrap();
+        assert_eq!(removed.status, WorkspaceStatus::Removed);
+        assert_eq!(removed.revision, f.claimed.revision + 1);
+        assert_eq!(tree.unwrap().get_str("status").unwrap(), "removed");
+        assert_eq!(
+            events.iter().filter(|event| matches!(&event.kind,
+                SandboxEventKind::WorkspaceRemoved { workspace_id } if workspace_id == &removed.id
+            )).count(),
+            1
+        );
+        if status == SandboxStatus::Paused {
+            let paths = parent.get_array("pending_dir_tombstones").unwrap();
+            assert!(paths.iter().any(|entry| {
+                entry
+                    .as_document()
+                    .and_then(|row| row.get_str("incarnation_id").ok())
+                    == Some(removed.id.as_str())
+            }));
+        } else {
+            assert!(!parent.contains_key("pending_dir_tombstones"));
+        }
+        assert_eq!(
+            f.store
+                .settle_offline_workspace_work(&f.claimed, layer2_core::now_rfc3339())
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(f.snapshot().await.3, events);
+        f.drop_database().await;
+    }
 }

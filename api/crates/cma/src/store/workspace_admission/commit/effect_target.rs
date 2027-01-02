@@ -4,6 +4,7 @@ use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
 use cma_core_store::workspace_effect_target::prepare_workspace_effect;
+use cma_operation_runner::fenced_timeout::remove_workspace_rules::removal_pin_children;
 use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};
 
 pub(in crate::store) async fn pin_effect_target(
@@ -68,7 +69,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     }
     let mut filters = effect.filters;
     if lease.op_kind == MajorOpKind::RemoveWorkspace {
-        let children = read_removal_children(store, claimed, &mut tx)
+        let children = read_claimed_removal_children(store, claimed, &mut tx)
             .await
             .map_err(|error| match error {
                 ApplyError::Domain(error) => error,
@@ -85,7 +86,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
             .map(|agent| agent.id.as_str())
             .collect();
         current.sort_unstable();
-        if observed != current || !children.is_terminal() {
+        if !removal_pin_children(&current, &observed, children.is_terminal()) {
             let _ = tx.abort_guarded().await;
             return Err(SandboxStoreError::Conflict);
         }

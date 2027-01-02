@@ -89,11 +89,12 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         .begin_workspace_removal(&proposed.id, &proposed.owner, at.clone())
         .await
         .unwrap();
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
     let claim = store
         .claim_workspace_work(
             &removal.id,
             "remove-worker",
-            at,
+            at.clone(),
             crate::rfc3339_at(now + Duration::from_secs(15)),
         )
         .await
@@ -159,6 +160,12 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         .lease
         .deadline_at_ms = workspace_clock_ms().unwrap();
     let (expired, _) = store.workspace_operation(&claim).await.unwrap();
+    assert_eq!(
+        store
+            .publish_workspace_removal(&claim, &parent, &expired, &at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
     store
         .fence_expired_workspace_effect(&claim, &expired)
         .await
@@ -198,6 +205,47 @@ async fn workspace_removal_first_memory_pin_requires_a_live_deadline() {
         .await
         .unwrap();
     assert!(store.lock().workspace_effects[&removal.id].target == pinned);
+
+    let committed_at = crate::rfc3339_at(now + Duration::from_secs(5));
+    assert_eq!(
+        store
+            .publish_workspace_removal(&claim, &parent, &rollback, &committed_at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+    let removed = store
+        .publish_workspace_removal(&successor, &parent, &successor_lease, &committed_at)
+        .await
+        .unwrap();
+    assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(removed.revision, successor.revision + 1);
+    assert_eq!(removed.removed_at.as_deref(), Some(committed_at.as_str()));
+    assert!(removed.work.lease.is_none());
+    assert_eq!(
+        store
+            .publish_workspace_removal(&successor, &parent, &successor_lease, &committed_at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_workspace(&removed.id).await.unwrap(),
+        Some(removed)
+    );
+    let published = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert!(published.starts_with(&events));
+    let [receipt] = &published[events.len()..] else {
+        panic!("expected a single Workspace removal event");
+    };
+    assert_eq!(
+        receipt.kind,
+        SandboxEventKind::WorkspaceRemoved {
+            workspace_id: removal.id
+        }
+    );
 }
 
 #[tokio::test]

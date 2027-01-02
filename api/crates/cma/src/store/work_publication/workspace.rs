@@ -17,7 +17,16 @@ use cma_operation_runner::fenced_timeout::create_workspace_publication::{
     WorkspacePublicationFields, WorkspaceReceiptLeaseField, WorkspaceTerminalEvent,
     WorkspaceTerminalSelection,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_operation_runner::fenced_timeout::create_workspace_write_frame::{
+    workspace_commit_readback, workspace_publication_guard, workspace_terminal_ack,
+    workspace_terminal_write, WorkspaceCommitReadback, WorkspaceDiscardWitness,
+    WorkspaceFencedWrite, WorkspaceTerminalWrite, WorkspaceWriteFailure,
+    WorkspaceWriteObservation,
+};
+use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
+    removal_publication_entry, removal_publication_victims,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Sandbox, SandboxEventKind, TypedFailure, Workspace, WorkspaceStatus,
 };
@@ -105,23 +114,26 @@ pub(in crate::store) async fn commit_effect(
                     .map_err(SandboxStoreError::Corrupt)?,
             );
             filter.insert(format!("{lease_field}.owner_member"), lookup.member);
-            let row = store
+            let readback = store
                 .workspaces
                 .find_one(filter)
                 .read_concern(ReadConcern::majority())
                 .await
-                .map_err(unavailable)?;
-            let current = row
-                .as_ref()
-                .map(crate::store::workspaces::read_workspace)
-                .transpose()?;
-            workspace_commit_confirmation(
-                &initialized,
-                current.as_ref(),
-                |intended, observed| intended == observed,
-                error,
-            )
-            .map_err(unavailable)?;
+                .map_err(unavailable)
+                .and_then(|row| row.as_ref().map(crate::store::workspaces::read_workspace).transpose());
+            match workspace_commit_readback(readback, error) {
+                WorkspaceCommitReadback::ReadFailed(error) => return Err(error),
+                WorkspaceCommitReadback::Absent(error) => return Err(unavailable(error)),
+                WorkspaceCommitReadback::Compare { observed, commit_error } => {
+                    workspace_commit_confirmation(
+                        &initialized,
+                        Some(&observed),
+                        |intended, observed| intended == observed,
+                        commit_error,
+                    )
+                    .map_err(unavailable)?;
+                }
+            }
             Ok(initialized)
         }
         WorkspaceCommitAction::Unavailable(error) => Err(unavailable(error)),
@@ -265,7 +277,7 @@ async fn publish_effect(
     let now = mongodb::bson::DateTime::parse_rfc3339_str(at)
         .map_err(|_| domain(SandboxStoreError::Conflict))?
         .timestamp_millis();
-    let (from, operation, mut initialized, selection) = match effect {
+    let (mut initialized, selection) = match effect {
         WorkspaceEffect::Initialized(workspace) => {
             if create_workspace_publication(
                 claimed.status,
@@ -279,12 +291,7 @@ async fn publish_effect(
             {
                 return Err(domain(SandboxStoreError::Conflict));
             }
-            (
-                "preparing",
-                "create_workspace",
-                *workspace,
-                WorkspaceTerminalSelection::Ready,
-            )
+            (*workspace, WorkspaceTerminalSelection::Ready)
         }
         WorkspaceEffect::InitializationDiscarded => {
             if create_workspace_publication(
@@ -304,44 +311,26 @@ async fn publish_effect(
                 detail: "Workspace initialization failed and its staged directory was cleared"
                     .into(),
             };
-            (
-                "preparing",
-                "create_workspace",
-                claimed.clone(),
-                WorkspaceTerminalSelection::Failed(failure),
-            )
+            (claimed.clone(), WorkspaceTerminalSelection::Failed(failure))
         }
-        WorkspaceEffect::Removed
-            if claimed.status == WorkspaceStatus::Removing
-                && lease.op_kind == MajorOpKind::RemoveWorkspace =>
-        {
-            (
-                "removing",
-                "remove_workspace",
-                claimed.clone(),
-                WorkspaceTerminalSelection::Removed,
-            )
+        WorkspaceEffect::Removed => {
+            if !removal_publication_entry(
+                claimed.status,
+                lease,
+                now,
+                claimed.sandbox_id.as_str(),
+                claimed.owner.as_str(),
+                parent.id.as_str(),
+                parent.owner.as_str(),
+            ) {
+                return Err(domain(SandboxStoreError::Conflict));
+            }
+            (claimed.clone(), WorkspaceTerminalSelection::Removed)
         }
-        _ => return Err(domain(SandboxStoreError::Conflict)),
     };
     let terminal_fields = workspace_terminal_fields(&selection, lease.phase);
     let terminal = terminal_fields.status;
-    let requires_live_execution = terminal_fields.requires_live_execution;
     let failure = terminal_fields.failure;
-    if terminal == WorkspaceStatus::Removed
-        && ((requires_live_execution
-            && (lease.phase != OpExecPhase::Executing || now >= lease.deadline_at_ms))
-            || claimed.id != initialized.id
-            || claimed.sandbox_id != initialized.sandbox_id
-            || claimed.owner != initialized.owner
-            || claimed.name != initialized.name
-            || claimed.path != initialized.path
-            || claimed.revision != initialized.revision
-            || claimed.sandbox_id != parent.id
-            || claimed.owner != parent.owner)
-    {
-        return Err(domain(SandboxStoreError::Conflict));
-    }
     let id = claimed.id.as_str();
     let fence = check_fence(&store.workspaces, tx, id, lease.op_fence)
         .await
@@ -370,28 +359,29 @@ async fn publish_effect(
     }
     let target = crate::store::workspace_admission::commit::effect_runtime_target(lease, parent)
         .map_err(domain)?;
-    let mut time_guards = vec![doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]}];
-    if requires_live_execution {
-        time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
-    }
     let work = crate::store::work_claim_authority::workspace_claim(claimed).map_err(domain)?;
     let revision = signed(claimed.revision, "Workspace publication revision")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+    let guard = workspace_publication_guard(id, revision, lease, &selection, work, target);
+    let mut time_guards = vec![doc! {(guard.clock_comparison): [{(guard.clock_conversion): guard.server_clock}, guard.lease_clock_field]}];
+    if let Some(deadline) = guard.deadline_clock_field {
+        time_guards.push(doc! {(guard.clock_comparison): [{(guard.clock_conversion): guard.server_clock}, deadline]});
+    }
     let publication_filter = lifecycle_admission_filter(
-        id,
-        Some(lease.op_fence),
-        from,
-        doc! {"$and": [work, {
-            "revision": revision,
-            "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": operation,
-            "op_lease.owner_member": &lease.owner_member,
-            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
+        guard.workspace,
+        Some(guard.fence),
+        guard.from,
+        doc! {"$and": [guard.work, {
+            "revision": guard.revision,
+            "op_lease.op_id": guard.operation,
+            "op_lease.op_kind": guard.kind,
+            "op_lease.owner_member": guard.member,
+            "op_lease.phase": mongodb::bson::serialize_to_bson(&guard.phase)
                 .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
-            "workspace_effect_target": target,
-            "op_lease.deadline_at_ms": lease.deadline_at_ms,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "workspace_effect_target": guard.target,
+            "op_lease.deadline_at_ms": guard.deadline_at_ms,
+            (guard.cleanup_execution_field): {"$exists": guard.cleanup_exists},
+            (guard.cleanup_admission_field): {"$exists": guard.cleanup_exists},
             "$expr": {"$and": time_guards},
         }]},
     )
@@ -408,12 +398,26 @@ async fn publish_effect(
         return Err(domain(SandboxStoreError::Conflict));
     }
     if terminal == WorkspaceStatus::Removed {
-        let children =
-            crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
-                .await?;
-        if !children.is_terminal()
-            || !children.matches_admitted(row.get_document("workspace_removal_victims").ok())
-        {
+        let children = crate::store::workspace_admission::commit::read_claimed_removal_children(
+            store, claimed, tx,
+        )
+        .await?;
+        let mut agents: Vec<_> = children
+            .agents
+            .iter()
+            .map(|agent| (agent.id.as_str(), agent.status))
+            .collect();
+        agents.sort_unstable_by_key(|(id, _)| *id);
+        let worktrees: Vec<_> = children
+            .worktrees
+            .iter()
+            .map(|(id, tree)| (id.as_str(), tree.status))
+            .collect();
+        if !removal_publication_victims(&agents, &worktrees, || {
+            cma_core_store::workspace_worker_store::scoped_evidence::read_admitted_victims(
+                row.get_document("workspace_removal_victims").ok(),
+            )
+        }) {
             return Err(domain(SandboxStoreError::Conflict));
         }
         children
@@ -428,35 +432,54 @@ async fn publish_effect(
     initialized
         .transition(terminal, at.to_owned(), failure.cloned())
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let mut fields =
-        crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
-    if terminal_fields.retain_discarded_lease {
-        let previous = row
-            .get_document("op_lease")
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        fields.insert(DISCARDED_INITIALIZATION_LEASE, previous.clone());
-        let updated = store.workspaces.update_one(publication_filter, doc! {
-            "$set": fields,
-            "$unset": {"op_lease": "", "workspace_operation_claim": "", "workspace_effect_target": ""},
-        }).session(&mut *tx).await.map_err(ApplyError::Driver)?;
-        if updated.matched_count != 1 {
-            return Err(domain(SandboxStoreError::Conflict));
+    let fields = crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
+    let write = workspace_terminal_write(&selection, fields, WorkspaceDiscardWitness::Unread);
+    let write = match write {
+        WorkspaceTerminalWrite::ReadDiscarded { fields, field } => workspace_terminal_write(
+            &selection,
+            fields,
+            WorkspaceDiscardWitness::Read(row.get_document(field).cloned()),
+        ),
+        other => other,
+    };
+    let observed = match write {
+        WorkspaceTerminalWrite::Discard {
+            mut fields, retained, retained_field, unset_lease, unset_claim, unset_target, unset_pod,
+        } => {
+            fields.insert(retained_field, retained);
+            WorkspaceWriteObservation::Discard(
+                store.workspaces.update_one(publication_filter, doc! {
+                    "$set": fields,
+                    "$unset": { (unset_lease): "", (unset_claim): "", (unset_target): "", (unset_pod): "" },
+                }).session(&mut *tx).await.map(|updated| updated.matched_count),
+            )
         }
-    } else {
-        let outcome = transition_with_fence(
-            &store.workspaces,
-            tx,
-            id,
-            lease.op_fence,
-            from,
-            doc! {"$set":fields},
-        )
-        .await
-        .map_err(guard_error)?;
-        if outcome != TransitionOutcome::Applied {
-            return Err(domain(SandboxStoreError::Conflict));
+        WorkspaceTerminalWrite::Fenced { fields, unset_pod } => WorkspaceWriteObservation::Fenced(
+            transition_with_fence(
+                &store.workspaces,
+                tx,
+                guard.workspace,
+                guard.fence,
+                guard.from,
+                doc! {"$set": fields, "$unset": { (unset_pod): "" }},
+            )
+            .await
+            .map(|outcome| match outcome {
+                TransitionOutcome::Applied => WorkspaceFencedWrite::Applied,
+                TransitionOutcome::StaleFence => WorkspaceFencedWrite::Stale,
+                TransitionOutcome::Superseded => WorkspaceFencedWrite::Superseded,
+            }),
+        ),
+        WorkspaceTerminalWrite::Corrupt(error) => {
+            return Err(domain(SandboxStoreError::Corrupt(error.to_string())));
         }
-    }
+        WorkspaceTerminalWrite::ReadDiscarded { .. } => return Err(domain(SandboxStoreError::Conflict)),
+    };
+    workspace_terminal_ack(observed).map_err(|error| match error {
+        WorkspaceWriteFailure::Conflict => domain(SandboxStoreError::Conflict),
+        WorkspaceWriteFailure::Driver(error) => ApplyError::Driver(error),
+        WorkspaceWriteFailure::Guard(error) => guard_error(error),
+    })?;
     let workspace_id = initialized.id.clone();
     let event = match workspace_terminal_event(selection, initialized.resolved_commit.as_ref()) {
         WorkspaceTerminalEvent::Ready(resolved_commit) => SandboxEventKind::WorkspaceReady {

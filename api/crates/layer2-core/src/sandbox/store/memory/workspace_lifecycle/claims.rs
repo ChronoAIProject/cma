@@ -275,7 +275,7 @@ fn parent_authority(parent: &Sandbox) -> PublicationParent<'_> {
 }
 
 // formal: no decision — Borrow the exact runtime and home identity of the target.
-fn target_authority(target: &WorkspaceEffectTarget) -> PublicationTarget<'_> {
+pub(super) fn target_authority(target: &WorkspaceEffectTarget) -> PublicationTarget<'_> {
     PublicationTarget {
         runtime: &target.runtime,
         generation: target.generation,

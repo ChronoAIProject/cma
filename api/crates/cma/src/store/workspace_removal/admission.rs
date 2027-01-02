@@ -3,19 +3,30 @@
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::workspace_admission::commit::{
-    read_removal_children, settle_paused_workspace_removal, settle_workspace_removal,
-    stage_workspace_removal,
+    read_claimed_removal_children, read_removal_children, settle_paused_workspace_removal,
+    settle_workspace_removal, stage_workspace_removal,
 };
 use crate::store::workspace_worker_store::child_controls;
 use cma_core_store::workspace_removal_cascade::stage_child_controls;
 pub(in crate::store) use cma_core_store::workspace_removal_preparation::PreparedWorkspaceRemoval;
-use cma_core_store::workspace_removal_preparation::{self, RemovalPort};
+use cma_core_store::workspace_removal_preparation::{
+    self, rules::use_claimed_removal_reader, RemovalPort,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
 impl RemovalPort for MongoSandboxStore {
     const RETIREMENT_ACTION: &'static str = crate::store::native_retirement_action::FIELD;
+
+    // formal: no decision — Bind the current claimed removal reader to its session.
+    fn claimed_children<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<RemovalChildren, ApplyError>> {
+        Box::pin(read_claimed_removal_children(self, workspace, session))
+    }
 
     fn stage_removal<'a>(
         &'a self,
@@ -70,6 +81,7 @@ pub(in crate::store) async fn prepare_removal(
     .await
 }
 
+// formal: blocked — Run the Paused child controls and same-session reread selected by the Core Store rules before terminal settlement. | MongoDB session and Layer 2 child controls | Apply the selected reuse or reread decision before settling the Workspace. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::admission_replay::claimed_paused_workspace_removal_rereads_the_settled_agent
 pub(in crate::store) async fn apply_removal(
     store: &MongoSandboxStore,
     id: &WorkspaceId,
@@ -85,26 +97,40 @@ pub(in crate::store) async fn apply_removal(
         return Ok(workspace);
     };
 
-    let (session, children) =
-        if prepared.children.agents.is_empty() && prepared.children.is_terminal() {
-            (scope.release(), prepared.children)
+    let claimed_read = use_claimed_removal_reader(&claimed);
+    let reuse = if claimed_read {
+        prepared.children.paused_can_reuse_victims()
+    } else {
+        prepared.children.agents.is_empty() && prepared.children.is_terminal()
+    };
+    let (session, children) = if reuse {
+        (scope.release(), prepared.children)
+    } else {
+        Box::pin(stage_child_controls(
+            &child_controls(store),
+            &mut scope,
+            &prepared.lease,
+            prepared.parent.status,
+            &prepared.children.agents,
+            at,
+        ))
+        .await?;
+        let session = scope.release();
+        let children = if claimed_read {
+            read_claimed_removal_children(store, &workspace, session).await?
         } else {
-            Box::pin(stage_child_controls(
-                &child_controls(store),
-                &mut scope,
-                &prepared.lease,
-                prepared.parent.status,
-                &prepared.children.agents,
-                at,
-            ))
-            .await?;
-            let session = scope.release();
-            let children = read_removal_children(store, &workspace, session).await?;
-            if !children.matches_children(&prepared.children) || !children.is_terminal() {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-            }
-            (session, children)
+            read_removal_children(store, &workspace, session).await?
         };
+        let ready = if claimed_read {
+            children.paused_can_settle_reread(&prepared.children)
+        } else {
+            children.matches_children(&prepared.children) && children.is_terminal()
+        };
+        if !ready {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        (session, children)
+    };
     settle_paused_workspace_removal(
         session,
         store,

@@ -108,8 +108,150 @@ async fn workspace_removal_matrix_qualified_pause() {
     verify_paused_removal_replay(ReplayCase::CorruptLineage).await;
 }
 
-async fn verify_paused_removal_replay(case: ReplayCase) {
+#[tokio::test]
+async fn claimed_paused_removal_settles_an_eligible_child() {
+    verify_paused_removal(ReplayCase::Eligible, true).await;
+}
+
+#[tokio::test]
+async fn claimed_workspace_removal_offline_settlement() {
+    verify_claimed_offline_removal(SandboxStatus::Paused).await;
+    verify_claimed_offline_removal(SandboxStatus::Retired).await;
+}
+
+async fn verify_claimed_offline_removal(offline_status: SandboxStatus) {
     use crate::sandbox::lifecycle_test_support::retained_launch_home;
+    use std::time::{Duration, SystemTime};
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = sandbox();
+    parent.revision = 1;
+    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water = 1;
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.boot_id = Some("a".repeat(32));
+    runtime.provision_generation = Some(1);
+    let mut workspace = workspace(
+        &parent,
+        WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_claimed_offline".into()),
+            revision: 1,
+        },
+    );
+    workspace.status = WorkspaceStatus::Ready;
+    workspace.ready_at = Some(NOW.into());
+    let mut tree = Worktree {
+        id: WorktreeId("wkt_claimed_offline".into()),
+        workspace_id: workspace.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: format!("{}/.worktrees/wt-1", workspace.path),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Ready,
+        agent_id: None,
+        revision: 1,
+    };
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    store.create_worktree(tree.clone()).await.unwrap();
+
+    let now = SystemTime::now();
+    let at = crate::rfc3339_at(now);
+    let removing = store
+        .begin_workspace_removal(&workspace.id, &workspace.owner, at.clone())
+        .await
+        .unwrap();
+    let claimed = store
+        .claim_workspace_work(
+            &removing.id,
+            "remove-worker",
+            at.clone(),
+            crate::rfc3339_at(now + Duration::from_secs(60)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let settle = || store.settle_offline_workspace_work(&claimed, at.clone());
+    assert_eq!(settle().await, Ok(false));
+
+    let offline_parent = if offline_status == SandboxStatus::Paused {
+        guarded_pause(&store, &parent, &at).await
+    } else {
+        // Persist a legacy Retired row with an admitted removal still held.
+        let mut retired = sandbox();
+        retired.revision = parent.revision + 1;
+        retired.status = SandboxStatus::Retired;
+        retired.runtime = None;
+        retired.retired_at = Some(at.clone());
+        assert!(super::offline_parent(&retired));
+        store
+            .lock()
+            .sandboxes
+            .insert(retired.id.clone(), retired.clone());
+        retired
+    };
+    let offline_events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(settle().await, Ok(false));
+    assert_eq!(
+        store.get_workspace(&claimed.id).await.unwrap(),
+        Some(claimed.clone())
+    );
+    assert!(store.lock().workspace_effects[&claimed.id]
+        .directory_removal
+        .is_none());
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        offline_events
+    );
+
+    let previous_revision = tree.revision;
+    tree.revision += 1;
+    tree.status = WorktreeStatus::Removed;
+    store
+        .save_worktree(previous_revision, tree.clone())
+        .await
+        .unwrap();
+    assert_eq!(settle().await, Ok(true));
+    let removed = store.get_workspace(&claimed.id).await.unwrap().unwrap();
+    assert_eq!(removed.status, WorkspaceStatus::Removed);
+    assert_eq!(removed.revision, claimed.revision + 1);
+    assert_eq!(removed.removed_at.as_deref(), Some(at.as_str()));
+    assert_eq!(store.get_worktree(&tree.id).await.unwrap(), Some(tree));
+    if offline_status == SandboxStatus::Paused {
+        assert_eq!(
+            store
+                .pending_workspace_removal_paths(&offline_parent)
+                .unwrap(),
+            vec![(workspace.id.to_string(), workspace.path)]
+        );
+    } else {
+        assert!(store.lock().workspace_effects[&claimed.id]
+            .directory_removal
+            .is_none());
+    }
+    assert_eq!(settle().await, Err(SandboxStoreError::Conflict));
+    let finished_events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert!(finished_events.starts_with(&offline_events));
+    let [event] = &finished_events[offline_events.len()..] else {
+        panic!("expected a single removal event");
+    };
+    assert_eq!(
+        event.kind,
+        SandboxEventKind::WorkspaceRemoved {
+            workspace_id: claimed.id
+        }
+    );
+}
+
+async fn verify_paused_removal_replay(case: ReplayCase) {
+    verify_paused_removal(case, false).await;
+}
+
+async fn verify_paused_removal(case: ReplayCase, claimed_worker: bool) {
+    use crate::sandbox::lifecycle_test_support::retained_launch_home;
+    use std::time::{Duration, SystemTime};
 
     let store = InMemorySandboxStore::default();
     let mut parent = sandbox();
@@ -219,7 +361,13 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         admitted_trees.push(orphan.id);
         admitted_trees.sort();
     }
-    let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
+    let now = SystemTime::now();
+    let at = if claimed_worker {
+        crate::rfc3339_at(now)
+    } else {
+        NOW.into()
+    };
+    let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, at.clone());
     let removing = remove().await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
     {
@@ -227,11 +375,27 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
         effect.lease.phase = case.phase();
         case.timing()
-            .apply(&mut effect.lease, workspace_timestamp_ms(NOW).unwrap());
+            .apply(&mut effect.lease, workspace_timestamp_ms(&at).unwrap());
         if case == ReplayCase::FencingRollback {
             effect.target = Some(WorkspaceEffectTarget::from_parent(&workspace, &parent).unwrap());
         }
     }
+    let claim = if claimed_worker {
+        Some(
+            store
+                .claim_workspace_work(
+                    &workspace.id,
+                    "remove-worker",
+                    at.clone(),
+                    crate::rfc3339_at(now + Duration::from_secs(60)),
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+    } else {
+        None
+    };
     let before = store.lock().workspace_effects[&workspace.id].clone();
     assert_eq!(
         before.agents,
@@ -243,7 +407,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     assert_eq!(before.worktrees, admitted_trees);
     assert_eq!(before.lease.op_kind, MajorOpKind::RemoveWorkspace);
 
-    let mut paused = guarded_pause(&store, &parent, NOW).await;
+    let mut paused = guarded_pause(&store, &parent, &at).await;
 
     if case == ReplayCase::MissingPauseFence {
         paused.hydrate_operation_lease(None);
@@ -262,11 +426,22 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         .as_ref()
         .map(|agent| store.lock().agent_logs.get(&agent.id).cloned());
     if case.finishes() {
-        let removed = remove()
-            .await
-            .unwrap_or_else(|error| panic!("{case:?}: {error}"));
+        let removed = if let Some(claim) = &claim {
+            assert_eq!(
+                store.settle_offline_workspace_work(claim, at.clone()).await,
+                Ok(true)
+            );
+            store.get_workspace(&claim.id).await.unwrap().unwrap()
+        } else {
+            remove()
+                .await
+                .unwrap_or_else(|error| panic!("{case:?}: {error}"))
+        };
         assert_eq!(removed.status, WorkspaceStatus::Removed, "{case:?}");
-        assert_eq!(removed.revision, removing.revision + 1);
+        assert_eq!(
+            removed.revision,
+            claim.as_ref().unwrap_or(&removing).revision + 1
+        );
         let finished_events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
         assert!(finished_events.starts_with(&events));
         assert_eq!(
@@ -281,12 +456,30 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
             .iter()
             .any(|entry| entry.0 == workspace.id.as_str()));
         if let Some(child) = child {
-            assert_eq!(
-                store.get_agent(&child.id).await.unwrap().unwrap().status,
-                AgentStatus::Deleted
-            );
+            let deleted = store.get_agent(&child.id).await.unwrap().unwrap();
+            assert_eq!(deleted.status, AgentStatus::Deleted);
+            if claim.is_some() {
+                assert_eq!(deleted.deleted_at.as_deref(), Some(at.as_str()));
+                assert!(tombstones.contains(&(
+                    child.id.to_string(),
+                    format!("/home/cma/.cma/agents/{}/home", child.id)
+                )));
+                let state = store.lock();
+                assert!(qualified_child_delete(&state, &deleted));
+                assert_eq!(
+                    state.agent_delete_witnesses[&child.id].lease.op_kind,
+                    MajorOpKind::DeleteAgent
+                );
+            }
         }
-        assert_eq!(remove().await, Ok(removed));
+        if let Some(claim) = &claim {
+            assert_eq!(
+                store.settle_offline_workspace_work(claim, at.clone()).await,
+                Err(SandboxStoreError::Conflict)
+            );
+        } else {
+            assert_eq!(remove().await, Ok(removed));
+        }
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
             finished_events

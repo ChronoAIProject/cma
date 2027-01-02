@@ -7,6 +7,19 @@ use cma_operation_runner::fenced_timeout::delete_settlement_rules::{
     delete_memory_witness_evidence, DeleteWitnessAgent, DeleteWitnessCheck, DeleteWitnessLog,
     DeleteWitnessParents,
 };
+use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
+    memory_removal_child_terminal, memory_removal_may_advance, memory_removal_offline,
+    memory_removal_parent_stopped, removal_offline_eligible, MemoryRemovalAgent,
+    MemoryRemovalCascade, MemoryRemovalLog, MemoryRemovalOffline, MemoryRemovalOfflineParent,
+    MemoryRemovalWitness, MemoryRemovalWorktree, RemovalParent,
+};
+use cma_operation_runner::fenced_timeout::workspace_removal_terminal::{
+    memory_offline_children, memory_removal_agent_evidence, memory_removal_evidence,
+    memory_removal_lease, memory_removal_roster, memory_removal_terminal_input,
+    memory_retained_action, workspace_terminal_victims, MemoryOfflineWorktree,
+    MemoryRemovalEvidence, MemoryRemovalRoster, MemoryRetainedAction, MemoryRetainedObservation,
+    ObservedRemovalAgent, ObservedRemovalWorktree, RemovalAgentLink, RemovalWorktreeLink,
+};
 use cma_operation_runner::removal::{
     removal_cascade, removal_child_belongs, removal_child_is_settled, removal_victims_match,
     ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
@@ -76,6 +89,7 @@ pub(super) fn workspace_victims(
     (agents, worktrees)
 }
 
+// formal: blocked — Read the actual parents and victim rows before child effects. | Locked store rows and child controls | The Runner checks phase, lineage, terminal evidence and cascade selection. | active_workspace_removal_orders_victim_validation_and_child_controls
 pub(super) fn advance_active_removal(
     state: &mut State,
     claimed: &Workspace,
@@ -85,19 +99,28 @@ pub(super) fn advance_active_removal(
 ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
     let now = workspace_clock_ms()?;
     let effect = check_memory_operation(state, claimed, lease, now)?;
-    if lease.op_kind != MajorOpKind::RemoveWorkspace
-        || (lease.phase == OpExecPhase::Executing && lease.deadline_at_ms <= now)
-        || (lease.phase == OpExecPhase::FencingRollback && effect.target.is_none())
-        || parent.status != SandboxStatus::Active
-        || parent.id != claimed.sandbox_id
-        || parent.owner != claimed.owner
-        || parent.lifecycle.checkpoint_capture.is_some()
-        || state.sandboxes.get(&parent.id) != Some(parent)
-    {
+    if !memory_removal_may_advance(MemoryRemovalCascade {
+        status: parent.status,
+        sandbox: parent.id.as_str(),
+        owner: parent.owner.as_str(),
+        workspace_sandbox: claimed.sandbox_id.as_str(),
+        workspace_owner: claimed.owner.as_str(),
+        capturing: parent.lifecycle.checkpoint_capture.is_some(),
+        parent_unchanged: state.sandboxes.get(&parent.id) == Some(parent),
+        phase: lease.phase,
+        kind: lease.op_kind,
+        now_ms: now,
+        deadline_ms: lease.deadline_at_ms,
+        target_present: effect.target.is_some(),
+    }) {
         return Err(SandboxStoreError::Conflict);
     }
-    let valid = removal_victims_valid(state, claimed, effect)?;
-    let terminal = valid && matched_victims_are_terminal(state, effect);
+    let roster = observed_claimed_roster(state, claimed, effect);
+    let valid = claimed_roster_evidence(state, effect, roster, false)?;
+    let terminal = matches!(
+        memory_removal_terminal_input(valid),
+        MemoryRemovalEvidence::Read
+    ) && matched_claimed_victims_are_terminal(state, effect);
     let action = removal_cascade(valid, terminal, lease.phase == OpExecPhase::FencingRollback);
     match action {
         RemovalCascade::Refuse => return Err(SandboxStoreError::Conflict),
@@ -180,11 +203,34 @@ fn matched_victims_are_terminal(state: &State, effect: &WorkspaceEffectState) ->
     effect
         .agents
         .iter()
-        .all(|id| qualified_child_delete(state, &state.agents[id]))
+        .all(|id| qualified_admission_child_delete(state, &state.agents[id]))
         && effect
             .worktrees
             .iter()
             .all(|id| state.worktrees[id].status == WorktreeStatus::Removed)
+}
+
+// formal: blocked — Read the locked roster and qualify the terminal rows of the current claimed removal. | Locked store rows | Require the exact admitted set before asking the Runner fold for terminal evidence. | workspace_removal_requires_the_guarded_memory_delete_publication
+pub(super) fn claimed_victims_are_terminal(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> bool {
+    let roster = observed_claimed_roster(state, workspace, effect);
+    matches!(
+        claimed_roster_evidence(state, effect, roster, true),
+        Ok(true)
+    )
+}
+
+// formal: blocked — Borrow the exact locked victims and read the original Delete evidence and Worktree status for each selected ID. | Locked store rows, witness and timestamp decoder | The Runner fold stops at the first refusal and reads Worktrees only after all Agents qualify. | workspace_removal_requires_the_guarded_memory_delete_publication
+fn matched_claimed_victims_are_terminal(state: &State, effect: &WorkspaceEffectState) -> bool {
+    workspace_terminal_victims(
+        &effect.agents,
+        &effect.worktrees,
+        |id| qualified_child_delete(state, &state.agents[id]),
+        |id| state.worktrees[id].status,
+    )
 }
 
 pub(super) fn validate_removal_victims(
@@ -223,8 +269,147 @@ fn removal_victims_valid(
     Ok(victims_match(state, workspace, effect)
         && effect.agents.iter().all(|id| {
             let agent = &state.agents[id];
-            agent.status != AgentStatus::Deleted || qualified_child_delete(state, agent)
+            agent.status != AgentStatus::Deleted || qualified_admission_child_delete(state, agent)
         }))
+}
+
+// formal: blocked — Borrow the complete Workspace roster and both optional links under the store lock. | Locked aggregate rows and ordered ID projection | Send actual scope, status and backlinks from those rows to the Runner before reading terminal evidence. | active_workspace_removal_orders_victim_validation_and_child_controls
+fn observed_claimed_roster(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> MemoryRemovalRoster {
+    let mut agents = state
+        .agents
+        .values()
+        .filter(|agent| agent.workspace_id == workspace.id)
+        .map(|agent| ObservedRemovalAgent {
+            id: agent.id.as_str(),
+            scope: RemovalChildScope {
+                workspace_id: agent.workspace_id.as_str(),
+                sandbox_id: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+            },
+            status: agent.status,
+            worktree: state
+                .worktrees
+                .get(&agent.worktree_id)
+                .map(|tree| RemovalAgentLink {
+                    workspace: tree.workspace_id.as_str(),
+                    agent: tree.agent_id.as_ref().map(AgentId::as_str),
+                }),
+        })
+        .collect::<Vec<_>>();
+    let mut worktrees = state
+        .worktrees
+        .values()
+        .filter(|tree| tree.workspace_id == workspace.id)
+        .map(|tree| ObservedRemovalWorktree {
+            id: tree.id.as_str(),
+            scope: RemovalChildScope {
+                workspace_id: tree.workspace_id.as_str(),
+                sandbox_id: tree.sandbox_id.as_str(),
+                owner: tree.owner.as_str(),
+            },
+            expects_agent: tree.agent_id.is_some(),
+            agent: tree
+                .agent_id
+                .as_ref()
+                .and_then(|id| state.agents.get(id))
+                .map(|agent| RemovalWorktreeLink {
+                    workspace: agent.workspace_id.as_str(),
+                    worktree: agent.worktree_id.as_str(),
+                }),
+        })
+        .collect::<Vec<_>>();
+    agents.sort_unstable_by(|left, right| left.id.cmp(right.id));
+    worktrees.sort_unstable_by(|left, right| left.id.cmp(right.id));
+    memory_removal_roster(
+        RemovalChildScope {
+            workspace_id: workspace.id.as_str(),
+            sandbox_id: workspace.sandbox_id.as_str(),
+            owner: workspace.owner.as_str(),
+        },
+        RemovalVictims {
+            agents: &effect
+                .agents
+                .iter()
+                .map(AgentId::as_str)
+                .collect::<Vec<_>>(),
+            worktrees: &effect
+                .worktrees
+                .iter()
+                .map(WorktreeId::as_str)
+                .collect::<Vec<_>>(),
+        },
+        &agents,
+        &worktrees,
+    )
+}
+
+// formal: blocked — Read the original Delete proofs only after the locked roster agrees. | Locked Agent and Worktree rows | The Runner keeps corrupt lineage distinct from drift and qualifies the entire ordered evidence. | active_workspace_removal_orders_victim_validation_and_child_controls
+fn claimed_roster_evidence(
+    state: &State,
+    effect: &WorkspaceEffectState,
+    roster: MemoryRemovalRoster,
+    terminal_only: bool,
+) -> Result<bool, SandboxStoreError> {
+    let evidence = match memory_removal_evidence(roster, None) {
+        MemoryRemovalEvidence::Corrupt => {
+            return Err(SandboxStoreError::Corrupt(
+                "workspace child lineage is inconsistent".into(),
+            ))
+        }
+        MemoryRemovalEvidence::Conflict => return Ok(false),
+        MemoryRemovalEvidence::Read => {
+            if terminal_only {
+                matched_claimed_victims_are_terminal(state, effect)
+            } else {
+                workspace_terminal_victims(
+                    &effect.agents,
+                    &effect.worktrees[..0],
+                    |id| {
+                        let agent = &state.agents[id];
+                        let evidence = matches!(
+                            memory_removal_agent_evidence(agent.status, None),
+                            MemoryRemovalEvidence::Read
+                        )
+                        .then(|| qualified_child_delete(state, agent));
+                        matches!(
+                            memory_removal_agent_evidence(agent.status, evidence),
+                            MemoryRemovalEvidence::Accepted
+                        )
+                    },
+                    |id| state.worktrees[id].status,
+                )
+            }
+        }
+        MemoryRemovalEvidence::Accepted => unreachable!("the locked evidence has not been read"),
+    };
+    Ok(matches!(
+        memory_removal_evidence(roster, Some(evidence)),
+        MemoryRemovalEvidence::Accepted
+    ))
+}
+
+// formal: blocked — Project the claimed Worktrees and their linked Agent status under the lock. | Locked map access | The Runner checks whether every Worktree can be settled offline. | claimed_paused_removal_settles_an_eligible_child
+fn claimed_children_can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
+    let worktrees = effect
+        .worktrees
+        .iter()
+        .map(|id| {
+            let tree = &state.worktrees[id];
+            MemoryOfflineWorktree {
+                status: tree.status,
+                linked_agent: tree
+                    .agent_id
+                    .as_ref()
+                    .and_then(|id| state.agents.get(id))
+                    .map(|agent| agent.status),
+            }
+        })
+        .collect::<Vec<_>>();
+    memory_offline_children(&worktrees)
 }
 
 pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
@@ -279,7 +464,8 @@ fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectS
         })
 }
 
-fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
+// formal: blocked — Read the original pre-claim child evidence under the store lock. | Locked store rows and historical timestamp decoder | Check the linked Worktree and settled Delete log before reading the witness or parsing a historical timestamp. | workspace_removal_requires_the_guarded_memory_delete_publication
+fn qualified_admission_child_delete(state: &State, agent: &Agent) -> bool {
     let Some(tree) = linked_removed_worktree(state, agent) else {
         return false;
     };
@@ -311,6 +497,73 @@ fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
         && witness.worktree_id == tree.id
         && witness.worktree_revision == tree.revision
         && witness.terminal_seq == agent.conversation.last_seq
+}
+
+// formal: blocked — Project the Agent, its linked Worktree, last log and Delete witness under the lock. | Locked store rows and historical timestamp parser | Give each original observation to the Runner terminal rule. | workspace_removal_requires_the_guarded_memory_delete_publication
+fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
+    let tree = state
+        .worktrees
+        .get(&agent.worktree_id)
+        .map(|tree| MemoryRemovalWorktree {
+            id: tree.id.as_str(),
+            scope: RemovalChildScope {
+                workspace_id: tree.workspace_id.as_str(),
+                sandbox_id: tree.sandbox_id.as_str(),
+                owner: tree.owner.as_str(),
+            },
+            agent: tree.agent_id.as_ref().map(|id| id.as_str()),
+            revision: tree.revision,
+            removed: tree.status == WorktreeStatus::Removed,
+        });
+    let log = state
+        .agent_logs
+        .get(&agent.id)
+        .and_then(|log| log.last())
+        .map(|entry| MemoryRemovalLog {
+            agent: entry.agent_id.as_str(),
+            seq: entry.seq,
+            appended_at: &entry.appended_at,
+            deleted: entry.kind == AgentLogKind::Deleted,
+        });
+    let witness = match state.agent_delete_witnesses.get(&agent.id) {
+        Some(witness) => MemoryRemovalWitness::Numbered {
+            lease: &witness.lease,
+            agent_revision: witness.agent_revision,
+            worktree: witness.worktree_id.as_str(),
+            worktree_revision: witness.worktree_revision,
+            terminal_seq: witness.terminal_seq,
+        },
+        None => MemoryRemovalWitness::Historical {
+            parsed_deleted_at: agent
+                .deleted_at
+                .as_deref()
+                .and_then(crate::seconds_from_rfc3339),
+        },
+    };
+    memory_removal_child_terminal(
+        MemoryRemovalAgent {
+            id: agent.id.as_str(),
+            scope: RemovalChildScope {
+                workspace_id: agent.workspace_id.as_str(),
+                sandbox_id: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+            },
+            revision: agent.revision,
+            fence: agent.operation_fence(),
+            terminal_seq: agent.conversation.last_seq,
+            deleted_at: agent.deleted_at.as_deref(),
+            settled: ChildDeleteState {
+                deleted: agent.status == AgentStatus::Deleted,
+                has_operation: agent.operation_lease().is_some(),
+                has_requested_stop: agent.requested_stop_reason.is_some(),
+                has_active_turn: agent.conversation.active_turn.is_some(),
+                work_settled: agent.work.is_settled(),
+            },
+        },
+        tree,
+        log,
+        witness,
+    )
 }
 
 fn linked_removed_worktree<'a>(state: &'a State, agent: &Agent) -> Option<&'a Worktree> {
@@ -452,6 +705,124 @@ pub(super) fn settle_offline_memory(
     }
     validate_removal_lease(workspace, effect)?;
 
+    let (candidate, removed) = settle_retained_removal(
+        state,
+        workspace,
+        parent,
+        effect,
+        at,
+        terminal,
+        RetainedRemoval::Admission,
+    )?;
+    *state = candidate;
+    Ok(removed)
+}
+
+// formal: blocked — Read physical finality and exact victims from the locked state. | Locked store rows and retained Home validation | The Runner selects the offline route before terminal or tombstone writes. | claimed_workspace_removal_offline_settlement
+pub(super) fn settle_claimed_offline_memory(
+    state: &mut State,
+    workspace: &Workspace,
+    at: &str,
+) -> Result<Workspace, SandboxStoreError> {
+    let parent = state
+        .sandboxes
+        .get(&workspace.sandbox_id)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    if !removal_offline_eligible(
+        Some(RemovalParent {
+            status: parent.status,
+            owner: parent.owner.as_str(),
+            capturing: parent.lifecycle.checkpoint_capture.is_some(),
+            archive_pending: parent.retirement_archive_pending(),
+        }),
+        workspace.owner.as_str(),
+    ) {
+        return Err(SandboxStoreError::SandboxNotReady);
+    }
+    let effect = state
+        .workspace_effects
+        .get(&workspace.id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    if workspace.status != WorkspaceStatus::Removing {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let roster = observed_claimed_roster(state, workspace, effect);
+    if !claimed_roster_evidence(state, effect, roster, false)? {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let terminal = claimed_roster_evidence(state, effect, roster, true)?;
+    let stopped = memory_removal_parent_stopped(
+        MemoryRemovalOfflineParent {
+            status: parent.status,
+            has_runtime: parent.runtime.is_some(),
+            has_in_flight_operation: parent.in_flight_operation().is_some(),
+            has_reserved_runtime: parent.lifecycle.runtime_provision.is_some(),
+            has_capture: parent.lifecycle.checkpoint_capture.is_some(),
+            archive_pending: parent.retirement_archive_pending(),
+            has_home_attachment: parent
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .is_some(),
+            lease: parent.operation_lease(),
+            retired_at: parent.retired_at.as_deref(),
+        },
+        || parent.validate().is_ok(),
+    );
+    let eligible_children = matches!(
+        memory_retained_action(MemoryRetainedObservation::Parent {
+            status: parent.status,
+            stopped,
+        }),
+        MemoryRetainedAction::ReadOfflineChildren
+    ) && claimed_children_can_settle_offline(state, effect);
+    match memory_removal_offline(
+        parent.status,
+        effect.lease.phase,
+        stopped,
+        terminal,
+        eligible_children,
+    ) {
+        MemoryRemovalOffline::Refuse => return Err(SandboxStoreError::SandboxNotReady),
+        MemoryRemovalOffline::Wait => return Ok(workspace.clone()),
+        MemoryRemovalOffline::FinishRetired => {
+            validate_claimed_removal_lease(workspace, effect)?;
+            return finish_memory_removal(state, workspace, at);
+        }
+        MemoryRemovalOffline::SettleRetained => {}
+    }
+    validate_claimed_removal_lease(workspace, effect)?;
+
+    let (candidate, removed) = settle_retained_removal(
+        state,
+        workspace,
+        parent,
+        effect,
+        at,
+        terminal,
+        RetainedRemoval::Claimed,
+    )?;
+    *state = candidate;
+    Ok(removed)
+}
+
+#[derive(Clone, Copy)]
+enum RetainedRemoval {
+    Admission,
+    Claimed,
+}
+
+// formal: blocked — Apply retained-home directory and terminal writes to one candidate under the lock. | Locked state and retained Home | Execute the Runner child selections in order and publish after the exact terminal recheck. | claimed_workspace_removal_offline_settlement
+fn settle_retained_removal(
+    state: &State,
+    workspace: &Workspace,
+    parent: &Sandbox,
+    effect: &WorkspaceEffectState,
+    at: &str,
+    terminal: bool,
+    route: RetainedRemoval,
+) -> Result<(State, Workspace), SandboxStoreError> {
     let mut candidate = state.clone();
     let mut effect = effect.clone();
     let mut paths = workspace.removal_directory_paths(
@@ -459,15 +830,38 @@ pub(super) fn settle_offline_memory(
         effect.worktrees.iter().map(|id| &state.worktrees[id]),
     )?;
     let home_identity = retained_home_identity(parent)?;
-    if !terminal {
+    let settle_children = match route {
+        RetainedRemoval::Admission => !terminal,
+        RetainedRemoval::Claimed => matches!(
+            memory_retained_action(MemoryRetainedObservation::Initial { terminal }),
+            MemoryRetainedAction::ReadChildren
+        ),
+    };
+    if settle_children {
         for id in &effect.agents {
             let agent = candidate.agents[id].clone();
-            if agent.status != AgentStatus::Deleted {
+            let settle_child = match route {
+                RetainedRemoval::Admission => agent.status != AgentStatus::Deleted,
+                RetainedRemoval::Claimed => matches!(
+                    memory_retained_action(MemoryRetainedObservation::Child(agent.status)),
+                    MemoryRetainedAction::SettleChild
+                ),
+            };
+            if settle_child {
                 paths.extend(settle_offline_child(&mut candidate, workspace, agent, at)?);
             }
         }
     }
-    if !victims_are_terminal(&candidate, workspace, &effect) {
+    let publish = match route {
+        RetainedRemoval::Admission => victims_are_terminal(&candidate, workspace, &effect),
+        RetainedRemoval::Claimed => matches!(
+            memory_retained_action(MemoryRetainedObservation::Rechecked(
+                claimed_victims_are_terminal(&candidate, workspace, &effect)
+            )),
+            MemoryRetainedAction::Publish
+        ),
+    };
+    if !publish {
         return Err(SandboxStoreError::Conflict);
     }
     effect.directory_removal = Some(WorkspaceDirectoryRemoval {
@@ -478,8 +872,22 @@ pub(super) fn settle_offline_memory(
     candidate
         .workspace_effects
         .insert(removed.id.clone(), effect);
-    *state = candidate;
-    Ok(removed)
+    Ok((candidate, removed))
+}
+
+// formal: blocked — Decode the claimed Workspace operation before confirming its retained origin. | Workspace operation ID decoder | Compare the original effect fence on the same lease. | claimed_workspace_removal_offline_settlement
+fn validate_claimed_removal_lease(
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<(), SandboxStoreError> {
+    if !memory_removal_lease(
+        workspace.has_valid_removal_lease(&effect.lease),
+        &effect.lease,
+        effect.originating_fence,
+    ) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
 }
 
 fn validate_removal_lease(

@@ -5,6 +5,7 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::stage_pause;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::WorkspaceWorkerStore as _;
 use layer2_core::WorktreeId;
 
 mod materialization_tests;
@@ -113,7 +114,17 @@ async fn mongo_workspace_removal_matrix_qualified_pause() {
     verify_paused_removal_replay(ReplayCase::CorruptLineage).await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn claimed_paused_workspace_removal_rereads_the_settled_agent() {
+    verify_paused_removal(ReplayCase::Eligible, true).await;
+}
+
 async fn verify_paused_removal_replay(case: ReplayCase) {
+    verify_paused_removal(case, false).await;
+}
+
+async fn verify_paused_removal(case: ReplayCase, claim: bool) {
     let (client, name) = database("workspace_paused_admission_replay").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = MongoSandboxStore::retained_pause_fixture_sandbox();
@@ -190,31 +201,51 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     let removing = remove().await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
     let workspace_filter = doc! {"_id": workspace.id.as_str()};
-    let admitted = store
-        .workspaces
-        .find_one(workspace_filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut lease: ActiveOpLease =
-        mongodb::bson::deserialize_from_bson(admitted.get("op_lease").unwrap().clone()).unwrap();
-    lease.phase = case.phase();
-    let at_ms = mongodb::bson::DateTime::parse_rfc3339_str(&at)
-        .unwrap()
-        .timestamp_millis();
-    case.timing().apply(&mut lease, at_ms);
-    let mut custody = doc! {"op_lease": mongodb::bson::serialize_to_bson(&lease).unwrap()};
-    if case == ReplayCase::FencingRollback {
-        let target =
-            crate::store::workspace_admission::commit::effect_runtime_target(&lease, &parent)
+    let held = if claim {
+        super::super::place_sandbox(&store, &parent).await;
+        let held = store
+            .claim_workspace_work(
+                &workspace.id,
+                "fixture-offline-worker",
+                at.clone(),
+                rfc3339_at(now + Duration::from_secs(60)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let lease = held.operation_lease().unwrap();
+        assert_eq!(lease.op_kind, MajorOpKind::RemoveWorkspace);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        Some(held)
+    } else {
+        let admitted = store
+            .workspaces
+            .find_one(workspace_filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut lease: ActiveOpLease =
+            mongodb::bson::deserialize_from_bson(admitted.get("op_lease").unwrap().clone())
                 .unwrap();
-        custody.insert("workspace_effect_target", target);
-    }
-    store
-        .workspaces
-        .update_one(workspace_filter.clone(), doc! {"$set": custody})
-        .await
-        .unwrap();
+        lease.phase = case.phase();
+        let at_ms = mongodb::bson::DateTime::parse_rfc3339_str(&at)
+            .unwrap()
+            .timestamp_millis();
+        case.timing().apply(&mut lease, at_ms);
+        let mut custody = doc! {"op_lease": mongodb::bson::serialize_to_bson(&lease).unwrap()};
+        if case == ReplayCase::FencingRollback {
+            let target =
+                crate::store::workspace_admission::commit::effect_runtime_target(&lease, &parent)
+                    .unwrap();
+            custody.insert("workspace_effect_target", target);
+        }
+        store
+            .workspaces
+            .update_one(workspace_filter.clone(), doc! {"$set": custody})
+            .await
+            .unwrap();
+        None
+    };
     let before = store
         .workspaces
         .find_one(workspace_filter.clone())
@@ -273,9 +304,24 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     };
     let removing = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     if case.finishes() {
-        let removed = remove()
-            .await
-            .unwrap_or_else(|error| panic!("{case:?}: {error}"));
+        let removed = if let Some(held) = &held {
+            let child = child
+                .as_ref()
+                .expect("a claimed Paused removal has a child");
+            assert_eq!(
+                store.get_agent(child).await.unwrap().unwrap().status,
+                AgentStatus::Stopped
+            );
+            assert!(store
+                .settle_offline_workspace_work(held, layer2_core::now_rfc3339())
+                .await
+                .unwrap());
+            store.get_workspace(&held.id).await.unwrap().unwrap()
+        } else {
+            remove()
+                .await
+                .unwrap_or_else(|error| panic!("{case:?}: {error}"))
+        };
         assert_eq!(removed.status, WorkspaceStatus::Removed, "{case:?}");
         assert_eq!(removed.revision, removing.revision + 1);
         let finished_events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
@@ -308,6 +354,24 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
                 store.get_agent(&child).await.unwrap().unwrap().status,
                 AgentStatus::Deleted
             );
+            if let Some(held) = &held {
+                let log = store.agent_log(&child, 0, 20).await.unwrap();
+                assert!(log
+                    .last()
+                    .is_some_and(|entry| entry.kind == AgentLogKind::Deleted));
+                assert_eq!(
+                    log.iter()
+                        .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    store
+                        .settle_offline_workspace_work(held, layer2_core::now_rfc3339())
+                        .await,
+                    Err(SandboxStoreError::Conflict)
+                );
+            }
         }
         assert_eq!(remove().await, Ok(removed));
         assert_eq!(

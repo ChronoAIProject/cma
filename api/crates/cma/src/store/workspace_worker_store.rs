@@ -18,7 +18,7 @@ use super::agent_control_receipt::ControlRequest;
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
-use super::workspace_admission::commit::parse_removal_children;
+use super::workspace_admission::commit::parse_claimed_removal_children;
 
 pub(super) mod orphan;
 mod scoped;
@@ -115,7 +115,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
                 at,
             },
             super::sandboxes::read_sandbox,
-            parse_removal_children,
+            parse_claimed_removal_children,
             child_controls(self),
             |sandbox| self.notify_agent_admitted(sandbox),
         )

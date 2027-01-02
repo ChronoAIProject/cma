@@ -1,13 +1,19 @@
-use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_operation_runner::removal::{
-    removal_child_belongs, removal_receipt_matches, RemovalChildScope,
+use cma_operation_runner::fenced_timeout::create_workspace_rules::workspace_parent_authority_fold;
+use cma_operation_runner::fenced_timeout::remove_workspace::{
+    RemovalClaim, RemovalResponse, RemovalRetry, RemoveWorkspacePort,
 };
+use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
+    plan_removal_request, removal_authority_observation, RemovalAuthority, RemovalParent,
+    RemovalRequestError,
+};
+use cma_operation_runner::fenced_timeout::run_remove_workspace;
+use cma_operation_runner::removal::RemovalChildScope;
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace};
 use layer3_adapter::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
 };
@@ -18,6 +24,7 @@ use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
+// formal: blocked — Resolve shared runtime provenance and serialize the exact effect key and child roster selected by the Runner request plan. | Runtime wire serialization | Shared provenance and the Runner inventory plan choose the inputs before the original wire request is encoded. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
 pub(super) fn removal_request(
     workspace: &Workspace,
     parent: &Sandbox,
@@ -25,32 +32,39 @@ pub(super) fn removal_request(
     originating_fence: u64,
     children: &[Agent],
 ) -> Result<RemoveWorkspaceRequest, SandboxStoreError> {
-    if workspace.status != WorkspaceStatus::Removing
-        || lease.op_kind != MajorOpKind::RemoveWorkspace
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let provenance =
-        super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
     let workspace_scope = RemovalChildScope {
         workspace_id: workspace.id.as_str(),
         sandbox_id: parent.id.as_str(),
         owner: parent.owner.as_str(),
     };
-    let mut owned = BTreeSet::new();
-    for child in children {
-        let child_scope = RemovalChildScope {
-            workspace_id: child.workspace_id.as_str(),
-            sandbox_id: child.sandbox_id.as_str(),
-            owner: child.owner.as_str(),
-        };
-        if !removal_child_belongs(workspace_scope, child_scope) || !owned.insert(child.id.as_str())
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "Workspace removal child inventory is inconsistent".into(),
-            ));
+    let (provenance, owned) = plan_removal_request(
+        workspace.status,
+        lease.op_kind,
+        workspace_scope,
+        || super::support::workspace_mutation_provenance(workspace, parent, originating_fence),
+        || {
+            children
+                .iter()
+                .map(|child| {
+                    (
+                        child.id.as_str(),
+                        RemovalChildScope {
+                            workspace_id: child.workspace_id.as_str(),
+                            sandbox_id: child.sandbox_id.as_str(),
+                            owner: child.owner.as_str(),
+                        },
+                    )
+                })
+                .collect()
+        },
+    )
+    .map_err(|error| match error {
+        RemovalRequestError::Ineligible => SandboxStoreError::Conflict,
+        RemovalRequestError::Provenance(error) => error,
+        RemovalRequestError::ChildInventory => {
+            SandboxStoreError::Corrupt("Workspace removal child inventory is inconsistent".into())
         }
-    }
+    })?;
     let request = RemoveWorkspacePayload {
         rt_op_id: lease
             .effect_keys(workspace.id.as_str())
@@ -60,7 +74,7 @@ pub(super) fn removal_request(
         name: workspace.name.clone(),
         agent_slots: owned
             .into_iter()
-            .map(|id| AgentSlot(id.to_string()))
+            .map(|(id, _)| AgentSlot(id.to_string()))
             .collect(),
     };
     Ok(RemoveWorkspaceRequest::new_v4(
@@ -70,15 +84,26 @@ pub(super) fn removal_request(
     ))
 }
 
+#[cfg(test)]
 pub(super) fn validate_removal_receipt(
     request: &RemoveWorkspaceRequest,
     response: &RemoveWorkspaceResponse,
 ) -> Result<(), SandboxStoreError> {
     // The supervisor returns this typed receipt only after it proves child
     // process finality and isolates the exact Workspace incarnation.
-    removal_receipt_matches(request.request_identity(), response.reply_evidence())
-        .then_some(())
-        .ok_or(SandboxStoreError::Conflict)
+    use cma_operation_runner::fenced_timeout::remove_workspace_rules::{
+        removal_reply, RemovalReply, RemovalReplyAction,
+    };
+
+    match removal_reply::<_, ()>(
+        request.request_identity(),
+        RemovalReply::Receipt(response.reply_evidence()),
+    ) {
+        RemovalReplyAction::Publish => Ok(()),
+        RemovalReplyAction::Conflict | RemovalReplyAction::TryOffline(()) => {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -233,222 +258,282 @@ mod removal_fixture {
     }
 }
 
-pub(super) fn removal_parent_blocker(
-    parent: &Sandbox,
-    workspace: &Workspace,
-) -> Option<WorkerFailure> {
-    let Ok(authorities) = layer2_core::sandbox::store::WorkAuthority::current() else {
-        return Some(WorkerFailure::retryable("Workspace work authority expired"));
-    };
-    if authorities
-        .iter()
-        .filter_map(|authority| authority.parent())
-        .any(|original| super::parent_authority_changed(original, parent))
-    {
-        return Some(WorkerFailure::retryable(
-            "Workspace parent runtime authority changed",
-        ));
-    }
-    if parent.owner == workspace.owner
-        && parent.lifecycle.checkpoint_capture.is_none()
-        && !parent.retirement_archive_pending()
-    {
-        if parent.status == SandboxStatus::Paused {
-            return Some(WorkerFailure::retryable(
-                "paused Workspace child settlement is pending",
-            ));
-        }
-        if parent.status == SandboxStatus::Pausing {
-            return Some(WorkerFailure::retryable("sandbox runtime is not ready"));
-        }
-    }
-    None
+struct WorkspaceRemoval<'a> {
+    worker: &'a WorkspaceWorker,
+    workspace: Workspace,
+    now: SystemTime,
 }
 
 impl WorkspaceWorker {
+    // formal: blocked — The Runner owns removal choice and effect order through the typed port. | Typed asynchronous RemoveWorkspace port | The Runner sequences every read, sample, wait, send and publication through this port. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
     pub(super) async fn remove(
         &self,
         workspace: Workspace,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        let parent = self
+        run_remove_workspace(&WorkspaceRemoval {
+            worker: self,
+            workspace,
+            now,
+        })
+        .await
+    }
+}
+
+impl RemoveWorkspacePort for WorkspaceRemoval<'_> {
+    type Parent = Sandbox;
+    type Children = Vec<Agent>;
+    type Runtime = (Sandbox, layer3_adapter::RuntimeHandle);
+    type Owner = super::owner::SandboxOwnerAuthority;
+    type InspectionError = WorkerFailure;
+    type ReceiveError = AdapterError;
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Borrow the owner of the unchanged claimed Workspace.
+    fn workspace_owner(&self) -> &str {
+        self.workspace.owner.as_str()
+    }
+
+    // formal: blocked — Read the parent identified by the claimed Workspace. | Sandbox store read | Pass the claimed Workspace parent ID and forward its exact read result. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn read_parent(&self) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.worker
             .dependencies
             .store
-            .get_sandbox(&workspace.sandbox_id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        if self
-            .settle_offline_removal(&parent, &workspace, now)
-            .await?
-        {
-            return Ok(());
+            .get_sandbox(&self.workspace.sandbox_id)
+            .await
+    }
+
+    // formal: blocked — Read the existing aggregate archive gate and project the parent fields for removal_parent_action. | Sandbox aggregate observation | Project the current owner, status, capture and pending retirement archive for the Runner rule. | sandbox::agent_worker_tests::retired_runtime_tests::retired_sandbox_workspace_removal_requires_provider_absence_and_finishes_pending_work
+    fn parent_fields<'a>(&self, parent: &'a Sandbox) -> RemovalParent<'a> {
+        RemovalParent {
+            status: parent.status,
+            owner: parent.owner.as_str(),
+            capturing: parent.lifecycle.checkpoint_capture.is_some(),
+            archive_pending: parent.retirement_archive_pending(),
         }
-        if let Some(failure) = removal_parent_blocker(&parent, &workspace) {
-            return self.handle_failure(workspace, failure, now).await;
-        }
-        if parent.retirement_archive_pending() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if parent.status == SandboxStatus::Retired {
-            return Err(SandboxStoreError::Conflict);
-        }
+    }
+
+    // formal: blocked — Read task-local custody and compare the parent witnessed at admission. | Task-local custody witness | Read WorkAuthority before the shared parent fold and preserve a failed read as its own observation. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    fn parent_authority(&self, parent: &Sandbox) -> RemovalAuthority {
+        let observed = WorkAuthority::current().map(|authorities| {
+            let originals: Vec<_> = authorities
+                .iter()
+                .map(|authority| authority.parent().map(super::parent_authority))
+                .collect();
+            workspace_parent_authority_fold(&originals, super::parent_authority(parent))
+        });
+        removal_authority_observation(observed)
+    }
+
+    // formal: blocked — Execute guarded offline settlement for the claimed Workspace. | Guarded store transaction | Forward the claimed Workspace and original observation time and await the store outcome. | sandbox::agent_worker_tests::retired_runtime_tests::retired_sandbox_workspace_removal_requires_provider_absence_and_finishes_pending_work
+    async fn settle_offline(&self) -> Result<bool, SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .settle_offline_workspace_work(&self.workspace, rfc3339_at(self.now))
+            .await
+    }
+
+    // formal: blocked — Read and carry the numbered operation and original effect fence from the store. | Numbered claim read | Forward the exact persisted numbered lease and its effect origin. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn read_claim(&self) -> Result<RemovalClaim, SandboxStoreError> {
         let (lease, originating_fence) = self
+            .worker
             .dependencies
             .store
-            .workspace_operation(&workspace)
+            .workspace_operation(&self.workspace)
             .await?;
-        if lease.phase == OpExecPhase::Executing
-            && super::support::workspace_effect_budget(&lease).is_err()
-        {
-            return self.fence_expired_removal(workspace, &lease, now).await;
-        }
-        let children = if parent.status == SandboxStatus::Active {
-            self.dependencies
-                .store
-                .advance_workspace_removal_children(&workspace, &parent, &lease, &rfc3339_at(now))
-                .await?
-        } else {
-            None
-        };
-        let Some(children) = children else {
-            // Child Stop and Delete each need a separate worker pass.
-            if parent.status == SandboxStatus::Active {
-                return self
-                    .reschedule(workspace, now + self.config.pending_delay())
-                    .await;
-            }
-            return self
-                .handle_failure(
-                    workspace,
-                    WorkerFailure::retryable("Workspace removal is waiting for child settlement"),
-                    now,
-                )
-                .await;
-        };
-        let (observed, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(error) => return self.handle_failure(workspace, error, now).await,
-        };
-        let request = removal_request(&workspace, &observed, &lease, originating_fence, &children)?;
-        let Some(owner) = self.sandbox_owner(&observed, &runtime).await else {
-            // Nothing was sent; retry under freshly confirmed custody.
-            return self
-                .handle_failure(workspace, super::owner::custody_unconfirmed(), now)
-                .await;
-        };
-        self.dependencies
+        Ok(RemovalClaim {
+            lease,
+            originating_fence,
+        })
+    }
+
+    // formal: blocked — Read the existing SystemTime budget with its original conversion and equality behavior. | SystemTime sample | The Runner selects when to sample and interprets the resulting forward budget. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    fn sample_budget(&self, claim: &RemovalClaim) -> Option<Duration> {
+        super::support::workspace_effect_budget(&claim.lease).ok()
+    }
+
+    // formal: blocked — Advance children under the exact parent, claim and existing captured time. | Guarded child settlement | Pass the original Workspace claim, observed Sandbox, numbered lease and captured time to the store. | sandbox::agent_worker_tests::workspace_removal_tests::cascade_regression_tests::child_finality::active_workspace_removal_worker_rejects_child_delete_drift
+    async fn advance_children(
+        &self,
+        parent: &Sandbox,
+        claim: &RemovalClaim,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        self.worker
+            .dependencies
             .store
-            .pin_workspace_effect_target(&workspace, &lease, &observed, &children)
-            .await?;
-        WorkAuthority::current()?;
-        let budget = if lease.phase == OpExecPhase::FencingRollback {
-            // The saved target and original operation key still bind the
-            // supervisor's process and directory finality checks.
-            Duration::from_secs(5)
-        } else if let Ok(budget) = super::support::workspace_effect_budget(&lease) {
-            budget
-        } else {
-            return self.fence_expired_removal(workspace, &lease, now).await;
-        };
+            .advance_workspace_removal_children(
+                &self.workspace,
+                parent,
+                &claim.lease,
+                &rfc3339_at(self.now),
+            )
+            .await
+    }
+
+    // formal: blocked — Inspect the bound runtime through the shared Workspace authority path. | Runtime inspection | Forward the shared inspection result from the claimed Workspace to the Runner. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn inspect(&self) -> Result<Self::Runtime, WorkerFailure> {
+        self.worker.runtime(&self.workspace).await
+    }
+
+    // formal: blocked — Use the exact inspected parent and child snapshot when resolving shared provenance and building the ordered request. | Observed runtime and wire request | Send the exact inspected Sandbox, numbered claim and observed children to the request planner. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    fn request(
+        &self,
+        runtime: &Self::Runtime,
+        claim: &RemovalClaim,
+        children: &Vec<Agent>,
+    ) -> Result<RemoveWorkspaceRequest, SandboxStoreError> {
+        removal_request(
+            &self.workspace,
+            &runtime.0,
+            &claim.lease,
+            claim.originating_fence,
+            children,
+        )
+    }
+
+    // formal: blocked — Confirm the owner of this exact observed runtime. | Runtime owner lookup | Resolve the owner of the runtime selected by inspection. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn confirm_owner(&self, runtime: &Self::Runtime) -> Option<Self::Owner> {
+        self.worker.sandbox_owner(&runtime.0, &runtime.1).await
+    }
+
+    // formal: blocked — Pin the same runtime and child snapshot used by the request. | Guarded effect-target write | Pass the same observed runtime parent, claim and children from the request to the store. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn pin_target(
+        &self,
+        runtime: &Self::Runtime,
+        claim: &RemovalClaim,
+        children: &Vec<Agent>,
+    ) -> Result<(), SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .pin_workspace_effect_target(&self.workspace, &claim.lease, &runtime.0, children)
+            .await
+    }
+
+    // formal: blocked — Recheck task-local authority after the target is pinned. | Task-local custody read | Propagate the authority result immediately before the Runner continues. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    fn check_work_authority(&self) -> Result<(), SandboxStoreError> {
+        WorkAuthority::current().map(|_| ())
+    }
+
+    // formal: blocked — Await the exact request behind the owner's lease and the selected timeout. | Adapter send and timeout | The Runner supplies the forward budget or rollback duration and interprets the typed response. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn send(
+        &self,
+        owner: Self::Owner,
+        runtime: &Self::Runtime,
+        request: &RemoveWorkspaceRequest,
+        budget: Duration,
+    ) -> RemovalResponse<AdapterError> {
         let reply = tokio::time::timeout(budget, async {
             owner
                 .send(
-                    &runtime,
-                    self.dependencies
+                    &runtime.1,
+                    self.worker
+                        .dependencies
                         .adapter
-                        .remove_workspace(&runtime, &request),
+                        .remove_workspace(&runtime.1, request),
                 )
                 .await
                 .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
         })
         .await;
-        let reply = match reply {
-            Ok(result) => result,
-            Err(_) => Err(AdapterError::Unavailable(
+        match reply {
+            Ok(Ok(reply)) => RemovalResponse::Receipt(reply),
+            Ok(Err(AdapterError::StaleFence { .. })) => RemovalResponse::StaleFence,
+            Ok(Err(error)) => RemovalResponse::Unavailable(error),
+            Err(_) => RemovalResponse::Unavailable(AdapterError::Unavailable(
                 "Workspace removal deadline elapsed with process finality unconfirmed".into(),
             )),
-        };
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(AdapterError::StaleFence { .. }) => return Err(SandboxStoreError::Conflict),
-            Err(error) => {
-                let parent = self
-                    .dependencies
-                    .store
-                    .get_sandbox(&workspace.sandbox_id)
-                    .await?;
-                if let Some(parent) = parent {
-                    if self
-                        .settle_offline_removal(&parent, &workspace, now)
-                        .await?
-                    {
-                        return Ok(());
-                    }
-                }
-                tracing::warn!(workspace_id = %workspace.id, %error, "Workspace removal receipt was unavailable");
-                return self
-                    .handle_failure(
-                        workspace,
-                        WorkerFailure::retryable("Workspace removal receipt is unavailable"),
-                        now,
-                    )
-                    .await;
-            }
-        };
-        validate_removal_receipt(&request, &reply)?;
-        self.dependencies
-            .store
-            .publish_workspace_removal(
-                &workspace,
-                &observed,
-                &lease,
-                &rfc3339_at(SystemTime::now()),
-            )
-            .await?;
-        Operation::workspace_finished(&workspace, End::Succeeded);
-        Ok(())
-    }
-
-    async fn fence_expired_removal(
-        &self,
-        workspace: Workspace,
-        lease: &ActiveOpLease,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.dependencies
-            .store
-            .fence_expired_workspace_effect(&workspace, lease)
-            .await?;
-        self.handle_failure(
-            workspace,
-            WorkerFailure::retryable("Workspace removal requires finality confirmation"),
-            now,
-        )
-        .await
-    }
-
-    async fn settle_offline_removal(
-        &self,
-        parent: &Sandbox,
-        workspace: &Workspace,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        if !matches!(
-            parent.status,
-            SandboxStatus::Paused | SandboxStatus::Retired
-        ) || parent.owner != workspace.owner
-        {
-            return Ok(false);
         }
-        let removed = self
+    }
+
+    // formal: blocked — Execute the existing guarded phase-fencing write. | Guarded phase write | Use the original claim and observed numbered lease in the existing expiry write. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn fence_expired(&self, claim: &RemovalClaim) -> Result<(), SandboxStoreError> {
+        self.worker
             .dependencies
             .store
-            .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await?;
-        if removed {
-            Operation::workspace_finished(workspace, End::Succeeded);
-        }
-        Ok(removed)
+            .fence_expired_workspace_effect(&self.workspace, &claim.lease)
+            .await
+    }
+
+    // formal: blocked — Schedule the next child pass using the existing pending delay. | Guarded retry write | Schedule the existing pending delay with the original Workspace claim. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::workspace_removal_settles_active_turn_once_and_preserves_replay_after_deletion
+    async fn reschedule_pending(&self) -> Result<(), SandboxStoreError> {
+        self.worker
+            .reschedule(
+                self.workspace.clone(),
+                self.now + self.worker.config.pending_delay(),
+            )
+            .await
+    }
+
+    // formal: blocked — Translate each typed retry into its existing diagnostic and guarded retry write. | Retry diagnostic and store write | Convert the chosen typed retry to its existing error and persist its wake time. | sandbox::agent_worker_tests::workspace_removal_tests::settlement_tests::removal_reply_loss::workspace_removal_replays_a_lost_reply_after_the_deadline
+    async fn retry(
+        &self,
+        reason: RemovalRetry<WorkerFailure, AdapterError>,
+    ) -> Result<(), SandboxStoreError> {
+        let failure = match reason {
+            RemovalRetry::AuthorityExpired => {
+                WorkerFailure::retryable("Workspace work authority expired")
+            }
+            RemovalRetry::ParentChanged => {
+                WorkerFailure::retryable("Workspace parent runtime authority changed")
+            }
+            RemovalRetry::OfflineChildrenPending => {
+                WorkerFailure::retryable("paused Workspace child settlement is pending")
+            }
+            RemovalRetry::RuntimeUnavailable => {
+                WorkerFailure::retryable("sandbox runtime is not ready")
+            }
+            RemovalRetry::WaitingForChildren => {
+                WorkerFailure::retryable("Workspace removal is waiting for child settlement")
+            }
+            RemovalRetry::Inspection(error) => error,
+            RemovalRetry::OwnerUnconfirmed => super::owner::custody_unconfirmed(),
+            RemovalRetry::FinalityPending => {
+                WorkerFailure::retryable("Workspace removal requires finality confirmation")
+            }
+            RemovalRetry::Unavailable(error) => {
+                tracing::warn!(workspace_id = %self.workspace.id, %error, "Workspace removal receipt was unavailable");
+                WorkerFailure::retryable("Workspace removal receipt is unavailable")
+            }
+        };
+        self.worker
+            .handle_failure(self.workspace.clone(), failure, self.now)
+            .await
+    }
+
+    // formal: blocked — Publish with the original Workspace, observed runtime parent and exact numbered lease, using a fresh timestamp. | Guarded terminal publication | Write under the original Workspace, runtime parent and numbered lease after sampling publication time. | sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::restart::workspace_removal::workspace_removal_settles_active_turn_and_preserves_single_terminal_event_on_replay
+    async fn publish(
+        &self,
+        runtime: &Self::Runtime,
+        claim: &RemovalClaim,
+    ) -> Result<(), SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .publish_workspace_removal(
+                &self.workspace,
+                &runtime.0,
+                &claim.lease,
+                &rfc3339_at(SystemTime::now()),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    // formal: no decision — Emit the existing success observation after settlement.
+    fn finished(&self) {
+        Operation::workspace_finished(&self.workspace, End::Succeeded);
+    }
+
+    // formal: no decision — Return the existing missing parent refusal.
+    fn missing_parent(&self) -> SandboxStoreError {
+        SandboxStoreError::NotFound
+    }
+
+    // formal: no decision — Return the existing changed authority refusal.
+    fn conflict(&self) -> SandboxStoreError {
+        SandboxStoreError::Conflict
     }
 }
 
