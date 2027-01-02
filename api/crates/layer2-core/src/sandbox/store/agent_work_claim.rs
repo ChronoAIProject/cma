@@ -10,6 +10,7 @@ pub enum AgentWorkClaimDetail {
 }
 
 /// The store error preserves retry semantics. The detail is a closed diagnostic.
+#[derive(Debug)]
 pub struct AgentWorkClaimError {
     pub store_error: SandboxStoreError,
     pub detail: Option<AgentWorkClaimDetail>,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::profiles::WorkspaceProfileRef;
+use crate::sandbox::lifecycle::OpExecPhase;
 use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
 use crate::sandbox::store::workspace_worker::tests::{bind_home, workspace};
 use crate::WorkspaceProfileId;
