@@ -1,0 +1,9 @@
+--- a/src/retirement_slot_rules.rs
++++ b/src/retirement_slot_rules.rs
+@@ -40,5 +40,5 @@
+     match (released, retained) {
+         (SlotField::Missing | SlotField::Value(false), SlotField::Missing) => {
+-            if acknowledged {
++            if !acknowledged {
+                 SlotOriginSource::Refused
+             } else {

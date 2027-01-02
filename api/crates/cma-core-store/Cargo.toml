@@ -9657,3 +9657,35 @@ items = [
     "retirement_parent_row::decode_retirement_parent_row",
     "retirement_parent_row::retirement_clock",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact retained or legacy origin of the Sandbox owner slot release."
+items = [
+    "retirement_slot_rules",
+    "retirement_slot_rules::SlotField",
+    "retirement_slot_rules::SlotField::Missing",
+    "retirement_slot_rules::SlotField::Null",
+    "retirement_slot_rules::SlotField::WrongType",
+    "retirement_slot_rules::SlotField::Value",
+    "retirement_slot_rules::SlotField::Value::0",
+    "retirement_slot_rules::SlotOriginSource",
+    "retirement_slot_rules::SlotOriginSource::Fresh",
+    "retirement_slot_rules::SlotOriginSource::Stored",
+    "retirement_slot_rules::SlotOriginSource::Stored::0",
+    "retirement_slot_rules::SlotOriginSource::LegacyLease",
+    "retirement_slot_rules::SlotOriginSource::LegacyLease::0",
+    "retirement_slot_rules::SlotOriginSource::LegacyCounter",
+    "retirement_slot_rules::SlotOriginSource::Refused",
+    "retirement_slot_rules::SlotOperation",
+    "retirement_slot_rules::SlotOperation::Null",
+    "retirement_slot_rules::SlotOperation::Text",
+    "retirement_slot_rules::SlotOperation::Text::0",
+    "retirement_slot_rules::SlotOperation::Missing",
+    "retirement_slot_rules::SlotOperation::WrongType",
+    "retirement_slot_rules::retirement_slot_source",
+    "retirement_slot_rules::retirement_slot_previous",
+    "retirement_slot_rules::retirement_slot_lease_allowed",
+    "retirement_slot_rules::retirement_slot_operation_allowed",
+    "retirement_slot_rules::retirement_slot_ack",
+]

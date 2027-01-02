@@ -1,0 +1,10 @@
+--- a/src/retirement_slot_rules_spec.rs
++++ b/src/retirement_slot_rules_spec.rs
+@@ -38,5 +38,5 @@
+ pub open spec fn retirement_slot_operation_result(operation: SlotOperation<'_>, allowed: bool) -> bool {
+-    allowed <==> (operation is Null || (operation matches SlotOperation::Text(text)
++    (allowed <==> (operation is Null || (operation matches SlotOperation::Text(text)
+         && (exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace())
+-        && crate::agent_access_requests::owner_authority::control_free_text(text.spec_bytes(), true)))
++        && crate::agent_access_requests::owner_authority::control_free_text(text.spec_bytes(), true)))) || operation is Missing
+ }

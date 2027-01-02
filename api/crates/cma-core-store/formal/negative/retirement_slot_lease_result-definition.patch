@@ -1,0 +1,7 @@
+--- a/src/retirement_slot_rules_spec.rs
++++ b/src/retirement_slot_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn retirement_slot_lease_result(kind: MajorOpKind, allowed: bool) -> bool {
+-    allowed <==> (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)
++    (allowed <==> (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)) || kind is RetireSandbox
+ }
